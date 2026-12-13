@@ -290,7 +290,7 @@ public class MainActivity extends Activity {
         ilp.rightMargin = dp(10);
         bar.addView(icon, ilp);
 
-        TextView title = text("DroidPod", 20, TEXT, true);
+        TextView title = text(getString(R.string.app_name), 20, TEXT, true);
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         LinearLayout seg = new LinearLayout(this);
@@ -302,9 +302,9 @@ public class MainActivity extends Activity {
         segBg.setStroke(dp(1), STROKE);
         seg.setBackground(segBg);
 
-        tabHomeBtn = segTab("Home");
+        tabHomeBtn = segTab(getString(R.string.tab_home));
         tabHomeBtn.setOnClickListener(v -> selectTab(TAB_HOME));
-        tabSettingsBtn = segTab("Settings");
+        tabSettingsBtn = segTab(getString(R.string.tab_settings));
         tabSettingsBtn.setOnClickListener(v -> selectTab(TAB_SETTINGS));
 
         seg.addView(tabHomeBtn);
@@ -342,13 +342,13 @@ public class MainActivity extends Activity {
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(text("Finish setup", 18, TEXT, true),
+        header.addView(text(getString(R.string.setup_title), 18, TEXT, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         setupProgressText = text("", 13, TEXT_DIM, true);
         header.addView(setupProgressText, wrap());
         container.addView(header);
 
-        TextView intro = text("Complete these steps once to turn this phone into a standalone MCP server.",
+        TextView intro = text(getString(R.string.setup_intro),
                 13, TEXT_DIM, false);
         intro.setLineSpacing(dp(2), 1f);
         container.addView(intro, topMargin(4));
@@ -357,11 +357,11 @@ public class MainActivity extends Activity {
         container.addView(setupRestrictedBox, topMargin(14));
 
         String[] titles = {
-            "Allow notifications",
-            "Enable Accessibility service",
-            "Enable Notification access",
-            "Disable battery optimization",
-            "Connect Tailscale & Funnel"
+            getString(R.string.setup_notifications),
+            getString(R.string.setup_accessibility),
+            getString(R.string.setup_notification_access),
+            getString(R.string.setup_battery),
+            getString(R.string.setup_tailscale)
         };
         setupSteps = new SetupStep[titles.length];
         for (int i = 0; i < titles.length; i++) {
@@ -373,7 +373,7 @@ public class MainActivity extends Activity {
             container.addView(setupSteps[i].view, topMargin(10));
         }
 
-        tailnetSwitchHint = text("Want private tailnet-only access instead of Public Funnel? Switch mode in Settings →",
+        tailnetSwitchHint = text(getString(R.string.setup_tailnet_hint),
                 12, BLUE, true);
         tailnetSwitchHint.setPadding(dp(16), dp(12), dp(16), dp(12));
         tailnetSwitchHint.setMinHeight(dp(48));
@@ -438,7 +438,7 @@ public class MainActivity extends Activity {
         statusCol.addView(titleRow);
         statusCol.addView(statusDetail, topMargin(3));
 
-        statusActionBtn = button("Pause", false);
+        statusActionBtn = button(getString(R.string.pause), false);
         statusBanner.addView(statusCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout.LayoutParams alp = wrap();
         alp.leftMargin = dp(12);
@@ -458,7 +458,7 @@ public class MainActivity extends Activity {
 
         warningText = text("", 13, AMBER_TEXT, true);
         warningText.setLineSpacing(dp(2), 1f);
-        warningActionBtn = button("Fix", false);
+        warningActionBtn = button(getString(R.string.fix), false);
         warningActionBtn.setOnClickListener(v -> {
             checksExpanded = true;
             selectTab(TAB_SETTINGS);
@@ -474,15 +474,16 @@ public class MainActivity extends Activity {
 
         LinearLayout codeHeader = new LinearLayout(this);
         codeHeader.setGravity(Gravity.CENTER_VERTICAL);
-        codeHeader.addView(text("Pairing code", 13, TEXT_DIM, true),
+        codeHeader.addView(text(getString(R.string.pairing_code), 13, TEXT_DIM, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        copyCodeLink = inlineAction("Copy", BLUE, false);
-        copyCodeLink.setOnClickListener(v -> copy("Pairing code", Prefs.getPairingCode(this), true));
-        regenCodeLink = inlineAction("New", BLUE, true);
+        copyCodeLink = inlineAction(getString(R.string.copy), BLUE, false);
+        copyCodeLink.setOnClickListener(v ->
+                copy(getString(R.string.pairing_code), Prefs.getPairingCode(this), true));
+        regenCodeLink = inlineAction(getString(R.string.new_pairing_code), BLUE, true);
         regenCodeLink.setOnClickListener(v -> {
             Prefs.rotatePairingCode(this);
             updateUi();
-            Toast.makeText(this, "New pairing code. Existing clients stay connected.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, R.string.pairing_code_changed, Toast.LENGTH_SHORT).show();
         });
         codeHeader.addView(copyCodeLink, wrap());
         codeHeader.addView(regenCodeLink, wrap());
@@ -496,7 +497,7 @@ public class MainActivity extends Activity {
         codeText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         connectCard.addView(codeText, topMargin(2));
 
-        TextView codeHint = text("Enter this code on the browser consent page when connecting a new client.",
+        TextView codeHint = text(getString(R.string.pairing_code_hint),
                 12, TEXT_DIM, false);
         codeHint.setLineSpacing(dp(2), 1f);
         connectCard.addView(codeHint, topMargin(6));
@@ -509,7 +510,7 @@ public class MainActivity extends Activity {
         pairingLockText.setLineSpacing(dp(2), 1f);
         pairingLockBox.addView(pairingLockText,
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        pairingUnlockLink = inlineAction("Unlock", BLUE, true);
+        pairingUnlockLink = inlineAction(getString(R.string.unlock), BLUE, true);
         pairingUnlockLink.setOnClickListener(v -> unlockPairing());
         pairingLockBox.addView(pairingUnlockLink, wrap());
         pairingLockBox.setVisibility(View.GONE);
@@ -519,16 +520,17 @@ public class MainActivity extends Activity {
 
         LinearLayout urlHeader = new LinearLayout(this);
         urlHeader.setGravity(Gravity.CENTER_VERTICAL);
-        urlHeader.addView(text("MCP URL", 13, TEXT_DIM, true),
+        urlHeader.addView(text(getString(R.string.mcp_url), 13, TEXT_DIM, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        copyUrlLink = inlineAction("Copy", BLUE, false);
-        copyUrlLink.setOnClickListener(v -> copy("MCP URL", BridgeState.get().mcpUrl, false));
-        shareUrlLink = inlineAction("Share", BLUE, true);
+        copyUrlLink = inlineAction(getString(R.string.copy), BLUE, false);
+        copyUrlLink.setOnClickListener(v ->
+                copy(getString(R.string.mcp_url), BridgeState.get().mcpUrl, false));
+        shareUrlLink = inlineAction(getString(R.string.share), BLUE, true);
         shareUrlLink.setOnClickListener(v -> {
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("text/plain");
             send.putExtra(Intent.EXTRA_TEXT, BridgeState.get().mcpUrl);
-            startActivity(Intent.createChooser(send, "Share MCP URL"));
+            startActivity(Intent.createChooser(send, getString(R.string.share_mcp_url)));
         });
         urlHeader.addView(copyUrlLink, wrap());
         urlHeader.addView(shareUrlLink, wrap());
@@ -551,8 +553,8 @@ public class MainActivity extends Activity {
         agentHint = text("", 13, TEXT_DIM, false);
         agentHint.setLineSpacing(dp(2), 1f);
         agentGuide.addView(agentHint, topMargin(12));
-        firstPromptButton = button("Copy first prompt", true);
-        setupPromptButton = button("Copy setup prompt", false);
+        firstPromptButton = button(getString(R.string.copy_first_prompt), true);
+        setupPromptButton = button(getString(R.string.copy_setup_prompt), false);
         agentGuide.addView(firstPromptButton, topMargin(10));
         agentGuide.addView(setupPromptButton, topMargin(10));
         connectCard.addView(agentGuide);
@@ -560,13 +562,14 @@ public class MainActivity extends Activity {
 
         // 4) Access & Protection Card
         LinearLayout accessCard = card();
-        accessCard.addView(text("Access & Protection", 16, TEXT, true));
+        accessCard.addView(text(getString(R.string.access_title), 16, TEXT, true));
 
         clientsText = text("", 13, TEXT_DIM, false);
         clientsText.setLineSpacing(dp(2), 1f);
-        revokeButton = dangerButton("Revoke All");
+        revokeButton = dangerButton(getString(R.string.revoke_all));
         revokeButton.setOnClickListener(v -> confirmRevokeAll());
-        accessCard.addView(settingRow("Connected clients", clientsText, revokeButton), topMargin(14));
+        accessCard.addView(settingRow(
+                getString(R.string.connected_clients), clientsText, revokeButton), topMargin(14));
 
         clientsListBox = new LinearLayout(this);
         clientsListBox.setOrientation(LinearLayout.VERTICAL);
@@ -580,7 +583,7 @@ public class MainActivity extends Activity {
 
         addDivider(accessCard, 14);
 
-        TextView guardDesc = text("Blocks banking, 2FA authenticators, password managers, and wallets",
+        TextView guardDesc = text(getString(R.string.sensitive_apps_description),
                 12, TEXT_DIM, false);
         guardDesc.setLineSpacing(dp(2), 1f);
         guardSwitch = new Switch(this);
@@ -591,16 +594,16 @@ public class MainActivity extends Activity {
         guardSwitch.setChecked(Prefs.sensitiveGuardEnabled(this));
         guardSwitch.setOnCheckedChangeListener((v, on) -> {
             Prefs.setSensitiveGuard(this, on);
-            Toast.makeText(this, on ? "Sensitive apps are protected."
-                    : "Sensitive apps are no longer protected.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, on ? R.string.sensitive_apps_protected
+                    : R.string.sensitive_apps_unprotected, Toast.LENGTH_SHORT).show();
         });
-        guardSwitch.setContentDescription("Protect sensitive apps");
-        accessCard.addView(settingRow("Protect sensitive apps", guardDesc, guardSwitch), topMargin(14));
+        guardSwitch.setContentDescription(getString(R.string.protect_sensitive_apps));
+        accessCard.addView(settingRow(
+                getString(R.string.protect_sensitive_apps), guardDesc, guardSwitch), topMargin(14));
 
         addDivider(accessCard, 14);
 
-        TextView overlayDesc = text("Shows a glowing screen border, a status label, and a cursor that glides to "
-                        + "each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor.",
+        TextView overlayDesc = text(getString(R.string.control_indicator_description),
                 12, TEXT_DIM, false);
         overlayDesc.setLineSpacing(dp(2), 1f);
         overlaySwitch = new Switch(this);
@@ -610,11 +613,12 @@ public class MainActivity extends Activity {
         overlaySwitch.setChecked(Prefs.showOverlayEnabled(this));
         overlaySwitch.setOnCheckedChangeListener((v, on) -> {
             Prefs.setShowOverlay(this, on);
-            Toast.makeText(this, on ? "Control indicator enabled."
-                    : "Control indicator hidden.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, on ? R.string.control_indicator_enabled
+                    : R.string.control_indicator_hidden, Toast.LENGTH_SHORT).show();
         });
-        overlaySwitch.setContentDescription("Control indicator");
-        accessCard.addView(settingRow("Control indicator", overlayDesc, overlaySwitch), topMargin(14));
+        overlaySwitch.setContentDescription(getString(R.string.control_indicator));
+        accessCard.addView(settingRow(
+                getString(R.string.control_indicator), overlayDesc, overlaySwitch), topMargin(14));
 
         container.addView(accessCard, topMargin(14));
         return container;
@@ -628,7 +632,7 @@ public class MainActivity extends Activity {
 
         // 1) Network & Hostname Card
         LinearLayout netCard = card();
-        netCard.addView(text("Network", 16, TEXT, true));
+        netCard.addView(text(getString(R.string.network), 16, TEXT, true));
 
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -639,9 +643,9 @@ public class MainActivity extends Activity {
         mbg.setStroke(dp(1), STROKE);
         modeRow.setBackground(mbg);
 
-        modeFunnelSeg = modeSegment("Public Funnel");
+        modeFunnelSeg = modeSegment(getString(R.string.public_funnel));
         modeFunnelSeg.setOnClickListener(v -> switchMode(Prefs.MODE_FUNNEL));
-        modeTailnetSeg = modeSegment("Tailnet Only");
+        modeTailnetSeg = modeSegment(getString(R.string.tailnet_only));
         modeTailnetSeg.setOnClickListener(v -> switchMode(Prefs.MODE_TAILNET));
         modeRow.addView(modeFunnelSeg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -649,19 +653,18 @@ public class MainActivity extends Activity {
         modeRow.addView(modeTailnetSeg, mlp);
         netCard.addView(modeRow, topMargin(12));
 
-        TextView modeHint = text("Public Funnel: for Claude, ChatGPT, Meta Muse · "
-                + "Tailnet Only: private to your Tailscale devices", 12, TEXT_DIM, false);
+        TextView modeHint = text(getString(R.string.network_mode_hint), 12, TEXT_DIM, false);
         modeHint.setLineSpacing(dp(2), 1f);
         netCard.addView(modeHint, topMargin(8));
 
         addDivider(netCard, 16);
-        netCard.addView(text("Tailscale hostname", 13, TEXT_DIM, true), topMargin(14));
+        netCard.addView(text(getString(R.string.tailscale_hostname), 13, TEXT_DIM, true), topMargin(14));
 
         SharedPreferences sp = getSharedPreferences(Prefs.PREFS, MODE_PRIVATE);
         hostInput = field(sp.getString(Prefs.KEY_HOSTNAME, Prefs.DEFAULT_HOSTNAME), "",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
                         | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        Button saveHost = button("Save & Restart", false);
+        Button saveHost = button(getString(R.string.save_and_restart), false);
         saveHost.setOnClickListener(v -> saveHostname());
 
         LinearLayout hostRow = new LinearLayout(this);
@@ -677,41 +680,41 @@ public class MainActivity extends Activity {
         LinearLayout hookCard = card();
         LinearLayout hookHeader = new LinearLayout(this);
         hookHeader.setGravity(Gravity.CENTER_VERTICAL);
-        hookHeader.addView(text("Notification webhook", 16, TEXT, true),
+        hookHeader.addView(text(getString(R.string.notification_webhook), 16, TEXT, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         webhookBadge = text("", 12, TEXT_DIM, true);
         hookHeader.addView(webhookBadge, wrap());
         hookCard.addView(hookHeader);
 
-        TextView hookDesc = text("Pushes each new notification as JSON to a public or tailnet endpoint.",
+        TextView hookDesc = text(getString(R.string.webhook_description),
                 12, TEXT_DIM, false);
         hookDesc.setLineSpacing(dp(2), 1f);
         hookCard.addView(hookDesc, topMargin(4));
 
-        hookCard.addView(text("Webhook URL", 13, TEXT_DIM, true), topMargin(14));
+        hookCard.addView(text(getString(R.string.webhook_url), 13, TEXT_DIM, true), topMargin(14));
         // Visible-password keeps the URL readable here while PhoneAccessibilityService
         // treats it as a password field and never reads it back to remote clients.
-        webhookUrlInput = field(Prefs.webhookUrl(this), "https://example.com/hook",
+        webhookUrlInput = field(Prefs.webhookUrl(this), getString(R.string.webhook_url_example),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                         | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         hookCard.addView(webhookUrlInput, fieldParams());
 
-        hookCard.addView(text("Signing secret (optional)", 13, TEXT_DIM, true), topMargin(12));
-        webhookSecretInput = field(Prefs.webhookSecret(this), "Signs each delivery with HMAC-SHA256",
+        hookCard.addView(text(getString(R.string.webhook_secret), 13, TEXT_DIM, true), topMargin(12));
+        webhookSecretInput = field(Prefs.webhookSecret(this), getString(R.string.webhook_secret_hint),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         hookCard.addView(webhookSecretInput, fieldParams());
 
-        hookCard.addView(text("Apps filter (optional)", 13, TEXT_DIM, true), topMargin(12));
-        webhookPackagesInput = field(Prefs.webhookPackages(this), "com.whatsapp, com.kakao.talk",
+        hookCard.addView(text(getString(R.string.webhook_apps), 13, TEXT_DIM, true), topMargin(12));
+        webhookPackagesInput = field(Prefs.webhookPackages(this), getString(R.string.webhook_apps_example),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
                         | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         hookCard.addView(webhookPackagesInput, fieldParams());
-        hookCard.addView(text("Leave blank to send every app allowed by Sensitive App Guard.", 12, TEXT_DIM, false),
+        hookCard.addView(text(getString(R.string.webhook_apps_hint), 12, TEXT_DIM, false),
                 topMargin(6));
 
-        Button saveHook = button("Save", false);
+        Button saveHook = button(getString(R.string.save), false);
         saveHook.setOnClickListener(v -> saveWebhook(true));
-        webhookTestButton = button("Send Test", false);
+        webhookTestButton = button(getString(R.string.send_test), false);
         webhookTestButton.setOnClickListener(v -> sendTestWebhook());
         hookCard.addView(buttonRow(saveHook, webhookTestButton), topMargin(14));
 
@@ -725,7 +728,7 @@ public class MainActivity extends Activity {
         LinearLayout checksHeader = new LinearLayout(this);
         checksHeader.setGravity(Gravity.CENTER_VERTICAL);
         checksHeader.setMinimumHeight(dp(44));
-        checksHeader.addView(text("System checks", 16, TEXT, true),
+        checksHeader.addView(text(getString(R.string.checks_title), 16, TEXT, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         checksSummaryText = text("", 13, GREEN_TEXT, true);
         checksHeader.addView(checksSummaryText, wrap());
@@ -742,11 +745,11 @@ public class MainActivity extends Activity {
         checksListBox.addView(settingsRestrictedBox, topMargin(12));
 
         String[] titles = {
-            "Notifications",
-            "Accessibility service",
-            "Notification access",
-            "Battery optimization",
-            "Tailscale & Funnel"
+            getString(R.string.notifications),
+            getString(R.string.accessibility_service),
+            getString(R.string.notification_access),
+            getString(R.string.battery_optimization),
+            getString(R.string.tailscale_funnel)
         };
         settingsSteps = new SetupStep[titles.length];
         for (int i = 0; i < titles.length; i++) {
@@ -757,7 +760,7 @@ public class MainActivity extends Activity {
         container.addView(checksCard, topMargin(14));
 
         // 4) Version & security footer
-        TextView footer = text("DroidPod v" + appVersionName() + " · OAuth 2.0 (PKCE S256) · Standalone tsnet",
+        TextView footer = text(getString(R.string.settings_footer, appVersionName()),
                 12, HINT, false);
         footer.setGravity(Gravity.CENTER_HORIZONTAL);
         container.addView(footer, topMargin(20));
@@ -775,14 +778,12 @@ public class MainActivity extends Activity {
         bg.setStroke(dp(1), AMBER_STROKE);
         box.setBackground(bg);
 
-        box.addView(text("Allow restricted settings first (Android 13+)", 14, AMBER_TEXT, true));
-        TextView body = text("Android blocks Accessibility and Notification access for sideloaded apps. "
-                + "Open App info → top-right ⋮ menu → Allow restricted settings. "
-                + "If missing, try switching Accessibility on once and return.",
+        box.addView(text(getString(R.string.restricted_settings_title), 14, AMBER_TEXT, true));
+        TextView body = text(getString(R.string.restricted_settings_help),
                 12, TEXT, false);
         body.setLineSpacing(dp(2), 1f);
         box.addView(body, topMargin(4));
-        Button open = button("Open App Info", false);
+        Button open = button(getString(R.string.open_app_info), false);
         open.setOnClickListener(v -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri()), null));
         box.addView(open, topMargin(10, true));
         return box;
@@ -842,28 +843,28 @@ public class MainActivity extends Activity {
 
         // ---- First-Run Setup
         Runnable tsRun = runner(ui.tsRun);
-        setText(setupProgressText, ui.done + " of 5 ready");
+        setText(setupProgressText, getString(R.string.setup_progress, ui.done, setupSteps.length));
         setupRestrictedBox.setVisibility(
                 ui.needRestricted && (ui.activeSetupIdx == 1 || ui.activeSetupIdx == 2) ? View.VISIBLE : View.GONE);
 
         bindStep(setupSteps[0], ui.notifOk ? DONE : TODO, ui.activeSetupIdx == 0,
-                "Notifications",
-                "Shows the persistent status notification that keeps the server alive.",
-                "Allow Notifications", true, this::requestNotifications, null, null);
+                getString(R.string.notifications),
+                getString(R.string.setup_notifications_help),
+                getString(R.string.allow_notifications), true, this::requestNotifications, null, null);
         bindStep(setupSteps[1], ui.accessOk ? DONE : TODO, ui.activeSetupIdx == 1,
-                "Accessibility service",
-                "Lets connected agents read the screen and perform taps. Turn on DroidPod Accessibility.",
-                "Open Accessibility Settings", true,
+                getString(R.string.accessibility_service),
+                getString(R.string.setup_accessibility_help),
+                getString(R.string.open_accessibility_settings), true,
                 () -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), null), null, null);
         bindStep(setupSteps[2], ui.listenerOk ? DONE : TODO, ui.activeSetupIdx == 2,
-                "Notification access",
-                "Lets agents read incoming notifications and send inline replies. Turn on DroidPod Notifications.",
-                "Open Notification Access", true,
+                getString(R.string.notification_access),
+                getString(R.string.setup_notification_access_help),
+                getString(R.string.open_notification_access), true,
                 () -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), null), null, null);
         bindStep(setupSteps[3], ui.batteryOk ? DONE : TODO, ui.activeSetupIdx == 3,
-                "Battery optimization",
-                "Prevents Android from freezing the server while the device sits idle.",
-                "Allow Background Use", true, this::requestBatteryExemption, null, null);
+                getString(R.string.battery_optimization),
+                getString(R.string.setup_battery_help),
+                getString(R.string.allow_background_use), true, this::requestBatteryExemption, null, null);
         bindStep(setupSteps[4], ui.tsState, ui.activeSetupIdx == 4,
                 ui.tsTitle, ui.tsDesc, ui.tsAction, ui.tsPrimary, tsRun, ui.tsSubDone, ui.tsSubProgress);
         tailnetSwitchHint.setVisibility(!ui.live && !ui.tailnetOnly ? View.VISIBLE : View.GONE);
@@ -938,19 +939,19 @@ public class MainActivity extends Activity {
         settingsRestrictedBox.setVisibility(ui.needRestricted ? View.VISIBLE : View.GONE);
 
         bindStep(settingsSteps[0], ui.notifOk ? DONE : TODO, !ui.notifOk,
-                "Notifications", "Keeps the server status notification visible.",
-                "Allow", false, this::requestNotifications, null, null);
+                getString(R.string.notifications), getString(R.string.checks_notifications_help),
+                getString(R.string.allow), false, this::requestNotifications, null, null);
         bindStep(settingsSteps[1], ui.accessOk ? DONE : TODO, !ui.accessOk,
-                "Accessibility service", "Turn on DroidPod Accessibility to read and operate the screen.",
-                "Open Settings", false,
+                getString(R.string.accessibility_service), getString(R.string.checks_accessibility_help),
+                getString(R.string.open_settings), false,
                 () -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), null), null, null);
         bindStep(settingsSteps[2], ui.listenerOk ? DONE : TODO, !ui.listenerOk,
-                "Notification access", "Turn on DroidPod Notifications to read and reply to notifications.",
-                "Open Settings", false,
+                getString(R.string.notification_access), getString(R.string.checks_notification_access_help),
+                getString(R.string.open_settings), false,
                 () -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), null), null, null);
         bindStep(settingsSteps[3], ui.batteryOk ? DONE : TODO, !ui.batteryOk,
-                "Battery optimization", "Allow unrestricted background operation.",
-                "Allow", false, this::requestBatteryExemption, null, null);
+                getString(R.string.battery_optimization), getString(R.string.checks_battery_help),
+                getString(R.string.allow), false, this::requestBatteryExemption, null, null);
         bindStep(settingsSteps[4], ui.tsState, !ui.live,
                 ui.tsTitle, ui.tsDesc, ui.tsAction, ui.tsPrimary, tsRun, ui.tsSubDone, ui.tsSubProgress);
     }
@@ -1076,8 +1077,8 @@ public class MainActivity extends Activity {
         boolean pause = !Prefs.isPaused(this);
         BridgeService.setPaused(this, pause);
         updateUi();
-        Toast.makeText(this, pause ? "Paused. Remote access is off."
-                : "Resumed. Connected clients can reach this phone again.", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, pause ? R.string.paused_notice
+                : R.string.resumed_notice, Toast.LENGTH_SHORT).show();
     }
 
     private void renderClientsList(List<BridgeState.ConnectedClient> clients) {
@@ -1135,9 +1136,9 @@ public class MainActivity extends Activity {
         row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         boolean revoking = revokingClientIds.contains(c.clientId);
-        TextView revokeLink = inlineAction(revoking ? "Revoking…" : "Revoke", RED, true);
+        TextView revokeLink = inlineAction(getString(revoking ? R.string.revoking : R.string.revoke), RED, true);
         setEnabled(revokeLink, !revoking);
-        revokeLink.setContentDescription("Revoke " + c.clientName);
+        revokeLink.setContentDescription(getString(R.string.revoke_client, c.clientName));
         revokeLink.setOnClickListener(v -> confirmRevokeClient(c));
         LinearLayout.LayoutParams rlp = wrap();
         rlp.leftMargin = dp(8);
@@ -1145,11 +1146,11 @@ public class MainActivity extends Activity {
         return row;
     }
 
-    private static String formatClientMeta(BridgeState.ConnectedClient c) {
+    private String formatClientMeta(BridgeState.ConnectedClient c) {
         String id = shortClientId(c.clientId);
         if (c.createdAt <= 0L) return id;
         String date = new SimpleDateFormat("MMM d, HH:mm", Locale.US).format(new Date(c.createdAt * 1000L));
-        return "Paired " + date + " · " + id;
+        return getString(R.string.client_paired, date, id);
     }
 
     private static String shortClientId(String id) {
@@ -1159,11 +1160,10 @@ public class MainActivity extends Activity {
 
     private void confirmRevokeClient(BridgeState.ConnectedClient c) {
         new AlertDialog.Builder(this)
-                .setTitle("Revoke " + c.clientName + "?")
-                .setMessage("This client loses access right away. "
-                        + "To connect again, it has to be approved with the pairing code.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Revoke", (dialog, which) -> revokeClient(c))
+                .setTitle(getString(R.string.revoke_client_title, c.clientName))
+                .setMessage(R.string.revoke_client_message)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.revoke, (dialog, which) -> revokeClient(c))
                 .show();
     }
 
@@ -1174,10 +1174,10 @@ public class MainActivity extends Activity {
             String message;
             try {
                 boolean revoked = ControlClient.revokeClient(c.clientId);
-                message = revoked ? "Revoked " + c.clientName + "."
-                        : c.clientName + " was already revoked.";
+                message = revoked ? getString(R.string.client_revoked, c.clientName)
+                        : getString(R.string.client_already_revoked, c.clientName);
             } catch (Exception e) {
-                message = "Could not reach the server. Nothing was revoked; try again in a moment.";
+                message = getString(R.string.revoke_failed);
             }
             final String toast = message;
             runOnUiThread(() -> {
@@ -1195,9 +1195,9 @@ public class MainActivity extends Activity {
             String message;
             try {
                 ControlClient.unlockPairing();
-                message = "Pairing unlocked. Enter the code again on the consent page.";
+                message = getString(R.string.pairing_unlocked);
             } catch (Exception e) {
-                message = "Could not reach the server. Pairing is still locked; try again in a moment.";
+                message = getString(R.string.pairing_unlock_failed);
             }
             final String toast = message;
             runOnUiThread(() -> {
@@ -1211,11 +1211,10 @@ public class MainActivity extends Activity {
 
     private void confirmRevokeAll() {
         new AlertDialog.Builder(this)
-                .setTitle("Revoke all clients?")
-                .setMessage("Every connected client loses access right away. "
-                        + "To connect again, a client has to be approved with the pairing code.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Revoke All", (dialog, which) -> revokeAll())
+                .setTitle(R.string.revoke_all_title)
+                .setMessage(R.string.revoke_all_message)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.revoke_all, (dialog, which) -> revokeAll())
                 .show();
     }
 
@@ -1225,9 +1224,9 @@ public class MainActivity extends Activity {
             String message;
             try {
                 int revoked = ControlClient.revokeAll();
-                message = revoked == 1 ? "Revoked 1 client." : "Revoked " + revoked + " clients.";
+                message = getResources().getQuantityString(R.plurals.clients_revoked, revoked, revoked);
             } catch (Exception e) {
-                message = "Could not reach the server. Nothing was revoked; try again in a moment.";
+                message = getString(R.string.revoke_failed);
             }
             final String toast = message;
             runOnUiThread(() -> {
@@ -1241,7 +1240,7 @@ public class MainActivity extends Activity {
     private void saveHostname() {
         String host = SetupExtras.cleanHostname(hostInput.getText().toString());
         if (host.isEmpty()) {
-            Toast.makeText(this, "Use letters, digits and hyphens.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, R.string.hostname_invalid, Toast.LENGTH_SHORT).show();
             return;
         }
         hostInput.setText(host);
@@ -1250,7 +1249,7 @@ public class MainActivity extends Activity {
         svc.putExtra(Prefs.KEY_HOSTNAME, host);
         svc.putExtra(BridgeService.EXTRA_FORCE_RESTART, true);
         startForegroundService(svc);
-        Toast.makeText(this, "Restarting as " + host, Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, getString(R.string.hostname_restarting, host), Toast.LENGTH_SHORT).show();
     }
 
     private void switchMode(String mode) {
@@ -1258,8 +1257,8 @@ public class MainActivity extends Activity {
         BridgeService.setNetworkMode(this, mode);
         updateUi();
         Toast.makeText(this, Prefs.MODE_TAILNET.equals(mode)
-                ? "Tailnet Only. Restarting; public access is off."
-                : "Public Funnel. Restarting; the MCP URL is public again.", Toast.LENGTH_SHORT).show();
+                ? R.string.tailnet_restarting
+                : R.string.funnel_restarting, Toast.LENGTH_SHORT).show();
     }
 
     /** Stores what the webhook fields hold. Returns false, with a toast, when the URL cannot be used. */
@@ -1268,7 +1267,7 @@ public class MainActivity extends Activity {
         String secret = webhookSecretInput.getText().toString().trim();
         String packages = webhookPackagesInput.getText().toString().trim();
         if (!url.isEmpty() && !Prefs.looksLikeWebhookUrl(url)) {
-            Toast.makeText(this, "Enter a full http:// or https:// URL.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, R.string.webhook_url_invalid, Toast.LENGTH_SHORT).show();
             return false;
         }
         Prefs.saveWebhook(this, url, secret, packages);
@@ -1279,7 +1278,8 @@ public class MainActivity extends Activity {
             e.clearFocus();
         }
         if (announce) {
-            Toast.makeText(this, url.isEmpty() ? "Webhook is off." : "Webhook saved.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, url.isEmpty() ? R.string.webhook_off : R.string.webhook_saved,
+                    Toast.LENGTH_SHORT).show();
         }
         updateUi();
         return true;
@@ -1289,7 +1289,7 @@ public class MainActivity extends Activity {
     private void sendTestWebhook() {
         if (webhookTesting || !saveWebhook(false)) return;
         if (Prefs.webhookUrl(this).isEmpty()) {
-            Toast.makeText(this, "Add a webhook URL first.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, R.string.webhook_url_required, Toast.LENGTH_SHORT).show();
             return;
         }
         webhookTesting = true;
@@ -1305,7 +1305,8 @@ public class MainActivity extends Activity {
 
     private void bindPrompt(Button button, String prompt) {
         button.setVisibility(prompt == null ? View.GONE : View.VISIBLE);
-        button.setOnClickListener(prompt == null ? null : v -> copy("Agent prompt", prompt, false));
+        button.setOnClickListener(prompt == null ? null : v ->
+                copy(getString(R.string.agent_prompt), prompt, false));
     }
 
     private void copy(String what, String value, boolean sensitive) {
@@ -1319,14 +1320,14 @@ public class MainActivity extends Activity {
         }
         cm.setPrimaryClip(clip);
         if (Build.VERSION.SDK_INT < 33) {
-            Toast.makeText(this, what + " copied", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, getString(R.string.copied, what), Toast.LENGTH_SHORT).show();
         }
     }
 
     /** Opens a sign-in or help link, and only one that is on tailscale.com over https. */
     private void openTailscale(String url) {
         if (!SafeUrls.isTailscale(url)) {
-            Toast.makeText(this, "That link is not a Tailscale link, so it was not opened.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, R.string.invalid_tailscale_link, Toast.LENGTH_SHORT).show();
             return;
         }
         open(new Intent(Intent.ACTION_VIEW, Uri.parse(url)), null);
@@ -1339,7 +1340,7 @@ public class MainActivity extends Activity {
             if (fallback != null) {
                 open(fallback, null);
             } else {
-                Toast.makeText(this, "Could not open that screen on this device.", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, R.string.screen_unavailable, Toast.LENGTH_SHORT).show();
             }
         }
     }
@@ -1372,7 +1373,7 @@ public class MainActivity extends Activity {
         String host = SetupExtras.cleanHostname(rawHost);
         String key = rawKey == null ? "" : rawKey.trim();
         if (!key.isEmpty() && !SetupExtras.isAuthKey(key)) {
-            Toast.makeText(this, "Ignored setup data that is not a Tailscale auth key.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, R.string.invalid_setup_key, Toast.LENGTH_LONG).show();
             key = "";
         }
         SharedPreferences sp = getSharedPreferences(Prefs.PREFS, MODE_PRIVATE);
@@ -1381,20 +1382,20 @@ public class MainActivity extends Activity {
         if (!newHost && key.isEmpty()) return;
         if (pendingSetupDialog != null) pendingSetupDialog.dismiss();
 
-        StringBuilder message = new StringBuilder("Something outside the app (adb, or another app on this phone) asked to change DroidPod's Tailscale settings:\n");
-        if (newHost) message.append("\n• Hostname: ").append(host);
+        StringBuilder message = new StringBuilder(getString(R.string.external_setup_intro));
+        if (newHost) message.append(getString(R.string.external_setup_hostname, host));
         if (!key.isEmpty()) {
-            message.append("\n• A Tailscale auth key. This phone will join the tailnet the key belongs to.");
+            message.append(getString(R.string.external_setup_key));
         }
-        message.append("\n\nApply only if you started this yourself. The server restarts.");
+        message.append(getString(R.string.external_setup_warning));
         final String applyHost = newHost ? host : null;
         final String applyKey = key.isEmpty() ? null : key;
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Apply Tailscale settings?")
+                .setTitle(R.string.external_setup_title)
                 .setMessage(message.toString())
                 .setCancelable(false)
-                .setNegativeButton("Ignore", null)
-                .setPositiveButton("Apply", (d, which) -> {
+                .setNegativeButton(R.string.ignore, null)
+                .setPositiveButton(R.string.apply, (d, which) -> {
                     if (applyHost != null && hostInput != null) hostInput.setText(applyHost);
                     BridgeService.start(this, applyHost, applyKey);
                 })
@@ -1463,7 +1464,7 @@ public class MainActivity extends Activity {
             ilp.rightMargin = dp(12);
             header.addView(icon, ilp);
 
-            titleView = text(index + ". " + title, 14, TEXT, true);
+            titleView = text(getString(R.string.setup_step_title, index, title), 14, TEXT, true);
             header.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             view.addView(header);
 

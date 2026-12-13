@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launcher, Android service names and navigation -->
+    <string name="app_name" translatable="false">DroidPod</string>
+    <string name="accessibility_service_label">DroidPod Accessibility</string>
+    <string name="notification_service_label">DroidPod Notifications</string>
+    <string name="tab_home">Home</string>
+    <string name="tab_settings">Settings</string>
+
+    <!-- First-run setup and system checks -->
+    <string name="setup_title">Finish setup</string>
+    <string name="setup_intro">Complete these steps once to turn this phone into a standalone MCP server.</string>
+    <string name="setup_progress">%1$d of %2$d ready</string>
+    <string name="setup_step_title">%1$d. %2$s</string>
+    <string name="setup_notifications">Allow notifications</string>
+    <string name="setup_accessibility">Enable Accessibility service</string>
+    <string name="setup_notification_access">Enable Notification access</string>
+    <string name="setup_battery">Disable battery optimization</string>
+    <string name="setup_tailscale">Connect Tailscale &amp; Funnel</string>
+    <string name="setup_tailnet_hint">Want private tailnet-only access instead of Public Funnel? Switch mode in Settings →</string>
+    <string name="restricted_settings_title">Allow restricted settings first (Android 13+)</string>
+    <string name="restricted_settings_help">Android blocks Accessibility and Notification access for sideloaded apps. Open App info → top-right ⋮ menu → Allow restricted settings. If missing, try switching Accessibility on once and return.</string>
+    <string name="open_app_info">Open App Info</string>
+    <string name="checks_title">System checks</string>
+    <string name="notifications">Notifications</string>
+    <string name="accessibility_service">Accessibility service</string>
+    <string name="notification_access">Notification access</string>
+    <string name="battery_optimization">Battery optimization</string>
+    <string name="tailscale_funnel">Tailscale &amp; Funnel</string>
+    <string name="setup_notifications_help">Shows the persistent status notification that keeps the server alive.</string>
+    <string name="allow_notifications">Allow Notifications</string>
+    <string name="setup_accessibility_help">Lets connected agents read the screen and perform taps. Turn on DroidPod Accessibility.</string>
+    <string name="open_accessibility_settings">Open Accessibility Settings</string>
+    <string name="setup_notification_access_help">Lets agents read incoming notifications and send inline replies. Turn on DroidPod Notifications.</string>
+    <string name="open_notification_access">Open Notification Access</string>
+    <string name="setup_battery_help">Prevents Android from freezing the server while the device sits idle.</string>
+    <string name="allow_background_use">Allow Background Use</string>
+    <string name="checks_notifications_help">Keeps the server status notification visible.</string>
+    <string name="allow">Allow</string>
+    <string name="checks_accessibility_help">Turn on DroidPod Accessibility to read and operate the screen.</string>
+    <string name="open_settings">Open Settings</string>
+    <string name="checks_notification_access_help">Turn on DroidPod Notifications to read and reply to notifications.</string>
+    <string name="checks_battery_help">Allow unrestricted background operation.</string>
+
+    <!-- Connection and pairing -->
+    <string name="pause">Pause</string>
+    <string name="fix">Fix</string>
+    <string name="paused_notice">Paused. Remote access is off.</string>
+    <string name="resumed_notice">Resumed. Connected clients can reach this phone again.</string>
+    <string name="pairing_code">Pairing code</string>
+    <string name="copy">Copy</string>
+    <string name="new_pairing_code">New</string>
+    <string name="pairing_code_changed">New pairing code. Existing clients stay connected.</string>
+    <string name="pairing_code_hint">Enter this code on the browser consent page when connecting a new client.</string>
+    <string name="unlock">Unlock</string>
+    <string name="pairing_unlocked">Pairing unlocked. Enter the code again on the consent page.</string>
+    <string name="pairing_unlock_failed">Could not reach the server. Pairing is still locked; try again in a moment.</string>
+    <string name="mcp_url">MCP URL</string>
+    <string name="share">Share</string>
+    <string name="share_mcp_url">Share MCP URL</string>
+    <string name="copy_first_prompt">Copy first prompt</string>
+    <string name="copy_setup_prompt">Copy setup prompt</string>
+    <string name="agent_prompt">Agent prompt</string>
+    <string name="copied">%1$s copied</string>
+
+    <!-- Access and protection -->
+    <string name="access_title">Access &amp; Protection</string>
+    <string name="revoke_all">Revoke All</string>
+    <string name="connected_clients">Connected clients</string>
+    <string name="protect_sensitive_apps">Protect sensitive apps</string>
+    <string name="sensitive_apps_description">Blocks banking, 2FA authenticators, password managers, and wallets</string>
+    <string name="sensitive_apps_protected">Sensitive apps are protected.</string>
+    <string name="sensitive_apps_unprotected">Sensitive apps are no longer protected.</string>
+    <string name="control_indicator">Control indicator</string>
+    <string name="control_indicator_description">Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor.</string>
+    <string name="control_indicator_enabled">Control indicator enabled.</string>
+    <string name="control_indicator_hidden">Control indicator hidden.</string>
+    <string name="client_paired">Paired %1$s · %2$s</string>
+    <string name="revoking">Revoking…</string>
+    <string name="revoke">Revoke</string>
+    <string name="revoke_client">Revoke %1$s</string>
+    <string name="revoke_client_title">Revoke %1$s?</string>
+    <string name="revoke_client_message">This client loses access right away. To connect again, it has to be approved with the pairing code.</string>
+    <string name="cancel">Cancel</string>
+    <string name="client_revoked">Revoked %1$s.</string>
+    <string name="client_already_revoked">%1$s was already revoked.</string>
+    <string name="revoke_failed">Could not reach the server. Nothing was revoked; try again in a moment.</string>
+    <string name="revoke_all_title">Revoke all clients?</string>
+    <string name="revoke_all_message">Every connected client loses access right away. To connect again, a client has to be approved with the pairing code.</string>
+    <plurals name="clients_revoked">
+        <item quantity="one">Revoked %1$d client.</item>
+        <item quantity="other">Revoked %1$d clients.</item>
+    </plurals>
+
+    <!-- Network and hostname -->
+    <string name="network">Network</string>
+    <string name="public_funnel">Public Funnel</string>
+    <string name="tailnet_only">Tailnet Only</string>
+    <string name="network_mode_hint">Public Funnel: for Claude, ChatGPT, Meta Muse · Tailnet Only: private to your Tailscale devices</string>
+    <string name="tailscale_hostname">Tailscale hostname</string>
+    <string name="save_and_restart">Save &amp; Restart</string>
+    <string name="hostname_invalid">Use letters, digits and hyphens.</string>
+    <string name="hostname_restarting">Restarting as %1$s</string>
+    <string name="tailnet_restarting">Tailnet Only. Restarting; public access is off.</string>
+    <string name="funnel_restarting">Public Funnel. Restarting; the MCP URL is public again.</string>
+    <string name="invalid_tailscale_link">That link is not a Tailscale link, so it was not opened.</string>
+    <string name="screen_unavailable">Could not open that screen on this device.</string>
+
+    <!-- Notification webhook and settings footer -->
+    <string name="notification_webhook">Notification webhook</string>
+    <string name="webhook_description">Pushes each new notification as JSON to a public or tailnet endpoint.</string>
+    <string name="webhook_url">Webhook URL</string>
+    <string name="webhook_url_example" translatable="false">https://example.com/hook</string>
+    <string name="webhook_secret">Signing secret (optional)</string>
+    <string name="webhook_secret_hint">Signs each delivery with HMAC-SHA256</string>
+    <string name="webhook_apps">Apps filter (optional)</string>
+    <string name="webhook_apps_example" translatable="false">com.whatsapp, com.kakao.talk</string>
+    <string name="webhook_apps_hint">Leave blank to send every app allowed by Sensitive App Guard.</string>
+    <string name="save">Save</string>
+    <string name="send_test">Send Test</string>
+    <string name="webhook_url_invalid">Enter a full http:// or https:// URL.</string>
+    <string name="webhook_off">Webhook is off.</string>
+    <string name="webhook_saved">Webhook saved.</string>
+    <string name="webhook_url_required">Add a webhook URL first.</string>
+    <string name="settings_footer">DroidPod v%1$s · OAuth 2.0 (PKCE S256) · Standalone tsnet</string>
+
+    <!-- External setup confirmation. Only the hostname is shown, never the auth key. -->
+    <string name="invalid_setup_key">Ignored setup data that is not a Tailscale auth key.</string>
+    <string name="external_setup_title">Apply Tailscale settings?</string>
+    <string name="external_setup_intro">Something outside the app (adb, or another app on this phone) asked to change DroidPod\'s Tailscale settings:\n</string>
+    <string name="external_setup_hostname">\n• Hostname: %1$s</string>
+    <string name="external_setup_key">\n• A Tailscale auth key. This phone will join the tailnet the key belongs to.</string>
+    <string name="external_setup_warning">\n\nApply only if you started this yourself. The server restarts.</string>
+    <string name="ignore">Ignore</string>
+    <string name="apply">Apply</string>
+</resources>

@@ -25,6 +25,12 @@ ScrollView
             Button "Save & Restart" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout
+            LinearLayout
+              Text "Keep screen on while controlling" color=#FFF1F3F5 size=14
+              Text "Keeps an unlocked screen on for up to 30 seconds after each control action. Reading does not extend it. Pause releases it immediately." color=#FF9AA4B0 size=12 top=2
+            Switch "" color=#FFFFFFFF size=14 on desc="Keep screen on while controlling"
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
+          LinearLayout
             Text "Notification webhook" color=#FFF1F3F5 size=16
             Text "Off" color=#FF9AA4B0 size=12
           Text "Pushes each new notification as JSON to a public or tailnet endpoint." color=#FF9AA4B0 size=12 top=4
@@ -259,6 +265,15 @@ ScrollView
 -         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
 +         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,16,18,16
   ...
+              LinearLayout
+-               Text "Keep screen on while controlling" color=#FFF1F3F5 size=14
+-               Text "Keeps an unlocked screen on for up to 30 seconds after each control action. Reading does not extend it. Pause releases it immediately." color=#FF9AA4B0 size=12 top=2
+-             Switch "" color=#FFFFFFFF size=14 on desc="Keep screen on while controlling"
++               Spinner tint=#FF9AA4B0
++               Text "Starting listener…" color=#FFF1F3F5 size=16
++             Text "Serving MCP over Tailscale Funnel." color=#FF9AA4B0 size=13 top=3
++           Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+  ...
             LinearLayout
 -             Text "Notification webhook" color=#FFF1F3F5 size=16
 -             Text "Off" color=#FF9AA4B0 size=12
@@ -274,18 +289,23 @@ ScrollView
 -             Button "Save" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 -             Button "Send Test" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 -           Text "Off. Add a URL to push new notifications as they arrive." color=#FF9AA4B0 size=12 top=10
-+             LinearLayout
-+               Spinner tint=#FF9AA4B0
-+               Text "Starting listener…" color=#FFF1F3F5 size=16
-+             Text "Serving MCP over Tailscale Funnel." color=#FF9AA4B0 size=13 top=3
-+           Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++             Text "Pairing code" color=#FF9AA4B0 size=13
++             Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
++             Text "New" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
++           Text "123 456" color=#FFF1F3F5 size=32 top=2
++           Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
++           View bg=#FF2A3038 top=16
++           LinearLayout top=10
++             Text "MCP URL" color=#FF9AA4B0 size=13
++             Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
++             Text "Share" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
++           Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
   ...
           LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
 -           LinearLayout tappable
 -             Text "System checks" color=#FFF1F3F5 size=16
 -             Text "4/5 ready · Hide" color=#FFF0B072 size=13
-  ...
-            LinearLayout
+-           LinearLayout
 -             LinearLayout bg=#00000000 pad=16,6,16,6 top=10
 -               LinearLayout
 -                 Text "✓" color=#FFFFFFFF size=11 bg=#FF1F7A31
@@ -314,18 +334,6 @@ ScrollView
 -                   Spinner tint=#FF56D364
 -                   Text "Opening Tailscale Funnel…" color=#FF9AA4B0 size=13
 -         Text "DroidPod v<version> · OAuth 2.0 (PKCE S256) · Standalone tsnet" color=#FF8B96A3 size=12 top=20
-+             Text "Pairing code" color=#FF9AA4B0 size=13
-+             Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
-+             Text "New" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
-+           Text "123 456" color=#FFF1F3F5 size=32 top=2
-+           Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
-+           View bg=#FF2A3038 top=16
-+           LinearLayout top=10
-+             Text "MCP URL" color=#FF9AA4B0 size=13
-+             Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
-+             Text "Share" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
-+           Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
-+         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
 +           Text "Access & Protection" color=#FFF1F3F5 size=16
 +           LinearLayout top=14
 +             LinearLayout

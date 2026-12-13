@@ -139,6 +139,9 @@ and can request a screenshot when it needs visual context.
   Control access also allows actions such as tapping, typing and sending messages.
 - **Choose who can connect.** Public Funnel is the default and exposes the endpoint to the
   internet. Tailnet Only limits connections to your tailnet. Both require OAuth for MCP access.
+- **Keep screen on while controlling** is on by default in **Settings**. Each control action can
+  hold an already unlocked display on for up to 30 seconds. Reads do not extend the hold.
+  This does not unlock the phone or change the system timeout. **Pause** releases the hold.
 - **Stop access from the phone.** **Pause** blocks requests across restarts.
   **Revoke All** removes paired clients and invalidates their tokens.
 - **Know the guard’s limits.** Sensitive App Guard blocks known banking, authentication

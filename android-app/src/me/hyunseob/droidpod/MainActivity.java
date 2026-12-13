@@ -673,6 +673,21 @@ public class MainActivity extends Activity {
         netCard.addView(hostRow, topMargin(8));
         container.addView(netCard);
 
+        LinearLayout displayCard = card();
+        String keepTitle = getString(R.string.keep_screen_on_title);
+        TextView keepDesc = text(getString(R.string.keep_screen_on_detail), 12, TEXT_DIM, false);
+        keepDesc.setLineSpacing(dp(2), 1f);
+        Switch keepScreen = new Switch(this);
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        keepScreen.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
+        keepScreen.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
+        keepScreen.setMinHeight(dp(48));
+        keepScreen.setContentDescription(keepTitle);
+        keepScreen.setChecked(Prefs.keepScreenOn(this));
+        keepScreen.setOnCheckedChangeListener((v, on) -> Prefs.setKeepScreenOn(this, on));
+        displayCard.addView(settingRow(keepTitle, keepDesc, keepScreen));
+        container.addView(displayCard, topMargin(14));
+
         // 2) Notification Webhook Card
         LinearLayout hookCard = card();
         LinearLayout hookHeader = new LinearLayout(this);

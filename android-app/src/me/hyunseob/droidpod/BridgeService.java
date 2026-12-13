@@ -127,7 +127,10 @@ public class BridgeService extends Service {
         Context app = ctx.getApplicationContext();
         app.getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).edit().putBoolean(Prefs.KEY_PAUSED, paused).commit();
         Log.i(TAG, "paused=" + paused);
-        if (paused) PhoneAccessibilityService.hideOverlayNow();
+        if (paused) {
+            PhoneAccessibilityService.releaseScreenHold();
+            PhoneAccessibilityService.hideOverlayNow();
+        }
         BridgeService svc = instance;
         if (svc != null) svc.postStatus();
         ControlClient.controlPool.execute(() -> ControlClient.syncControl(app));
@@ -204,11 +207,16 @@ public class BridgeService extends Service {
             powerReceiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
+                    if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                        PhoneAccessibilityService.releaseScreenHold();
+                        return;
+                    }
                     refreshPowerAndDataState(context);
                     refreshAlertNotification(context);
                 }
             };
             IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
             filter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
             filter.addAction(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED);
             if (Build.VERSION.SDK_INT >= 33) {
@@ -486,6 +494,7 @@ public class BridgeService extends Service {
             bs.clientCount = -1;
             bs.funnelReady = false;
         });
+        PhoneAccessibilityService.releaseScreenHold();
         supervisor.unregisterNetworkCallback();
         if (powerReceiver != null) {
             try {

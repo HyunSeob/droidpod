@@ -94,6 +94,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private volatile long lastUiEventAt;
     private volatile String lastAppPackage = "";
     private volatile AgentOverlay overlay;
+    final ControlScreenHold screenHold = new ControlScreenHold(this);
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -118,21 +119,24 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if ((type & UI_EVENT_MASK) != 0) lastUiEventAt = SystemClock.uptimeMillis();
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.getPackageName() != null) {
             lastPackage = event.getPackageName().toString();
+            screenHold.checkWindow(lastPackage);
         }
     }
 
     @Override
     public void onInterrupt() {
+        screenHold.cancel();
     }
 
     @Override
     public void onDestroy() {
+        if (instance == this) instance = null;
+        screenHold.cancel();
         super.onDestroy();
         if (overlay != null) {
             overlay.destroy();
             overlay = null;
         }
-        if (instance == this) instance = null;
     }
 
     // ---------------------------------------------------------------- overlay
@@ -154,6 +158,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
     public void hideOverlay() {
         AgentOverlay ov = overlay;
         if (ov != null) ov.hideNow();
+    }
+
+    static void releaseScreenHold() {
+        PhoneAccessibilityService ax = instance;
+        if (ax != null) ax.screenHold.cancel();
     }
 
     public static void hideOverlayNow() {

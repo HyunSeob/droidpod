@@ -1,0 +1,112 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"sort"
+)
+
+// errorHints tell the agent what to do next for each error_code.
+var errorHints = map[string]string{
+	"busy":               "Another client or input is using the PC. Wait briefly (see retry_after_ms or pc_status), then retry.",
+	"device_locked":      "WinPod cannot unlock the PC. Ask the user to unlock it.",
+	"screen_off":         "No primary display was found. Ask the user to check the PC's display is on.",
+	"app_not_found":      "Check the app name, or pass a full path to the .exe. pc_list_windows shows what is already open.",
+	"invalid_argument":   "Fix the arguments named in the error and retry; nothing was sent.",
+	"insufficient_scope": "Nothing was sent. This connection can only read. To control the PC, the user has to remove the WinPod server from this client, add it again and approve it with the pc:control scope.",
+	"protected_ui":       "The WinPod console is in the foreground and is never read or touched (it shows the pairing code). Ask the user to minimize it, or open another app with pc_open_app first.",
+	"paused":             "WinPod is paused on the PC. Ask the user to type \"resume\" in the WinPod console window.",
+	"unsupported":        "This WinPod build is not running on Windows, so it cannot drive a desktop.",
+	"input_failed":       "The input may not have been delivered. Check pc_screenshot and pc_status.last_actions before retrying.",
+	"screenshot_failed":  "Retry once; if it keeps failing, check pc_status for a locked screen or missing display.",
+}
+
+const unknownHint = "The input may have been delivered. Check pc_screenshot and pc_status.last_actions before retrying."
+
+func addHint(m map[string]any, code string) {
+	if _, has := m["hint"]; has {
+		return
+	}
+	if h, ok := errorHints[code]; ok {
+		m["hint"] = h
+	} else if m["outcome"] == outcomeUnknown {
+		m["hint"] = unknownHint
+	}
+}
+
+// compactJSON marshals without indentation or HTML escaping: tool results are
+// read by a model, where every byte of padding is paid for in tokens.
+func compactJSON(v any) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return []byte("null")
+	}
+	return bytes.TrimRight(b.Bytes(), "\n")
+}
+
+var (
+	leadKeys = []string{"outcome", "error_code", "error", "hint"}
+	tailKeys = []string{"candidates", "windows", "last_actions"}
+)
+
+// marshalResult writes the verdict first and the bulky parts last.
+func marshalResult(m map[string]any) string {
+	placed := map[string]bool{}
+	for _, k := range leadKeys {
+		placed[k] = true
+	}
+	for _, k := range tailKeys {
+		placed[k] = true
+	}
+	var middle []string
+	for k := range m {
+		if !placed[k] {
+			middle = append(middle, k)
+		}
+	}
+	sort.Strings(middle)
+
+	var b bytes.Buffer
+	b.WriteByte('{')
+	first := true
+	for _, group := range [][]string{leadKeys, middle, tailKeys} {
+		for _, k := range group {
+			v, ok := m[k]
+			if !ok {
+				continue
+			}
+			if !first {
+				b.WriteByte(',')
+			}
+			first = false
+			b.Write(compactJSON(k))
+			b.WriteByte(':')
+			b.Write(compactJSON(v))
+		}
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+// renderToolResult turns a backend result into the tool's text. A result
+// that carries an error_code is a tool error.
+func renderToolResult(raw json.RawMessage) (string, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil || m == nil {
+		var buf bytes.Buffer
+		if json.Compact(&buf, raw) == nil {
+			return buf.String(), false
+		}
+		return string(raw), false
+	}
+	isError := false
+	if code, _ := m["error_code"].(string); code != "" {
+		isError = true
+		addHint(m, code)
+	}
+	return marshalResult(m), isError
+}

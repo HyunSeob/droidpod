@@ -1,0 +1,11 @@
+# Build artifacts — ship via GitHub Releases, not git
+winpod.exe
+winpod.zip
+*.exe
+*.zip
+
+# Runtime state / secrets — never commit
+.tokens.json
+mcp-state.json
+tailscale-state/
+winpod-state/

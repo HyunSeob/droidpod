@@ -1,0 +1,499 @@
+package main
+
+// WinPod: DroidPod for a Windows PC. The OAuth, MCP, Tailscale Funnel and
+// pairing machinery is DroidPod's tsfunnel, reused as-is where possible;
+// the Android accessibility backend is replaced by an in-process Win32
+// backend (backend_windows.go) and the app UI by this console window.
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"tailscale.com/client/local"
+	"tailscale.com/ipn"
+	"tailscale.com/ipn/localapi"
+	"tailscale.com/tsnet"
+)
+
+// AuthCodeRecord has no challenge method: S256 is the only one accepted.
+type AuthCodeRecord struct {
+	ClientID      string
+	RedirectURI   string
+	CodeChallenge string
+	Scope         string
+	ExpiresAt     int64
+}
+
+const (
+	// maxUnlinkedClients bounds the registrations that never finished pairing.
+	// Registering is open to anyone who can reach the endpoint, so without a
+	// bound the state file would grow for as long as someone keeps posting.
+	maxUnlinkedClients = 50
+	// maxRegisterBody bounds a single registration for the same reason.
+	maxRegisterBody = 16 << 10
+)
+
+// The two ways the MCP endpoint can be served (TS_MODE).
+const (
+	modeFunnel  = "funnel"  // public internet, through Tailscale Funnel
+	modeTailnet = "tailnet" // devices of the user's tailnet only
+)
+
+// parseMode reads TS_MODE. An empty value means Funnel, the default; anything
+// unknown is an error rather than a guess, since guessing wrong could publish
+// a server its owner meant to keep private.
+func parseMode(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", modeFunnel:
+		return modeFunnel, nil
+	case modeTailnet:
+		return modeTailnet, nil
+	}
+	return "", fmt.Errorf("TS_MODE must be %q or %q, got %q", modeFunnel, modeTailnet, raw)
+}
+
+type App struct {
+	mu        sync.Mutex
+	statePath string
+	state     PersistedState
+	// stateReadOnly is set when the state file exists but could neither be
+	// read nor moved aside. Nothing is written over it.
+	stateReadOnly bool
+	devices       map[string]*deviceGrant
+	authCodes     map[string]AuthCodeRecord
+	publicBase    string
+	mode          string
+	funnelReady   atomic.Bool
+
+	// pairingCode returns the 6-digit code currently shown in the console.
+	// It is looked up on every approval so rotating it takes effect
+	// immediately. Tests substitute their own.
+	pairingCode func() (string, error)
+	codeMu      sync.Mutex
+	codeValue   string
+
+	// lastActions is the recent-input log pc_status reports.
+	lastMu      sync.Mutex
+	lastActions []lastAction
+
+	now func() time.Time
+
+	// Pairing attempts are limited globally, not per remote address: Funnel
+	// traffic arrives through Tailscale's ingress, and a per-IP limit would
+	// not slow a distributed guesser anyway.
+	pairFailures    int
+	pairLastFailure time.Time
+	pairLockedUntil time.Time
+
+	// bodyTimeout is how long a request body may take to arrive.
+	bodyTimeout time.Duration
+
+	// paused is the kill switch set from the console: while it is on,
+	// /mcp, new authorizations and token requests are all refused.
+	paused atomic.Bool
+
+	lease    *screenLease
+	watchdog atomic.Pointer[tsWatchdog]
+}
+
+func randomB64(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func sha256B64(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return base64.RawURLEncoding.EncodeToString(h[:])
+}
+
+func newApp(stateDir string) *App {
+	a := &App{
+		statePath:   filepath.Join(stateDir, "mcp-state.json"),
+		devices:     make(map[string]*deviceGrant),
+		authCodes:   make(map[string]AuthCodeRecord),
+		now:         time.Now,
+		bodyTimeout: publicBodyTimeout,
+		mode:        modeFunnel,
+	}
+	a.pairingCode = a.currentPairingCode
+	a.lease = newScreenLease(func() time.Time { return a.now() })
+	a.loadState()
+	return a
+}
+
+func (a *App) baseURL(r *http.Request) string {
+	if a.publicBase != "" {
+		return a.publicBase
+	}
+	if r != nullRequest && r.Host != "" {
+		return "https://" + r.Host
+	}
+	return "https://localhost"
+}
+
+var nullRequest *http.Request = nil
+
+func setCORS(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	setCORS(w)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (a *App) authenticateBearer(r *http.Request) (rpcCaller, bool) {
+	auth := r.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, "Bearer ") {
+		return rpcCaller{}, false
+	}
+	tok := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+	if tok == "" {
+		return rpcCaller{}, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rec, ok := a.state.Tokens[tokenHash(tok)]
+	if !ok {
+		return rpcCaller{}, false
+	}
+	if rec.ExpiresAt > 0 && a.now().UnixMilli() > rec.ExpiresAt {
+		return rpcCaller{}, false
+	}
+	caller := rpcCaller{ClientID: rec.ClientID, Scope: rec.Scope}
+	if c, ok := a.state.Clients[rec.ClientID]; ok {
+		caller.ClientName = c.ClientName
+	}
+	return caller, true
+}
+
+func (a *App) checkBearer(r *http.Request) bool {
+	_, ok := a.authenticateBearer(r)
+	return ok
+}
+
+func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		setCORS(w)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	log.Printf("[HTTP] %s %s", methodLabel(r.Method), routeLabel(r.URL.Path))
+
+	switch r.URL.Path {
+	case "/", "/health":
+		a.handleHealth(w, r)
+		return
+	case "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp":
+		a.handleResourceMetadata(w, r)
+		return
+	case "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration":
+		a.handleServerMetadata(w, r)
+		return
+	case "/oauth/device":
+		a.handleDevice(w, r)
+		return
+	case "/oauth/verify":
+		a.handleVerify(w, r)
+		return
+	case "/oauth/register":
+		a.handleRegister(w, r)
+		return
+	case "/oauth/authorize":
+		a.handleAuthorize(w, r)
+		return
+	case "/oauth/token":
+		a.handleToken(w, r)
+		return
+	case "/mcp":
+		if a.handleMCP(w, r) {
+			return
+		}
+	}
+
+	writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found", "path": r.URL.Path})
+}
+
+// stateDirFor picks where tsnet state and the OAuth state file live:
+// WINPOD_STATE_DIR / TS_STATE_DIR if set, else %APPDATA%\WinPod on Windows
+// (os.UserConfigDir), else ./winpod-state next to wherever it was launched.
+func stateDirFor() string {
+	if dir := os.Getenv("WINPOD_STATE_DIR"); dir != "" {
+		return dir
+	}
+	if dir := os.Getenv("TS_STATE_DIR"); dir != "" {
+		return dir
+	}
+	if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
+		return filepath.Join(cfg, "WinPod")
+	}
+	return "./winpod-state"
+}
+
+func main() {
+	log.SetFlags(log.Ltime)
+	platformSetConsoleTitle(consoleTitlePrefix + " - keep this window open")
+
+	hostname := os.Getenv("TS_HOSTNAME")
+	if hostname == "" {
+		hostname = "winpod"
+	}
+	stateDir := stateDirFor()
+	if err := os.MkdirAll(stateDir, 0700); err != nil {
+		log.Fatalf("cannot create state directory %s: %v", stateDir, err)
+	}
+
+	// Checked before anything is brought up: see parseMode.
+	mode, err := parseMode(os.Getenv("TS_MODE"))
+	if err != nil {
+		log.Fatalf("MODE_ERROR=%v", err)
+	}
+
+	app := newApp(stateDir)
+	app.mode = mode
+	app.setPaused(os.Getenv("WINPOD_PAUSED") == "1")
+
+	emit("WinPod starting (mode=%s). State directory: %s", mode, stateDir)
+	app.rotatePairingCode("this run")
+	go app.serveConsole()
+
+	srv := &tsnet.Server{
+		Hostname: hostname,
+		Dir:      stateDir,
+		AuthKey:  os.Getenv("TS_AUTHKEY"),
+		UserLogf: userLogf,
+	}
+	defer srv.Close()
+
+	// Up blocks until the node is logged in. On first run that means waiting
+	// for the owner to open the sign-in link userLogf prints; the long
+	// timeout just makes sure a stale login URL is eventually reissued.
+	emit("Connecting to Tailscale as %q ...", hostname)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
+	st, err := srv.Up(ctx)
+	cancel()
+	if err != nil {
+		log.Fatalf("tsnet.Up failed: %v", err)
+	}
+	dnsName := strings.TrimSuffix(st.Self.DNSName, ".")
+	app.publicBase = "https://" + dnsName
+
+	lc, err := srv.LocalClient()
+	if err != nil {
+		log.Fatalf("tsnet.LocalClient failed: %v", err)
+	}
+
+	var ln net.Listener
+	if mode == modeTailnet {
+		ln = listenTailnet(srv, lc)
+	} else {
+		ln = listenFunnel(srv, lc)
+	}
+	defer ln.Close()
+	app.funnelReady.Store(true)
+
+	serveErr := make(chan error, 2)
+	public := limitListener(ln, maxPublicConns)
+	go func() { serveErr <- newPublicServer(app).Serve(public) }()
+
+	// Monitor runtime Tailscale health: detect key expiry / NeedsLogin and
+	// try a rebind if stuck offline. Unlike on the phone there is no
+	// supervisor to restart this process, so a stuck node is reported in
+	// the console instead of exiting.
+	watchdogCtx, watchdogCancel := context.WithCancel(context.Background())
+	defer watchdogCancel()
+	wd := newTSWatchdog(
+		app.now,
+		nil, // hostOnline: tsnet's own status polling is the signal on a PC
+		func(ctx context.Context, reason string) (bool, error) {
+			return true, triggerLocalRebind(ctx, lc)
+		},
+		lc.StartLoginInteractive,
+		func(reason string) {
+			emit("Tailscale looks stuck (%s). Check this PC's internet connection; if it does not recover, close WinPod and run it again.", reason)
+		},
+	)
+	app.watchdog.Store(wd)
+	go wd.run(watchdogCtx, lc, watchdogPollInterval)
+
+	// Provision the Let's Encrypt cert up front so the first client request
+	// does not stall on ACME.
+	go func() {
+		warmCert(lc, dnsName)
+		app.printReadyBanner()
+	}()
+
+	if err := <-serveErr; err != nil {
+		log.Fatalf("http.Serve failed: %v", err)
+	}
+}
+
+// listenFunnel blocks until the Funnel listener is up. Funnel being disabled
+// for the tailnet is a state the user fixes in the Tailscale admin console,
+// so it is reported with the help link and retried in place instead of
+// exiting, which would tear the tsnet node down every few seconds.
+func listenFunnel(srv *tsnet.Server, lc *local.Client) net.Listener {
+	lastMsg := ""
+	for {
+		ln, err := srv.ListenFunnel("tcp", ":443")
+		if err == nil {
+			emit("Funnel listening.")
+			return ln
+		}
+		if msg := err.Error(); msg != lastMsg {
+			lastMsg = msg
+			emit("Funnel is not available yet: %s", msg)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			if resp, qerr := lc.QueryFeature(ctx, "funnel"); qerr == nil && resp != nil && resp.URL != "" {
+				emit("ACTION NEEDED: open this link to enable Funnel for your tailnet, then WinPod will continue on its own:")
+				emit("  %s", resp.URL)
+			}
+			cancel()
+		}
+		time.Sleep(5 * time.Second)
+	}
+}
+
+// listenTailnet blocks until the tailnet-only HTTPS listener is up. It serves
+// the same handler with the same Let's Encrypt certificate as Funnel mode,
+// but only devices of the tailnet can connect. HTTPS being disabled for the
+// tailnet is reported and retried, like a missing Funnel.
+func listenTailnet(srv *tsnet.Server, lc *local.Client) net.Listener {
+	lastMsg := ""
+	for {
+		// An earlier run in Funnel mode leaves its Funnel switch in the node's
+		// stored serve config. Clear it first, so the node stops accepting
+		// public traffic before the private listener comes up.
+		err := disableFunnel(lc)
+		if err != nil {
+			err = fmt.Errorf("could not switch Funnel off: %w", err)
+		} else {
+			var ln net.Listener
+			if ln, err = srv.ListenTLS("tcp", ":443"); err == nil {
+				emit("Tailnet-only listening.")
+				return ln
+			}
+		}
+		if msg := err.Error(); msg != lastMsg {
+			lastMsg = msg
+			emit("Tailnet HTTPS is not available yet: %s", msg)
+			emit("Enable HTTPS certificates for your tailnet in the Tailscale admin console (DNS page); WinPod keeps retrying.")
+		}
+		time.Sleep(5 * time.Second)
+	}
+}
+
+// disableFunnel removes every Funnel permission from the node's serve config.
+func disableFunnel(lc *local.Client) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	sc, err := lc.GetServeConfig(ctx)
+	if err != nil {
+		return err
+	}
+	if !clearFunnel(sc) {
+		return nil
+	}
+	if err := lc.SetServeConfig(ctx, sc); err != nil {
+		return err
+	}
+	emit("Funnel switched off for tailnet-only mode.")
+	return nil
+}
+
+// clearFunnel strips the Funnel permissions from sc and reports whether
+// there were any.
+func clearFunnel(sc *ipn.ServeConfig) bool {
+	if sc == nil || len(sc.AllowFunnel) == 0 {
+		return false
+	}
+	sc.AllowFunnel = nil
+	return true
+}
+
+func warmCert(lc *local.Client, domain string) {
+	backoff := 15 * time.Second
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		_, _, err := lc.CertPair(ctx, domain)
+		cancel()
+		if err == nil {
+			return
+		}
+		emit("Waiting for the TLS certificate for %s (%v); retrying...", domain, err)
+		time.Sleep(backoff)
+		// Stay well under Let's Encrypt's failed-validation limits.
+		if backoff *= 2; backoff > 10*time.Minute {
+			backoff = 10 * time.Minute
+		}
+	}
+}
+
+// The watchdog's rebind hook: a localapi endpoint only this process can
+// reach (tsnet's local API is in-process), asking the backend to poll its
+// interfaces and rebind magicsock sockets.
+const localRebindPath = "winpod-rebind"
+
+func init() {
+	localapi.Register(localRebindPath, func(h *localapi.Handler, w http.ResponseWriter, r *http.Request) {
+		if !h.PermitWrite {
+			http.Error(w, "rebind denied", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		lb := h.LocalBackend()
+		if lb == nil {
+			http.Error(w, "backend unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if nm := lb.NetMon(); nm != nil {
+			nm.InjectEvent()
+		}
+		if lb.MagicConn() != nil {
+			if err := lb.DebugRebind(); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+}
+
+func triggerLocalRebind(ctx context.Context, lc *local.Client) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://local-tailscaled.sock/localapi/v0/"+localRebindPath, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := lc.DoLocalRequest(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("localapi rebind status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return nil
+}

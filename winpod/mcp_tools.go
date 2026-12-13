@@ -1,0 +1,141 @@
+package main
+
+// mcpInstructions is sent once at initialize; keep it within 150 words.
+const mcpInstructions = "WinPod drives a real Windows PC. " +
+	"There is no accessibility tree: see the screen with pc_screenshot, then act with pc_click x/y in screen pixels (the screenshot reports screen_width/height and image_width/height, so scale image points back to screen pixels). " +
+	"Input tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix the `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check pc_screenshot or pc_status.last_actions first, never blindly resend). " +
+	"pc_type types at the current focus and does not replace existing text; select or clear the field first (pc_click, pc_key ctrl+a). " +
+	"Use pc_wait and pc_list_windows instead of polling screenshots. " +
+	"A locked PC cannot be driven; ask the user to unlock it."
+
+type toolSpec struct {
+	action   string
+	mutating bool
+	screen   screenUse
+}
+
+var toolActions = map[string]toolSpec{
+	"pc_status":       {"status", false, screenNone},
+	"pc_screenshot":   {"screenshot", false, screenRead},
+	"pc_list_windows": {"list_windows", false, screenNone},
+	"pc_wait":         {"wait", false, screenRead},
+	"pc_click":        {"click", true, screenControl},
+	"pc_type":         {"type", true, screenControl},
+	"pc_key":          {"key", true, screenControl},
+	"pc_scroll":       {"scroll", true, screenControl},
+	"pc_open_app":     {"open_app", true, screenControl},
+	"pc_open_url":     {"open_url", true, screenControl},
+}
+
+// readOnlyTools is the tool list for a token without the control scope.
+func readOnlyTools() []map[string]any {
+	var out []map[string]any
+	for _, tool := range mcpTools {
+		name, _ := tool["name"].(string)
+		if spec, ok := toolActions[name]; ok && !spec.mutating {
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
+func schema(required []string, props map[string]any) map[string]any {
+	s := map[string]any{"type": "object", "properties": props}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func prop(typ, desc string) map[string]any {
+	p := map[string]any{"type": typ}
+	if desc != "" {
+		p["description"] = desc
+	}
+	return p
+}
+
+func enumProp(desc string, values ...string) map[string]any {
+	p := prop("string", desc)
+	p["enum"] = values
+	return p
+}
+
+var mcpTools = []map[string]any{
+	{
+		"name":        "pc_status",
+		"description": "PC state: hostname, os_version, screen_size, is_locked, cursor position, foreground window (title, process, pid), network_mode, funnel_ready, tailscale_online, screen_lease (present while a client holds the screen lease), issues[] when something needs the user (e.g. the PC is locked), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
+		"inputSchema": schema(nil, map[string]any{}),
+	},
+	{
+		"name":        "pc_screenshot",
+		"description": "JPEG of the primary display. This is how you see the screen: there is no accessibility tree. The result reports screen_width/height and image_width/height; pc_click x/y are screen pixels, so scale a point seen in the image by screen/image size. Refused while the PC is locked or the WinPod console is in the foreground.",
+		"inputSchema": schema(nil, map[string]any{
+			"max_width": prop("integer", "Max width in pixels (default 1280, 320-1920)."),
+			"quality":   prop("integer", "JPEG quality 30-95 (default 75)."),
+		}),
+	},
+	{
+		"name":        "pc_list_windows",
+		"description": "Visible top-level windows: title, process name, pid, bounds [left,top,right,bottom] in screen pixels, and which one is in the foreground.",
+		"inputSchema": schema(nil, map[string]any{}),
+	},
+	{
+		"name":        "pc_wait",
+		"description": "Wait up to timeout_ms until a window whose title contains text exists, then report matched and the foreground window. matched:false with budget_exhausted:true means it timed out. Use this instead of polling pc_list_windows or pc_screenshot.",
+		"inputSchema": schema(nil, map[string]any{
+			"text":       prop("string", "Window title substring that must exist."),
+			"timeout_ms": prop("integer", "Default 5000, max 10000."),
+		}),
+	},
+	{
+		"name":        "pc_click",
+		"description": "Move the mouse to x/y (screen pixels, as reported by pc_status.screen_size) and click, delivered exactly once. Returns the foreground window after a short settle.",
+		"inputSchema": schema([]string{"x", "y"}, map[string]any{
+			"x":            prop("integer", ""),
+			"y":            prop("integer", ""),
+			"button":       enumProp("Default left.", "left", "right", "middle"),
+			"double_click": prop("boolean", ""),
+		}),
+	},
+	{
+		"name":        "pc_type",
+		"description": "Type text at the current keyboard focus (any Unicode text, sent as Unicode key events). Existing text is NOT replaced: click the field first, and clear it with pc_key ctrl+a then Backspace if needed. submit:true presses Enter after typing; text may be omitted to submit only.",
+		"inputSchema": schema(nil, map[string]any{
+			"text":   prop("string", "Text to enter. Optional when submit is true."),
+			"submit": prop("boolean", "Press Enter after typing."),
+		}),
+	},
+	{
+		"name":        "pc_key",
+		"description": "Press a key or combo, e.g. \"enter\", \"esc\", \"ctrl+c\", \"alt+tab\", \"win\", \"ctrl+shift+esc\", \"f5\". Letters, digits and punctuation work as single keys; named keys include tab, space, backspace, delete, home, end, pageup, pagedown, arrows and f1-f12.",
+		"inputSchema": schema([]string{"key"}, map[string]any{
+			"key": prop("string", ""),
+		}),
+	},
+	{
+		"name":        "pc_scroll",
+		"description": "Mouse-wheel scroll at x/y (default: current cursor position). delta is in wheel notches: negative scrolls down (content up), positive scrolls up; or use direction. horizontal:true scrolls sideways.",
+		"inputSchema": schema(nil, map[string]any{
+			"x":          prop("integer", "Default: cursor position."),
+			"y":          prop("integer", ""),
+			"delta":      prop("integer", "Wheel notches, e.g. -3 for three notches down. Overrides direction."),
+			"direction":  enumProp("Default down (3 notches).", "down", "up", "left", "right"),
+			"horizontal": prop("boolean", ""),
+		}),
+	},
+	{
+		"name":        "pc_open_app",
+		"description": "Launch an app by name or path through the Windows shell (e.g. \"notepad\", \"chrome\", \"C:\\\\Program Files\\\\...\\\\app.exe\", optionally with arguments after the program name) and report the foreground window once it settles. A locked PC gives not_sent / device_locked.",
+		"inputSchema": schema([]string{"app"}, map[string]any{
+			"app": prop("string", ""),
+		}),
+	},
+	{
+		"name":        "pc_open_url",
+		"description": "Open an http(s) URL in the PC's default browser and report the foreground window once it settles.",
+		"inputSchema": schema([]string{"url"}, map[string]any{
+			"url": prop("string", ""),
+		}),
+	},
+}

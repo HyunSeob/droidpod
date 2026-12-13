@@ -12,14 +12,15 @@ import (
 
 func TestNormalizeScope(t *testing.T) {
 	cases := map[string]string{
-		"":                             scopeFull,
+		"":                             scopeRead,
+		" \t":                          scopeRead,
 		"phone:read phone:control":     scopeFull,
 		"phone:control":                scopeFull,
 		"phone:control phone:read":     scopeFull,
 		"phone:read":                   scopeRead,
 		"  phone:read  ":               scopeRead,
 		"phone:read offline_access":    scopeRead,
-		"openid profile":               scopeFull,
+		"openid profile":               scopeRead,
 		"phone:read <b>phone:root</b>": scopeRead,
 	}
 	for raw, want := range cases {
@@ -182,17 +183,29 @@ func TestScopeIsGrantedShownAndKept(t *testing.T) {
 		t.Fatalf("refreshed read-only token gained control: %v", out)
 	}
 
-	// No scope at all, and the scope every current client sends, both keep
-	// full access. The bridge is not running in this test, so a call that is
-	// let through fails later, with another code.
-	for _, scope := range []string{"", "phone:read phone:control"} {
-		access, _, granted := issue(scope)
-		if granted != scopeFull {
-			t.Errorf("scope %q granted %q, want %q", scope, granted, scopeFull)
+	for _, scope := range []string{"", "openid profile"} {
+		access, refresh, granted := issue(scope)
+		if granted != scopeRead {
+			t.Fatalf("scope %q granted %q, want %q", scope, granted, scopeRead)
 		}
-		if _, out := click(access); out["error_code"] == "insufficient_scope" || out["error_code"] == nil {
-			t.Errorf("scope %q: %v, want the call let through to the (absent) bridge", scope, out)
+		if _, out := click(access); out["error_code"] != "insufficient_scope" {
+			t.Fatalf("scope %q was not enforced as read-only: %v", scope, out)
 		}
+		status, out := exchange(t, srv, url.Values{
+			"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {clientID},
+		})
+		if status != http.StatusOK || out["scope"] != scopeRead {
+			t.Fatalf("refresh for scope %q: status %d %v, want read-only", scope, status, out)
+		}
+	}
+
+	access, _, granted = issue("phone:control")
+	if granted != scopeFull {
+		t.Fatalf("explicit control granted %q, want %q", granted, scopeFull)
+	}
+	// The bridge is not running in this test; an allowed call fails later.
+	if _, out := click(access); out["error_code"] == "insufficient_scope" || out["error_code"] == nil {
+		t.Errorf("explicit control: %v, want the call let through to the (absent) bridge", out)
 	}
 }
 
@@ -202,7 +215,11 @@ func TestConsentPageSaysWhatTheScopeAllows(t *testing.T) {
 	page := func(scope string) string {
 		form := authorizeForm(clientID, "")
 		form.Del("pairing_code")
-		form.Set("scope", scope)
+		if scope == "" {
+			form.Del("scope")
+		} else {
+			form.Set("scope", scope)
+		}
 		resp, err := http.Get(srv.URL + "/oauth/authorize?" + form.Encode())
 		if err != nil {
 			t.Fatal(err)
@@ -219,9 +236,11 @@ func TestConsentPageSaysWhatTheScopeAllows(t *testing.T) {
 		}
 		return b.String()
 	}
-	readOnly := page("phone:read")
-	if !strings.Contains(readOnly, "cannot tap") || strings.Contains(readOnly, "phone:control") {
-		t.Errorf("read-only consent page does not describe a read-only grant:\n%s", readOnly)
+	for _, scope := range []string{"", "phone:read", "openid profile"} {
+		readOnly := page(scope)
+		if !strings.Contains(readOnly, "cannot tap") || strings.Contains(readOnly, "phone:control") {
+			t.Errorf("consent page for %q does not describe a read-only grant:\n%s", scope, readOnly)
+		}
 	}
 	full := page("phone:read phone:control <script>")
 	if !strings.Contains(full, "read and control the screen") || strings.Contains(full, "script") {

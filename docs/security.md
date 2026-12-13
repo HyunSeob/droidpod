@@ -28,7 +28,10 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   in words what it will be able to do. A token approved for `phone:read` alone can read the screen, apps and
   notifications; the tools that tap, type, scroll, open apps or links, or reply are left out of its tool list
   and answer `insufficient_scope` without anything being sent to the phone. `phone:control` includes reading.
-  With no explicit scope, the authorization-code flow grants both scopes. Device Flow defaults to read-only.
+  New connections default to read-only in both the authorization-code flow and Device Flow.
+  A client must explicitly request `phone:control` for the consent page to offer control.
+  This does not change previously issued grants. To replace an existing grant, revoke that
+  connection and pair again with the permissions you want.
 - **The code never reaches an agent.** It is redacted from every screen tree, DroidPod's own screen cannot be
   screenshotted, tapped or typed into through MCP, and on Android 13+ it is left out of the recents
   thumbnail. A connected agent therefore cannot read the code and hand it to someone else.

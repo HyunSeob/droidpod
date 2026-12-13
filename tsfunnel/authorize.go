@@ -460,13 +460,13 @@ func isDroidPodClientID(id string) bool {
 }
 
 // describeClientIDForLog classifies an unrecognized client_id for diagnostics
-// without echoing arbitrary caller-chosen text into the log.
+// without echoing any caller-chosen text into the log.
 func describeClientIDForLog(id string) string {
 	if id == "" {
 		return "client_id=missing"
 	}
 	if isDroidPodClientID(id) {
-		return "client_id=" + id + ", format=droidpod"
+		return fmt.Sprintf("format=droidpod, hash=%s", tokenHash(id)[len(hashPrefix):len(hashPrefix)+8])
 	}
 	lower := strings.ToLower(id)
 	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {

@@ -92,14 +92,6 @@ type registerResponse struct {
 	CreatedAt               int64    `json:"created_at"`
 }
 
-func authMethodLabel(method string) string {
-	switch method {
-	case "none", "client_secret_post", "client_secret_basic":
-		return method
-	}
-	return "(other)"
-}
-
 // handleRegister is dynamic client registration (RFC 7591). Anyone can call
 // it, so a registration is worth nothing until it is paired, and unpaired
 // ones are capped.
@@ -117,6 +109,16 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 	authMethod, _ := body["token_endpoint_auth_method"].(string)
 	if authMethod == "" {
 		authMethod = "none"
+	}
+	switch authMethod {
+	case "none", "client_secret_post", "client_secret_basic":
+	default:
+		log.Printf("[OAuth] Rejected registration: unsupported token_endpoint_auth_method")
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error":             "invalid_client_metadata",
+			"error_description": "unsupported token_endpoint_auth_method",
+		})
+		return
 	}
 	clientSecret := ""
 	if authMethod != "none" {
@@ -198,7 +200,7 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 		var never int64
 		resp.ClientSecretExpiresAt = &never
 	}
-	log.Printf("[OAuth] Registered client %s (%q, auth=%s, redirects=%d)", clientID, oneLine(clientName, 80), authMethodLabel(authMethod), len(redirects))
+	log.Printf("[OAuth] Registered client %s (auth=%s, redirects=%d)", clientID, authMethod, len(redirects))
 	if saveErr != nil {
 		log.Printf("[OAuth] Registered client %s but could not persist state: %v", clientID, saveErr)
 	}

@@ -934,18 +934,25 @@ func TestOAuthRejectionLogsAreDiagnosticAndSafe(t *testing.T) {
 	app, _, srv := newTestApp(t)
 	clientID := registerClient(t, srv, testRedirect)
 
-	// Registration rejections: missing redirects and unsupported redirect URI.
-	for _, body := range []string{
-		`{"client_name":"NoRedirects"}`,
-		`{"client_name":"BadRedirect","redirect_uris":["javascript:evil-marker-123"]}`,
+	// Registration rejections: missing redirects, unsupported redirect URI,
+	// and unsupported token_endpoint_auth_method.
+	for _, tc := range []struct {
+		body      string
+		wantError string
+	}{
+		{`{"client_name":"NoRedirects"}`, "invalid_redirect_uri"},
+		{`{"client_name":"BadRedirect","redirect_uris":["javascript:evil-marker-123"]}`, "invalid_redirect_uri"},
+		{`{"client_name":"BadMethod","redirect_uris":["https://client.example/callback"],"token_endpoint_auth_method":"private_key_jwt_evil"}`, "invalid_client_metadata"},
 	} {
-		resp, err := http.Post(srv.URL+"/oauth/register", "application/json", strings.NewReader(body))
+		resp, err := http.Post(srv.URL+"/oauth/register", "application/json", strings.NewReader(tc.body))
 		if err != nil {
 			t.Fatal(err)
 		}
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("bad register %s: status %d, want 400", body, resp.StatusCode)
+		if resp.StatusCode != http.StatusBadRequest || out["error"] != tc.wantError {
+			t.Fatalf("bad register %s: status %d error=%v, want 400 %s", tc.body, resp.StatusCode, out["error"], tc.wantError)
 		}
 	}
 
@@ -965,8 +972,15 @@ func TestOAuthRejectionLogsAreDiagnosticAndSafe(t *testing.T) {
 		}
 	}
 
+	const (
+		staleID1 = "client_AAAAAAAAAAAAAAAA"
+		staleID2 = "client_BBBBBBBBBBBBBBBB"
+	)
+	hash1 := tokenHash(staleID1)[len(hashPrefix) : len(hashPrefix)+8]
+	hash2 := tokenHash(staleID2)[len(hashPrefix) : len(hashPrefix)+8]
+
 	getAuth(authorizeForm("", ""))
-	getAuth(authorizeForm("client_AAAAAAAAAAAAAAAA", ""))
+	getAuth(authorizeForm(staleID1, ""))
 	getAuth(authorizeForm("https://evil.example/client-metadata.json", ""))
 	getAuth(authorizeForm("attacker-raw\nMCP_URL=https://evil.example/mcp", ""))
 
@@ -979,30 +993,36 @@ func TestOAuthRejectionLogsAreDiagnosticAndSafe(t *testing.T) {
 	app.stateReadOnly = true
 	app.mu.Unlock()
 	_ = registerClient(t, srv, testRedirect)
-	getAuth(authorizeForm("client_BBBBBBBBBBBBBBBB", ""))
+	getAuth(authorizeForm(staleID2, ""))
 
 	logs := strings.Join(done(), "\n")
 
 	for _, want := range []string{
-		"[OAuth] Registered client " + clientID + ` ("Test Client", auth=none, redirects=1)`,
+		"[OAuth] Registered client " + clientID + " (auth=none, redirects=1)",
 		"[OAuth] Rejected registration: redirect_uris is required",
 		"[OAuth] Rejected registration: unsupported redirect_uri",
+		"[OAuth] Rejected registration: unsupported token_endpoint_auth_method",
 		"[OAuth] Rejected authorization: unknown client (client_id=missing, registered=1, state_read_only=false)",
-		"[OAuth] Rejected authorization: unknown client (client_id=client_AAAAAAAAAAAAAAAA, format=droidpod, registered=1, state_read_only=false)",
+		"[OAuth] Rejected authorization: unknown client (format=droidpod, hash=" + hash1 + ", registered=1, state_read_only=false)",
 		"[OAuth] Rejected authorization: unknown client (format=url, len=41, registered=1, state_read_only=false)",
 		"[OAuth] Rejected authorization: unknown client (format=other, len=45, registered=1, state_read_only=false)",
 		"[OAuth] Rejected authorization: redirect_uri not registered (client=" + clientID + ", registered_redirects=1, redirect_present=true)",
 		"but could not persist state:",
-		"[OAuth] Rejected authorization: unknown client (client_id=client_BBBBBBBBBBBBBBBB, format=droidpod, registered=2, state_read_only=true)",
+		"[OAuth] Rejected authorization: unknown client (format=droidpod, hash=" + hash2 + ", registered=2, state_read_only=true)",
 	} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("log output missing %q\n--- logs ---\n%s", want, logs)
 		}
 	}
 
-	// Untrusted caller strings must not be echoed in rejection logs.
+	// Untrusted caller strings (client_name, unknown client_id, bad redirect,
+	// bad auth method) must not be echoed in logs.
 	for _, leaked := range []string{
+		"Test Client",
 		"evil-marker-123",
+		"private_key_jwt_evil",
+		staleID1,
+		staleID2,
 		"evil.example",
 		"attacker-raw",
 		"attacker.example",

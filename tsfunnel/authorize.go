@@ -405,8 +405,12 @@ func renderConsent(w http.ResponseWriter, status int, cat *catalog, d consentDat
 			b.WriteString(`<label class="opt"><input type="radio" name="grant_scope" value="` + scopeRead + `"` + readChecked + `><span><span class="opt-t">` + esc(cat.T("scope_read_title")) + `<code>` + scopeRead + `</code></span><span class="opt-d">` + esc(cat.T("scope_read_desc")) + `</span></span></label>`)
 			b.WriteString(`</fieldset>` + "\n")
 		}
+		autofocus := ""
+		if d.Error != "" {
+			autofocus = " autofocus"
+		}
 		b.WriteString(`<label for="pairing_code">` + esc(cat.T("label_pairing_code")) + `</label>
-<input type="text" id="pairing_code" name="pairing_code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" placeholder="000 000" required autofocus>
+<input type="text" id="pairing_code" name="pairing_code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" placeholder="000 000" required` + autofocus + `>
 <p class="hint">` + esc(cat.T("pairing_code_hint")) + `</p>
 <button type="submit">` + esc(cat.T("btn_approve")) + `</button>`)
 		if d.UserCode != "" {
@@ -520,7 +524,10 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		}
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 	}
-	_ = r.ParseForm()
+	if err := r.ParseForm(); err != nil || len(r.Form["scope"]) > 1 || len(r.PostForm["grant_scope"]) > 1 {
+		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: cat.T("err_body_unreadable")})
+		return
+	}
 	d := consentData{
 		ClientID:            r.Form.Get("client_id"),
 		RedirectURI:         r.Form.Get("redirect_uri"),
@@ -573,7 +580,11 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	granted := effectiveScope(d.Scope, r.PostForm.Get("grant_scope"))
+	granted, ok := resolveGrantedScope(d.Scope, r.PostForm.Get("grant_scope"))
+	if !ok {
+		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: cat.T("err_body_unreadable")})
+		return
+	}
 	d.ReadOnly = scopeAllowsControl(d.Scope) && granted == scopeRead
 
 	if !a.approvePairing(w, cat, d, r.PostForm.Get("pairing_code")) {

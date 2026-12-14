@@ -96,7 +96,8 @@ Open the verification link on the same HTTPS host as the phone’s MCP URL. Matc
 approval. It checks for a token every five seconds and has ten minutes to finish. No local callback
 is needed. If a client omits `scope` in Device Flow, the server defaults to read-only (`phone:read`).
 Clients requesting `phone:read phone:control` let you approve full access or narrow it to read-only
-on the consent page.
+on the consent page (older releases up to v0.7.1 do not show this selector; request `phone:read`
+directly or update DroidPod if you want read-only access).
 
 ### 6. Verify the connection
 

@@ -133,7 +133,7 @@ func (a *App) handleVerify(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		form, err = url.ParseQuery(string(raw))
-		if err != nil {
+		if err != nil || len(form["user_code"]) > 1 || len(form["grant_scope"]) > 1 || len(form["deny"]) > 1 {
 			devicePage(w, 400, cat, cat.T("device_err_invalid_title"), esc(cat.T("device_err_try_again")))
 			return
 		}
@@ -170,10 +170,16 @@ func (a *App) handleVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	deny := form.Get("deny") == "1"
 	chosenScope := form.Get("grant_scope")
-	granted := effectiveScope(d.Scope, chosenScope)
-	d.ReadOnly = scopeAllowsControl(d.Scope) && granted == scopeRead
-	if !deny && !a.approvePairing(w, cat, d, form.Get("pairing_code")) {
-		return
+	if !deny {
+		granted, ok := resolveGrantedScope(d.Scope, chosenScope)
+		if !ok {
+			devicePage(w, 400, cat, cat.T("device_err_invalid_title"), esc(cat.T("device_err_try_again")))
+			return
+		}
+		d.ReadOnly = scopeAllowsControl(d.Scope) && granted == scopeRead
+		if !a.approvePairing(w, cat, d, form.Get("pairing_code")) {
+			return
+		}
 	}
 
 	// The phone RPC can overlap expiry, revocation or another decision.
@@ -185,7 +191,13 @@ func (a *App) handleVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !deny {
-		g.scope = effectiveScope(g.scope, chosenScope)
+		granted, ok := resolveGrantedScope(g.scope, chosenScope)
+		if !ok {
+			a.mu.Unlock()
+			devicePage(w, 400, cat, cat.T("device_err_invalid_title"), esc(cat.T("device_err_try_again")))
+			return
+		}
+		g.scope = granted
 	}
 	g.approved, g.denied = !deny, deny
 	a.mu.Unlock()

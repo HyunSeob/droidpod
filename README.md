@@ -155,7 +155,7 @@ and can request a screenshot when it needs visual context.
 | Guide | Contents |
 | --- | --- |
 | [Setup and troubleshooting](docs/setup.md) | Permissions, Tailscale policy, client setup and Device Flow |
-| [MCP tools](docs/tools.md) | All 13 tools, screen trees, action results and safety checks |
+| [MCP tools](docs/tools.md) | All 17 tools, selectors, list reading, scripts, screen trees, action results and safety checks |
 | [Notification webhook](docs/webhook.md) | App filters, payloads and signature verification |
 | [Security and privacy](docs/security.md) | OAuth scopes, pairing, token lifetime and data protection |
 | [Development](docs/development.md) | Architecture, tests, APK builds, signing and releases |

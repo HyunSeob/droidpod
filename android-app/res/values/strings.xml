@@ -153,6 +153,7 @@
     <string name="clients_none">None paired yet</string>
     <string name="clients_connected_count">%1$d connected</string>
     <string name="clients_connected_with_names">%1$d connected · %2$s</string>
+    <string name="clients_owner_sessions">Browsers signed in to script approvals: %1$d</string>
     <string name="clients_paired_meta">Paired %1$s · %2$s</string>
     <string name="action_revoke">Revoke</string>
     <string name="action_revoking">Revoking…</string>
@@ -204,6 +205,45 @@
     <string name="webhook_delivery_with_time">%1$s · %2$s</string>
     <string name="webhook_test_server_starting">Last test failed: the server is starting. Try again in a moment.</string>
 
+    <!-- Settings: Scripts -->
+    <string name="settings_scripts_title">Scripts</string>
+    <string name="settings_scripts_desc">AI clients can run JavaScript on the phone in one call and save scripts to run again. The policy decides what needs your approval; a request you must approve opens as a link the client gives you.</string>
+    <string name="settings_scripts_policy_label">Policy</string>
+    <string name="action_change">Change</string>
+    <string name="script_policy_off">Off</string>
+    <string name="script_policy_saved_only">Saved scripts only</string>
+    <string name="script_policy_run_approve_save">Run freely, approve saves</string>
+    <string name="script_policy_full">Full access</string>
+    <string name="script_policy_off_hint">Scripts never run, and clients cannot save or delete any, not even with a one-time approval. You can still review and delete saved scripts here.</string>
+    <string name="script_policy_saved_only_hint">Only saved scripts you approved run. Anything else asks you first.</string>
+    <string name="script_policy_run_approve_save_hint">Clients may run one-off scripts. Saving or deleting a script asks you first.</string>
+    <string name="script_policy_full_hint">Clients run and save scripts without asking. Use only with clients you trust.</string>
+    <string name="script_policy_unknown">Unavailable while the server is starting</string>
+    <string name="dialog_script_policy_title">Script policy</string>
+    <string name="dialog_script_full_title">Allow full script access?</string>
+    <string name="dialog_script_full_message">Paired clients will run and save scripts without asking you. A script can do anything a client can do step by step, only faster.</string>
+    <string name="scripts_temp_banner">Full access until %1$s</string>
+    <string name="action_end_now">End now</string>
+    <string name="scripts_empty">No saved scripts.</string>
+    <string name="script_meta_approved">Approved</string>
+    <string name="script_meta_not_approved">Not approved</string>
+    <string name="script_meta_disabled">Disabled</string>
+    <string name="script_meta_runs">Runs: %1$d</string>
+    <string name="script_meta_by">By %1$s</string>
+    <string name="script_loading_code">Loading code…</string>
+    <string name="action_approve">Approve</string>
+    <string name="action_withdraw_approval">Withdraw approval</string>
+    <string name="action_enable">Enable</string>
+    <string name="action_disable">Disable</string>
+    <string name="action_delete">Delete</string>
+    <string name="dialog_delete_script_title">Delete %1$s?</string>
+    <string name="dialog_delete_script_message">Clients will no longer be able to run it.</string>
+    <string name="toast_script_policy_set">Script policy: %1$s</string>
+    <string name="toast_script_temp_ended">Temporary full access ended.</string>
+    <string name="toast_script_deleted">Deleted %1$s.</string>
+    <string name="toast_script_unreachable">Could not reach the DroidPod server. Try again.</string>
+    <string name="toast_script_changed">The script changed since it was shown. Open it again and read the new code first.</string>
+
     <!-- Settings: System Checks -->
     <string name="settings_checks_title">System checks</string>
     <string name="checks_summary_show">%1$d/5 ready · Show</string>
@@ -222,8 +262,8 @@
     <string name="action_apply">Apply</string>
     <string name="dialog_revoke_client_title">Revoke %1$s?</string>
     <string name="dialog_revoke_client_message">This client loses access right away. To connect again, it has to be approved with the pairing code.</string>
-    <string name="dialog_revoke_all_title">Revoke all clients?</string>
-    <string name="dialog_revoke_all_message">Every connected client loses access right away. To connect again, a client has to be approved with the pairing code.</string>
+    <string name="dialog_revoke_all_title">Revoke all access?</string>
+    <string name="dialog_revoke_all_message">Every connected client loses access right away, every browser signed in to the script approval pages is signed out, and running scripts stop. To connect again, a client has to be approved with the pairing code.</string>
     <string name="dialog_reset_tailscale_title">Reset Tailscale node?</string>
     <string name="dialog_reset_tailscale_message">This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions and paired clients stay saved (use Revoke All to disconnect them). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1).</string>
     <string name="dialog_incoming_title">Apply Tailscale settings?</string>

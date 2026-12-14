@@ -149,6 +149,7 @@
     <string name="clients_none">尚未配对</string>
     <string name="clients_connected_count">已连接 %1$d 个</string>
     <string name="clients_connected_with_names">已连接 %1$d 个 · %2$s</string>
+    <string name="clients_owner_sessions">已登录脚本批准页面的浏览器：%1$d 个</string>
     <string name="clients_paired_meta">配对于 %1$s · %2$s</string>
     <string name="action_revoke">撤销</string>
     <string name="action_revoking">正在撤销…</string>
@@ -196,6 +197,45 @@
     <string name="webhook_delivery_with_time">%1$s · %2$s</string>
     <string name="webhook_test_server_starting">上次测试失败：服务器正在启动，请稍后重试。</string>
 
+    <!-- Settings: Scripts -->
+    <string name="settings_scripts_title">脚本</string>
+    <string name="settings_scripts_desc">AI 客户端可以在手机上一次运行 JavaScript，并保存脚本以便再次运行。由策略决定哪些操作需要你批准；需要批准的请求会以客户端提供的链接打开。</string>
+    <string name="settings_scripts_policy_label">策略</string>
+    <string name="action_change">更改</string>
+    <string name="script_policy_off">关闭</string>
+    <string name="script_policy_saved_only">仅已保存的脚本</string>
+    <string name="script_policy_run_approve_save">可自由运行，保存需批准</string>
+    <string name="script_policy_full">完全允许</string>
+    <string name="script_policy_off_hint">脚本不会运行，客户端也无法保存或删除脚本，即使有一次性批准也不行。你仍可在此查看和删除已保存的脚本。</string>
+    <string name="script_policy_saved_only_hint">只运行你批准过的已保存脚本。其他请求会先征求你的批准。</string>
+    <string name="script_policy_run_approve_save_hint">客户端可以运行一次性脚本。保存或删除脚本会先征求你的批准。</string>
+    <string name="script_policy_full_hint">客户端无需询问即可运行和保存脚本。仅在信任客户端时使用。</string>
+    <string name="script_policy_unknown">服务器启动期间不可用</string>
+    <string name="dialog_script_policy_title">脚本策略</string>
+    <string name="dialog_script_full_title">允许完全脚本访问？</string>
+    <string name="dialog_script_full_message">已配对的客户端将无需询问即可运行和保存脚本。脚本能做的事与客户端逐步操作相同，只是更快。</string>
+    <string name="scripts_temp_banner">完全允许至 %1$s</string>
+    <string name="action_end_now">立即结束</string>
+    <string name="scripts_empty">没有已保存的脚本。</string>
+    <string name="script_meta_approved">已批准</string>
+    <string name="script_meta_not_approved">未批准</string>
+    <string name="script_meta_disabled">已停用</string>
+    <string name="script_meta_runs">运行 %1$d 次</string>
+    <string name="script_meta_by">创建者：%1$s</string>
+    <string name="script_loading_code">正在加载代码…</string>
+    <string name="action_approve">批准</string>
+    <string name="action_withdraw_approval">撤销批准</string>
+    <string name="action_enable">启用</string>
+    <string name="action_disable">停用</string>
+    <string name="action_delete">删除</string>
+    <string name="dialog_delete_script_title">删除 %1$s？</string>
+    <string name="dialog_delete_script_message">客户端将无法再运行它。</string>
+    <string name="toast_script_policy_set">脚本策略：%1$s</string>
+    <string name="toast_script_temp_ended">临时完全允许已结束。</string>
+    <string name="toast_script_deleted">已删除 %1$s。</string>
+    <string name="toast_script_unreachable">无法连接 DroidPod 服务器。请重试。</string>
+    <string name="toast_script_changed">脚本在显示后已被更改。请重新打开并先阅读新代码。</string>
+
     <!-- Settings: System Checks -->
     <string name="settings_checks_title">系统检查</string>
     <string name="checks_summary_show">已完成 %1$d/5 · 展开</string>
@@ -214,8 +254,8 @@
     <string name="action_apply">应用</string>
     <string name="dialog_revoke_client_title">撤销 %1$s？</string>
     <string name="dialog_revoke_client_message">该客户端将立即失去访问权限。如需再次连接，必须使用配对码重新批准。</string>
-    <string name="dialog_revoke_all_title">撤销所有客户端？</string>
-    <string name="dialog_revoke_all_message">所有已连接的客户端将立即失去访问权限。如需再次连接，客户端必须使用配对码重新批准。</string>
+    <string name="dialog_revoke_all_title">撤销所有访问权限？</string>
+    <string name="dialog_revoke_all_message">所有已连接的客户端将立即失去访问权限，登录脚本批准页面的所有浏览器都会被登出，正在运行的脚本会停止。如需再次连接，客户端必须使用配对码重新批准。</string>
     <string name="dialog_reset_tailscale_title">重置 Tailscale 节点？</string>
     <string name="dialog_reset_tailscale_message">这将清除本地 Tailscale 登录状态、已保存的授权密钥和缓存证书，并重启 Tailscale 以重新登录。\n\nAndroid 权限和已配对客户端将保留（如需断开现有客户端，请使用「全部撤销」）。如果此设备已出现在 Tailscale 管理控制台中，请先将其移除，否则主机名可能会变更（例如 droidpod-1）。</string>
     <string name="dialog_incoming_title">应用 Tailscale 设置？</string>

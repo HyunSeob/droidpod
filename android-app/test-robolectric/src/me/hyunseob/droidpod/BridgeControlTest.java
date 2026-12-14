@@ -51,6 +51,9 @@ public class BridgeControlTest {
             poll(log, tsfunnel, "pairing locked for 90 seconds",
                     "{\"paused\":false,\"client_count\":0,\"pairing\":{\"failures\":5,\"locked_for_ms\":90000}}");
             poll(log, tsfunnel, "pairing open again", "{\"paused\":false,\"client_count\":0}");
+            poll(log, tsfunnel, "a browser signed in to the script approval pages",
+                    "{\"paused\":false,\"client_count\":0,\"owner_session_count\":1}");
+            poll(log, tsfunnel, "and signed out again", "{\"paused\":false,\"client_count\":0}");
 
             log.title("the pause flag follows the phone's preference");
             poll(log, tsfunnel, "that it is paused, the phone is not", "{\"paused\":true,\"client_count\":0}");

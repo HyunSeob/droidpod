@@ -88,7 +88,7 @@ func decode(t *testing.T, text string) map[string]any {
 	return m
 }
 
-func TestToolsListCoversAllThirteenTools(t *testing.T) {
+func TestToolsListCoversAllSeventeenTools(t *testing.T) {
 	app := newApp(t.TempDir(), "http://127.0.0.1:1/rpc", "secret")
 	resp := app.handleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	tools := resp["result"].(map[string]any)["tools"].([]map[string]any)
@@ -107,15 +107,15 @@ func TestToolsListCoversAllThirteenTools(t *testing.T) {
 			t.Errorf("tool %q has no object input schema", name)
 		}
 	}
-	if len(tools) != 13 || len(listed) != 13 {
-		t.Fatalf("got %d tools (%d distinct), want 13", len(tools), len(listed))
+	if len(tools) != 17 || len(listed) != 17 {
+		t.Fatalf("got %d tools (%d distinct), want 17", len(tools), len(listed))
 	}
 	for name := range toolActions {
 		if !listed[name] {
 			t.Errorf("tool %q can be called but is not listed", name)
 		}
 	}
-	for _, name := range []string{"phone_wait", "phone_open_url"} {
+	for _, name := range []string{"phone_wait", "phone_open_url", "phone_read_list", "phone_script", "phone_run_script", "phone_scripts"} {
 		if !listed[name] {
 			t.Errorf("new tool %q is missing", name)
 		}

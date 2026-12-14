@@ -110,6 +110,7 @@ final class AndroidStrings implements UiStrings {
             case CLIENTS_NONE: return R.string.clients_none;
             case CLIENTS_CONNECTED_COUNT: return R.string.clients_connected_count;
             case CLIENTS_CONNECTED_WITH_NAMES: return R.string.clients_connected_with_names;
+            case CLIENTS_OWNER_SESSIONS: return R.string.clients_owner_sessions;
             case WEBHOOK_BADGE_OFF: return R.string.webhook_badge_off;
             case WEBHOOK_BADGE_ON: return R.string.webhook_badge_on;
             case WEBHOOK_BADGE_PAUSED: return R.string.webhook_badge_paused;

@@ -115,4 +115,98 @@ public class SettingsScreenTest {
             Golden.check("screen-settings-webhook", log.text());
         }
     }
+
+    private static final String DAILY = "{\"name\":\"daily-total\",\"description\":\"Reads the card total\","
+            + "\"created_by\":\"Claude\",\"approved\":true,\"enabled\":true,\"run_count\":3,"
+            + "\"code_hash\":\"d41y0000\"}";
+    private static final String TIDY = "{\"name\":\"tidy\",\"description\":\"\",\"created_by\":\"\","
+            + "\"approved\":false,\"enabled\":false,\"run_count\":0,\"code_hash\":\"71d10000\"}";
+
+    /** tsfunnel's control status with a script policy and saved scripts. */
+    private static String scriptsStatus(String policy, String... scripts) {
+        return "{\"paused\":false,\"client_count\":0,\"script_policy\":\"" + policy + "\","
+                + "\"effective_script_policy\":\"" + policy + "\",\"scripts\":[" + String.join(",", scripts) + "]}";
+    }
+
+    private static String policyAnswer(String policy) {
+        return "{\"ok\":true,\"script_policy\":\"" + policy + "\",\"effective_script_policy\":\"" + policy
+                + "\",\"temp_policy_until\":0}";
+    }
+
+    /** Picks an item of the open list dialog (the script policy chooser). */
+    private static void pick(Transcript log, Screen s, int item, String what) {
+        android.app.AlertDialog d = log.dialog();
+        if (d == null || !d.isShowing()) throw new AssertionError("no dialog is open");
+        log.step("pick \"" + what + "\" in the dialog");
+        d.getListView().performItemClick(d.getListView().getChildAt(item), item, item);
+        s.then("the choice is applied");
+    }
+
+    @Test
+    public void scripts() throws Exception {
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
+        try (FakeTsfunnel tsfunnel = new FakeTsfunnel()) {
+            tsfunnel.status(scriptsStatus("run_approve_save", DAILY, TIDY));
+            tsfunnel.answer("/control/pause", 200, "{\"ok\":true}");
+            Transcript log = new Transcript(tsfunnel);
+            Screen s = Screen.launch(log);
+            s.tap("Settings");
+            ControlClient.pollControl(TestApp.app());
+            s.then("tsfunnel reports the policy and two saved scripts").refresh().showAll("Settings, scripts listed");
+
+            tsfunnel.answer("/control/script-policy", 200, policyAnswer("saved_only"));
+            tsfunnel.status(scriptsStatus("saved_only", DAILY, TIDY));
+            s.tap("Change");
+            pick(log, s, 1, "Saved scripts only");
+            s.refresh().show("policy narrowed");
+
+            s.tap("Change");
+            pick(log, s, 3, "Full access");
+            s.show("full access asks first");
+            s.dismissDialog().show("and nothing changes when cancelled");
+
+            s.state("a client was given temporary full access", e -> {
+                e.effectiveScriptPolicy = "full";
+                e.tempPolicyUntil = 4102444800000L;
+            }).show("the temporary elevation and its end");
+            s.tap("End now").then("tsfunnel ends it").refresh().show("temporary access ended");
+
+            // An agent replaced tidy after the list was read: the phone shows
+            // the new code, and an approval given for the old one is refused.
+            tsfunnel.answer("/control/script-update", 409, "{\"ok\":false,\"error\":\"script_changed\"}");
+            tsfunnel.answer("/control/script-get", 500, "{}");
+            s.tap("tidy").then("the code cannot be read").show("Approve stays off without the code");
+            org.junit.Assert.assertFalse("no approval without the code on screen",
+                    log.dialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled());
+            log.dialog().dismiss();
+
+            tsfunnel.answer("/control/script-get", 200,
+                    "{\"ok\":true,\"script\":{\"name\":\"tidy\",\"code\":\"click('OK');\\nreturn 2;\"},"
+                            + "\"code_hash\":\"71d1c4a6\"}");
+            s.tap("tidy").then("the new code arrives").show("Approve on once the code is shown");
+            org.junit.Assert.assertTrue(log.dialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled());
+            s.confirmDialog().then("tsfunnel refuses: the code changed").refresh().show("nothing approved");
+
+            tsfunnel.answer("/control/script-get", 200,
+                    "{\"ok\":true,\"script\":{\"name\":\"tidy\",\"code\":\"click('OK');\\nreturn 1;\"},"
+                            + "\"code_hash\":\"71d10000\"}");
+            tsfunnel.answer("/control/script-update", 200,
+                    "{\"ok\":true,\"script\":{\"name\":\"tidy\",\"approved\":true,\"enabled\":false,"
+                            + "\"code_hash\":\"71d10000\"}}");
+            tsfunnel.status(scriptsStatus("saved_only", DAILY, TIDY.replace("\"approved\":false", "\"approved\":true")));
+            s.tap("tidy").then("the code arrives").show("a script opened");
+            s.confirmDialog().then("tsfunnel approves it").refresh().show("approved on the phone");
+
+            tsfunnel.answer("/control/script-delete", 200, "{\"ok\":true}");
+            tsfunnel.status(scriptsStatus("saved_only", TIDY.replace("\"approved\":false", "\"approved\":true")));
+            tsfunnel.answer("/control/script-get", 200,
+                    "{\"ok\":true,\"script\":{\"name\":\"daily-total\",\"code\":\"return read('#total');\"},"
+                            + "\"code_hash\":\"d41y0000\"}");
+            s.tap("daily-total").then("the code arrives");
+            s.dismissDialog().show("delete asks first");
+            s.confirmDialog().then("tsfunnel deletes it").refresh().show("deleted");
+
+            Golden.check("screen-settings-scripts", log.text());
+        }
+    }
 }

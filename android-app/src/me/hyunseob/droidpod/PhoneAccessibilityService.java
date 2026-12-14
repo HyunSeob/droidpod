@@ -42,6 +42,7 @@ import java.io.ByteArrayOutputStream;
 import java.text.Normalizer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -1128,11 +1129,20 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /** Document-order walk over the visible nodes under root. */
     private static void walk(AccessibilityNodeInfo root, Visitor v) {
+        walk(root, v, Long.MAX_VALUE);
+    }
+
+    /**
+     * The same walk, ending by limit (an uptime) when that comes before its
+     * own {@link #CAPTURE_BUDGET_MS}: a loop of reads (read_list) passes its
+     * RPC deadline, so no read starts a fresh budget past it.
+     */
+    private static void walk(AccessibilityNodeInfo root, Visitor v, long limit) {
         if (root == null) return;
         ArrayDeque<AccessibilityNodeInfo> stack = new ArrayDeque<>();
         stack.push(root);
         int visited = 0;
-        long deadline = now() + CAPTURE_BUDGET_MS;
+        long deadline = Math.min(now() + CAPTURE_BUDGET_MS, limit);
         while (!stack.isEmpty() && visited < MAX_VISIT && now() < deadline) {
             AccessibilityNodeInfo n = stack.pop();
             visited++;
@@ -1176,75 +1186,251 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     /**
-     * Resolves text / res_id to the single target it names. An exact match wins
-     * when it is unique; several distinct clickable targets are never guessed
-     * between and come back as ambiguous_selector with candidates.
+     * The selector in an action's parameters (text, desc, hint, text_regex,
+     * res_id, class, within, index), or null when none of its keys is set.
+     * A bad text_regex is invalid_regex; nothing is sent.
      */
-    private AccessibilityNodeInfo resolveSelector(String text, String resId, boolean longClick, JSONObject p)
+    static Selector selectorFrom(JSONObject p) throws BridgeException {
+        if (p == null) return null;
+        try {
+            Selector within = null;
+            Object w = p.opt("within");
+            if (w instanceof String) {
+                within = Selector.ofString((String) w);
+            } else if (w instanceof JSONObject) {
+                JSONObject o = (JSONObject) w;
+                within = new Selector(optStr(o, "text"), optStr(o, "desc"), optStr(o, "hint"),
+                        optStr(o, "text_regex"), optStr(o, "res_id"), optStr(o, "class"), null, null);
+            }
+            if (within != null && within.isEmpty()) within = null;
+            Integer index = optInt(p, "index");
+            if (index != null && index < 0) {
+                throw BridgeException.notSent("invalid_args", "index must be 0 or more.");
+            }
+            Selector sel = new Selector(optStr(p, "text"), optStr(p, "desc"), optStr(p, "hint"),
+                    optStr(p, "text_regex"), optStr(p, "res_id"), optStr(p, "class"), within, index);
+            return sel.isEmpty() ? null : sel;
+        } catch (Selector.InvalidRegex e) {
+            throw BridgeException.notSent("invalid_regex", e.getMessage());
+        }
+    }
+
+    /** A node the selector matched, with how well. */
+    private static final class Hit {
+        final AccessibilityNodeInfo node;
+        final int quality;
+
+        Hit(AccessibilityNodeInfo node, int quality) {
+            this.node = node;
+            this.quality = quality;
+        }
+    }
+
+    /**
+     * Every visible node under root the selector matches, in document order,
+     * limited to the inside of the within containers when there are any.
+     * Protected nodes are skipped by the walk and protected text never
+     * matches (shownText). Returns null when within matches no container.
+     */
+    private List<Hit> collectMatches(AccessibilityNodeInfo root, Selector sel) throws BridgeException {
+        return collectMatches(root, sel, Long.MAX_VALUE);
+    }
+
+    private List<Hit> collectMatches(AccessibilityNodeInfo root, Selector sel, final long limit) throws BridgeException {
+        List<AccessibilityNodeInfo> scopes = new ArrayList<>();
+        if (sel.within != null) {
+            List<Hit> containers = collectMatches(root, sel.within, limit);
+            List<Hit> best = bestQuality(containers);
+            if (best.isEmpty()) return null;
+            for (Hit h : best) scopes.add(h.node);
+        } else {
+            scopes.add(root);
+        }
+        final boolean wantHint = sel.hint != null;
+        final Map<AccessibilityNodeInfo, Hit> out = new LinkedHashMap<>();
+        try {
+            for (final AccessibilityNodeInfo scope : scopes) {
+                final boolean skipScope = sel.within != null;
+                walk(scope, n -> {
+                    if (skipScope && n.equals(scope)) return true;
+                    String[] td = shownText(n);
+                    String hint = "";
+                    if (wantHint) {
+                        hint = str(n.getHintText());
+                        if (isProtectedText(n, hint)) hint = "";
+                        hint = ownSafe(n, hint);
+                    }
+                    int q = sel.match(td[0], td[1], hint, str(n.getViewIdResourceName()), str(n.getClassName()));
+                    if (q != Selector.NONE && !out.containsKey(n)) out.put(n, new Hit(n, q));
+                    return true;
+                }, limit);
+            }
+        } catch (Selector.RegexTimeout e) {
+            throw BridgeException.notSent("invalid_regex", e.getMessage() + "; simplify the pattern.");
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    /** The exact matches when there are any, else the partial ones. */
+    private static List<Hit> bestQuality(List<Hit> hits) {
+        List<Hit> exact = new ArrayList<>();
+        if (hits == null) return exact;
+        for (Hit h : hits) if (h.quality == Selector.EXACT) exact.add(h);
+        return exact.isEmpty() ? hits : exact;
+    }
+
+    /** Sorts nodes into reading order: top to bottom, then a row left to right (Selector.readingOrder). */
+    private static void sortReading(List<AccessibilityNodeInfo> nodes) {
+        int n = nodes.size();
+        int[] left = new int[n];
+        int[] top = new int[n];
+        Rect r = new Rect();
+        for (int k = 0; k < n; k++) {
+            nodes.get(k).getBoundsInScreen(r);
+            left[k] = r.left;
+            top[k] = r.top;
+        }
+        int[] order = Selector.readingOrder(left, top);
+        List<AccessibilityNodeInfo> sorted = new ArrayList<>(n);
+        for (int idx : order) sorted.add(nodes.get(idx));
+        nodes.clear();
+        nodes.addAll(sorted);
+    }
+
+    private static BridgeException noMatch(Selector sel, String why) {
+        return BridgeException.notSent("no_match", "No visible node matches " + sel.describe()
+                + (why == null ? "." : ": " + why + ".")).withScreen();
+    }
+
+    /**
+     * Resolves a selector to the single target it names. An exact match wins
+     * when it is unique; several distinct targets are never guessed between
+     * and come back as ambiguous_selector with candidates, unless index picks
+     * one of them in reading order. For a click the target is the clickable
+     * control a matched label belongs to; for typing (editable) only input
+     * fields count.
+     */
+    private AccessibilityNodeInfo resolveSelector(Selector sel, boolean longClick, boolean editable, JSONObject p)
             throws Exception {
         AccessibilityNodeInfo root = getActiveRoot();
         if (root == null) {
             throw BridgeException.notSent("no_active_window", "No active window to search.").withScreen();
         }
-        final String q = text == null ? null : text.trim().toLowerCase(Locale.ROOT);
-        final String rid = resId == null ? null : resId.trim();
-        // target -> matched label, per match quality
-        final Map<AccessibilityNodeInfo, String> exact = new LinkedHashMap<>();
-        final Map<AccessibilityNodeInfo, String> partial = new LinkedHashMap<>();
-        final Set<AccessibilityNodeInfo> clickableTargets = new HashSet<>();
+        List<Hit> hits = collectMatches(root, sel);
+        if (hits == null) throw noMatch(sel, "no container matches within");
+        if (editable) {
+            List<Hit> fields = new ArrayList<>();
+            for (Hit h : hits) if (h.node.isEditable()) fields.add(h);
+            hits = fields;
+        }
+        List<Hit> pool = bestQuality(hits);
+        if (pool.isEmpty()) throw noMatch(sel, editable ? "no input field" : null);
 
-        walk(root, n -> {
-            if (rid != null) {
-                String full = n.getViewIdResourceName();
-                if (full == null || !(full.equals(rid) || shortResId(full).equals(rid))) return true;
+        // target -> matched node, in document order
+        Map<AccessibilityNodeInfo, AccessibilityNodeInfo> targetsOf = new LinkedHashMap<>();
+        Set<AccessibilityNodeInfo> clickableTargets = new HashSet<>();
+        for (Hit h : pool) {
+            AccessibilityNodeInfo target = h.node;
+            if (!editable) {
+                AccessibilityNodeInfo actionable = actionableAncestor(h.node, longClick);
+                if (actionable != null) {
+                    target = actionable;
+                    clickableTargets.add(target);
+                }
             }
-            boolean isExact = true;
-            String matched = null;
-            if (q != null) {
-                String[] td = shownText(n);
-                String t = td[0].toLowerCase(Locale.ROOT);
-                String d = td[1].toLowerCase(Locale.ROOT);
-                if (t.equals(q)) matched = td[0];
-                else if (d.equals(q)) matched = td[1];
-                else if (t.contains(q)) {
-                    matched = td[0];
-                    isExact = false;
-                } else if (d.contains(q)) {
-                    matched = td[1];
-                    isExact = false;
-                } else return true;
-            }
-            AccessibilityNodeInfo actionable = actionableAncestor(n, longClick);
-            AccessibilityNodeInfo target = actionable != null ? actionable : n;
-            if (actionable != null) clickableTargets.add(target);
-            Map<AccessibilityNodeInfo, String> bucket = isExact ? exact : partial;
-            if (!bucket.containsKey(target)) bucket.put(target, matched);
-            return true;
-        });
-
-        Map<AccessibilityNodeInfo, String> pool = !exact.isEmpty() ? exact : partial;
-        if (pool.isEmpty()) {
-            throw BridgeException.notSent("no_match", "No visible node matches "
-                    + (text != null ? "text \"" + text + "\"" : "")
-                    + (text != null && resId != null ? " and " : "")
-                    + (resId != null ? "res_id \"" + resId + "\"" : "") + ".").withScreen();
+            if (!targetsOf.containsKey(target)) targetsOf.put(target, h.node);
         }
         // A plain label that merely repeats the text is not a rival to a clickable target.
         List<AccessibilityNodeInfo> targets = new ArrayList<>();
-        for (AccessibilityNodeInfo t : pool.keySet()) if (clickableTargets.contains(t)) targets.add(t);
-        if (targets.isEmpty()) targets.addAll(pool.keySet());
+        for (AccessibilityNodeInfo t : targetsOf.keySet()) if (clickableTargets.contains(t)) targets.add(t);
+        if (targets.isEmpty()) targets.addAll(targetsOf.keySet());
+
+        if (sel.index != null) {
+            sortReading(targets);
+            if (sel.index >= targets.size()) {
+                throw noMatch(sel, "index " + sel.index + " is out of range, " + targets.size()
+                        + (targets.size() == 1 ? " target matches" : " targets match"));
+            }
+            return targets.get(sel.index);
+        }
         if (targets.size() == 1) return targets.get(0);
 
+        sortReading(targets);
         JSONObject screen = captureScreen(p);
         JSONArray candidates = new JSONArray();
         for (AccessibilityNodeInfo t : targets) {
             if (candidates.length() >= 8) break;
-            candidates.put(candidateJson(t, pool.get(t)));
+            String[] td = shownText(targetsOf.get(t));
+            candidates.put(candidateJson(t, !td[0].isEmpty() ? td[0] : td[1]));
         }
         throw BridgeException.notSent("ambiguous_selector",
-                        targets.size() + " targets match; refusing to guess.")
+                        targets.size() + " targets match; refusing to guess. Add index or a narrower key.")
                 .put("candidates", candidates)
                 .put("screen", screen);
+    }
+
+    /**
+     * Read-only: every visible node a selector matches, with node_ids from a
+     * fresh tree (so a later click can use them). The tree goes through
+     * capture, so a protected app answers blocked_app and protected text never
+     * matches.
+     */
+    public JSONObject find(JSONObject p) throws Exception {
+        Selector sel = selectorFrom(p);
+        if (sel == null) {
+            throw BridgeException.failed("invalid_args",
+                    "Give a selector: text, desc, hint, text_regex, res_id or class.");
+        }
+        int max = Math.max(1, Math.min(p.optInt("max", 50), 200));
+        steadyScreen();
+        JSONObject treeParams = new JSONObject().put("format", "json").put("max_nodes", 300);
+        Capture cap = capture(treeParams);
+        String err = cap.screen.optString("error", "");
+        if ("blocked_app".equals(err)) {
+            throw BridgeException.blockedApp(cap.screen.optString("blocked_package", ""));
+        }
+        JSONObject out = new JSONObject();
+        out.put("package", cap.snap.fgPkg);
+        AccessibilityNodeInfo root = getActiveRoot();
+        if (root == null || !err.isEmpty()) {
+            out.put("count", 0);
+            out.put("matches", new JSONArray());
+            return out;
+        }
+        List<Hit> hits = collectMatches(root, sel);
+        List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+        if (hits != null) for (Hit h : bestQuality(hits)) nodes.add(h.node);
+        sortReading(nodes);
+        if (sel.index != null) {
+            nodes = sel.index < nodes.size()
+                    ? new ArrayList<>(Collections.singletonList(nodes.get(sel.index)))
+                    : new ArrayList<>();
+        }
+        JSONArray matches = new JSONArray();
+        Generation g = current;
+        for (AccessibilityNodeInfo node : nodes) {
+            if (matches.length() >= max) break;
+            ScreenTree.N n = ScreenTree.describe(node);
+            if (n.hidden) continue;
+            JSONObject o = new JSONObject();
+            int id = g == null ? -1 : g.idFor(n);
+            if (id > 0) o.put("node_id", id);
+            o.put("text", clip(n.text, 500));
+            o.put("desc", clip(n.desc, 300));
+            o.put("hint", clip(n.hint, 120));
+            o.put("res_id", n.resId);
+            o.put("class", n.cls);
+            o.put("bounds", boundsJson(n.b));
+            o.put("clickable", n.clickable || actionableAncestor(node, false) != null);
+            o.put("editable", n.editable);
+            o.put("enabled", n.enabled);
+            if (n.password) o.put("password", true);
+            matches.put(o);
+        }
+        out.put("count", nodes.size());
+        if (nodes.size() > matches.length()) out.put("truncated", true);
+        out.put("matches", matches);
+        return out;
     }
 
     // ---------------------------------------------------------------- gestures
@@ -1416,13 +1602,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
     public JSONObject click(JSONObject p) throws Exception {
         boolean longClick = p.optBoolean("long_click", false);
         Integer nodeId = optInt(p, "node_id");
-        String text = optStr(p, "text");
-        String resId = optStr(p, "res_id");
+        Selector sel = nodeId == null ? selectorFrom(p) : null;
         Integer x = optInt(p, "x");
         Integer y = optInt(p, "y");
-        boolean byNode = nodeId != null || text != null || resId != null;
+        boolean byNode = nodeId != null || sel != null;
         if (!byNode && (x == null || y == null)) {
-            throw BridgeException.notSent("invalid_args", "Provide node_id, text, res_id, or x and y.");
+            throw BridgeException.notSent("invalid_args",
+                    "Provide node_id, a selector (text, desc, text_regex, res_id, class), or x and y.");
         }
         guardInput(false);
 
@@ -1460,7 +1646,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
         AccessibilityNodeInfo target = nodeId != null
                 ? resolveNode(nodeId)
-                : resolveSelector(text, resId, longClick, p);
+                : resolveSelector(sel, longClick, false, p);
         if (!target.isEnabled()) {
             throw BridgeException.notSent("node_disabled", "The target is disabled.").withScreen();
         }
@@ -1688,10 +1874,23 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (text == null && !submit) {
             throw BridgeException.notSent("invalid_args", "text is required unless submit is true.");
         }
+        Selector targetSel = null;
+        Object t = p.opt("target");
+        if (nodeId == null && t instanceof JSONObject) {
+            targetSel = selectorFrom((JSONObject) t);
+        } else if (nodeId == null && t instanceof String && !((String) t).trim().isEmpty()) {
+            targetSel = selectorFrom(new JSONObject().put("text", t));
+        }
+        if (nodeId == null && t != null && t != JSONObject.NULL && targetSel == null) {
+            throw BridgeException.notSent("invalid_args",
+                    "target needs a key: text, desc, hint, text_regex, res_id or class.");
+        }
         guardInput(false);
 
         AccessibilityNodeInfo target;
-        if (nodeId != null) {
+        if (targetSel != null) {
+            target = resolveSelector(targetSel, false, true, p);
+        } else if (nodeId != null) {
             target = resolveNode(nodeId);
             if (!target.isEditable()) {
                 throw BridgeException.notSent("not_editable", "node_id " + nodeId + " is not an input field.")
@@ -2155,6 +2354,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean budgetExhausted = false;
         String method = null;
         String stoppedBy = null;
+        String stoppedMsg = null;
 
         Scan seen = scan(root, untilText, exact);
         boolean found = untilText != null && seen.match != null;
@@ -2166,13 +2366,24 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 budgetExhausted = true;
                 break;
             }
+            if (scrolls > 0) {
+                // The screen may have changed under the earlier swipes.
+                String stop = stepStop();
+                if (stop != null) {
+                    stoppedBy = stop;
+                    break;
+                }
+            }
             Step step;
             try {
                 step = scrollStep(node, dir);
             } catch (BridgeException e) {
+                // A step whose delivery is unknown makes the whole call unknown,
+                // however many scrolls went out before it.
+                if (failsWholeLoop(scrolls, e)) throw e.put("scrolls", scrolls);
                 // Earlier scrolls already moved the screen; report where it stopped.
-                if (scrolls == 0) throw e;
                 stoppedBy = e.code;
+                stoppedMsg = e.getMessage();
                 break;
             }
             method = step.method;
@@ -2218,7 +2429,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (method != null) out.put("method", method);
         if (reachedEnd) out.put("reached_end", true);
         if (budgetExhausted) out.put("budget_exhausted", true);
-        if (stoppedBy != null) out.put("stopped_by", stoppedBy);
+        if (stoppedBy != null) putStop(out, stoppedBy, stoppedMsg);
         if (untilText != null) {
             out.put("found", found);
             if (!found && !reachedEnd && !budgetExhausted && stoppedBy == null) {
@@ -2236,6 +2447,457 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
         if (match != null && match.refresh()) out.put("match", matchJson(match, matched));
         return out;
+    }
+
+    /**
+     * Refusals by a protection that a loop of inputs (scroll, read_list) can
+     * run into after its first input. Besides stopped_by they are reported as
+     * the call's error_code, the way a refusal before any input is, so no
+     * client takes the partial result for a clean one.
+     */
+    static final Set<String> GUARD_STOPS = new HashSet<>(Arrays.asList(
+            "blocked_app", "protected_ui", "paused", "server_paused", "device_locked"));
+
+    /**
+     * Whether a step that failed after done earlier ones fails the whole
+     * call: when nothing went out yet (it is the call's own refusal), and when
+     * the step's own delivery is unknown (the call can then only be unknown).
+     * Otherwise the loop stops there and reports it.
+     */
+    static boolean failsWholeLoop(int done, BridgeException e) {
+        return done == 0 || BridgeException.UNKNOWN.equals(e.outcome);
+    }
+
+    /** Records why a loop stopped; a guard refusal also becomes the call's error_code. */
+    static void putStop(JSONObject out, String stoppedBy, String message) throws Exception {
+        out.put("stopped_by", stoppedBy);
+        if (GUARD_STOPS.contains(stoppedBy)) {
+            out.put("error_code", stoppedBy);
+            out.put("error", message != null ? message : "Stopped by a protection on the phone: " + stoppedBy + ".");
+        }
+    }
+
+    // ---------------------------------------------------------------- read_list
+
+    private static final int READ_LIST_MAX_SCROLLS = 30;
+    private static final int READ_LIST_MAX_ITEMS = 500;
+    /** One more round costs the scroll, its settle and a read. */
+    private static final long READ_LIST_ROUND_MS = 1800;
+
+    /** One row of a list as read_list reports it. */
+    private static final class Row {
+        String text;
+        String desc;
+        String resId;
+        String cls;
+        final Rect b = new Rect();
+        boolean header;
+        String key;
+    }
+
+    /** within / group_selector given as a string ("#id" or a text) or an object. */
+    private static Selector selectorValue(Object v, String key) throws Exception {
+        if (v == null || v == JSONObject.NULL) return null;
+        Selector sel;
+        if (v instanceof String) {
+            if (((String) v).trim().isEmpty()) return null;
+            try {
+                sel = Selector.ofString((String) v);
+            } catch (Selector.InvalidRegex e) {
+                throw BridgeException.notSent("invalid_regex", e.getMessage());
+            }
+        } else if (v instanceof JSONObject) {
+            JSONObject o = new JSONObject(v.toString());
+            o.remove("within");
+            o.remove("index");
+            sel = selectorFrom(o);
+        } else {
+            throw BridgeException.notSent("invalid_args", key + " must be a string or an object.");
+        }
+        if (sel == null) throw BridgeException.notSent("invalid_args", key + " needs a key: text, desc, text_regex, res_id or class.");
+        return sel;
+    }
+
+    /**
+     * The rows of a list: item_res_id nodes when given, else the list's
+     * children. With item_res_id and group_selector both given, the group
+     * headers are collected too, in document order between the items, so
+     * every item still gets its group; a header inside an item is that
+     * item's own text and is not collected again.
+     */
+    private List<Row> readRows(AccessibilityNodeInfo scope, final Selector item, final Selector group, final long limit) {
+        final List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+        if (item != null) {
+            final boolean[] first = {true};
+            final Rect lastItem = new Rect();
+            final Rect b = new Rect();
+            walk(scope, n -> {
+                if (first[0]) {
+                    first[0] = false;
+                    if (n.equals(scope)) return true;
+                }
+                n.getBoundsInScreen(b);
+                if (item.resIdMatches(str(n.getViewIdResourceName()))) {
+                    nodes.add(n);
+                    lastItem.set(b);
+                } else if (group != null && !(lastItem.contains(b) && !lastItem.isEmpty())) {
+                    String[] td = shownText(n);
+                    if (group.match(td[0], td[1], "", str(n.getViewIdResourceName()), str(n.getClassName()))
+                            != Selector.NONE) {
+                        nodes.add(n);
+                    }
+                }
+                return nodes.size() < 300;
+            }, limit);
+        } else {
+            AccessibilityNodeInfo list = scope;
+            // A list often sits in a single wrapper; its rows are the wrapper's children.
+            for (int depth = 0; depth < 4; depth++) {
+                List<AccessibilityNodeInfo> kids = visibleChildren(list);
+                if (kids.size() == 1 && kids.get(0).getChildCount() >= 2) {
+                    list = kids.get(0);
+                    continue;
+                }
+                nodes.addAll(kids);
+                break;
+            }
+        }
+        List<Row> rows = new ArrayList<>();
+        for (AccessibilityNodeInfo node : nodes) {
+            if (now() >= limit) break;
+            Row r = rowOf(node, group, limit);
+            if (r != null) rows.add(r);
+        }
+        return rows;
+    }
+
+    private static List<AccessibilityNodeInfo> visibleChildren(AccessibilityNodeInfo n) {
+        List<AccessibilityNodeInfo> out = new ArrayList<>();
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo c = n.getChild(i);
+            if (c != null && c.isVisibleToUser() && !isProtectedNode(c)) out.add(c);
+        }
+        return out;
+    }
+
+    /** A row's labels, joined in reading order; null for a row that shows nothing. */
+    private Row rowOf(AccessibilityNodeInfo node, final Selector group, long limit) {
+        final List<String> texts = new ArrayList<>();
+        final List<String> descs = new ArrayList<>();
+        final boolean[] header = {false};
+        walk(node, n -> {
+            String[] td = shownText(n);
+            if (!td[0].isEmpty() && !texts.contains(td[0])) texts.add(td[0]);
+            if (!td[1].isEmpty() && !descs.contains(td[1]) && !texts.contains(td[1])) descs.add(td[1]);
+            if (group != null && !header[0] && group.match(td[0], td[1], "",
+                    str(n.getViewIdResourceName()), str(n.getClassName())) != Selector.NONE) {
+                header[0] = true;
+            }
+            return texts.size() < 40;
+        }, limit);
+        if (texts.isEmpty() && descs.isEmpty()) return null;
+        Row r = new Row();
+        r.text = clip(String.join(" | ", texts), 1000);
+        r.desc = clip(String.join(" | ", descs), 500);
+        r.resId = shortResId(node.getViewIdResourceName());
+        r.cls = ScreenTree.shortClass(node.getClassName());
+        node.getBoundsInScreen(r.b);
+        r.header = header[0];
+        r.key = ListMerge.key(r.text, r.desc, r.resId, r.cls);
+        return r;
+    }
+
+    private static boolean stopMatches(Row r, String stopText, boolean exact, java.util.regex.Pattern stopRe) {
+        if (stopText != null) {
+            String q = stopText.trim().toLowerCase(Locale.ROOT);
+            String t = r.text.toLowerCase(Locale.ROOT);
+            String d = r.desc.toLowerCase(Locale.ROOT);
+            if (exact) {
+                if (t.equals(q) || d.equals(q)) return true;
+                for (String part : t.split(" \\| ")) if (part.equals(q)) return true;
+                for (String part : d.split(" \\| ")) if (part.equals(q)) return true;
+            } else if (t.contains(q) || d.contains(q)) {
+                return true;
+            }
+        }
+        return stopRe != null && (Selector.find(stopRe, r.text) || Selector.find(stopRe, r.desc));
+    }
+
+    /** The node read_list scrolls: the container itself, a list inside it, or one around it. */
+    private static AccessibilityNodeInfo scrollTarget(AccessibilityNodeInfo container, String dir) {
+        if (container == null) return null;
+        if (container.isScrollable()) return container;
+        AccessibilityNodeInfo inner = pickScrollable(container, dir);
+        if (inner != null) return inner;
+        AccessibilityNodeInfo cur = container.getParent();
+        for (int up = 0; up < 8 && cur != null; up++) {
+            if (cur.isScrollable()) return cur;
+            cur = cur.getParent();
+        }
+        return null;
+    }
+
+    /**
+     * Collects the rows of a scrolling list: reads the visible rows, scrolls,
+     * and merges each new screen with the last one (ListMerge) until the
+     * list ends, a limit or stop condition is reached, or the foreground app
+     * changes. It never scrolls or reads another app: the package is checked
+     * after every scroll, before anything is read. Pause and the deadline are
+     * checked every round.
+     */
+    public JSONObject readList(JSONObject p, long deadline) throws Exception {
+        String dir = p.optString("direction", "down").toLowerCase(Locale.ROOT);
+        if (!dir.equals("down") && !dir.equals("up")) {
+            throw BridgeException.notSent("invalid_args", "direction must be down or up.");
+        }
+        int maxScrolls = Math.max(0, Math.min(p.optInt("max_scrolls", 10), READ_LIST_MAX_SCROLLS));
+        int maxItems = Math.max(1, Math.min(p.optInt("max_items", 100), READ_LIST_MAX_ITEMS));
+        String stopText = optStr(p, "stop_on_text");
+        boolean exact = p.optBoolean("exact", false);
+        java.util.regex.Pattern stopRe;
+        try {
+            stopRe = Selector.compile(optStr(p, "stop_regex"));
+        } catch (Selector.InvalidRegex e) {
+            throw BridgeException.notSent("invalid_regex", e.getMessage().replace("text_regex", "stop_regex"));
+        }
+        Selector within = selectorValue(p.opt("within"), "within");
+        Selector group = selectorValue(p.opt("group_selector"), "group_selector");
+        String itemResId = optStr(p, "item_res_id");
+        Selector item = itemResId == null ? null : new Selector(null, null, null, null, itemResId, null, null, null);
+        guardInput(false);
+
+        steadyScreen();
+        Snapshot before = snapshot();
+        String startPkg = before.fgPkg;
+        long loopEnd = deadline - TREE_RESERVE_MS;
+
+        List<Row> all = new ArrayList<>();
+        List<String> prevKeys = null;
+        int items = 0;
+        int scrolls = 0;
+        boolean reachedEnd = false;
+        boolean truncated = false;
+        String stoppedBy = null;
+        String method = null;
+        long at = now();
+
+        String stoppedMsg = null;
+        try {
+            while (true) {
+                if (Prefs.isPaused(this)) {
+                    stoppedBy = "paused";
+                    break;
+                }
+                if (scrolls > 0 && now() >= loopEnd) {
+                    stoppedBy = "budget";
+                    break;
+                }
+                // Another app came up (the list's row opened something, a call
+                // came in): stop before reading or scrolling it.
+                String pkg = foregroundPackage();
+                if (scrolls > 0 && !eq(pkg, startPkg)) {
+                    stoppedBy = "app_changed";
+                    break;
+                }
+                String blocked = sensitiveOnScreen();
+                if (blocked != null) {
+                    if (scrolls == 0) throw BridgeException.blockedApp(blocked);
+                    stoppedBy = "blocked_app";
+                    break;
+                }
+
+                AccessibilityNodeInfo root = getActiveRoot();
+                if (root == null) {
+                    if (scrolls == 0) {
+                        throw BridgeException.notSent("no_active_window", "No active window to read.").withScreen();
+                    }
+                    stoppedBy = "no_active_window";
+                    break;
+                }
+                AccessibilityNodeInfo container;
+                if (within != null) {
+                    List<Hit> c = bestQuality(collectMatches(root, within, loopEnd));
+                    container = c.isEmpty() ? null : c.get(0).node;
+                    if (container == null) {
+                        if (scrolls == 0) throw noMatch(within, "no container matches within");
+                        stoppedBy = "list_gone";
+                        break;
+                    }
+                } else {
+                    container = pickScrollable(root, dir);
+                    if (container == null && item != null) container = root;
+                    if (container == null) {
+                        if (scrolls == 0) {
+                            throw BridgeException.notSent("no_list",
+                                    "No scrolling list on screen; give within or item_res_id.").withScreen();
+                        }
+                        stoppedBy = "list_gone";
+                        break;
+                    }
+                }
+
+                List<Row> rows = readRows(container, item, group, loopEnd);
+                // Merged in scroll order: for "up" the rows nearest the start come last on screen.
+                if (dir.equals("up")) Collections.reverse(rows);
+                List<String> keys = new ArrayList<>(rows.size());
+                for (Row r : rows) keys.add(r.key);
+                int from = prevKeys == null ? 0 : ListMerge.merge(prevKeys, keys).fresh;
+
+                boolean stopHit = false;
+                for (int i = from; i < rows.size(); i++) {
+                    Row r = rows.get(i);
+                    if (!r.header) {
+                        if (items >= maxItems) {
+                            truncated = true;
+                            break;
+                        }
+                        items++;
+                        if (stopMatches(r, stopText, exact, stopRe)) stopHit = true;
+                    }
+                    all.add(r);
+                }
+                if (truncated) {
+                    stoppedBy = "max_items";
+                    break;
+                }
+                if (stopHit) {
+                    stoppedBy = stopText != null ? "stop_on_text" : "stop_regex";
+                    break;
+                }
+                if (prevKeys != null && from >= rows.size()) {
+                    // The scroll showed nothing new.
+                    reachedEnd = true;
+                    stoppedBy = "end";
+                    break;
+                }
+                prevKeys = keys;
+                if (scrolls >= maxScrolls) {
+                    // The list may well go on: the rows are a part of it.
+                    stoppedBy = "max_scrolls";
+                    truncated = true;
+                    break;
+                }
+                if (now() + READ_LIST_ROUND_MS > loopEnd) {
+                    stoppedBy = "budget";
+                    break;
+                }
+                // Checked again right before the gesture: the read above took
+                // time, and the swipe must not land on another app, a
+                // protected one, or a phone paused meanwhile.
+                String stop = listStop(startPkg);
+                if (stop != null) {
+                    stoppedBy = stop;
+                    break;
+                }
+
+                Step step;
+                try {
+                    step = scrollStep(scrollTarget(container, dir), dir);
+                } catch (BridgeException e) {
+                    if (failsWholeLoop(scrolls, e)) throw e.put("scrolls", scrolls);
+                    stoppedBy = e.code;
+                    stoppedMsg = e.getMessage();
+                    break;
+                }
+                method = step.method;
+                if (!step.delivered) {
+                    reachedEnd = true;
+                    stoppedBy = "end";
+                    break;
+                }
+                scrolls++;
+                at = now();
+                if (Boolean.FALSE.equals(step.moved)) {
+                    reachedEnd = true;
+                    stoppedBy = "end";
+                    break;
+                }
+                settle(at, 200, 900);
+                refreshCache();
+            }
+        } catch (Selector.RegexTimeout e) {
+            if (scrolls == 0) throw BridgeException.notSent("invalid_regex", e.getMessage() + "; simplify the pattern.");
+            stoppedBy = "invalid_regex";
+        }
+
+        // Checked once more before anything read leaves the phone.
+        if (Prefs.isPaused(this)) stoppedBy = "paused";
+        // The rows were read from the list's own app before any change; what
+        // came up after them is never captured (see return_tree below).
+        String endStop = "paused".equals(stoppedBy) ? null : listStop(startPkg);
+        if (endStop != null && GUARD_STOPS.contains(endStop) && !GUARD_STOPS.contains(stoppedBy)) {
+            stoppedBy = endStop;
+        }
+        JSONObject out = new JSONObject();
+        out.put("outcome", scrolls > 0 ? BridgeException.SENT : BridgeException.NOT_SENT);
+        out.put("scrolls", scrolls);
+        if (method != null) out.put("method", method);
+        if ("paused".equals(stoppedBy)) {
+            // Nothing read leaves the phone once it is paused.
+            out.put("error_code", "paused");
+            out.put("error", "DroidPod was paused on the phone while the list was being read.");
+            out.put("items", new JSONArray());
+            out.put("count", 0);
+            return out;
+        }
+        if (dir.equals("up")) Collections.reverse(all);
+        JSONArray arr = new JSONArray();
+        String currentGroup = null;
+        for (Row r : all) {
+            if (r.header) {
+                currentGroup = r.text.isEmpty() ? r.desc : r.text;
+                continue;
+            }
+            JSONObject o = new JSONObject();
+            o.put("text", r.text);
+            if (!r.desc.isEmpty()) o.put("desc", r.desc);
+            if (!r.resId.isEmpty()) o.put("res_id", r.resId);
+            o.put("class", r.cls);
+            o.put("bounds", boundsJson(r.b));
+            if (currentGroup != null) o.put("group", currentGroup);
+            arr.put(o);
+        }
+        out.put("items", arr);
+        out.put("count", arr.length());
+        out.put("reached_end", reachedEnd);
+        putStop(out, stoppedBy, stoppedMsg);
+        out.put("truncated", truncated);
+        out.put("package", startPkg);
+        if (p.optBoolean("return_tree", false)) {
+            if (endStop != null || "app_changed".equals(stoppedBy) || GUARD_STOPS.contains(stoppedBy)) {
+                // Never capture what came up instead of the list: another
+                // app, a protected one, or DroidPod's own screen.
+                out.put("screen_skipped", endStop != null ? endStop : stoppedBy);
+            } else {
+                JSONObject tp = new JSONObject(p.toString());
+                tp.put("return_tree", true);
+                finishAction(out, before, at, tp);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Why read_list must not touch or capture the screen now, or null: the
+     * phone was paused, another app came up, a protected app or DroidPod's
+     * own screen is showing.
+     */
+    private String listStop(String startPkg) {
+        if (Prefs.isPaused(this)) return "paused";
+        if (!eq(foregroundPackage(), startPkg)) return "app_changed";
+        return stepStop();
+    }
+
+    /** Why the next input of a loop must not go out (paused, locked, a protected screen), or null. */
+    private String stepStop() {
+        if (Prefs.isPaused(this)) return "paused";
+        try {
+            guardInput(false);
+            guardScreen(true);
+        } catch (BridgeException e) {
+            return e.code;
+        }
+        return null;
     }
 
     private JSONObject coordinateSwipe(JSONObject p) throws Exception {

@@ -201,6 +201,10 @@ func (a *App) handleVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	g.approved, g.denied = !deny, deny
 	a.mu.Unlock()
+	if !deny && form.Get("remember_owner") == "1" {
+		// See handleAuthorize: only on the owner's explicit opt-in.
+		a.issueOwnerSession(w, r, "device")
+	}
 	if deny {
 		devicePage(w, 200, cat, cat.T("device_declined_title"), esc(cat.T("device_declined_body")))
 		return

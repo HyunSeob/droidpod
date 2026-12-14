@@ -412,6 +412,8 @@ func renderConsent(w http.ResponseWriter, status int, cat *catalog, d consentDat
 		b.WriteString(`<label for="pairing_code">` + esc(cat.T("label_pairing_code")) + `</label>
 <input type="text" id="pairing_code" name="pairing_code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" placeholder="000 000" required` + autofocus + `>
 <p class="hint">` + esc(cat.T("pairing_code_hint")) + `</p>
+<label style="display:flex;gap:10px;align-items:flex-start;font-weight:400;margin-top:16px"><input type="checkbox" name="remember_owner" value="1" style="margin-top:2px;width:18px;height:18px;flex:none;accent-color:#3fb950"><span>` + esc(cat.T("remember_owner_label")) + `</span></label>
+<p class="hint">` + esc(cat.T("remember_owner_hint")) + `</p>
 <button type="submit">` + esc(cat.T("btn_approve")) + `</button>`)
 		if d.UserCode != "" {
 			b.WriteString(`<button style="background:#353d47" name="deny" value="1" formnovalidate>` + esc(cat.T("btn_decline")) + `</button>`)
@@ -589,6 +591,13 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 
 	if !a.approvePairing(w, cat, d, r.PostForm.Get("pairing_code")) {
 		return
+	}
+	// Only when the owner asked for it does this browser stay signed in as
+	// the owner (/approve). The box is unticked by default: a
+	// browser on the phone itself must never hold the cookie, since an agent
+	// driving the phone could then approve its own requests.
+	if r.PostForm.Get("remember_owner") == "1" {
+		a.issueOwnerSession(w, r, "oauth")
 	}
 
 	u, err := url.Parse(d.RedirectURI)

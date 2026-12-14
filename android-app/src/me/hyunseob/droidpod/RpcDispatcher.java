@@ -36,13 +36,14 @@ final class RpcDispatcher {
     /** Where the RPC handler puts the calling client's id among an action's parameters. */
     static final String PARAM_CALLER_ID = "_caller_id";
     private static final Set<String> MUTATING = new HashSet<>(Arrays.asList(
-            "click", "type", "scroll", "global_action", "open_app", "open_url", "reply_notification"));
+            "click", "type", "scroll", "global_action", "open_app", "open_url", "reply_notification", "read_list"));
     private static final Set<String> OVERLAY_ACTIONS = new HashSet<>(Arrays.asList(
-            "get_tree", "screenshot", "wait", "click", "type", "scroll", "global_action", "open_app", "open_url"));
+            "get_tree", "screenshot", "wait", "click", "type", "scroll", "global_action", "open_app", "open_url",
+            "read_list"));
 
     /** Actions that capture or touch whatever is on screen right now. */
     private static final Set<String> SCREEN_INPUTS = new HashSet<>(Arrays.asList(
-            "screenshot", "click", "type", "scroll"));
+            "screenshot", "click", "type", "scroll", "read_list"));
     // The condition can clear before the input returns; the original refusal still ends the hold.
     private static final Set<String> HOLD_CANCELLATIONS = new HashSet<>(Arrays.asList(
             "paused", "screen_off", "device_locked", "blocked_app", "protected_ui", "blocked_notification"));
@@ -238,8 +239,13 @@ final class RpcDispatcher {
                 if (p.has("node_id")) how = "node_id=" + p.optInt("node_id");
                 else if (p.has("text")) how = "text=\"" + shorten(p.optString("text")) + "\"";
                 else if (p.has("res_id")) how = "res_id=" + p.optString("res_id");
+                else if (p.has("desc")) how = "desc=\"" + shorten(p.optString("desc")) + "\"";
+                else if (p.has("text_regex")) how = "text_regex";
+                else if (p.has("class")) how = "class=" + shorten(p.optString("class"));
                 else how = "(" + p.optInt("x") + "," + p.optInt("y") + ")";
                 if (p.has("text") && p.has("res_id")) how += " res_id=" + p.optString("res_id");
+                if (p.has("within")) how += " within";
+                if (p.has("index")) how += " index=" + p.optInt("index");
                 return (p.optBoolean("long_click") ? "long-click " : "click ") + how;
             }
             case "type": {
@@ -247,6 +253,7 @@ final class RpcDispatcher {
                         ? (p.optBoolean("append") ? "append " : "set ") + p.optString("text").length() + " chars"
                         : "no text";
                 if (p.has("node_id")) s += " node_id=" + p.optInt("node_id");
+                else if (p.has("target")) s += " target";
                 if (p.optBoolean("submit")) s += " +submit";
                 return s;
             }
@@ -257,6 +264,10 @@ final class RpcDispatcher {
                 }
                 return p.optString("direction", "down")
                         + (p.has("until_text") ? " until \"" + shorten(p.optString("until_text")) + "\"" : "");
+            case "read_list":
+                return p.optString("direction", "down")
+                        + " max_scrolls=" + p.optInt("max_scrolls", 10)
+                        + (p.has("item_res_id") ? " item_res_id=" + shorten(p.optString("item_res_id")) : "");
             case "global_action":
                 return p.optString("action");
             case "open_app":
@@ -366,13 +377,16 @@ final class RpcDispatcher {
 
         // Reading the tree of DroidPod's own screen is allowed (the pairing code
         // is redacted); capturing its pixels or operating it is not.
-        boolean readsTree = "get_tree".equals(action) || "wait".equals(action);
+        boolean readsTree = "get_tree".equals(action) || "wait".equals(action) || "find".equals(action);
         if (readsTree || SCREEN_INPUTS.contains(action)) {
             ax.guardScreen(!readsTree);
         }
 
         if ("get_tree".equals(action)) {
             return ax.getTree(p);
+        }
+        if ("find".equals(action)) {
+            return ax.find(p);
         }
         if ("screenshot".equals(action)) {
             ax.guardPixels();
@@ -392,6 +406,9 @@ final class RpcDispatcher {
         }
         if ("global_action".equals(action)) {
             return ax.performGlobal(p);
+        }
+        if ("read_list".equals(action)) {
+            return ax.readList(p, deadline);
         }
 
         throw BridgeException.notSent("unknown_action", "Unknown action: " + action);
@@ -527,6 +544,15 @@ final class RpcDispatcher {
         if (!web && !p.optBoolean("allow_deep_link", false)) {
             throw BridgeException.notSent("deep_link_not_allowed",
                     "Only http and https open by default; " + scheme + ": needs allow_deep_link.");
+        }
+        // DroidPod's own pages act for the phone's owner; an agent never opens
+        // them on the phone itself (see SafeUrls.isOwnHost). tsfunnel refuses
+        // these too; this is the second layer.
+        String ownUrl = BridgeState.get().mcpUrl;
+        if (SafeUrls.isOwnHost(url, ownUrl)
+                || (uri.getHost() != null && SafeUrls.isOwnHost("https://" + uri.getHost(), ownUrl))) {
+            throw BridgeException.guarded("protected_ui",
+                    "DroidPod's own pages cannot be opened on the phone by an agent.");
         }
         Intent view = new Intent(Intent.ACTION_VIEW, uri);
         view.addCategory(Intent.CATEGORY_BROWSABLE);

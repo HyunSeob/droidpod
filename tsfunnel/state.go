@@ -20,6 +20,17 @@ type PersistedState struct {
 	// Pairing is the wrong-code count and lockout, kept so that a restart
 	// does not hand a guesser a fresh set of attempts.
 	Pairing *pairingState `json:"pairing,omitempty"`
+	// ScriptPolicy is what scripted automation may do (see script_policy.go).
+	// Empty means the default, scriptPolicyDefault.
+	ScriptPolicy string `json:"script_policy,omitempty"`
+	// TempScriptPolicy is a temporary elevation the owner granted from the
+	// approval page; it applies until TempScriptPolicyUntil (Unix ms) and is
+	// ignored afterwards.
+	TempScriptPolicy      string `json:"temp_script_policy,omitempty"`
+	TempScriptPolicyUntil int64  `json:"temp_script_policy_until,omitempty"`
+	// OwnerSessions are the owner's browser sessions for /approve, filed under
+	// tokenHash of the cookie value. The cookie itself is never stored.
+	OwnerSessions map[string]OwnerSessionRecord `json:"owner_sessions,omitempty"`
 }
 
 type OAuthClient struct {
@@ -73,6 +84,11 @@ func (a *App) loadState() {
 	if a.state.Tokens == nil {
 		a.state.Tokens = make(map[string]TokenRecord)
 	}
+	if a.state.OwnerSessions == nil {
+		a.state.OwnerSessions = make(map[string]OwnerSessionRecord)
+	}
+	a.normalizeScriptPolicyLocked()
+	a.purgeOwnerSessionsLocked(a.now())
 	a.hashStoredSecretsLocked()
 	a.restorePairingLocked()
 	a.adoptLegacyTokensLocked(a.now())
@@ -171,12 +187,20 @@ func (a *App) saveStateLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := a.statePath + ".tmp"
+	return writeFileAtomic(a.statePath, b)
+}
+
+// writeFileAtomic replaces path with data through a temporary file, so a
+// process killed mid-write cannot leave a truncated file behind. The file is
+// synced before it replaces the old one and the directory after, so a power
+// loss cannot bring back the old content or an empty file under the name.
+func writeFileAtomic(path string, data []byte) error {
+	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(b)
+	_, err = f.Write(data)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -187,12 +211,12 @@ func (a *App) saveStateLocked() error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, a.statePath); err != nil {
+	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
 	// Not every filesystem lets a directory be synced; the rename has
 	// happened either way.
-	if dir, err := os.Open(filepath.Dir(a.statePath)); err == nil {
+	if dir, err := os.Open(filepath.Dir(path)); err == nil {
 		_ = dir.Sync()
 		_ = dir.Close()
 	}

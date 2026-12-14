@@ -54,9 +54,13 @@
         "name": "phone_screenshot"
       },
       {
-        "description": "Click one target, delivered exactly once. Select by node_id (preferred), text (text or description; an exact match wins), res_id, or x/y. When several distinct targets match nothing is clicked: the result is not_sent / ambiguous_selector with candidates[].node_id to choose from. Returns the settled screen with window_changed and app_changed, which describe what the click led to and are not errors.",
+        "description": "Click one target, delivered exactly once. Select by node_id (preferred), x/y, or a selector: text, desc, text_regex, res_id, class, within, index (all given keys must match). When several distinct targets match and no index is given nothing is clicked: the result is not_sent / ambiguous_selector with candidates[].node_id to choose from. Returns the settled screen with window_changed and app_changed, which describe what the click led to and are not errors.",
         "inputSchema": {
           "properties": {
+            "class": {
+              "description": "Class name, short (\"EditText\") or full.",
+              "type": "string"
+            },
             "coord_space": {
               "description": "What x/y are measured in: screen pixels (default) or pixels of the last phone_screenshot image.",
               "enum": [
@@ -64,6 +68,14 @@
                 "screenshot"
               ],
               "type": "string"
+            },
+            "desc": {
+              "description": "Content description; exact match wins over substring.",
+              "type": "string"
+            },
+            "index": {
+              "description": "0-based index among the matches in reading order (top to bottom, then left to right).",
+              "type": "integer"
             },
             "long_click": {
               "type": "boolean"
@@ -81,8 +93,19 @@
               "type": "boolean"
             },
             "text": {
-              "description": "Visible text or content description. Can be combined with res_id.",
+              "description": "Visible text or content description; an exact (case-insensitive) match wins over a substring match.",
               "type": "string"
+            },
+            "text_regex": {
+              "description": "Java regular expression searched in the text or description.",
+              "type": "string"
+            },
+            "within": {
+              "description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}.",
+              "type": [
+                "string",
+                "object"
+              ]
             },
             "x": {
               "type": "integer"
@@ -96,7 +119,7 @@
         "name": "phone_click"
       },
       {
-        "description": "Set the text of the focused input field, or of node_id (any Unicode text). Existing text is replaced and reported as value_before; append:true adds to it instead. Reports value and value_matches; password fields are typed into but never read back. submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted to submit only. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no field focused the result is not_sent / no_focused_field with candidates.",
+        "description": "Set the text of the focused input field, of node_id, or of the field the target selector names (any Unicode text). Existing text is replaced and reported as value_before; append:true adds to it instead. Reports value and value_matches; password fields are typed into but never read back. submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted to submit only. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no field focused the result is not_sent / no_focused_field with candidates.",
         "inputSchema": {
           "properties": {
             "append": {
@@ -114,6 +137,40 @@
             "submit": {
               "description": "Trigger the field's IME action after typing.",
               "type": "boolean"
+            },
+            "target": {
+              "description": "Selector for the input field instead of node_id: {text, desc, hint, text_regex, res_id, class, within, index}.",
+              "properties": {
+                "class": {
+                  "type": "string"
+                },
+                "desc": {
+                  "type": "string"
+                },
+                "hint": {
+                  "type": "string"
+                },
+                "index": {
+                  "type": "integer"
+                },
+                "res_id": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "text_regex": {
+                  "type": "string"
+                },
+                "within": {
+                  "description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}.",
+                  "type": [
+                    "string",
+                    "object"
+                  ]
+                }
+              },
+              "type": "object"
             },
             "text": {
               "description": "Text to enter. Optional when submit is true.",
@@ -339,6 +396,154 @@
           "type": "object"
         },
         "name": "phone_reply_notification"
+      },
+      {
+        "description": "Collect the rows of a scrolling list in one call: reads the visible rows, scrolls, and merges each new screen with the last one (rows already seen are not repeated, repeated short texts in new rows are kept) until the list ends, max_scrolls or max_items is reached, a stop condition matches, or the foreground app changes (stopped_by app_changed: it never scrolls another app). Returns items[] {text, desc, res_id, class, bounds, group?} in on-screen order, count, scrolls, reached_end, stopped_by and truncated. Rows of apps protected by Sensitive App Guard are never read.",
+        "inputSchema": {
+          "properties": {
+            "direction": {
+              "description": "Default down.",
+              "enum": [
+                "down",
+                "up"
+              ],
+              "type": "string"
+            },
+            "exact": {
+              "description": "With stop_on_text: exact (case-insensitive) match. Default false.",
+              "type": "boolean"
+            },
+            "group_selector": {
+              "description": "Rows matching this (a text, or {text, desc, text_regex, res_id, class}) are section headers such as dates: they are not returned as items, and the rows after one carry its text as group.",
+              "type": [
+                "string",
+                "object"
+              ]
+            },
+            "item_res_id": {
+              "description": "Only rows with this resource id; their text is the row's labels joined with \" | \".",
+              "type": "string"
+            },
+            "max_items": {
+              "description": "Default 100, 1-500.",
+              "type": "integer"
+            },
+            "max_scrolls": {
+              "description": "Default 10, 0-30.",
+              "type": "integer"
+            },
+            "return_tree": {
+              "description": "Default false. true attaches the final screen.",
+              "type": "boolean"
+            },
+            "stop_on_text": {
+              "description": "Stop after the screen where a row shows this text.",
+              "type": "string"
+            },
+            "stop_regex": {
+              "description": "Stop after the screen where a row matches this Java regular expression.",
+              "type": "string"
+            },
+            "within": {
+              "description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}.",
+              "type": [
+                "string",
+                "object"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "phone_read_list"
+      },
+      {
+        "description": "Run a synchronous JavaScript (ES5.1+, no async) on the phone in one call; `return` gives result. Globals: status(), read(opts) (screen json), find(selector) -> {count, matches[]}, click(target, opts), type(text, opts), scroll(direction|opts, opts), wait(opts), globalAction(name), openApp(app), openUrl(url, opts), apps(query), notifications(opts), replyNotification(opts), readList(opts), readField(selector, {take, regex, index}), sleep(ms <= 5000), log()/console.log(), output(key, value), args. A selector is a text string or {text, desc, hint, text_regex, res_id, class, within, index}. A failing step throws an Error with code/outcome/hint/result you may catch (e.g. optional popups). The script stops for good on timeout, pause, an unknown outcome, the input cap, or blocked_app / protected_ui / device_locked / insufficient_scope. Returns {ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?, failed_call?}. With phone:read only, input functions fail with insufficient_scope. The owner's script policy may answer script_policy_blocked with an approval_url for the user; retry with approval_id once they approve.",
+        "inputSchema": {
+          "properties": {
+            "approval_id": {
+              "description": "From an earlier script_policy_blocked answer, after the user approved it.",
+              "type": "string"
+            },
+            "args": {
+              "description": "Values the script reads as the frozen global `args`.",
+              "type": "object"
+            },
+            "code": {
+              "description": "Script body (max 32 KiB). Top-level return is allowed.",
+              "type": "string"
+            },
+            "timeout_ms": {
+              "description": "Default 30000, max 60000.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        "name": "phone_script"
+      },
+      {
+        "description": "Run a saved script by name (see phone_scripts) with the same API and result as phone_script. It must be enabled and approved by the owner; otherwise the answer carries an approval_url for the user, and you retry with approval_id.",
+        "inputSchema": {
+          "properties": {
+            "approval_id": {
+              "type": "string"
+            },
+            "args": {
+              "description": "Values the script reads as the frozen global `args`.",
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "timeout_ms": {
+              "description": "Default 30000, max 60000.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "name": "phone_run_script"
+      },
+      {
+        "description": "Manage saved scripts. list and get read them (get includes code). save {name, code, description} and delete {name} need phone:control and, unless the owner's policy is full, the owner's approval: the answer then carries an approval_url for the user, and you retry with approval_id. Names match ^[a-z0-9][a-z0-9_-]{0,63}$.",
+        "inputSchema": {
+          "properties": {
+            "action": {
+              "enum": [
+                "list",
+                "get",
+                "save",
+                "delete"
+              ],
+              "type": "string"
+            },
+            "approval_id": {
+              "type": "string"
+            },
+            "code": {
+              "description": "For save.",
+              "type": "string"
+            },
+            "description": {
+              "description": "Up to 500 characters; default: the code's first // comment.",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        "name": "phone_scripts"
       }
     ]
   }

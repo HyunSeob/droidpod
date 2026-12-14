@@ -83,6 +83,8 @@ type App struct {
 	link       *localLink
 	publicBase string
 	httpClient *http.Client
+	// longHTTPClient waits for the actions with a longer budget (read_list).
+	longHTTPClient *http.Client
 
 	// pairingCode returns the 6-digit code currently shown in the Android app.
 	// It is looked up on every approval so rotating it in the app takes effect
@@ -106,6 +108,25 @@ type App struct {
 
 	webhooks *webhookSender
 	lease    *screenLease
+	// scripts are the saved scripts (scripts.json next to the state file).
+	scripts *scriptStore
+	// approvals are script actions waiting for the owner (memory only).
+	approvals map[string]*approvalRequest
+	// csrfKey signs the forms of the owner pages; it lives as long as the
+	// process, so a page from an earlier run cannot be posted.
+	csrfKey []byte
+	// ownerGate orders owner-page changes against Revoke All: a change holds
+	// it shared while it checks the session and applies, Revoke All holds it
+	// exclusively while it clears the sessions.
+	ownerGate sync.RWMutex
+	// authGen changes on every Revoke All; a caller authenticated under an
+	// earlier generation is no longer valid (see callerRevoked).
+	authGen atomic.Uint64
+	// runs are the in-flight MCP requests and scripts, by client, so Revoke
+	// All and Revoke stop them where they stand.
+	runsMu   sync.Mutex
+	runs     map[uint64]activeRun
+	runSeq   uint64
 	net      *networkManager
 	watchdog atomic.Pointer[tsWatchdog]
 }
@@ -214,15 +235,22 @@ func setupAndroidNetworkEnv() {
 
 func newApp(stateDir, localRPCURL, localSecret string) *App {
 	a := &App{
-		statePath:   filepath.Join(stateDir, "mcp-state.json"),
-		devices:     make(map[string]*deviceGrant),
-		authCodes:   make(map[string]AuthCodeRecord),
-		localRPCURL: localRPCURL,
-		link:        newLocalLink(localSecret),
-		httpClient:  &http.Client{Timeout: phoneRPCTimeout},
-		now:         time.Now,
-		bodyTimeout: publicBodyTimeout,
+		statePath:      filepath.Join(stateDir, "mcp-state.json"),
+		devices:        make(map[string]*deviceGrant),
+		authCodes:      make(map[string]AuthCodeRecord),
+		localRPCURL:    localRPCURL,
+		link:           newLocalLink(localSecret),
+		httpClient:     &http.Client{Timeout: phoneRPCTimeout},
+		longHTTPClient: &http.Client{Timeout: longPhoneRPCTimeout},
+		now:            time.Now,
+		bodyTimeout:    publicBodyTimeout,
+		approvals:      make(map[string]*approvalRequest),
+		csrfKey:        make([]byte, 32),
+		runs:           make(map[uint64]activeRun),
 	}
+	a.authGen.Store(1)
+	_, _ = rand.Read(a.csrfKey)
+	a.scripts = newScriptStore(filepath.Join(stateDir, scriptsFileName), func() time.Time { return a.now() })
 	a.pairingCode = a.fetchPairingCode
 	a.webhooks = newWebhookSender(a.isPaused)
 	a.lease = newScreenLease(func() time.Time { return a.now() })
@@ -274,7 +302,7 @@ func (a *App) authenticateBearer(r *http.Request) (rpcCaller, bool) {
 	if rec.ExpiresAt > 0 && a.now().UnixMilli() > rec.ExpiresAt {
 		return rpcCaller{}, false
 	}
-	caller := rpcCaller{ClientID: rec.ClientID, Scope: rec.Scope}
+	caller := rpcCaller{ClientID: rec.ClientID, Scope: rec.Scope, TokenHash: tokenHash(tok), AuthGen: a.authGen.Load()}
 	if c, ok := a.state.Clients[rec.ClientID]; ok {
 		caller.ClientName = c.ClientName
 	}
@@ -323,6 +351,10 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.handleMCP(w, r) {
 			return
 		}
+	}
+	if strings.HasPrefix(r.URL.Path, "/approve/") {
+		a.handleApprove(w, r)
+		return
 	}
 
 	writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found", "path": r.URL.Path})

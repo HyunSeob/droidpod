@@ -2,17 +2,17 @@
 
 # MCP tools
 
-13 tools. Results are compact text: a one-line JSON verdict, then (for anything that shows the screen) one
+17 tools. Results are compact text: a one-line JSON verdict, then (for anything that shows the screen) one
 line per node.
 
 | Tool | What it does |
 | --- | --- |
-| `phone_status` | Screen / lock / keyboard state, `screen_size`, `foreground_package`, top windows, service health (`battery_optimization_ignored`, `post_notifications_granted`, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, and `last_actions` (the 5 most recent inputs with their outcome) |
+| `phone_status` | Screen / lock / keyboard state, `screen_size`, `foreground_package`, top windows, service health (`battery_optimization_ignored`, `post_notifications_granted`, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `last_actions` (the 5 most recent inputs with their outcome) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
 | `phone_get_tree` | The current screen as a compact tree (`format: "json"` for one object per node). `only_interactive`, `max_nodes` |
 | `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG plus the real screen dimensions. Android 11+ |
 | `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`) and/or `package`, then return the screen. Use instead of polling |
-| `phone_click` | Click by `node_id`, `text`, `res_id`, or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click`. Never delivered twice |
-| `phone_type` | Set the text of the focused field or of `node_id` (any Unicode); `append`, `submit` (the field's IME action) |
+| `phone_click` | Click by `node_id`, a [selector](#selectors), or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click`. Never delivered twice |
+| `phone_type` | Set the text of the focused field, of `node_id`, or of the field a `target` [selector](#selectors) names (any Unicode); `append`, `submit` (the field's IME action) |
 | `phone_scroll` | Scroll by `direction`, keep going `until_text` is visible (optional `exact: true`), or swipe between coordinates |
 | `phone_global_action` | `back`, `home`, `recents`, `notifications`, `wake` |
 | `phone_list_apps` | Installed launchable apps, optionally filtered by `query` |
@@ -20,6 +20,10 @@ line per node.
 | `phone_open_url` | Open an `http(s)` URL (app schemes need `allow_deep_link: true`; `intent:`, `file:`, `content:` are refused) |
 | `phone_notifications` | Notifications captured in real time, screen on or off; replyable ones carry a `reply_key` |
 | `phone_reply_notification` | Answer through a notification's inline reply without opening the app; `operation_id`, `allow_duplicate` |
+| `phone_read_list` | Collect the rows of a scrolling list in one call: read, scroll, merge, repeat. See [Reading a list](#reading-a-list) |
+| `phone_script` | Run a short synchronous JavaScript on the phone in one call. See [Scripts](#scripts) |
+| `phone_run_script` | Run a saved script by `name`, with `args` |
+| `phone_scripts` | `list`, `get`, `save` or `delete` saved scripts |
 
 ## The outcome contract
 
@@ -55,6 +59,123 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
 - If an allowed input lands in a protected app (a tap on its launcher icon, a link), the input is still
   `sent`, but the screen comes back empty with `error=blocked_app`.
 
+## Selectors
+
+`phone_click`, the `target` of `phone_type`, `within` and `group_selector` of `phone_read_list`, and
+`find()` / `click()` in scripts name a node by what it shows. Every key given must match:
+
+| Key | Matches |
+| --- | --- |
+| `text` | Text or description, case-insensitive; an exact match ranks above a substring match |
+| `desc` | Description only, exact or substring |
+| `hint` | An input field's hint, exact or substring |
+| `text_regex` | A Java regular expression searched in the text, then the description. A bad pattern is `not_sent` / `invalid_regex`; a pattern that runs too long is cut off the same way |
+| `res_id` | The resource id, short (`send`) or full (`com.app:id/send`) |
+| `class` | The class name, short (`EditText`) or full |
+| `within` | Only inside a container: a string matched against the container's text or description (`"#id"` for a resource id), or an object with the keys above |
+| `index` | 0-based position among the matches in reading order (top to bottom, then left to right) |
+
+Several distinct targets and no `index` give `not_sent` / `ambiguous_selector` with `candidates[]`; nothing
+is clicked. A label inside a clickable row resolves to the row; for `phone_type` only input fields count.
+Text of a protected app's notification never matches.
+
+## Reading a list
+
+`phone_read_list` reads the visible rows of the list (the largest scrollable container, the one `within`
+names, or every node with `item_res_id`), scrolls, and merges the new screen with the previous one. The
+rows still visible after a scroll are lined up by position, so a row is returned once while a short text
+that repeats further down (`OK`, a date, an amount) is kept. A row's `text` is its labels joined with
+` | `.
+
+- Parameters: `direction` (`down` / `up`), `max_scrolls` (default 10, 0–30), `max_items` (default 100,
+  1–500), `within`, `item_res_id`, `stop_on_text` + `exact`, `stop_regex`, `group_selector`, `return_tree`
+  (default `false`).
+- It stops when the list ends (`reached_end: true`), at `max_scrolls` or `max_items` (`truncated: true`),
+  after the screen where a row matches `stop_on_text` / `stop_regex`, when its 45 s budget runs low, or when
+  the foreground app changes (`stopped_by: "app_changed"`): it never reads or scrolls another app.
+- Before every scroll it checks again that DroidPod is not paused, the same app is in front, and no
+  protected app or DroidPod's own screen is showing; whatever it finds stops the list there.
+- Rows matching `group_selector` are section headers such as dates: they are not returned, and the rows
+  after one carry its text as `group`. This works with `item_res_id` too: headers between the items are
+  collected along with them.
+- Result: `{outcome, items: [{text, desc, res_id, class, bounds, group?}], count, scrolls, reached_end,
+  stopped_by, truncated, package, screen?, screen_skipped?}`. `outcome` is `sent` once it scrolled,
+  `not_sent` if one screen was enough. Pausing DroidPod mid-list returns no items and `error_code: "paused"`.
+  A stop by a protection (`blocked_app`, `protected_ui`, `device_locked`) is also the call's `error_code`,
+  with the rows read before it. With `return_tree`, no tree is captured after `app_changed` or such a stop
+  (`screen_skipped` says why).
+- `phone_scroll` with `until_text` works the same way: a later scroll stopped by a protection reports it
+  as `stopped_by` and `error_code`, and a scroll whose delivery is unknown makes the whole call `unknown`
+  (with the number of scrolls before it), never `sent`.
+
+## Scripts
+
+`phone_script` runs synchronous JavaScript (ES5.1 and most of ES6, no `async`) in a sandbox inside
+DroidPod: no network, files, timers or modules, only the phone functions below. A script turns a dozen
+round trips into one call, and `return` gives its result.
+
+```js
+openApp("Shop");
+wait({text: "Cart"});
+click({text: "Cart"});
+var total = readField({res_id: "total"}, {regex: "([0-9,]+) won"});
+var items = readList({item_res_id: "row", max_scrolls: 5}).items;
+return {total: total, count: items.length};
+```
+
+| Function | Does |
+| --- | --- |
+| `status()`, `read(opts)` | `phone_status`; the screen as JSON (`phone_get_tree` with `format: "json"`) |
+| `find(selector)` | Read-only: `{package, count, matches: [{node_id, text, desc, hint, res_id, class, bounds, clickable, editable, enabled}]}` |
+| `readField(selector, {take, regex, index})` | One match's text (or the `take` field); with `regex`, its first group |
+| `click(target, opts)`, `type(text, opts)`, `scroll(direction or opts, opts)` | The input tools; a string target is a `text`, a number a `node_id` |
+| `wait(opts)` | `phone_wait`; throws `wait_timeout` when the condition did not hold |
+| `globalAction(name)`, `openApp(app)`, `openUrl(url, opts)`, `apps(query)` | As the tools of the same name |
+| `notifications(opts)`, `replyNotification(opts)`, `readList(opts)` | As the tools of the same name |
+| `sleep(ms)` | At most 5000 ms at a time |
+| `log(...)`, `console.log(...)`, `output(key, value)` | Collected into `logs` (200 lines) and `outputs` (100 keys) |
+| `args` | The call's `args`, frozen |
+
+- **Errors.** A step that fails without touching anything (`no_match`, `ambiguous_selector`, `wait_timeout`,
+  `not_editable`…) throws an `Error` with `code`, `outcome`, `hint` and `result`; `try` / `catch` handles
+  optional dialogs. The script stops for good, whatever it catches, on its timeout (default 30 s, max 60 s),
+  on pause, at the input cap (30 inputs), on an `unknown` outcome, and on `blocked_app`, `protected_ui`,
+  `paused`, `server_paused`, `device_locked` or `insufficient_scope`.
+- **Result.** `{ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?,
+  failed_call?}`. `outcome` is `sent` if any input went out, `unknown` if one may have, `not_sent`
+  otherwise. After `unknown`, inspect the screen before running anything again.
+- **Scope and the screen.** With `phone:read` only, input functions fail with `insufficient_scope` and
+  nothing reaches the phone. A running script holds the screen lease, so no other client's input lands in
+  the middle of it.
+- **Saved scripts.** `phone_scripts` saves a script under a name (`^[a-z0-9][a-z0-9_-]{0,63}$`, up to
+  32 KiB of code, 100 scripts) and `phone_run_script` runs it with `args`. A saved script runs only while it
+  is enabled, and only once the owner approved it (unless the policy is `full`).
+- **The owner's policy.** The phone's owner decides what runs without asking in the DroidPod app
+  (Settings → Scripts), or from an approval page when a request is reviewed:
+
+  | Policy | One-off `phone_script` | Saved scripts | Save / delete |
+  | --- | --- | --- | --- |
+  | `off` | Refused, no approval possible | Refused, no approval possible | Refused, no approval possible |
+  | `saved_only` | Needs approval each time | Approved and enabled ones run | Needs approval |
+  | `run_approve_save` (default) | Runs | Approved and enabled ones run | Needs approval |
+  | `full` | Runs | Enabled ones run | Allowed |
+
+  When approval is needed the answer is `not_sent` / `script_policy_blocked` (or `script_not_approved`)
+  with `approval_url` and `approval_id`. Give the link to the user; once they approve on that page, call
+  again with the same code or name, the same `args` and `approval_id`. The page offers *allow once*,
+  *approve and save*, *full access for 15 or 60 minutes*, a policy change, or *deny*. A request expires
+  after 5 minutes, and an *allow once* approval covers that exact code with those exact `args` from that
+  client, once; a `busy` answer does not use it up. Every owner decision applies to the version of the
+  script the owner read: if it was saved again meanwhile, the decision fails with `script_changed`.
+
+  `off` is strict: every run, save and delete answers `script_policy_blocked` with no `approval_url`,
+  an earlier *allow once* approval does not apply, and no temporary full access lifts it
+  (switching to `off` ends one that is running). Only `phone_scripts` `list` and `get` still work, so an
+  agent can see what is saved. Only the user can change the policy in the DroidPod app.
+- **Revoke.** Revoke All, or Revoke on one client in the app, stops that client's running scripts and the
+  rest of its JSON-RPC batch at once: the script ends with `revoked` and the remaining batch items answer
+  JSON-RPC error `-32001`.
+
 ## Safety behaviors
 
 - **Click:** several distinct targets for one `text` → `ambiguous_selector` with `candidates[]` instead of
@@ -70,5 +191,6 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
   makes retries idempotent, belongs to the client that chose it and stands for one message (another
   message under the same id is refused with `operation_id_conflict`); `app_acknowledged` says whether the app updated its notification within 2 s.
 - **Protections:** `blocked_app` and `blocked_notification` (Sensitive App Guard), `protected_ui` (DroidPod's own screen) and, over
-  HTTP, `503 server_paused` are refusals by design. Each `hint` says how to move on; none of them can be
+  HTTP, `503 server_paused` are refusals by design. `phone_open_url` (and a script's `openUrl`) to
+  DroidPod's own address is `protected_ui` too: an agent cannot open the owner pages on the phone. Each `hint` says how to move on; none of them can be
   switched off through MCP.

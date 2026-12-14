@@ -107,6 +107,10 @@ func routeLabel(path string) string {
 		"/.well-known/oauth-authorization-server", "/.well-known/openid-configuration":
 		return path
 	}
+	// The id names one request; it stays out of the log.
+	if strings.HasPrefix(path, "/approve/") {
+		return "/approve/(id)"
+	}
 	return "(other)"
 }
 

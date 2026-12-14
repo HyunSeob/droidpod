@@ -31,6 +31,7 @@ final class MainUiTest {
         bs.tsKeyExpiringSoon = false;
         bs.recentBackgroundKillNotice = "";
         bs.clientCount = -1;
+        bs.ownerSessionCount = -1;
         bs.clientNames = "";
         bs.pairingLockedUntilElapsed = 0L;
         bs.webhookLast = "";
@@ -266,6 +267,24 @@ final class MainUiTest {
         Check.eq("Off", ui.webhookBadge, "no webhook is off");
         in.elapsedNow = 200_000L;
         Check.eq(null, MainUi.of(in).pairingLockText, "a lock that has run out is not shown");
+
+        // A browser signed in to the owner pages is access too: Revoke All signs it out.
+        in = inputs(bs -> {
+            bs.clientCount = 0;
+            bs.ownerSessionCount = 1;
+        });
+        ui = MainUi.of(in);
+        Check.that(ui.canRevoke, "an owner browser alone still offers Revoke All");
+        Check.eq("None paired yet\nBrowsers signed in to script approvals: 1", ui.clientsText,
+                "and the owner browsers are counted");
+        Check.that(ui.st == in.st, "the pass keeps the one state it was computed from");
+        in = inputs(bs -> {
+            bs.clientCount = 0;
+            bs.ownerSessionCount = 0;
+        });
+        Check.that(!MainUi.of(in).canRevoke, "nobody with access: nothing to revoke");
+        in = inputs(bs -> bs.ownerSessionCount = -1);
+        Check.that(!MainUi.of(in).canRevoke, "unknown counts offer nothing either");
     }
 
     private static void localized() {

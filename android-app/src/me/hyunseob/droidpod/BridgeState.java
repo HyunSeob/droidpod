@@ -30,6 +30,36 @@ final class BridgeState {
         }
     }
 
+    /** One saved script as tsfunnel's control status lists it (never its code). */
+    static final class SavedScript {
+        final String name;
+        final String description;
+        final String createdBy;
+        final boolean approved;
+        final boolean enabled;
+        final long runCount;
+        /** Unix milliseconds of the last run, or 0. */
+        final long lastRunAt;
+        /**
+         * The hash of the code these flags were read for. A change from the
+         * phone carries it, so tsfunnel refuses it (script_changed) when an
+         * agent replaced the code in the meantime.
+         */
+        final String codeHash;
+
+        SavedScript(String name, String description, String createdBy, boolean approved, boolean enabled,
+                long runCount, long lastRunAt, String codeHash) {
+            this.codeHash = codeHash == null ? "" : codeHash;
+            this.name = name;
+            this.description = description;
+            this.createdBy = createdBy;
+            this.approved = approved;
+            this.enabled = enabled;
+            this.runCount = runCount;
+            this.lastRunAt = lastRunAt;
+        }
+    }
+
     static final String BG_KILL_LOW_MEMORY =
             "Android stopped DroidPod due to low memory. Keep battery usage Unrestricted.";
     static final String BG_KILL_GENERIC =
@@ -68,6 +98,8 @@ final class BridgeState {
     final int clientCount;
     /** Display names of those clients, comma separated. */
     final String clientNames;
+    /** Browsers signed in to the owner pages (script approvals), as last reported by tsfunnel; -1 while it cannot be asked. */
+    final int ownerSessionCount;
     /** Paired clients as last reported by tsfunnel. Never modified once it is here. */
     final List<ConnectedClient> connectedClients;
     /** When the pairing lockout ends, in SystemClock.elapsedRealtime() time, or 0 while pairing is open. Wrong codes on the consent page lock pairing for everyone, so the app shows it and offers to lift it. */
@@ -77,6 +109,14 @@ final class BridgeState {
     /** The last webhook delivery in words, for the app's status line; empty before the first one. */
     final String webhookLast;
     final boolean webhookLastOk;
+    /** The owner's script policy as tsfunnel reports it; empty while it cannot be asked. */
+    final String scriptPolicy;
+    /** The policy in force: scriptPolicy, or a temporary elevation above it. */
+    final String effectiveScriptPolicy;
+    /** Unix milliseconds when a temporary elevation ends, or 0 when none is active. */
+    final long tempPolicyUntil;
+    /** Saved scripts as last reported by tsfunnel. Never modified once it is here. */
+    final List<SavedScript> savedScripts;
 
     private BridgeState(Editor e) {
         funnelReady = e.funnelReady;
@@ -100,11 +140,16 @@ final class BridgeState {
         recentBackgroundKillNotice = e.recentBackgroundKillNotice;
         clientCount = e.clientCount;
         clientNames = e.clientNames;
+        ownerSessionCount = e.ownerSessionCount;
         connectedClients = e.connectedClients;
         pairingLockedUntilElapsed = e.pairingLockedUntilElapsed;
         pairingFailures = e.pairingFailures;
         webhookLast = e.webhookLast;
         webhookLastOk = e.webhookLastOk;
+        scriptPolicy = e.scriptPolicy;
+        effectiveScriptPolicy = e.effectiveScriptPolicy;
+        tempPolicyUntil = e.tempPolicyUntil;
+        savedScripts = e.savedScripts;
     }
 
     /** A working copy that an {@link #update} changes before it becomes the next state. */
@@ -130,11 +175,16 @@ final class BridgeState {
         String recentBackgroundKillNotice = "";
         int clientCount = -1;
         String clientNames = "";
+        int ownerSessionCount = -1;
         List<ConnectedClient> connectedClients = Collections.<ConnectedClient>emptyList();
         long pairingLockedUntilElapsed = 0L;
         int pairingFailures = 0;
         String webhookLast = "";
         boolean webhookLastOk = true;
+        String scriptPolicy = "";
+        String effectiveScriptPolicy = "";
+        long tempPolicyUntil = 0L;
+        List<SavedScript> savedScripts = Collections.<SavedScript>emptyList();
 
         private Editor() {
         }
@@ -161,11 +211,16 @@ final class BridgeState {
             recentBackgroundKillNotice = s.recentBackgroundKillNotice;
             clientCount = s.clientCount;
             clientNames = s.clientNames;
+            ownerSessionCount = s.ownerSessionCount;
             connectedClients = s.connectedClients;
             pairingLockedUntilElapsed = s.pairingLockedUntilElapsed;
             pairingFailures = s.pairingFailures;
             webhookLast = s.webhookLast;
             webhookLastOk = s.webhookLastOk;
+            scriptPolicy = s.scriptPolicy;
+            effectiveScriptPolicy = s.effectiveScriptPolicy;
+            tempPolicyUntil = s.tempPolicyUntil;
+            savedScripts = s.savedScripts;
         }
     }
 
@@ -191,6 +246,9 @@ final class BridgeState {
             Editor e = new Editor(current);
             edit.apply(e);
             if (e.connectedClients == null) e.connectedClients = Collections.<ConnectedClient>emptyList();
+            if (e.savedScripts == null) e.savedScripts = Collections.<SavedScript>emptyList();
+            if (e.scriptPolicy == null) e.scriptPolicy = "";
+            if (e.effectiveScriptPolicy == null) e.effectiveScriptPolicy = "";
             BridgeState next = new BridgeState(e);
             current = next;
             return next;

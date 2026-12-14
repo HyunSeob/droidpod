@@ -57,6 +57,17 @@ ScrollView
             Button "Send Test" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
           Text "Off. Add a URL to push new notifications as they arrive." color=#FF9AA4B0 size=12 top=10
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
+          LinearLayout
+            Text "Scripts" color=#FFF1F3F5 size=16
+            Text "" color=#FF56D364 size=12
+          Text "AI clients can run JavaScript on the phone in one call and save scripts to run again. The policy decides what needs your approval; a request you must approve opens as a link the client gives you." color=#FF9AA4B0 size=12 top=4
+          LinearLayout top=10
+            LinearLayout
+              Text "Policy" color=#FFF1F3F5 size=14
+              Text "Unavailable while the server is starting" color=#FF9AA4B0 size=12 top=2
+            Text "Change" color=#FF56D364 size=13 pad=10,8,2,8 disabled alpha=0.4 tappable
+          Text "" color=#FF8B96A3 size=12 top=2
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout tappable
             Text "System checks" color=#FFF1F3F5 size=16
             Text "0/5 ready · Hide" color=#FFF0B072 size=13

@@ -14,11 +14,13 @@
 > tsfunnel reports an error
   state clientCount: 1 -> 0
   state clientNames: "Claude" -> ""
+  state ownerSessionCount: -1 -> 0
   state connectedClients: [c1|Claude|1765500000] -> []
   state pairingFailures: 2 -> 0
   sent to tsfunnel: GET /control/status
 > asked again
   state clientCount: 0 -> -1
+  state ownerSessionCount: 0 -> -1
   sent to tsfunnel: GET /control/status
   state clientCount: -1 -> 1
   state clientNames: "" -> "Claude"
@@ -35,6 +37,7 @@
 > tsfunnel answers with nothing
   state clientCount: 1 -> 0
   state clientNames: "Claude" -> ""
+  state ownerSessionCount: -1 -> 0
   state connectedClients: [c1|Claude|1765500000] -> []
   state pairingFailures: 2 -> 0
   sent to tsfunnel: GET /control/status
@@ -45,6 +48,7 @@
 > tsfunnel is paused, the phone is not, and the pause call fails
   state clientCount: 1 -> -1
   state clientNames: "Claude" -> ""
+  state ownerSessionCount: 0 -> -1
   state connectedClients: [c1|Claude|1765500000] -> []
   sent to tsfunnel: GET /control/status
   sent to tsfunnel: POST /control/pause {"paused":false}

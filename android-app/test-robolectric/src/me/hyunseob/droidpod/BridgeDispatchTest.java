@@ -1,5 +1,7 @@
 package me.hyunseob.droidpod;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.KeyguardManager;
@@ -14,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.locks.Lock;
 import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -109,6 +112,23 @@ public class BridgeDispatchTest {
         Prefs.setSensitiveGuard(TestApp.app(), false);
         b.call("open_app", "{\"app\":\"com.x8bit.bitwarden\"}");
         Golden.check("rpc-open", log.text());
+    }
+
+    @Test
+    public void openUrlNeverOpensDroidPodsOwnPages() throws Exception {
+        Bridge b = new Bridge(new Transcript());
+        BridgeState.update(e -> e.mcpUrl = "https://pixel.tail1234.ts.net/mcp");
+        for (String url : new String[] {
+                "https://pixel.tail1234.ts.net/manage",
+                "HTTPS://Pixel.Tail1234.ts.net./approve?id=1",
+                "https://agent@pixel.tail1234.ts.net:443/oauth/authorize",
+        }) {
+            JSONObject r = b.dispatch("open_url", new JSONObject().put("url", url).toString());
+            assertEquals(url, "protected_ui", r.optString("error_code"));
+            assertEquals(url, BridgeException.NOT_SENT, r.optString("outcome"));
+        }
+        JSONObject other = b.dispatch("open_url", "{\"url\":\"https://other.tail1234.ts.net/manage\"}");
+        assertNotEquals("protected_ui", other.optString("error_code"));
     }
 
     @Test

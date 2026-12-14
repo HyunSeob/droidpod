@@ -56,6 +56,7 @@ ScrollView
               Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
             Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"
 > tap "Pause"
+  state ownerSessionCount: -1 -> 0
   pref paused: null -> true
   toast: "Paused. Remote access is off."
   sent to tsfunnel: GET /control/status

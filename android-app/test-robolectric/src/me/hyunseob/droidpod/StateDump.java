@@ -68,6 +68,12 @@ final class StateDump {
                 if (o instanceof BridgeState.ConnectedClient) {
                     BridgeState.ConnectedClient c = (BridgeState.ConnectedClient) o;
                     out.append(c.clientId).append('|').append(c.clientName).append('|').append(c.createdAt);
+                } else if (o instanceof BridgeState.SavedScript) {
+                    BridgeState.SavedScript sc = (BridgeState.SavedScript) o;
+                    out.append(sc.name).append(sc.approved ? "|approved" : "|unapproved")
+                            .append(sc.enabled ? "|enabled" : "|disabled").append("|runs=").append(sc.runCount)
+                            .append("|hash=").append(sc.codeHash.isEmpty() ? "-"
+                                    : sc.codeHash.substring(0, Math.min(8, sc.codeHash.length())));
                 } else {
                     out.append(o);
                 }

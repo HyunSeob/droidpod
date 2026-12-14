@@ -77,6 +77,8 @@ public class BridgeService extends Service {
 
     /** Longest a single RPC may run. tsfunnel's HTTP timeout is this plus 5 seconds. */
     private static final long MAX_BUDGET_MS = 15000;
+    /** read_list scrolls a whole list in one call; tsfunnel gives it the same longer budget. */
+    private static final long LONG_BUDGET_MS = 45000;
 
     /** Starts the service if needed. Safe to call repeatedly; a running bridge is left untouched. */
     public static void ensureStarted(Context ctx) {
@@ -417,7 +419,8 @@ public class BridgeService extends Service {
                     String action = req.optString("action", "");
                     JSONObject params = req.optJSONObject("params");
                     if (params == null) params = new JSONObject();
-                    long budget = Math.max(1000, Math.min(req.optLong("deadline_ms", MAX_BUDGET_MS), MAX_BUDGET_MS));
+                    long cap = "read_list".equals(action) ? LONG_BUDGET_MS : MAX_BUDGET_MS;
+                    long budget = Math.max(1000, Math.min(req.optLong("deadline_ms", MAX_BUDGET_MS), cap));
                     String callerName = req.optString("caller_name", "");
                     // Set here on every request, so a client cannot name another one in its arguments.
                     params.put(RpcDispatcher.PARAM_CALLER_ID, req.optString("caller_id", ""));

@@ -66,32 +66,52 @@ final class ControlClient {
             }
             JSONObject pairing = st.optJSONObject("pairing");
             long lockedForMs = pairing == null ? 0L : pairing.optLong("locked_for_ms", 0L);
-            BridgeState.update(bs -> {
-                bs.connectedClients = Collections.unmodifiableList(list);
-                bs.clientNames = names.toString();
-                bs.clientCount = st.optInt("client_count", list.size());
-                bs.pairingFailures = pairing == null ? 0 : pairing.optInt("failures", 0);
-                bs.pairingLockedUntilElapsed = lockedForMs > 0 ? SystemClock.elapsedRealtime() + lockedForMs : 0L;
-            });
+            List<BridgeState.SavedScript> scripts = new ArrayList<>();
+            JSONArray saved = st.optJSONArray("scripts");
+            for (int i = 0; saved != null && i < saved.length(); i++) {
+                JSONObject item = saved.getJSONObject(i);
+                String name = item.optString("name", "").trim();
+                if (name.isEmpty()) continue;
+                scripts.add(new BridgeState.SavedScript(name, item.optString("description", ""),
+                        item.optString("created_by", ""), item.optBoolean("approved", false),
+                        item.optBoolean("enabled", false), item.optLong("run_count", 0L),
+                        item.optLong("last_run_at", 0L), item.optString("code_hash", "")));
+            }
             JSONObject hook = st.optJSONObject("webhook");
             JSONObject last = hook == null ? null : hook.optJSONObject("last");
             // Only notification deliveries are picked up here: a test reports
             // its own result, with more detail, in sendTestWebhook.
+            String hookLine = null;
+            boolean hookOk = false;
             if (last != null && "notification".equals(last.optString("event"))
                     && last.optLong("at") != webhookLastAt) {
                 webhookLastAt = last.optLong("at");
-                boolean ok = last.optBoolean("ok", false);
-                String line = Webhooks.describeDelivery(ctx, "notification", ok, last.optInt("status", 0),
+                hookOk = last.optBoolean("ok", false);
+                hookLine = Webhooks.describeDelivery(ctx, "notification", hookOk, last.optInt("status", 0),
                         last.optString("error", ""), webhookLastAt);
-                BridgeState.update(bs -> {
-                    bs.webhookLastOk = ok;
-                    bs.webhookLast = line;
-                });
             }
             JSONObject ts = st.optJSONObject("tailscale");
-            if (ts != null) {
-                String runtimeAuthUrl = SafeUrls.tailscaleOrEmpty(ts.optString("auth_url", "").trim());
-                BridgeState.update(bs -> {
+            String runtimeAuthUrl = ts == null ? "" : SafeUrls.tailscaleOrEmpty(ts.optString("auth_url", "").trim());
+            final String line = hookLine;
+            final boolean ok = hookOk;
+            // One answer, one change: a reader never sees the clients of this
+            // answer with the scripts or the owner sessions of the last one.
+            BridgeState.update(bs -> {
+                bs.connectedClients = Collections.unmodifiableList(list);
+                bs.clientNames = names.toString();
+                bs.clientCount = st.optInt("client_count", list.size());
+                bs.ownerSessionCount = st.optInt("owner_session_count", 0);
+                bs.pairingFailures = pairing == null ? 0 : pairing.optInt("failures", 0);
+                bs.pairingLockedUntilElapsed = lockedForMs > 0 ? SystemClock.elapsedRealtime() + lockedForMs : 0L;
+                bs.scriptPolicy = st.optString("script_policy", "");
+                bs.effectiveScriptPolicy = st.optString("effective_script_policy", bs.scriptPolicy);
+                bs.tempPolicyUntil = st.optLong("temp_policy_until", 0L);
+                bs.savedScripts = Collections.unmodifiableList(scripts);
+                if (line != null) {
+                    bs.webhookLastOk = ok;
+                    bs.webhookLast = line;
+                }
+                if (ts != null) {
                     bs.tsBackendState = ts.optString("backend_state", "");
                     bs.tsOnline = ts.optBoolean("online", true);
                     bs.tsKeyExpired = ts.optBoolean("key_expired", false);
@@ -104,14 +124,19 @@ final class ControlClient {
                             && !bs.mcpUrl.isEmpty()) {
                         bs.authUrl = "";
                     }
-                });
-            }
+                }
+            });
         } catch (Exception e) {
             // tsfunnel is starting or restarting; the next poll asks again.
             BridgeState.update(bs -> {
                 bs.clientCount = -1;
+                bs.ownerSessionCount = -1;
                 bs.clientNames = "";
                 bs.connectedClients = Collections.emptyList();
+                bs.scriptPolicy = "";
+                bs.effectiveScriptPolicy = "";
+                bs.tempPolicyUntil = 0L;
+                bs.savedScripts = Collections.emptyList();
             });
         }
         BridgeService.refreshPowerAndDataState(ctx);
@@ -193,12 +218,116 @@ final class ControlClient {
         }
         BridgeState.update(bs -> {
             bs.clientCount = 0;
+            bs.ownerSessionCount = 0;
             bs.clientNames = "";
             bs.connectedClients = Collections.emptyList();
         });
         PhoneAccessibilityService.releaseScreenHold();
         PhoneAccessibilityService.hideOverlayNow();
         return res.optInt("revoked_clients", 0);
+    }
+
+    /**
+     * Sets the owner's script policy (off, saved_only, run_approve_save, full)
+     * and/or ends a temporary elevation. Blocking; call it off the main thread.
+     */
+    public static void setScriptPolicy(String policy, boolean clearTemp) throws Exception {
+        JSONObject body = new JSONObject().put("clear_temp", clearTemp);
+        if (policy != null) body.put("policy", policy);
+        JSONObject res = control("POST", "/control/script-policy", body);
+        String applied = res.optString("script_policy", "");
+        String effective = res.optString("effective_script_policy", applied);
+        long until = res.optLong("temp_policy_until", 0L);
+        BridgeState.update(bs -> {
+            bs.scriptPolicy = applied;
+            bs.effectiveScriptPolicy = effective;
+            bs.tempPolicyUntil = until;
+        });
+    }
+
+    /**
+     * The script was replaced (or deleted) since the phone read it: the change
+     * was not made, and the owner must look at the new code first.
+     */
+    static final class ScriptChangedException extends IOException {
+        ScriptChangedException() {
+            super("script_changed");
+        }
+    }
+
+    /**
+     * Approves / withdraws or enables / disables a saved script; a null flag
+     * is left as it is. codeHash is the hash of the code the owner was shown:
+     * tsfunnel changes nothing when the script holds other code now
+     * ({@link ScriptChangedException}). Blocking; call it off the main thread.
+     */
+    public static void updateScript(String name, String codeHash, Boolean approved, Boolean enabled)
+            throws Exception {
+        JSONObject body = new JSONObject().put("name", name).put("code_hash", codeHash == null ? "" : codeHash);
+        if (approved != null) body.put("approved", approved.booleanValue());
+        if (enabled != null) body.put("enabled", enabled.booleanValue());
+        JSONObject res = controlCall("POST", "/control/script-update", body, 4000);
+        int status = res.optInt("http_status", 0);
+        if (status == 409) throw new ScriptChangedException();
+        if (status != 200) throw new IOException("script-update answered " + status);
+        JSONObject s = res.optJSONObject("script");
+        if (s == null) return;
+        boolean ap = s.optBoolean("approved", false);
+        boolean en = s.optBoolean("enabled", false);
+        String hash = s.optString("code_hash", codeHash);
+        BridgeState.update(bs -> {
+            List<BridgeState.SavedScript> next = new ArrayList<>(bs.savedScripts.size());
+            for (BridgeState.SavedScript c : bs.savedScripts) {
+                next.add(c.name.equals(name)
+                        ? new BridgeState.SavedScript(c.name, c.description, c.createdBy, ap, en, c.runCount,
+                                c.lastRunAt, hash)
+                        : c);
+            }
+            bs.savedScripts = Collections.unmodifiableList(next);
+        });
+    }
+
+    /**
+     * Deletes a saved script, if it still holds the code with hash codeHash
+     * ({@link ScriptChangedException} otherwise). Blocking; call it off the
+     * main thread.
+     */
+    public static void deleteScript(String name, String codeHash) throws Exception {
+        JSONObject body = new JSONObject().put("name", name).put("code_hash", codeHash == null ? "" : codeHash);
+        JSONObject res = controlCall("POST", "/control/script-delete", body, 4000);
+        int status = res.optInt("http_status", 0);
+        if (status == 409) throw new ScriptChangedException();
+        if (status != 200 && status != 404) throw new IOException("script-delete answered " + status);
+        BridgeState.update(bs -> {
+            List<BridgeState.SavedScript> next = new ArrayList<>(bs.savedScripts.size());
+            for (BridgeState.SavedScript c : bs.savedScripts) if (!c.name.equals(name)) next.add(c);
+            bs.savedScripts = Collections.unmodifiableList(next);
+        });
+    }
+
+    /** A saved script's code and the hash of that code. */
+    static final class ScriptCode {
+        final String code;
+        final String hash;
+
+        ScriptCode(String code, String hash) {
+            this.code = code;
+            this.hash = hash;
+        }
+    }
+
+    /**
+     * A saved script's code, for the owner to read on the phone, with its
+     * hash: an approval given after reading it is bound to that code.
+     * Blocking; call it off the main thread.
+     */
+    public static ScriptCode scriptCode(String name) throws Exception {
+        JSONObject res = control("POST", "/control/script-get", new JSONObject().put("name", name));
+        JSONObject s = res.optJSONObject("script");
+        if (s == null) return new ScriptCode("", "");
+        String hash = res.optString("code_hash", "");
+        if (hash.isEmpty()) hash = s.optString("code_hash", "");
+        return new ScriptCode(s.optString("code", ""), hash);
     }
 
     /** A control call that must answer 200. */

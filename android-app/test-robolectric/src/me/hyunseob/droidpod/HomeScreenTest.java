@@ -54,6 +54,9 @@ public class HomeScreenTest {
             e.lastStatus = "Serving MCP over Tailscale Funnel.";
         }).show("live, checking clients");
         s.state("no clients", e -> e.clientCount = 0).show("live, nobody paired");
+        s.state("no client, but a browser is signed in to the script approval pages",
+                e -> e.ownerSessionCount = 1).show("Revoke All is offered for the owner browser");
+        s.state("the browser signed out", e -> e.ownerSessionCount = 0).show("nothing left to revoke");
         s.state("one client, only its name known", e -> {
             e.clientCount = 1;
             e.clientNames = "Claude";

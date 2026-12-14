@@ -219,8 +219,8 @@
     <string name="action_apply">Aplicar</string>
     <string name="dialog_revoke_client_title">¿Revocar %1$s?</string>
     <string name="dialog_revoke_client_message">Este cliente pierde el acceso de inmediato. Para volver a conectarlo, hay que aprobarlo con el código de emparejamiento.</string>
-    <string name="dialog_revoke_all_title">¿Revocar todos los clientes?</string>
-    <string name="dialog_revoke_all_message">Todos los clientes conectados pierden el acceso de inmediato. Para volver a conectarse, cada cliente debe aprobarse con el código de emparejamiento.</string>
+    <string name="dialog_revoke_all_title">¿Revocar todos los accesos?</string>
+    <string name="dialog_revoke_all_message">Todos los clientes conectados pierden el acceso de inmediato y se cierra la sesión en cualquier navegador recordado para aprobar scripts. Para volver a conectarse, cada cliente debe aprobarse con el código de emparejamiento.</string>
     <string name="dialog_reset_tailscale_title">¿Restablecer el nodo de Tailscale?</string>
     <string name="dialog_reset_tailscale_message">Esto borra el estado local de inicio de sesión de Tailscale, cualquier clave de autenticación guardada y los certificados en caché, y luego reinicia Tailscale para iniciar sesión de nuevo.\n\nLos permisos de Android y los clientes emparejados se mantienen (usa Revocar todos para desconectarlos). Si este dispositivo ya aparece en la consola de administración de Tailscale, elimínalo allí primero o su nombre de host podría cambiar (por ejemplo, droidpod-1).</string>
     <string name="dialog_incoming_title">¿Aplicar la configuración de Tailscale?</string>
@@ -308,4 +308,44 @@
         <item quantity="other">Vence en %1$d días. Desactiva la expiración de la clave en la consola de administración de Tailscale.</item>
     </plurals>
     <string name="alert_bg_kill_title">Android detuvo DroidPod</string>
+
+    <!-- Scripts & Owner Sessions -->
+    <string name="clients_owner_sessions">Navegadores con sesión iniciada para aprobar scripts: %1$d</string>
+    <string name="settings_scripts_title">Scripts</string>
+    <string name="settings_scripts_desc">Los clientes de IA pueden ejecutar JavaScript en el teléfono en una sola llamada y guardar scripts para volver a ejecutarlos. La política decide qué necesita tu aprobación; cada solicitud que debes aprobar se abre mediante un enlace que te da el cliente.</string>
+    <string name="settings_scripts_policy_label">Política</string>
+    <string name="action_change">Cambiar</string>
+    <string name="script_policy_off">Desactivado</string>
+    <string name="script_policy_saved_only">Solo scripts guardados</string>
+    <string name="script_policy_run_approve_save">Ejecutar libremente, aprobar guardados</string>
+    <string name="script_policy_full">Acceso completo</string>
+    <string name="script_policy_off_hint">Los scripts nunca se ejecutan y los clientes no pueden guardar ni eliminar ninguno, ni siquiera con una aprobación única. Aún puedes revisar y eliminar los scripts guardados aquí.</string>
+    <string name="script_policy_saved_only_hint">Solo se ejecutan los scripts guardados que hayas aprobado. Todo lo demás te pide permiso primero.</string>
+    <string name="script_policy_run_approve_save_hint">Los clientes pueden ejecutar scripts puntuales. Guardar o eliminar un script te pide permiso primero.</string>
+    <string name="script_policy_full_hint">Los clientes ejecutan y guardan scripts sin preguntar. Úsalo solo con clientes de confianza.</string>
+    <string name="script_policy_unknown">No disponible mientras el servidor se inicia</string>
+    <string name="dialog_script_policy_title">Política de scripts</string>
+    <string name="dialog_script_full_title">¿Permitir acceso completo a scripts?</string>
+    <string name="dialog_script_full_message">Los clientes emparejados ejecutarán y guardarán scripts sin preguntarte. Un script puede hacer todo lo que un cliente puede hacer paso a paso, solo que más rápido.</string>
+    <string name="scripts_temp_banner">Acceso completo hasta las %1$s</string>
+    <string name="action_end_now">Terminar ahora</string>
+    <string name="scripts_empty">No hay scripts guardados.</string>
+    <string name="script_meta_approved">Aprobado</string>
+    <string name="script_meta_not_approved">Sin aprobar</string>
+    <string name="script_meta_disabled">Desactivado</string>
+    <string name="script_meta_runs">Ejecuciones: %1$d</string>
+    <string name="script_meta_by">Por %1$s</string>
+    <string name="script_loading_code">Cargando código…</string>
+    <string name="action_approve">Aprobar</string>
+    <string name="action_withdraw_approval">Retirar aprobación</string>
+    <string name="action_enable">Activar</string>
+    <string name="action_disable">Desactivar</string>
+    <string name="action_delete">Eliminar</string>
+    <string name="dialog_delete_script_title">¿Eliminar %1$s?</string>
+    <string name="dialog_delete_script_message">Los clientes ya no podrán ejecutarlo.</string>
+    <string name="toast_script_policy_set">Política de scripts: %1$s</string>
+    <string name="toast_script_temp_ended">El acceso completo temporal terminó.</string>
+    <string name="toast_script_deleted">Se eliminó %1$s.</string>
+    <string name="toast_script_unreachable">No se pudo contactar con el servidor de DroidPod. Inténtalo de nuevo.</string>
+    <string name="toast_script_changed">El script cambió desde que se mostró. Ábrelo de nuevo y lee el código nuevo primero.</string>
 </resources>

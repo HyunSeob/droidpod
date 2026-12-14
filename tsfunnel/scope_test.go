@@ -74,6 +74,7 @@ func TestReadOnlyScopeCannotControl(t *testing.T) {
 		"phone_open_app":           {"package": "com.example"},
 		"phone_open_url":           {"url": "https://example.com"},
 		"phone_reply_notification": {"key": "k", "text": "ok"},
+		"phone_read_list":          {"direction": "down"},
 	}
 	for name, spec := range toolActions {
 		if !spec.mutating {
@@ -224,7 +225,7 @@ func TestConsentPageSaysWhatTheScopeAllows(t *testing.T) {
 		t.Errorf("read-only consent page does not describe a read-only grant, offers widening, or autofocuses on initial load:\n%s", readOnly)
 	}
 	full := page("phone:read phone:control <script>")
-	if !strings.Contains(full, "read and control the screen") || !strings.Contains(full, `name="grant_scope"`) || strings.Contains(full, "script") || strings.Contains(full, "autofocus") {
+	if !strings.Contains(full, "read and control the screen") || !strings.Contains(full, `name="grant_scope"`) || strings.Contains(full, "<script>") || strings.Contains(full, "&lt;script") || strings.Contains(full, "autofocus") {
 		t.Errorf("full consent page is wrong, shows an unknown scope, or autofocuses on initial load:\n%s", full)
 	}
 }

@@ -55,13 +55,18 @@ func injectScreenLease(raw json.RawMessage, snap *leaseSnapshot) json.RawMessage
 	if snap == nil {
 		return raw
 	}
+	return injectField(raw, "screen_lease", snap)
+}
+
+// injectField adds one top-level field to a JSON object result.
+func injectField(raw json.RawMessage, key string, value any) json.RawMessage {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var m map[string]any
 	if err := dec.Decode(&m); err != nil || m == nil {
 		return raw
 	}
-	m["screen_lease"] = snap
+	m[key] = value
 	out, err := json.Marshal(m)
 	if err != nil {
 		return raw
@@ -131,10 +136,13 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) map[string]any 
 			return errorResult(id, true, &phoneError{outcomeNotSent, "insufficient_scope",
 				"this connection was approved for " + scopeRead + " only, so it cannot use " + name})
 		}
-		var leaseTTLMs int64
 		if !hasCaller {
 			caller = rpcCaller{}
 		}
+		if spec.local {
+			return a.handleScriptTool(ctx, id, name, args, caller, hasCaller)
+		}
+		var leaseTTLMs int64
 		if a.lease != nil && hasCaller && spec.screen != screenNone {
 			release, ttl, conflict := a.lease.acquire(caller, name, spec.screen)
 			if conflict != nil {
@@ -148,10 +156,13 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) map[string]any 
 		if err != nil {
 			return errorResult(id, spec.mutating, err)
 		}
-		if name == "phone_status" && a.lease != nil {
-			if snap := a.lease.snapshot(caller.ClientID); snap != nil {
-				res = injectScreenLease(res, snap)
+		if name == "phone_status" {
+			if a.lease != nil {
+				if snap := a.lease.snapshot(caller.ClientID); snap != nil {
+					res = injectScreenLease(res, snap)
+				}
 			}
+			res = injectField(res, "scripts", a.scriptsStatus())
 		}
 		if name == "phone_screenshot" {
 			var shot struct {

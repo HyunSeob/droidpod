@@ -4,32 +4,40 @@ package main
 const mcpInstructions = "DroidPod drives a real Android phone. " +
 	"Input tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix the `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check the screen or `phone_status.last_actions` first, never blindly resend). " +
 	"Screens come as a compact tree, one line per node: `[node_id] Class \"text\" #res_id flags [l,t,r,b]`. " +
-	"Input tools already return the settled tree (`return_tree:false` skips it), so do not call `phone_get_tree` after them. " +
-	"A `node_id` is valid only for the latest tree; an old one fails with `stale_node` plus a fresh tree. " +
-	"Use `phone_wait` instead of polling, and `phone_scroll` with `until_text` to find off-screen items. " +
-	"`phone_type` replaces the field text and reports `value_before`. " +
-	"`phone_reply_notification` answers without opening the app; an identical reply within 60s is refused unless `allow_duplicate`, and `operation_id` makes retries idempotent."
+	"Input tools already return the settled tree (`return_tree:false` skips it). " +
+	"A `node_id` is valid only for the latest tree; an old one fails with `stale_node`. " +
+	"Use `phone_wait` instead of polling and `phone_read_list` to collect a whole list. " +
+	"`phone_reply_notification` answers without opening the app; an `operation_id` makes retries idempotent. " +
+	"For multi-step flows run one JavaScript `phone_script` (or a saved `phone_run_script`); if it returns `approval_url`, give it to the user and retry with `approval_id`."
 
 type toolSpec struct {
 	action   string
 	mutating bool
 	screen   screenUse
+	// local tools run in tsfunnel (the script tools) instead of being one
+	// phone action. Their steps are checked one by one, so they are listed
+	// for read-only tokens too.
+	local bool
 }
 
 var toolActions = map[string]toolSpec{
-	"phone_status":             {"status", false, screenNone},
-	"phone_get_tree":           {"get_tree", false, screenRead},
-	"phone_screenshot":         {"screenshot", false, screenRead},
-	"phone_wait":               {"wait", false, screenRead},
-	"phone_list_apps":          {"list_apps", false, screenNone},
-	"phone_notifications":      {"get_notifications", false, screenNone},
-	"phone_click":              {"click", true, screenControl},
-	"phone_type":               {"type", true, screenControl},
-	"phone_scroll":             {"scroll", true, screenControl},
-	"phone_global_action":      {"global_action", true, screenControl},
-	"phone_open_app":           {"open_app", true, screenControl},
-	"phone_open_url":           {"open_url", true, screenControl},
-	"phone_reply_notification": {"reply_notification", true, screenNone},
+	"phone_status":             {"status", false, screenNone, false},
+	"phone_get_tree":           {"get_tree", false, screenRead, false},
+	"phone_screenshot":         {"screenshot", false, screenRead, false},
+	"phone_wait":               {"wait", false, screenRead, false},
+	"phone_list_apps":          {"list_apps", false, screenNone, false},
+	"phone_notifications":      {"get_notifications", false, screenNone, false},
+	"phone_click":              {"click", true, screenControl, false},
+	"phone_type":               {"type", true, screenControl, false},
+	"phone_scroll":             {"scroll", true, screenControl, false},
+	"phone_global_action":      {"global_action", true, screenControl, false},
+	"phone_open_app":           {"open_app", true, screenControl, false},
+	"phone_open_url":           {"open_url", true, screenControl, false},
+	"phone_reply_notification": {"reply_notification", true, screenNone, false},
+	"phone_read_list":          {"read_list", true, screenControl, false},
+	"phone_script":             {"", false, screenControl, true},
+	"phone_run_script":         {"", false, screenControl, true},
+	"phone_scripts":            {"", false, screenNone, true},
 }
 
 // readOnlyTools is the tool list for a token without the control scope.
@@ -68,6 +76,31 @@ func enumProp(desc string, values ...string) map[string]any {
 
 var returnTreeProp = prop("boolean", "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.")
 
+// withinProp limits a selector to the inside of a container.
+var withinProp = map[string]any{
+	"description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}.",
+	"type":        []string{"string", "object"},
+}
+
+func selectorProp(desc string) map[string]any {
+	return map[string]any{
+		"type":        "object",
+		"description": desc,
+		"properties": map[string]any{
+			"text":       prop("string", ""),
+			"desc":       prop("string", ""),
+			"hint":       prop("string", ""),
+			"text_regex": prop("string", ""),
+			"res_id":     prop("string", ""),
+			"class":      prop("string", ""),
+			"within":     withinProp,
+			"index":      prop("integer", ""),
+		},
+	}
+}
+
+var scriptArgsProp = map[string]any{"type": "object", "description": "Values the script reads as the frozen global `args`."}
+
 var mcpTools = []map[string]any{
 	{
 		"name":        "phone_status",
@@ -93,11 +126,16 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_click",
-		"description": "Click one target, delivered exactly once. Select by node_id (preferred), text (text or description; an exact match wins), res_id, or x/y. When several distinct targets match nothing is clicked: the result is not_sent / ambiguous_selector with candidates[].node_id to choose from. Returns the settled screen with window_changed and app_changed, which describe what the click led to and are not errors.",
+		"description": "Click one target, delivered exactly once. Select by node_id (preferred), x/y, or a selector: text, desc, text_regex, res_id, class, within, index (all given keys must match). When several distinct targets match and no index is given nothing is clicked: the result is not_sent / ambiguous_selector with candidates[].node_id to choose from. Returns the settled screen with window_changed and app_changed, which describe what the click led to and are not errors.",
 		"inputSchema": schema(nil, map[string]any{
 			"node_id":     prop("integer", "node_id from the latest tree."),
-			"text":        prop("string", "Visible text or content description. Can be combined with res_id."),
+			"text":        prop("string", "Visible text or content description; an exact (case-insensitive) match wins over a substring match."),
+			"desc":        prop("string", "Content description; exact match wins over substring."),
+			"text_regex":  prop("string", "Java regular expression searched in the text or description."),
 			"res_id":      prop("string", "Resource id, short (\"send\") or full (\"pkg:id/send\")."),
+			"class":       prop("string", "Class name, short (\"EditText\") or full."),
+			"within":      withinProp,
+			"index":       prop("integer", "0-based index among the matches in reading order (top to bottom, then left to right)."),
 			"x":           prop("integer", ""),
 			"y":           prop("integer", ""),
 			"coord_space": enumProp("What x/y are measured in: screen pixels (default) or pixels of the last phone_screenshot image.", "screen", "screenshot"),
@@ -107,10 +145,11 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_type",
-		"description": "Set the text of the focused input field, or of node_id (any Unicode text). Existing text is replaced and reported as value_before; append:true adds to it instead. Reports value and value_matches; password fields are typed into but never read back. submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted to submit only. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no field focused the result is not_sent / no_focused_field with candidates.",
+		"description": "Set the text of the focused input field, of node_id, or of the field the target selector names (any Unicode text). Existing text is replaced and reported as value_before; append:true adds to it instead. Reports value and value_matches; password fields are typed into but never read back. submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted to submit only. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no field focused the result is not_sent / no_focused_field with candidates.",
 		"inputSchema": schema(nil, map[string]any{
 			"text":        prop("string", "Text to enter. Optional when submit is true."),
 			"node_id":     prop("integer", "Input field from the latest tree. Default: the focused field."),
+			"target":      selectorProp("Selector for the input field instead of node_id: {text, desc, hint, text_regex, res_id, class, within, index}."),
 			"append":      prop("boolean", "Add to the existing text instead of replacing it."),
 			"submit":      prop("boolean", "Trigger the field's IME action after typing."),
 			"return_tree": returnTreeProp,
@@ -194,6 +233,53 @@ var mcpTools = []map[string]any{
 			"message":         prop("string", ""),
 			"operation_id":    prop("string", "Idempotency key chosen by the caller."),
 			"allow_duplicate": prop("boolean", "Send even if this exact message just went to the same conversation."),
+		}),
+	},
+	{
+		"name":        "phone_read_list",
+		"description": "Collect the rows of a scrolling list in one call: reads the visible rows, scrolls, and merges each new screen with the last one (rows already seen are not repeated, repeated short texts in new rows are kept) until the list ends, max_scrolls or max_items is reached, a stop condition matches, or the foreground app changes (stopped_by app_changed: it never scrolls another app). Returns items[] {text, desc, res_id, class, bounds, group?} in on-screen order, count, scrolls, reached_end, stopped_by and truncated. Rows of apps protected by Sensitive App Guard are never read.",
+		"inputSchema": schema(nil, map[string]any{
+			"direction":      enumProp("Default down.", "down", "up"),
+			"max_scrolls":    prop("integer", "Default 10, 0-30."),
+			"max_items":      prop("integer", "Default 100, 1-500."),
+			"within":         withinProp,
+			"item_res_id":    prop("string", "Only rows with this resource id; their text is the row's labels joined with \" | \"."),
+			"stop_on_text":   prop("string", "Stop after the screen where a row shows this text."),
+			"exact":          prop("boolean", "With stop_on_text: exact (case-insensitive) match. Default false."),
+			"stop_regex":     prop("string", "Stop after the screen where a row matches this Java regular expression."),
+			"group_selector": map[string]any{"type": []string{"string", "object"}, "description": "Rows matching this (a text, or {text, desc, text_regex, res_id, class}) are section headers such as dates: they are not returned as items, and the rows after one carry its text as group."},
+			"return_tree":    prop("boolean", "Default false. true attaches the final screen."),
+		}),
+	},
+	{
+		"name":        "phone_script",
+		"description": "Run a synchronous JavaScript (ES5.1+, no async) on the phone in one call; `return` gives result. Globals: status(), read(opts) (screen json), find(selector) -> {count, matches[]}, click(target, opts), type(text, opts), scroll(direction|opts, opts), wait(opts), globalAction(name), openApp(app), openUrl(url, opts), apps(query), notifications(opts), replyNotification(opts), readList(opts), readField(selector, {take, regex, index}), sleep(ms <= 5000), log()/console.log(), output(key, value), args. A selector is a text string or {text, desc, hint, text_regex, res_id, class, within, index}. A failing step throws an Error with code/outcome/hint/result you may catch (e.g. optional popups). The script stops for good on timeout, pause, an unknown outcome, the input cap, or blocked_app / protected_ui / device_locked / insufficient_scope. Returns {ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?, failed_call?}. With phone:read only, input functions fail with insufficient_scope. The owner's script policy may answer script_policy_blocked with an approval_url for the user; retry with approval_id once they approve.",
+		"inputSchema": schema([]string{"code"}, map[string]any{
+			"code":        prop("string", "Script body (max 32 KiB). Top-level return is allowed."),
+			"args":        scriptArgsProp,
+			"timeout_ms":  prop("integer", "Default 30000, max 60000."),
+			"approval_id": prop("string", "From an earlier script_policy_blocked answer, after the user approved it."),
+		}),
+	},
+	{
+		"name":        "phone_run_script",
+		"description": "Run a saved script by name (see phone_scripts) with the same API and result as phone_script. It must be enabled and approved by the owner; otherwise the answer carries an approval_url for the user, and you retry with approval_id.",
+		"inputSchema": schema([]string{"name"}, map[string]any{
+			"name":        prop("string", ""),
+			"args":        scriptArgsProp,
+			"timeout_ms":  prop("integer", "Default 30000, max 60000."),
+			"approval_id": prop("string", ""),
+		}),
+	},
+	{
+		"name":        "phone_scripts",
+		"description": "Manage saved scripts. list and get read them (get includes code). save {name, code, description} and delete {name} need phone:control and, unless the owner's policy is full, the owner's approval: the answer then carries an approval_url for the user, and you retry with approval_id. Names match ^[a-z0-9][a-z0-9_-]{0,63}$.",
+		"inputSchema": schema([]string{"action"}, map[string]any{
+			"action":      enumProp("", "list", "get", "save", "delete"),
+			"name":        prop("string", ""),
+			"description": prop("string", "Up to 500 characters; default: the code's first // comment."),
+			"code":        prop("string", "For save."),
+			"approval_id": prop("string", ""),
 		}),
 	},
 }

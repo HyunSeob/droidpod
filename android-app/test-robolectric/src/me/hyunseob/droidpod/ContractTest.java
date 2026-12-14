@@ -51,6 +51,8 @@ public class ContractTest {
         Set<String> onScreen = new TreeSet<>();
         for (String[] row : rows("tool-actions.txt", 4)) {
             String action = row[1];
+            // "-" is a tool tsfunnel runs itself (the script tools); the app only sees its steps.
+            if (action.equals("-")) continue;
             assertTrue(action + ": input must be yes or no", row[2].equals("yes") || row[2].equals("no"));
             assertTrue(action + ": screen must be none, read or control",
                     row[3].equals("none") || row[3].equals("read") || row[3].equals("control"));

@@ -60,6 +60,9 @@
     <string name="cert_wait_initial">%1$s (보통 20–45초)…</string>
     <string name="cert_wait_elapsed">%1$s (보통 20–45초 · %2$d초)</string>
     <string name="cert_wait_slow">%1$s (계속 진행 중 · %2$d초)</string>
+    <string name="cert_error_network">Let\'s Encrypt에 연결할 수 없습니다. 모바일 데이터/DNS를 확인하거나 Wi-Fi로 시도해 보세요. 자동으로 재시도합니다.</string>
+    <string name="cert_error_rate_limit">Let\'s Encrypt 요청 한도에 도달했습니다. 잠시 후 자동으로 재시도합니다.</string>
+    <string name="cert_error_generic">인증서 요청에 실패했습니다. 자동으로 재시도합니다.</string>
 
     <!-- Home Status Hero Banner -->
     <string name="mode_public_funnel">Public Funnel</string>
@@ -90,6 +93,7 @@
     <string name="banner_https_setup_title">HTTPS 설정 필요</string>
     <string name="banner_funnel_setup_title">Funnel 설정 필요</string>
     <string name="banner_cert_title">HTTPS 인증서 발급 중…</string>
+    <string name="banner_cert_retrying_title">HTTPS 인증서 재시도 중…</string>
     <string name="banner_cert_detail">Tailscale 연결됨 · %1$s</string>
     <string name="banner_starting_listener_title">리스너 시작 중…</string>
     <string name="banner_connecting_title">Tailscale에 연결 중…</string>

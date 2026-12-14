@@ -28,11 +28,13 @@
 > tsfunnel says: CERT_PROVISIONING=pixel.tail1234.ts.net
 > tsfunnel says: CERT_ERROR=acme: too many requests
   state lastStatus: "Getting a Let's Encrypt certificate… The first time can take a minute." -> "Certificate request failed, retrying: acme: too many requests"
+  state certError: "" -> "acme: too many requests"
   status notification: "Certificate request failed, retrying: acme: too many requests"
 > tsfunnel says: CERT_ERROR=acme: too many requests
 > tsfunnel says: CERT_READY=pixel.tail1234.ts.net
   state certProvisioning: true -> false
   state certProvisioningSince: now-5000ms -> 0
+  state certError: "acme: too many requests" -> ""
 > tsfunnel says: FUNNEL_LISTENING
 > tsfunnel says: READY Funnel listening on https://pixel.tail1234.ts.net/mcp
   state funnelReady: false -> true

@@ -21,6 +21,7 @@ final class RulesTest {
         bs.funnelHelpUrl = "";
         bs.certProvisioning = false;
         bs.certProvisioningSince = 0L;
+        bs.certError = "";
         bs.tsOnline = true;
         bs.tsKeyExpired = false;
         bs.tsKeyExpiryAt = 0L;
@@ -53,6 +54,19 @@ final class RulesTest {
         Check.eq(5000L, BridgeState.get().certProvisioningSince, "from the time of the first such event");
         o = apply(bs -> bs.certProvisioningSince = 1000L, "CERT_PROVISIONING=p.ts.net", false);
         Check.eq(1000L, BridgeState.get().certProvisioningSince, "a second one keeps the first time");
+        o = apply(bs -> bs.certProvisioning = true, "CERT_ERROR=acme.GetReg: i/o timeout", false);
+        Check.eq("acme.GetReg: i/o timeout", BridgeState.get().certError, "CERT_ERROR records the last error");
+        o = apply(bs -> {
+            bs.certProvisioning = true;
+            bs.certError = "acme.GetReg: i/o timeout";
+        }, "CERT_PROVISIONING=p.ts.net", false);
+        Check.eq("acme.GetReg: i/o timeout", BridgeState.get().certError,
+                "a retry keeps the last cert error visible until it succeeds");
+        o = apply(bs -> {
+            bs.certProvisioning = true;
+            bs.certError = "acme.GetReg: i/o timeout";
+        }, "CERT_READY=p.ts.net", false);
+        Check.eq("", BridgeState.get().certError, "CERT_READY clears the cert error");
 
         o = apply(bs -> bs.funnelReady = true, "TS_OFFLINE=status_error", false);
         Check.that(BridgeState.get().funnelReady && !BridgeState.get().tsOnline, "a passing outage keeps the listener ready");
@@ -70,6 +84,24 @@ final class RulesTest {
         o = apply(bs -> bs.mcpUrl = "https://p.ts.net/mcp", "TS_ONLINE", true);
         Check.that(BridgeState.get().funnelReady, "TS_ONLINE with a link is ready");
         Check.eq("Serving MCP on your Tailnet only.", o.status, "with the mode's status");
+        o = apply(bs -> {
+            bs.mcpUrl = "https://p.ts.net/mcp";
+            bs.certProvisioning = true;
+            bs.certError = "acme.GetReg: i/o timeout";
+            bs.tsOnline = false;
+        }, "TS_ONLINE", false);
+        Check.that(BridgeState.get().tsOnline && !BridgeState.get().funnelReady && BridgeState.get().certProvisioning,
+                "TS_ONLINE while cert provisioning is still active does not mark the listener ready");
+        Check.eq("acme.GetReg: i/o timeout", BridgeState.get().certError,
+                "and keeps the cert error visible until READY or CERT_READY");
+        Check.eq(null, o.status, "without overwriting the cert status");
+        o = apply(bs -> {
+            bs.mcpUrl = "https://p.ts.net/mcp";
+            bs.setupError = "Funnel is off";
+            bs.tsOnline = false;
+        }, "TS_ONLINE", false);
+        Check.that(BridgeState.get().tsOnline && !BridgeState.get().funnelReady,
+                "TS_ONLINE with an active setup error does not mark the listener ready");
 
         o = apply(bs -> { }, "TS_LOGIN_URL=https://evil.example.com/a/1", false);
         Check.eq("", BridgeState.get().authUrl, "a sign-in link outside Tailscale is dropped");

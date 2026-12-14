@@ -411,6 +411,7 @@ public class BridgeService extends Service {
                 : new Notification.Builder(this);
         return b.setContentTitle(getString(R.string.app_name))
                 .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setSmallIcon(R.drawable.ic_stat_droidpod)
                 .setContentIntent(launchMainIntent(this))
                 .setOngoing(true)

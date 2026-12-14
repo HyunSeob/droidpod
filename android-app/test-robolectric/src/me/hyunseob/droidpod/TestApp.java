@@ -55,6 +55,7 @@ final class TestApp {
             e.funnelHelpUrl = "";
             e.certProvisioning = false;
             e.certProvisioningSince = 0L;
+            e.certError = "";
             e.serviceRunning = false;
             e.tsOnline = true;
             e.tsBackendState = "";

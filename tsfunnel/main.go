@@ -7,13 +7,17 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -25,6 +29,7 @@ import (
 	"tailscale.com/ipn/localapi"
 	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
+	"tailscale.com/tsweb"
 )
 
 // AuthCodeRecord has no challenge method: S256 is the only one accepted.
@@ -143,7 +148,13 @@ func init() {
 		}
 		pair, err := h.LocalBackend().GetCertPEMWithValidity(r.Context(), domain, minValidity)
 		if err != nil {
-			log.Printf("[ACME] GetCertPEMWithValidity(%s) error: %v", domain, err)
+			log.Printf("[ACME] GetCertPEMWithValidity(%s) error: %s", domain, formatCertError(err))
+			if hs, ok := errors.AsType[tsweb.HTTPStatuser](err); ok {
+				resp := hs.HTTPStatus()
+				maps.Copy(w.Header(), resp.Header)
+				http.Error(w, resp.Msg, resp.Code)
+				return
+			}
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -163,16 +174,13 @@ func init() {
 }
 
 func setupAndroidNetworkEnv() {
-	// Android lacks /etc/resolv.conf; configure Go pure-Go DNS resolver directly.
+	// Android lacks /etc/resolv.conf; configure Go pure-Go DNS resolver to use
+	// Android's active LinkProperties DNS servers first, with real-response
+	// failover to interleaved IPv4/IPv6 public DNS and IP-literal DoH.
+	updateAndroidDNS(os.Getenv("ANDROID_DNS"))
 	net.DefaultResolver = &net.Resolver{
 		PreferGo: true,
-		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-			d := net.Dialer{Timeout: 5 * time.Second}
-			if conn, err := d.DialContext(ctx, "udp", "1.1.1.1:53"); err == nil {
-				return conn, nil
-			}
-			return d.DialContext(ctx, "udp", "8.8.8.8:53")
-		},
+		Dial:     androidDNS.Dial,
 	}
 
 	// Ensure Android Conscrypt / system CA certs are visible to Go's crypto/x509.
@@ -438,7 +446,7 @@ func main() {
 	// Provision the Let's Encrypt cert up front so the first client request
 	// does not stall on ACME, and so the app can show progress meanwhile.
 	go func() {
-		warmCert(lc, dnsName)
+		warmCert(lc, dnsName, app.net.certWakeCh())
 		if mode == modeTailnet {
 			emit("READY Tailnet-only listening on %s/mcp", app.publicBase)
 		} else {
@@ -532,22 +540,156 @@ func clearFunnel(sc *ipn.ServeConfig) bool {
 	return true
 }
 
-func warmCert(lc *local.Client, domain string) {
-	backoff := 15 * time.Second
+const (
+	certInitialBackoff  = 15 * time.Second
+	certMaxBackoff      = 10 * time.Minute
+	certWakeMinInterval = 5 * time.Second
+	certMaxErrorLen     = 200
+)
+
+var certURLPattern = regexp.MustCompile(`https?://[^\s"'<>]+`)
+
+// formatCertError strips redundant in-process localapi HTTP wrappers, removes
+// URL paths/queries (keeping only host), and flattens whitespace so CERT_ERROR
+// and logs stay concise without leaking URL paths or query parameters.
+func formatCertError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.Join(strings.Fields(err.Error()), " ")
+	msg = strings.TrimPrefix(msg, "500 Internal Server Error: ")
+	msg = strings.TrimPrefix(msg, "429 Too Many Requests: ")
+	msg = certURLPattern.ReplaceAllStringFunc(msg, func(raw string) string {
+		trimmed := strings.TrimRight(raw, ".,:;)]}")
+		suffix := raw[len(trimmed):]
+		u, uerr := url.Parse(trimmed)
+		if uerr != nil || u.Host == "" {
+			return "[redacted-url]" + suffix
+		}
+		return u.Host + suffix
+	})
+	return clipText(strings.TrimSpace(msg), certMaxErrorLen)
+}
+
+func certRetryDelay(backoff, retryAfter time.Duration, rateLimited bool) time.Duration {
+	if rateLimited && retryAfter > backoff {
+		return retryAfter
+	}
+	return backoff
+}
+
+func certRateLimitWait(err error) (time.Duration, bool) {
+	if err == nil {
+		return 0, false
+	}
+	if d, ok := local.RateLimitRetryAfter(err); ok {
+		return d, true
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "429") ||
+		strings.Contains(lower, "too many requests") ||
+		strings.Contains(lower, "ratelimited") ||
+		strings.Contains(lower, "rate limit") {
+		return 0, true
+	}
+	return 0, false
+}
+
+func warmCert(lc *local.Client, domain string, wake <-chan struct{}) {
+	warmCertLoop(
+		context.Background(),
+		domain,
+		func(ctx context.Context) error {
+			cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+			defer cancel()
+			_, _, err := lc.CertPair(cctx, domain)
+			return err
+		},
+		wake,
+		certInitialBackoff,
+		certMaxBackoff,
+		certWakeMinInterval,
+	)
+}
+
+func warmCertLoop(
+	ctx context.Context,
+	domain string,
+	fetch func(context.Context) error,
+	wake <-chan struct{},
+	initialBackoff, maxBackoff, wakeMinInterval time.Duration,
+) {
+	backoff := initialBackoff
 	for {
+		if ctx.Err() != nil {
+			return
+		}
+		// Drain any stale wake signal from before this attempt starts.
+		select {
+		case <-wake:
+		default:
+		}
 		emit("CERT_PROVISIONING=%s", domain)
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		_, _, err := lc.CertPair(ctx, domain)
-		cancel()
+		err := fetch(ctx)
 		if err == nil {
 			emit("CERT_READY=%s", domain)
 			return
 		}
-		emit("CERT_ERROR=%v", err)
-		time.Sleep(backoff)
+		emit("CERT_ERROR=%s", formatCertError(err))
+
+		retryAfter, rateLimited := certRateLimitWait(err)
+		wait := certRetryDelay(backoff, retryAfter, rateLimited)
 		// Stay well under Let's Encrypt's failed-validation limits.
-		if backoff *= 2; backoff > 10*time.Minute {
-			backoff = 10 * time.Minute
+		if backoff *= 2; backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+
+		timer := time.NewTimer(wait)
+		var minGate <-chan time.Time
+		var minTimer *time.Timer
+		if !rateLimited && wake != nil && wakeMinInterval > 0 {
+			minTimer = time.NewTimer(wakeMinInterval)
+			minGate = minTimer.C
+		}
+
+		woke := false
+		minPassed := wakeMinInterval <= 0
+		pendingWake := false
+	waitLoop:
+		for {
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				if minTimer != nil {
+					minTimer.Stop()
+				}
+				return
+			case <-timer.C:
+				break waitLoop
+			case <-minGate:
+				minPassed = true
+				minGate = nil
+				if pendingWake {
+					woke = true
+					break waitLoop
+				}
+			case <-wake:
+				if rateLimited {
+					continue
+				}
+				if minPassed {
+					woke = true
+					break waitLoop
+				}
+				pendingWake = true
+			}
+		}
+		timer.Stop()
+		if minTimer != nil {
+			minTimer.Stop()
+		}
+		if woke {
+			backoff = initialBackoff
 		}
 	}
 }

@@ -248,8 +248,12 @@ final class MainUi {
             ui.tsState = WAITING;
             if (st.certProvisioning) {
                 ui.tsSubDone = s.get(UiStrings.Key.TS_STEP_SUB_CONNECTED);
-                ui.tsSubProgress = certWait(s.get(UiStrings.Key.TS_STEP_SUB_CERT_PREFIX),
-                        st.certProvisioningSince, in.elapsedNow, s);
+                if (!st.certError.isEmpty()) {
+                    ui.tsSubProgress = certErrorDetail(st.certError, s);
+                } else {
+                    ui.tsSubProgress = certWait(s.get(UiStrings.Key.TS_STEP_SUB_CERT_PREFIX),
+                            st.certProvisioningSince, in.elapsedNow, s);
+                }
             } else if (!st.mcpUrl.isEmpty()) {
                 ui.tsSubDone = s.get(UiStrings.Key.TS_STEP_SUB_CONNECTED);
                 ui.tsSubProgress = s.get(tailnetOnly
@@ -307,10 +311,16 @@ final class MainUi {
             ui.statusDetail = lastStatus;
             ui.statusButton(s.get(UiStrings.Key.ACTION_CONFIGURE), true, new Action(Act.OPEN_TAILSCALE, target));
         } else if (st.certProvisioning) {
-            ui.banner(Tone.PLAIN, true, Tone.GREEN, Tone.PLAIN);
-            ui.statusTitle = s.get(UiStrings.Key.BANNER_CERT_TITLE);
-            ui.statusDetail = s.get(UiStrings.Key.BANNER_CERT_DETAIL,
-                    certWait("Let's Encrypt", st.certProvisioningSince, in.elapsedNow, s));
+            if (!st.certError.isEmpty()) {
+                ui.banner(Tone.AMBER, true, Tone.AMBER, Tone.AMBER);
+                ui.statusTitle = s.get(UiStrings.Key.BANNER_CERT_RETRYING_TITLE);
+                ui.statusDetail = certErrorDetail(st.certError, s);
+            } else {
+                ui.banner(Tone.PLAIN, true, Tone.GREEN, Tone.PLAIN);
+                ui.statusTitle = s.get(UiStrings.Key.BANNER_CERT_TITLE);
+                ui.statusDetail = s.get(UiStrings.Key.BANNER_CERT_DETAIL,
+                        certWait("Let's Encrypt", st.certProvisioningSince, in.elapsedNow, s));
+            }
             ui.statusButton(s.get(paused ? UiStrings.Key.ACTION_RESUME : UiStrings.Key.ACTION_PAUSE),
                     paused, new Action(Act.TOGGLE_PAUSE));
         } else {
@@ -455,5 +465,30 @@ final class MainUi {
         return sec > 0L
                 ? s.get(UiStrings.Key.CERT_WAIT_ELAPSED, prefix, sec)
                 : s.get(UiStrings.Key.CERT_WAIT_INITIAL, prefix);
+    }
+
+    private static final int MAX_CERT_ERROR_CHARS = 140;
+
+    static String certErrorDetail(String rawError, UiStrings s) {
+        String clean = rawError == null ? "" : rawError.trim();
+        if (clean.isEmpty()) return s.get(UiStrings.Key.CERT_ERROR_GENERIC);
+        String lower = clean.toLowerCase(java.util.Locale.US);
+        String hint;
+        if (lower.contains("429") || lower.contains("too many requests")
+                || lower.contains("ratelimited") || lower.contains("rate limit")) {
+            hint = s.get(UiStrings.Key.CERT_ERROR_RATE_LIMIT);
+        } else if (lower.contains("timeout") || lower.contains("deadline")
+                || lower.contains("lookup") || lower.contains("no such host")
+                || lower.contains("unreachable") || lower.contains("refused")
+                || lower.contains("reset") || lower.contains("no route")
+                || lower.contains("dial") || lower.contains("eof")) {
+            hint = s.get(UiStrings.Key.CERT_ERROR_NETWORK);
+        } else {
+            hint = s.get(UiStrings.Key.CERT_ERROR_GENERIC);
+        }
+        String clipped = clean.length() > MAX_CERT_ERROR_CHARS
+                ? clean.substring(0, MAX_CERT_ERROR_CHARS) + "…"
+                : clean;
+        return hint + "\n" + clipped;
     }
 }

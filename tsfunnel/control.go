@@ -261,6 +261,7 @@ func (a *App) controlHandler() http.Handler {
 		var body struct {
 			Ifaces       string `json:"ifaces"`
 			DefaultIface string `json:"default_iface"`
+			DNS          string `json:"dns"`
 			Online       *bool  `json:"online"`
 			Reason       string `json:"reason"`
 		}
@@ -273,7 +274,7 @@ func (a *App) controlHandler() http.Handler {
 			online = *body.Online
 		}
 		rctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		rebound, err := a.net.applyUpdate(rctx, body.Ifaces, body.DefaultIface, online, strings.TrimSpace(body.Reason))
+		rebound, err := a.net.applyUpdate(rctx, body.Ifaces, body.DefaultIface, body.DNS, online, strings.TrimSpace(body.Reason))
 		cancel()
 		if rebound {
 			if wd := a.watchdog.Load(); wd != nil {

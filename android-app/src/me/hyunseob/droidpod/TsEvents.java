@@ -54,10 +54,12 @@ final class TsEvents {
         }
         if ((v = marker(event, "FUNNEL_ERROR=")) != null) {
             bs.setupError = v;
+            bs.certError = "";
             return status(text.get(UiStrings.Key.STATUS_FUNNEL_NOT_ENABLED));
         }
         if ((v = marker(event, "TAILNET_ERROR=")) != null) {
             bs.setupError = v;
+            bs.certError = "";
             return status(text.get(UiStrings.Key.STATUS_TAILNET_HTTPS_NOT_ENABLED));
         }
         if (event.equals("FUNNEL_LISTENING") || event.equals("TAILNET_LISTENING")) {
@@ -78,11 +80,13 @@ final class TsEvents {
             return status(text.get(UiStrings.Key.STATUS_CERT_PROVISIONING));
         }
         if ((v = marker(event, "CERT_ERROR=")) != null) {
+            bs.certError = v;
             return status(text.get(UiStrings.Key.STATUS_CERT_RETRYING, v));
         }
         if (marker(event, "CERT_READY=") != null) {
             bs.certProvisioning = false;
             bs.certProvisioningSince = 0L;
+            bs.certError = "";
             return NOTHING;
         }
         if (event.startsWith("READY Funnel listening")) {
@@ -114,7 +118,9 @@ final class TsEvents {
             bs.tsOnline = true;
             bs.tsKeyExpired = false;
             bs.authUrl = "";
-            if (bs.mcpUrl.isEmpty()) return statusAndAlert(null);
+            if (bs.mcpUrl.isEmpty() || bs.certProvisioning || !bs.setupError.isEmpty()) {
+                return statusAndAlert(null);
+            }
             bs.funnelReady = true;
             return statusAndAlert(text.get(tailnetOnly
                     ? UiStrings.Key.STATUS_SERVING_TAILNET
@@ -135,6 +141,9 @@ final class TsEvents {
         bs.tsOnline = true;
         bs.tsKeyExpired = false;
         bs.authUrl = "";
+        bs.certProvisioning = false;
+        bs.certProvisioningSince = 0L;
+        bs.certError = "";
     }
 
     /** The value of an event that opens with key, or null for any other event. */

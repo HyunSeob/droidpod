@@ -50,6 +50,9 @@ final class AndroidStrings implements UiStrings {
             case CERT_WAIT_INITIAL: return R.string.cert_wait_initial;
             case CERT_WAIT_ELAPSED: return R.string.cert_wait_elapsed;
             case CERT_WAIT_SLOW: return R.string.cert_wait_slow;
+            case CERT_ERROR_NETWORK: return R.string.cert_error_network;
+            case CERT_ERROR_RATE_LIMIT: return R.string.cert_error_rate_limit;
+            case CERT_ERROR_GENERIC: return R.string.cert_error_generic;
             case MODE_PUBLIC_FUNNEL: return R.string.mode_public_funnel;
             case MODE_TAILNET_ONLY: return R.string.mode_tailnet_only;
             case ACTION_PAUSE: return R.string.action_pause;
@@ -74,6 +77,7 @@ final class AndroidStrings implements UiStrings {
             case BANNER_HTTPS_SETUP_TITLE: return R.string.banner_https_setup_title;
             case BANNER_FUNNEL_SETUP_TITLE: return R.string.banner_funnel_setup_title;
             case BANNER_CERT_TITLE: return R.string.banner_cert_title;
+            case BANNER_CERT_RETRYING_TITLE: return R.string.banner_cert_retrying_title;
             case BANNER_CERT_DETAIL: return R.string.banner_cert_detail;
             case BANNER_STARTING_LISTENER_TITLE: return R.string.banner_starting_listener_title;
             case BANNER_CONNECTING_TITLE: return R.string.banner_connecting_title;

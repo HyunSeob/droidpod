@@ -46,6 +46,8 @@ final class BridgeState {
     final boolean certProvisioning;
     /** SystemClock.elapsedRealtime() when the current ACME certificate request started, or 0. */
     final long certProvisioningSince;
+    /** Last ACME certificate error while provisioning is retrying, or empty. */
+    final String certError;
     /** True while a BridgeService instance is alive in this process. */
     final boolean serviceRunning;
     /** Live Tailscale health reported by tsfunnel's watchdog. */
@@ -83,6 +85,7 @@ final class BridgeState {
         funnelHelpUrl = e.funnelHelpUrl;
         certProvisioning = e.certProvisioning;
         certProvisioningSince = e.certProvisioningSince;
+        certError = e.certError;
         serviceRunning = e.serviceRunning;
         tsOnline = e.tsOnline;
         tsBackendState = e.tsBackendState;
@@ -111,6 +114,7 @@ final class BridgeState {
         String funnelHelpUrl = "";
         boolean certProvisioning = false;
         long certProvisioningSince = 0L;
+        String certError = "";
         boolean serviceRunning = false;
         boolean tsOnline = true;
         String tsBackendState = "";
@@ -140,6 +144,7 @@ final class BridgeState {
             funnelHelpUrl = s.funnelHelpUrl;
             certProvisioning = s.certProvisioning;
             certProvisioningSince = s.certProvisioningSince;
+            certError = s.certError;
             serviceRunning = s.serviceRunning;
             tsOnline = s.tsOnline;
             tsBackendState = s.tsBackendState;

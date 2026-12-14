@@ -60,6 +60,9 @@
     <string name="cert_wait_initial">%1$s（通常需要 20–45 秒）…</string>
     <string name="cert_wait_elapsed">%1$s（通常需要 20–45 秒 · 已等待 %2$d 秒）</string>
     <string name="cert_wait_slow">%1$s（仍在处理 · 已等待 %2$d 秒）</string>
+    <string name="cert_error_network">无法连接 Let\'s Encrypt。请检查移动数据/DNS 或尝试 Wi-Fi，系统将自动重试。</string>
+    <string name="cert_error_rate_limit">已达到 Let\'s Encrypt 请求限制，稍后将自动重试。</string>
+    <string name="cert_error_generic">证书请求失败，正在自动重试。</string>
 
     <!-- Home Status Hero Banner -->
     <string name="mode_public_funnel">Public Funnel</string>
@@ -90,6 +93,7 @@
     <string name="banner_https_setup_title">需要设置 HTTPS</string>
     <string name="banner_funnel_setup_title">需要设置 Funnel</string>
     <string name="banner_cert_title">正在签发 HTTPS 证书…</string>
+    <string name="banner_cert_retrying_title">正在重试签发 HTTPS 证书…</string>
     <string name="banner_cert_detail">Tailscale 已连接 · %1$s</string>
     <string name="banner_starting_listener_title">正在启动监听…</string>
     <string name="banner_connecting_title">正在连接 Tailscale…</string>

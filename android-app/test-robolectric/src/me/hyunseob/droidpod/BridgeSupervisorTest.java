@@ -9,6 +9,7 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import java.io.File;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -142,12 +143,27 @@ public class BridgeSupervisorTest {
             addresses.add(address("fe80::1", 64));
             addresses.add(address("2001:db8::5", 64));
             lp.setLinkAddresses(addresses);
+            List<InetAddress> dns = new ArrayList<>();
+            dns.add(InetAddress.getByName("164.124.101.2"));
+            dns.add(InetAddress.getByName("127.0.0.1"));
+            dns.add(InetAddress.getByName("fe80::1"));
+            dns.add(Inet6Address.getByAddress(null, InetAddress.getByName("2001:db8::9").getAddress(), 12));
+            dns.add(InetAddress.getByName("2001:4860:4860::8888"));
+            dns.add(InetAddress.getByName("164.124.101.2"));
+            lp.setDnsServers(dns);
             shadowOf(cm).setLinkProperties(active, lp);
             log.step("a change that is not forced");
             b.pushNetwork("link_changed", false);
             log.effects();
             log.step("the same again");
             b.pushNetwork("capabilities_changed", false);
+            log.effects();
+            log.step("only DNS changes");
+            List<InetAddress> dns2 = new ArrayList<>();
+            dns2.add(InetAddress.getByName("203.248.252.2"));
+            lp.setDnsServers(dns2);
+            shadowOf(cm).setLinkProperties(active, lp);
+            b.pushNetwork("link_changed", false);
             log.effects();
             log.step("the same, forced");
             b.pushNetwork("available", true);
@@ -219,7 +235,7 @@ public class BridgeSupervisorTest {
                 + "n=$((n+1))\n"
                 + "echo $n > " + run + "/count\n"
                 + "for v in TS_HOSTNAME TS_AUTHKEY TS_MODE DROIDPOD_PAUSED LOCAL_RPC_URL LOCAL_CONTROL_ADDR LOCAL_SECRET"
-                + " TS_STATE_DIR HOME TMPDIR ANDROID_IFACES ANDROID_DEFAULT_IFACE; do\n"
+                + " TS_STATE_DIR HOME TMPDIR ANDROID_IFACES ANDROID_DEFAULT_IFACE ANDROID_DNS; do\n"
                 + "  if eval \"[ -n \\\"\\${$v+x}\\\" ]\"; then eval \"echo $v=\\$$v\"; else echo \"$v is not set\"; fi\n"
                 + "done > " + run + "/env.$n\n"
                 + "echo 'tsfunnel starting'\n"

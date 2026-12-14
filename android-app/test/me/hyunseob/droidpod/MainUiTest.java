@@ -23,6 +23,7 @@ final class MainUiTest {
         bs.funnelHelpUrl = "";
         bs.certProvisioning = false;
         bs.certProvisioningSince = 0L;
+        bs.certError = "";
         bs.tsOnline = true;
         bs.tsKeyExpired = false;
         bs.tsKeyExpiryAt = 0L;
@@ -119,6 +120,28 @@ final class MainUiTest {
                 "one that has not started counting shows the usual time");
         Check.eq("Let's Encrypt (usually 20–45s · 12s)", MainUi.certWait("Let's Encrypt", 1000L, 13_500L),
                 "one under a minute shows both");
+
+        in = inputs(bs -> {
+            bs.certProvisioning = true;
+            bs.certProvisioningSince = 30_000L;
+            bs.certError = "acme.GetReg: lookup acme-v02.api.letsencrypt.org: i/o timeout";
+        });
+        ui = MainUi.of(in);
+        Check.eq("Retrying HTTPS certificate…", ui.statusTitle, "a cert failure says it is retrying");
+        Check.eq(MainUi.Tone.AMBER, ui.bannerTone, "in amber so the user notices");
+        Check.that(ui.statusDetail.startsWith("Could not reach Let's Encrypt."),
+                "network/DNS cert failure gives cellular/DNS guidance");
+        Check.that(ui.statusDetail.contains("lookup acme-v02.api.letsencrypt.org: i/o timeout"),
+                "and surfaces the concise root error");
+        Check.eq(ui.statusDetail, ui.tsSubProgress, "and shows it in the setup step too");
+
+        in = inputs(bs -> {
+            bs.certProvisioning = true;
+            bs.certError = "429 urn:ietf:params:acme:error:rateLimited: too many requests";
+        });
+        ui = MainUi.of(in);
+        Check.that(ui.statusDetail.startsWith("Let's Encrypt rate limit reached."),
+                "rate limit error shows rate-limit guidance");
     }
 
     private static void tailscaleStep() {

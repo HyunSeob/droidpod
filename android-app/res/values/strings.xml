@@ -61,6 +61,9 @@
     <string name="cert_wait_initial">%1$s (usually 20–45s)…</string>
     <string name="cert_wait_elapsed">%1$s (usually 20–45s · %2$ds)</string>
     <string name="cert_wait_slow">%1$s (still working · %2$ds)</string>
+    <string name="cert_error_network">Could not reach Let\'s Encrypt. Check mobile data/DNS or try Wi-Fi — retrying automatically.</string>
+    <string name="cert_error_rate_limit">Let\'s Encrypt rate limit reached. Retrying automatically later.</string>
+    <string name="cert_error_generic">Certificate request failed — retrying automatically.</string>
 
     <!-- Home Status Hero Banner -->
     <string name="mode_public_funnel">Public Funnel</string>
@@ -92,6 +95,7 @@
     <string name="banner_https_setup_title">HTTPS setup required</string>
     <string name="banner_funnel_setup_title">Funnel setup required</string>
     <string name="banner_cert_title">Issuing HTTPS certificate…</string>
+    <string name="banner_cert_retrying_title">Retrying HTTPS certificate…</string>
     <string name="banner_cert_detail">Tailscale connected · %1$s</string>
     <string name="banner_starting_listener_title">Starting listener…</string>
     <string name="banner_connecting_title">Connecting to Tailscale…</string>

@@ -13,7 +13,10 @@ import java.io.File;
 import java.io.InputStreamReader;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
@@ -76,6 +79,8 @@ final class TsSupervisor {
                     else env.remove("ANDROID_IFACES");
                     if (!netSnap.defaultIface.isEmpty()) env.put("ANDROID_DEFAULT_IFACE", netSnap.defaultIface);
                     else env.remove("ANDROID_DEFAULT_IFACE");
+                    if (!netSnap.dns.isEmpty()) env.put("ANDROID_DNS", netSnap.dns);
+                    else env.remove("ANDROID_DNS");
                     synchronized (networkPushLock) {
                         lastPushedNetworkKey = netSnap.key();
                     }
@@ -89,6 +94,7 @@ final class TsSupervisor {
                         bs.funnelHelpUrl = "";
                         bs.certProvisioning = false;
                         bs.certProvisioningSince = 0L;
+                        bs.certError = "";
                     });
                     svc.updateStatus(svc.getString(R.string.status_starting_hostname, hostname));
                     Log.i(TAG, "Launching " + bin.getAbsolutePath() + " hostname=" + hostname + " mode=" + mode);
@@ -114,6 +120,7 @@ final class TsSupervisor {
                         bs.funnelReady = false;
                         bs.certProvisioning = false;
                         bs.certProvisioningSince = 0L;
+                        bs.certError = "";
                     });
                     svc.updateStatus(svc.getString(R.string.status_ts_stopped, code));
                 } catch (Exception e) {
@@ -138,32 +145,65 @@ final class TsSupervisor {
         }
     }
 
+    private static final int MAX_DNS_SERVERS = 8;
+
     private static final class NetworkSnapshot {
         final String ifaces;
         final String defaultIface;
+        final String dns;
         final boolean online;
 
-        NetworkSnapshot(String ifaces, String defaultIface, boolean online) {
+        NetworkSnapshot(String ifaces, String defaultIface, String dns, boolean online) {
             this.ifaces = ifaces;
             this.defaultIface = defaultIface;
+            this.dns = dns;
             this.online = online;
         }
 
         String key() {
-            return online + "|" + defaultIface + "|" + ifaces;
+            return online + "|" + defaultIface + "|" + ifaces + "|" + dns;
         }
+    }
+
+    /**
+     * Formats Android's LinkProperties DNS servers into a semicolon-separated
+     * list for tsfunnel. Link-local addresses are skipped because Go's IPv6
+     * zone lookup invokes NETLINK_ROUTE even for numeric scope IDs, which
+     * Android SELinux denies on API 30+.
+     */
+    static String formatDnsServers(List<InetAddress> servers) {
+        if (servers == null || servers.isEmpty()) return "";
+        Set<String> seen = new LinkedHashSet<>();
+        for (InetAddress addr : servers) {
+            if (addr == null || addr.isLoopbackAddress() || addr.isAnyLocalAddress()
+                    || addr.isMulticastAddress() || addr.isLinkLocalAddress()) {
+                continue;
+            }
+            String host = addr.getHostAddress();
+            if (host == null) continue;
+            host = host.trim();
+            if (host.isEmpty() || host.indexOf('%') >= 0) continue;
+            seen.add(host);
+            if (seen.size() >= MAX_DNS_SERVERS) break;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String s : seen) {
+            if (sb.length() > 0) sb.append(';');
+            sb.append(s);
+        }
+        return sb.toString();
     }
 
     private static NetworkSnapshot snapshotActiveNetwork(Context ctx) {
         try {
             ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) return new NetworkSnapshot("", "", true);
+            if (cm == null) return new NetworkSnapshot("", "", "", true);
             Network active = cm.getActiveNetwork();
-            if (active == null) return new NetworkSnapshot("", "", false);
+            if (active == null) return new NetworkSnapshot("", "", "", false);
             NetworkCapabilities caps = cm.getNetworkCapabilities(active);
             boolean online = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
             LinkProperties lp = cm.getLinkProperties(active);
-            if (lp == null) return new NetworkSnapshot("", "", online);
+            if (lp == null) return new NetworkSnapshot("", "", "", online);
 
             String iface = lp.getInterfaceName() == null ? "" : lp.getInterfaceName().trim();
             StringBuilder sb = new StringBuilder();
@@ -182,10 +222,11 @@ final class TsSupervisor {
                     sb.append(iface).append('=').append(host).append('/').append(la.getPrefixLength());
                 }
             }
-            return new NetworkSnapshot(sb.toString(), iface, online);
+            String dns = formatDnsServers(lp.getDnsServers());
+            return new NetworkSnapshot(sb.toString(), iface, dns, online);
         } catch (Exception e) {
             Log.w(TAG, "snapshotActiveNetwork failed: " + e.getClass().getSimpleName());
-            return new NetworkSnapshot("", "", true);
+            return new NetworkSnapshot("", "", "", true);
         }
     }
 
@@ -253,11 +294,12 @@ final class TsSupervisor {
             JSONObject body = new JSONObject();
             body.put("ifaces", snap.ifaces);
             body.put("default_iface", snap.defaultIface);
+            body.put("dns", snap.dns);
             body.put("online", snap.online);
             body.put("reason", reason);
             ControlClient.controlCall("POST", "/control/network", body, 4000);
             Log.i(TAG, "Network update pushed (" + reason + "): online=" + snap.online
-                    + " iface=" + snap.defaultIface);
+                    + " iface=" + snap.defaultIface + " dns=" + (snap.dns.isEmpty() ? "none" : "set"));
         } catch (Exception e) {
             // tsfunnel may still be starting; clear the cached key so the next
             // callback retries.

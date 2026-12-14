@@ -87,6 +87,7 @@ public class ContractTest {
                 e.funnelHelpUrl = "https://login.tailscale.com/f/earlier";
                 e.certProvisioning = true;
                 e.certProvisioningSince = 1L;
+                e.certError = "an earlier cert error";
             });
         }
         String before = StateDump.all(BridgeState.get());

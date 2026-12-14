@@ -284,4 +284,6 @@
         <item quantity="other">将在 %1$d 天后过期。请在 Tailscale 管理控制台中禁用密钥过期。</item>
     </plurals>
     <string name="alert_bg_kill_title">DroidPod 已被 Android 停止</string>
+    <string name="keep_screen_on_title">操控时保持屏幕常亮</string>
+    <string name="keep_screen_on_detail">每次操控操作后保持已解锁的屏幕常亮最长 30 秒。读取操作不会延长。暂停会立即释放。</string>
 </resources>

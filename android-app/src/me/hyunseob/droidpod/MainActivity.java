@@ -12,6 +12,7 @@ import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -22,6 +23,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -87,6 +89,7 @@ public class MainActivity extends Activity {
     private static final int MAX_CONTENT_DP = 600;
 
     private static final int REQ_NOTIFICATIONS = 1001;
+    private static final int REQ_LEGACY_SCREENSHOT = 1002;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private int refreshTick;
@@ -153,6 +156,7 @@ public class MainActivity extends Activity {
     private final Set<String> revokingClientIds = new HashSet<>();
     private Switch guardSwitch;
     private Switch overlaySwitch;
+    private Button legacyScreenshotButton;
 
     // Settings views
     private TextView modeFunnelSeg;
@@ -613,6 +617,19 @@ public class MainActivity extends Activity {
         overlaySwitch.setContentDescription(getString(R.string.overlay_title));
         accessCard.addView(settingRow(getString(R.string.overlay_title), overlayDesc, overlaySwitch), topMargin(14));
 
+        if (LegacyScreenCapture.isLegacy()) {
+            // Android 10 and older: screenshots need MediaProjection consent,
+            // granted here by the user — never triggered remotely.
+            addDivider(accessCard, 14);
+            TextView legacyDesc = text(getString(R.string.legacy_screenshot_desc),
+                    12, TEXT_DIM, false);
+            legacyDesc.setLineSpacing(dp(2), 1f);
+            legacyScreenshotButton = button(getString(R.string.legacy_screenshot_enable), true);
+            legacyScreenshotButton.setOnClickListener(v -> requestLegacyScreenshotConsent());
+            accessCard.addView(settingRow(getString(R.string.legacy_screenshot_title),
+                    legacyDesc, legacyScreenshotButton), topMargin(14));
+        }
+
         container.addView(accessCard, topMargin(14));
         return container;
     }
@@ -931,6 +948,19 @@ public class MainActivity extends Activity {
         if (overlaySwitch.isChecked() != ui.overlayOn) {
             overlaySwitch.setChecked(ui.overlayOn);
         }
+        if (legacyScreenshotButton != null) {
+            BridgeState bs = BridgeState.get();
+            if (bs.legacyScreenshotReady) {
+                setText(legacyScreenshotButton, getString(R.string.legacy_screenshot_enabled));
+                setEnabled(legacyScreenshotButton, false);
+            } else if (bs.legacyConsentPending) {
+                setText(legacyScreenshotButton, getString(R.string.legacy_screenshot_waiting));
+                setEnabled(legacyScreenshotButton, false);
+            } else {
+                setText(legacyScreenshotButton, getString(R.string.legacy_screenshot_enable));
+                setEnabled(legacyScreenshotButton, true);
+            }
+        }
 
         // ---- Settings views
         styleModeSegment(modeFunnelSeg, !ui.tailnetOnly);
@@ -1190,6 +1220,7 @@ public class MainActivity extends Activity {
             String message;
             try {
                 boolean revoked = ControlClient.revokeClient(c.clientId);
+                LegacyScreenCapture.release(this);
                 message = getString(revoked ? R.string.toast_client_revoked : R.string.toast_client_already_revoked,
                         c.clientName);
             } catch (Exception e) {
@@ -1240,6 +1271,7 @@ public class MainActivity extends Activity {
             String message;
             try {
                 int revoked = ControlClient.revokeAll();
+                LegacyScreenCapture.release(this);
                 message = getResources().getQuantityString(R.plurals.toast_revoked_all, revoked, revoked);
             } catch (Exception e) {
                 message = getString(R.string.toast_revoke_unreachable);
@@ -1426,6 +1458,31 @@ public class MainActivity extends Activity {
             if (b != null) b.setFilterTouchesWhenObscured(true);
         }
         pendingSetupDialog = dialog;
+    }
+
+    private void requestLegacyScreenshotConsent() {
+        if (!LegacyScreenCapture.isLegacy() || LegacyScreenCapture.ready()) return;
+        MediaProjectionManager mgr =
+                (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        if (mgr == null) return;
+        LegacyScreenCapture.beginConsent();
+        updateUi();
+        startActivityForResult(mgr.createScreenCaptureIntent(), REQ_LEGACY_SCREENSHOT);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_LEGACY_SCREENSHOT) return;
+        // Starting the capture service can take a moment; keep it off the UI thread.
+        new Thread(() -> {
+            boolean ok = LegacyScreenCapture.onConsentResult(this, resultCode, data);
+            runOnUiThread(() -> {
+                Toast.makeText(this, ok ? R.string.toast_legacy_screenshot_on
+                        : R.string.toast_legacy_screenshot_off, Toast.LENGTH_LONG).show();
+                updateUi();
+            });
+        }, "droidpod-legacy-consent").start();
     }
 
     @Override

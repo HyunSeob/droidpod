@@ -329,6 +329,9 @@ final class RpcDispatcher {
             out.put("model", Build.MODEL);
             out.put("android", Build.VERSION.RELEASE);
             out.put("sdk", Build.VERSION.SDK_INT);
+            if (LegacyScreenCapture.isLegacy()) {
+                out.put("screenshot_consent", LegacyScreenCapture.ready() ? "granted" : "not_granted");
+            }
             return out;
         }
 
@@ -367,6 +370,14 @@ final class RpcDispatcher {
         // Reading the tree of DroidPod's own screen is allowed (the pairing code
         // is redacted); capturing its pixels or operating it is not.
         boolean readsTree = "get_tree".equals(action) || "wait".equals(action);
+        // While the legacy consent dialog is up, the screen is DroidPod's own
+        // permission flow: no remote tree reads or inputs may reach it.
+        if (LegacyScreenCapture.consentPending()
+                && (readsTree || SCREEN_INPUTS.contains(action)
+                        || "global_action".equals(action))) {
+            throw BridgeException.guarded("protected_ui",
+                    "DroidPod is asking for screenshot permission on the phone.");
+        }
         if (readsTree || SCREEN_INPUTS.contains(action)) {
             ax.guardScreen(!readsTree);
         }

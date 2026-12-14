@@ -128,12 +128,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
     @Override
     public void onInterrupt() {
         screenHold.cancel();
+        LegacyScreenCapture.release(this);
     }
 
     @Override
     public void onDestroy() {
         if (instance == this) instance = null;
         screenHold.cancel();
+        LegacyScreenCapture.release(this);
         super.onDestroy();
         if (overlay != null) {
             overlay.destroy();
@@ -1356,18 +1358,26 @@ public class PhoneAccessibilityService extends AccessibilityService {
     public JSONObject takeScreenshotBase64(int maxWidth, int quality) throws Exception {
         int targetMaxW = Math.max(240, Math.min(maxWidth, 1080));
         int jpegQuality = Math.max(30, Math.min(quality, 95));
-        if (Build.VERSION.SDK_INT < 30) {
-            // No accessibility takeScreenshot before API 30: fall back to
-            // MediaProjection (one consent dialog per process). The same
-            // guards already ran in RpcDispatcher (guardPixels).
+        if (LegacyScreenCapture.isLegacy()) {
+            // No accessibility takeScreenshot before API 30: legacy
+            // MediaProjection facade. Consent comes only from MainActivity;
+            // guards run before and after the frame, overlay suppressed
+            // only around the capture itself, encoding after it returns.
             AgentOverlay ov = overlay;
+            Bitmap soft;
             if (ov != null) ov.suppressForScreenshot(true);
             try {
-                Bitmap soft = ScreenCapture.capture(this);
-                return encodeScreenshot(soft, targetMaxW, jpegQuality);
+                soft = LegacyScreenCapture.capture(this, () -> {
+                    if (Prefs.isPaused(this)) {
+                        throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
+                    }
+                    guardScreen(true);
+                    guardPixels();
+                });
             } finally {
                 if (ov != null) ov.suppressForScreenshot(false);
             }
+            return encodeScreenshot(soft, targetMaxW, jpegQuality);
         }
 
         CountDownLatch latch = new CountDownLatch(1);
@@ -1397,33 +1407,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             errRef.set("Failed to copy hardware bitmap");
                             return;
                         }
-                        int origW = soft.getWidth();
-                        int origH = soft.getHeight();
-                        Bitmap finalBmp = soft;
-                        if (origW > targetMaxW) {
-                            int scaledH = Math.max(1, (int) Math.round((double) origH * targetMaxW / origW));
-                            finalBmp = Bitmap.createScaledBitmap(soft, targetMaxW, scaledH, true);
-                            soft.recycle();
-                        }
-                        int imgW = finalBmp.getWidth();
-                        int imgH = finalBmp.getHeight();
-                        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                        finalBmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos);
-                        finalBmp.recycle();
-
-                        String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
-                        JSONObject obj = new JSONObject();
-                        obj.put("mime_type", "image/jpeg");
-                        obj.put("base64", b64);
-                        obj.put("screen_width", origW);
-                        obj.put("screen_height", origH);
-                        obj.put("image_width", imgW);
-                        obj.put("image_height", imgH);
-                        shotScreenW = origW;
-                        shotScreenH = origH;
-                        shotImageW = imgW;
-                        shotImageH = imgH;
-                        outRef.set(obj);
+                        outRef.set(encodeScreenshot(soft, targetMaxW, jpegQuality));
                     } catch (Exception e) {
                         errRef.set(e.getMessage() != null ? e.getMessage() : e.toString());
                     } finally {

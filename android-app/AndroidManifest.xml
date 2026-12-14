@@ -58,15 +58,10 @@
                 android:value="Always-on on-device MCP server reachable through Tailscale" />
         </service>
 
-        <!-- Transparent consent trampoline + keep-alive service for the
-             MediaProjection screenshot fallback (API 29 and older). -->
-        <activity
-            android:name=".CaptureConsentActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
+        <!-- MediaProjection foreground service for the legacy screenshot
+             fallback (API 29 and older); consent is granted in MainActivity. -->
         <service
-            android:name=".CaptureService"
+            android:name=".LegacyCaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 

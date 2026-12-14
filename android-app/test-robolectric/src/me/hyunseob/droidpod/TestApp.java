@@ -71,7 +71,10 @@ final class TestApp {
             e.pairingFailures = 0;
             e.webhookLast = "";
             e.webhookLastOk = true;
+            e.legacyScreenshotReady = false;
+            e.legacyConsentPending = false;
         });
+        LegacyScreenCapture.setBackendForTest(null);
         ReflectionHelpers.setStaticField(BridgeService.class, "lastAlertKey", "");
         ReflectionHelpers.setStaticField(BridgeService.class, "instance", null);
         ReflectionHelpers.setStaticField(ControlClient.class, "webhookLastAt", -1L);

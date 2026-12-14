@@ -132,6 +132,7 @@ public class BridgeService extends Service {
         if (paused) {
             PhoneAccessibilityService.releaseScreenHold();
             PhoneAccessibilityService.hideOverlayNow();
+            LegacyScreenCapture.release(app);
         }
         BridgeService svc = instance;
         if (svc != null) svc.postStatus();
@@ -512,6 +513,7 @@ public class BridgeService extends Service {
             bs.funnelReady = false;
         });
         PhoneAccessibilityService.releaseScreenHold();
+        LegacyScreenCapture.release(this);
         supervisor.unregisterNetworkCallback();
         if (powerReceiver != null) {
             try {

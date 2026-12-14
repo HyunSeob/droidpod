@@ -39,12 +39,18 @@
     <string name="setup_step_battery_action">Permitir en segundo plano</string>
 
     <string name="setup_tailnet_switch_hint">¿Prefieres acceso privado solo por Tailnet en vez de Funnel público? Cambia el modo en Ajustes →</string>
+    <string name="setup_continue_without_all">Continuar sin todos los permisos →</string>
 
     <!-- Tailscale Step (shared by Setup and Settings System Checks) -->
     <string name="ts_step_title_funnel">Tailscale y Funnel</string>
     <string name="ts_step_title_tailnet">Tailscale (solo Tailnet)</string>
-    <string name="ts_step_login_desc">Inicia sesión para agregar este dispositivo a tu tailnet de Tailscale.</string>
+    <string name="ts_step_login_desc">Inicia sesión para agregar este dispositivo a tu tailnet de Tailscale. Si falla el inicio de sesión (por ejemplo, un error de dirección IPv6), revisa la consola de administración o restablece el nodo de Tailscale en Ajustes.</string>
     <string name="ts_step_login_action">Iniciar sesión en Tailscale</string>
+    <string name="ts_step_start_error_ipv6_desc">Falló el inicio de sesión en Tailscale al asignar una dirección IPv6. Comprueba si este teléfono apareció en la consola de administración de Tailscale, vuelve a intentar iniciar sesión o restablece el nodo de Tailscale en Ajustes.</string>
+    <string name="ts_step_start_error_timeout_desc">El inicio de sesión en Tailscale agotó el tiempo de espera antes de completarse. Vuelve a intentar iniciar sesión o restablece el nodo de Tailscale en Ajustes.</string>
+    <string name="ts_step_start_error_reset_desc">No se pudo borrar el estado local del nodo de Tailscale. Intenta restablecer el nodo de Tailscale otra vez en Ajustes.</string>
+    <string name="ts_step_start_error_desc">No se pudo iniciar Tailscale. Vuelve a intentarlo o restablece el nodo de Tailscale en Ajustes.</string>
+    <string name="ts_step_start_error_action">Abrir ajustes de red</string>
     <string name="ts_step_tailnet_dns_desc">Activa MagicDNS y los certificados HTTPS en la consola de administración de Tailscale.</string>
     <string name="ts_step_tailnet_dns_action">Abrir ajustes de DNS</string>
     <string name="ts_step_https_desc">Los certificados HTTPS están desactivados. Activa HTTPS y Funnel en la consola de administración de Tailscale.</string>
@@ -71,7 +77,9 @@
     <string name="action_resume">Reanudar</string>
     <string name="action_sign_in">Iniciar sesión</string>
     <string name="action_configure">Configurar</string>
-    <string name="action_fix">Corregir</string>
+    <string name="action_checks">Comprobaciones</string>
+    <string name="action_open">Abrir</string>
+    <string name="action_reset">Restablecer</string>
     <string name="action_console">Consola</string>
     <string name="action_dismiss">Descartar</string>
 
@@ -91,6 +99,7 @@
     <string name="banner_key_expired_detail">Inicia sesión otra vez y desactiva la expiración de la clave en la consola de administración de Tailscale.</string>
     <string name="banner_login_title">Inicia sesión en Tailscale</string>
     <string name="banner_login_detail">Inicia sesión para conectar este dispositivo a tu tailnet.</string>
+    <string name="banner_start_error_title">Error al iniciar sesión en Tailscale</string>
     <string name="banner_https_setup_title">Hace falta configurar HTTPS</string>
     <string name="banner_funnel_setup_title">Hace falta configurar Funnel</string>
     <string name="banner_cert_title">Emitiendo certificado HTTPS…</string>
@@ -100,10 +109,7 @@
     <string name="banner_connecting_title">Conectando a Tailscale…</string>
 
     <!-- Home Warning Banner -->
-    <string name="warning_accessibility_off">El servicio de accesibilidad está desactivado.</string>
-    <string name="warning_notification_access_off">El acceso a notificaciones está desactivado.</string>
-    <string name="warning_notifications_off">Las notificaciones están desactivadas.</string>
-    <string name="warning_battery_restricted">La optimización de batería está restringiendo el uso en segundo plano.</string>
+    <string name="warning_setup_incomplete">Configuración incompleta · %1$d/5 listos</string>
     <string name="warning_key_expires_24h">La clave de Tailscale vence en menos de 24 horas. Desactiva la expiración de la clave en la consola de administración.</string>
     <plurals name="warning_key_expires_days">
         <item quantity="one">La clave de Tailscale vence en %1$d día. Desactiva la expiración de la clave en la consola de administración.</item>
@@ -166,6 +172,8 @@
     <string name="settings_network_mode_hint">Funnel público: para Claude, ChatGPT, Meta Muse · Solo Tailnet: privado para tus dispositivos Tailscale</string>
     <string name="settings_hostname_label">Nombre de host de Tailscale</string>
     <string name="action_save_and_restart">Guardar y reiniciar</string>
+    <string name="settings_reset_tailscale_title">Nodo de Tailscale</string>
+    <string name="settings_reset_tailscale_desc">Borra el estado local de inicio de sesión de Tailscale y los certificados en caché para recuperarse de errores de acceso. Los permisos y clientes emparejados se mantienen.</string>
 
     <!-- Settings: Notification Webhook -->
     <string name="settings_webhook_title">Webhook de notificaciones</string>
@@ -213,6 +221,8 @@
     <string name="dialog_revoke_client_message">Este cliente pierde el acceso de inmediato. Para volver a conectarlo, hay que aprobarlo con el código de emparejamiento.</string>
     <string name="dialog_revoke_all_title">¿Revocar todos los clientes?</string>
     <string name="dialog_revoke_all_message">Todos los clientes conectados pierden el acceso de inmediato. Para volver a conectarse, cada cliente debe aprobarse con el código de emparejamiento.</string>
+    <string name="dialog_reset_tailscale_title">¿Restablecer el nodo de Tailscale?</string>
+    <string name="dialog_reset_tailscale_message">Esto borra el estado local de inicio de sesión de Tailscale, cualquier clave de autenticación guardada y los certificados en caché, y luego reinicia Tailscale para iniciar sesión de nuevo.\n\nLos permisos de Android y los clientes emparejados se mantienen (usa Revocar todos para desconectarlos). Si este dispositivo ya aparece en la consola de administración de Tailscale, elimínalo allí primero o su nombre de host podría cambiar (por ejemplo, droidpod-1).</string>
     <string name="dialog_incoming_title">¿Aplicar la configuración de Tailscale?</string>
     <string name="dialog_incoming_intro">Algo externo a la app (adb u otra app de este teléfono) pidió cambiar la configuración de Tailscale de DroidPod:</string>
     <string name="dialog_incoming_hostname">• Nombre de host: %1$s</string>
@@ -238,6 +248,8 @@
     </plurals>
     <string name="toast_hostname_invalid">Usa letras, números y guiones.</string>
     <string name="toast_hostname_restarting">Reiniciando como %1$s</string>
+    <string name="toast_tailscale_resetting">Restableciendo el nodo de Tailscale… Inicia sesión de nuevo cuando esté listo.</string>
+    <string name="toast_tailscale_reset_failed">No se pudo restablecer el estado del nodo de Tailscale. Inténtalo de nuevo.</string>
     <string name="toast_mode_tailnet">Solo Tailnet. Reiniciando; el acceso público está apagado.</string>
     <string name="toast_mode_funnel">Funnel público. Reiniciando; la URL de MCP vuelve a ser pública.</string>
     <string name="toast_webhook_url_invalid">Ingresa una URL completa que empiece por http:// o https://.</string>
@@ -257,6 +269,8 @@
     <string name="status_paused">En pausa. El acceso remoto está apagado hasta que reanudes.</string>
     <string name="status_switching_tailnet">Cambiando a Solo Tailnet…</string>
     <string name="status_switching_funnel">Cambiando a Funnel público…</string>
+    <string name="status_resetting_tailscale">Restableciendo el nodo de Tailscale…</string>
+    <string name="status_reset_tailscale_failed">No se pudo borrar el estado del nodo de Tailscale. Reintentando…</string>
     <string name="status_starting_hostname">Iniciando Tailscale como \"%1$s\"…</string>
     <string name="status_missing_binary">Falta libtsfunnel.so en %1$s</string>
     <string name="status_ts_stopped">El proceso de Tailscale se detuvo (%1$d). Reiniciando…</string>
@@ -274,6 +288,9 @@
     <string name="status_ts_login_required">Inicia sesión en Tailscale.</string>
     <string name="status_ts_reconnecting">Se interrumpió la conexión con Tailscale. Reconectando…</string>
     <string name="status_ts_sign_in_bring_online">Inicia sesión en Tailscale para poner este teléfono en línea.</string>
+    <string name="status_ts_start_error_ipv6">Falló el inicio de sesión en Tailscale al asignar una dirección IPv6.</string>
+    <string name="status_ts_start_error_timeout">El inicio de sesión en Tailscale agotó el tiempo de espera. Reintentando…</string>
+    <string name="status_ts_start_error">No se pudo iniciar Tailscale. Abre DroidPod para recuperarlo.</string>
     <string name="notice_bg_kill_low_memory">Android detuvo DroidPod por falta de memoria. Mantén el uso de batería en Sin restricciones.</string>
     <string name="notice_bg_kill_generic">Android detuvo DroidPod en segundo plano hace un rato. Revisa los ajustes de batería y de inicio automático.</string>
 

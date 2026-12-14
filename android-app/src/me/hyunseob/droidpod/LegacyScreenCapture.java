@@ -69,6 +69,10 @@ final class LegacyScreenCapture {
     private static long generation;
     /** Generation that currently owns {@link #projection}, or 0 when none does. */
     private static long activeGeneration;
+    /** Generation of the consent dialog currently showing, or 0 when none is.
+     *  Separate from {@link #generation}: releasing the projection bumps the
+     *  session generation but must not orphan a dialog still on screen. */
+    private static long consentGeneration;
     private static volatile Backend backend;
 
     private LegacyScreenCapture() {}
@@ -107,6 +111,7 @@ final class LegacyScreenCapture {
         long gen;
         synchronized (LOCK) {
             gen = ++generation;
+            consentGeneration = gen;
         }
         BridgeState.update(bs -> bs.legacyConsentPending = true);
         return gen;
@@ -116,7 +121,8 @@ final class LegacyScreenCapture {
     static void cancelConsent(long gen) {
         if (!isLegacy()) return;
         synchronized (LOCK) {
-            if (gen != 0 && gen != generation) return;
+            if (gen != 0 && gen != consentGeneration) return;
+            consentGeneration = 0;
         }
         BridgeState.update(bs -> bs.legacyConsentPending = false);
     }
@@ -131,6 +137,9 @@ final class LegacyScreenCapture {
     static boolean onConsentResult(Context ctx, int resultCode, Intent data) {
         if (!isLegacy() || ctx == null) return false;
         Context app = ctx.getApplicationContext();
+        synchronized (LOCK) {
+            consentGeneration = 0;
+        }
         BridgeState.update(bs -> bs.legacyConsentPending = false);
         if (resultCode != Activity.RESULT_OK || data == null || Prefs.isPaused(app)) {
             release(app);

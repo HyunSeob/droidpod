@@ -140,8 +140,10 @@ and can request a screenshot when it needs visual context.
 - **Choose who can connect.** Public Funnel is the default and exposes the endpoint to the
   internet. Tailnet Only limits connections to your tailnet. Both require OAuth for MCP access.
 - **Keep screen on while controlling** is on by default in **Settings**. Each control action can
-  hold an already unlocked display on for up to 30 seconds. Reads do not extend the hold.
-  This does not unlock the phone or change the system timeout. **Pause** releases the hold.
+  hold an already unlocked display on for up to 30 seconds. Only a successful input renews
+  the timer; reads and failed inputs do not. **Pause**, revoking access, screen-off, or a
+  protected app appearing in any window releases the hold. This does not unlock the phone
+  or change the system timeout.
 - **Stop access from the phone.** **Pause** blocks requests across restarts.
   **Revoke All** removes paired clients and invalidates their tokens.
 - **Know the guard’s limits.** Sensitive App Guard blocks known banking, authentication
@@ -174,6 +176,8 @@ See [tested devices](docs/setup.md#tested-on) and [other limitations](docs/setup
 Reports from other phones are especially useful. [Open an issue](https://github.com/HyunSeob/droidpod/issues)
 with the device model, Android version, network mode and steps to reproduce the problem.
 Remove pairing codes, tokens and private notification content before sharing logs or screenshots.
+
+Translations of the Android app UI, OAuth consent pages, and website are also welcome — see [TRANSLATING.md](TRANSLATING.md).
 
 Please report vulnerabilities through a private GitHub security advisory, as described in [SECURITY.md](SECURITY.md).
 

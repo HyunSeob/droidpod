@@ -43,6 +43,9 @@ final class RpcDispatcher {
     /** Actions that capture or touch whatever is on screen right now. */
     private static final Set<String> SCREEN_INPUTS = new HashSet<>(Arrays.asList(
             "screenshot", "click", "type", "scroll"));
+    // The condition can clear before the input returns; the original refusal still ends the hold.
+    private static final Set<String> HOLD_CANCELLATIONS = new HashSet<>(Arrays.asList(
+            "paused", "screen_off", "device_locked", "blocked_app", "protected_ui", "blocked_notification"));
     private static final Set<String> BLOCKED_SCHEMES = new HashSet<>(Arrays.asList(
             "intent", "android-app", "file", "content", "javascript", "data", "about", "blob"));
     private static final int JOURNAL_SIZE = 5;
@@ -110,10 +113,11 @@ final class RpcDispatcher {
         JournalEntry entry = journalBegin(action, p);
         JSONObject result = null;
         boolean overlayStarted = false;
+        boolean provisional = false;
         try {
             busyWith = action;
             overlayStarted = startOverlay(ax, callerName, action);
-            if (hold != null && overlayStarted) hold.hold(ticket, leaseTtlMs);
+            if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
             try {
                 result = dispatchInner(action, p, deadline);
             } catch (BridgeException e) {
@@ -126,9 +130,12 @@ final class RpcDispatcher {
         } finally {
             if (hold != null && overlayStarted) {
                 if (result != null && BridgeException.SENT.equals(result.optString("outcome"))) {
-                    hold.hold(ticket, leaseTtlMs);
-                } else {
+                    hold.sent(ticket, leaseTtlMs);
+                } else if (provisional || result == null || HOLD_CANCELLATIONS.contains(result.optString("error_code"))) {
                     hold.cancel();
+                } else {
+                    // Keep only the previous timeout, and only while the display is still eligible.
+                    hold.checkWindow(null);
                 }
             }
             busyWith = "";

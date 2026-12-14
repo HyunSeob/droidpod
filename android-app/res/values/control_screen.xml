@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="keep_screen_on_title">Keep screen on while controlling</string>
-    <string name="keep_screen_on_detail">Keeps an unlocked screen on for up to 30 seconds after each control action. Reading does not extend it. Pause releases it immediately.</string>
-</resources>

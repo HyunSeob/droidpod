@@ -18,14 +18,25 @@ final class ControlScreenHold {
         return generation;
     }
 
+    // Leave a previous successful input's timeout untouched until this input is sent.
+    // True means this input alone started a provisional hold, to be dropped on failure.
+    synchronized boolean begin(long ticket, long ttlMs) {
+        return acquire(ticket, ttlMs, false);
+    }
+
+    synchronized void sent(long ticket, long ttlMs) {
+        acquire(ticket, ttlMs, true);
+    }
+
     // A pause, revoke, screen-off or service stop invalidates an in-flight request even after resume.
-    synchronized void hold(long ticket, long ttlMs) {
-        if (ticket != generation) return;
+    private boolean acquire(long ticket, long ttlMs, boolean renew) {
+        if (ticket != generation) return false;
         try {
             if (ttlMs <= 0 || !allowed()) {
                 cancel();
-                return;
+                return false;
             }
+            if (!renew && lock != null && lock.isHeld()) return false;
             if (lock == null) {
                 PowerManager power = service.getSystemService(PowerManager.class);
                 // A service has no foreground Activity. No wake-up or on-after-release flags.
@@ -36,9 +47,11 @@ final class ControlScreenHold {
                 lock = display;
             }
             lock.acquire(Math.min(ttlMs, MAX_MS));
+            return true;
         } catch (RuntimeException unavailable) {
             // A device that refuses screen locks must not change the outcome of an input.
             cancel();
+            return false;
         }
     }
 
@@ -54,7 +67,8 @@ final class ControlScreenHold {
         if (lock == null) return;
         try {
             if (!lock.isHeld() || !allowed()
-                    || (Prefs.sensitiveGuardEnabled(service) && SensitiveApps.isSensitive(packageName))) {
+                    || (Prefs.sensitiveGuardEnabled(service) && SensitiveApps.isSensitive(packageName))
+                    || service.sensitiveOnScreen() != null) {
                 cancel();
             }
         } catch (RuntimeException unavailable) {

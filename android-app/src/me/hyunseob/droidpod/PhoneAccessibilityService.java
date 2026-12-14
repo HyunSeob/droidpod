@@ -117,9 +117,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (event == null) return;
         int type = event.getEventType();
         if ((type & UI_EVENT_MASK) != 0) lastUiEventAt = SystemClock.uptimeMillis();
-        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.getPackageName() != null) {
-            lastPackage = event.getPackageName().toString();
-            screenHold.checkWindow(lastPackage);
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            String pkg = event.getPackageName() == null ? null : event.getPackageName().toString();
+            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != null) lastPackage = pkg;
+            // A protected secondary window can appear without changing the foreground package.
+            screenHold.checkWindow(pkg);
         }
     }
 

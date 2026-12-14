@@ -160,7 +160,7 @@ and can request a screenshot when it needs visual context.
 ## Known limitations
 
 - DroidPod cannot unlock your phone. Waking the display depends on the device.
-- Screenshots require Android 11 or newer. Android versions below 17 are untested.
+- On Android 10 and older, screenshots use MediaProjection and need one screen-capture consent tap per app process. Android versions below 17 are untested.
 - Some manufacturers restrict background services even after battery optimization is disabled.
 - Webhook deliveries are not retried.
 

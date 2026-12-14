@@ -1312,12 +1312,52 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return t;
     });
 
-    public JSONObject takeScreenshotBase64(int maxWidth, int quality) throws Exception {
-        if (Build.VERSION.SDK_INT < 30) {
-            throw BridgeException.failed("unsupported", "takeScreenshot requires Android 11+ (API 30)");
+    /** Scales, JPEG-encodes and packages a captured frame. Consumes soft. */
+    private JSONObject encodeScreenshot(Bitmap soft, int targetMaxW, int jpegQuality)
+            throws Exception {
+        int origW = soft.getWidth();
+        int origH = soft.getHeight();
+        Bitmap finalBmp = soft;
+        if (origW > targetMaxW) {
+            int scaledH = Math.max(1, (int) Math.round((double) origH * targetMaxW / origW));
+            finalBmp = Bitmap.createScaledBitmap(soft, targetMaxW, scaledH, true);
+            soft.recycle();
         }
+        int imgW = finalBmp.getWidth();
+        int imgH = finalBmp.getHeight();
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        finalBmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos);
+        finalBmp.recycle();
+        JSONObject obj = new JSONObject();
+        obj.put("mime_type", "image/jpeg");
+        obj.put("base64", Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP));
+        obj.put("screen_width", origW);
+        obj.put("screen_height", origH);
+        obj.put("image_width", imgW);
+        obj.put("image_height", imgH);
+        shotScreenW = origW;
+        shotScreenH = origH;
+        shotImageW = imgW;
+        shotImageH = imgH;
+        return obj;
+    }
+
+    public JSONObject takeScreenshotBase64(int maxWidth, int quality) throws Exception {
         int targetMaxW = Math.max(240, Math.min(maxWidth, 1080));
         int jpegQuality = Math.max(30, Math.min(quality, 95));
+        if (Build.VERSION.SDK_INT < 30) {
+            // No accessibility takeScreenshot before API 30: fall back to
+            // MediaProjection (one consent dialog per process). The same
+            // guards already ran in RpcDispatcher (guardPixels).
+            AgentOverlay ov = overlay;
+            if (ov != null) ov.suppressForScreenshot(true);
+            try {
+                Bitmap soft = ScreenCapture.capture(this);
+                return encodeScreenshot(soft, targetMaxW, jpegQuality);
+            } finally {
+                if (ov != null) ov.suppressForScreenshot(false);
+            }
+        }
 
         CountDownLatch latch = new CountDownLatch(1);
         AtomicReference<JSONObject> outRef = new AtomicReference<>();

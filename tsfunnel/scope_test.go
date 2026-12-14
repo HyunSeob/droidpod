@@ -3,29 +3,31 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
 
-func TestNormalizeScope(t *testing.T) {
+func TestRequestedScope(t *testing.T) {
 	cases := map[string]string{
-		"":                             scopeRead,
-		" \t":                          scopeRead,
+		"":                             "",
+		" \t":                          "",
 		"phone:read phone:control":     scopeFull,
 		"phone:control":                scopeFull,
 		"phone:control phone:read":     scopeFull,
 		"phone:read":                   scopeRead,
 		"  phone:read  ":               scopeRead,
 		"phone:read offline_access":    scopeRead,
-		"openid profile":               scopeRead,
+		"openid profile":               "",
 		"phone:read <b>phone:root</b>": scopeRead,
 	}
 	for raw, want := range cases {
-		if got := normalizeScope(raw); got != want {
-			t.Errorf("normalizeScope(%q) = %q, want %q", raw, got, want)
+		if got := requestedScope(raw); got != want {
+			t.Errorf("requestedScope(%q) = %q, want %q", raw, got, want)
 		}
 	}
 	if scopeAllowsControl(scopeRead) {
@@ -114,14 +116,16 @@ func TestScopeIsGrantedShownAndKept(t *testing.T) {
 	_, _, srv := newTestApp(t)
 	clientID := registerClient(t, srv, testRedirect)
 
-	issue := func(scope string) (access, refresh, granted string) {
+	issue := func(scope string, control bool) (access, refresh, granted string) {
 		t.Helper()
-		form := authorizeForm(clientID, testCode)
-		if scope == "" {
-			form.Del("scope")
-		} else {
-			form.Set("scope", scope)
+		form, choice, _ := consentForm(t, srv, clientID, scope)
+		if control {
+			if choice == "" {
+				t.Fatalf("no control choice for %q", scope)
+			}
+			form.Set("allow_control", choice)
 		}
+		form.Set("pairing_code", testCode)
 		resp, body := postAuthorize(t, srv, form)
 		if resp.StatusCode != http.StatusFound {
 			t.Fatalf("approve scope %q: status %d, body %s", scope, resp.StatusCode, body)
@@ -165,7 +169,7 @@ func TestScopeIsGrantedShownAndKept(t *testing.T) {
 		return resp.StatusCode, payload
 	}
 
-	access, refresh, granted := issue("phone:read unknown:thing")
+	access, refresh, granted := issue("phone:read unknown:thing", false)
 	if granted != scopeRead {
 		t.Fatalf("granted scope = %q, want %q", granted, scopeRead)
 	}
@@ -174,6 +178,7 @@ func TestScopeIsGrantedShownAndKept(t *testing.T) {
 	}
 	status, out := exchange(t, srv, url.Values{
 		"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {clientID},
+		"scope": {scopeFull}, // A refresh cannot expand an existing read-only grant.
 	})
 	refreshed, _ := out["access_token"].(string)
 	if status != http.StatusOK || refreshed == "" || out["scope"] != scopeRead {
@@ -183,67 +188,120 @@ func TestScopeIsGrantedShownAndKept(t *testing.T) {
 		t.Fatalf("refreshed read-only token gained control: %v", out)
 	}
 
-	for _, scope := range []string{"", "openid profile"} {
-		access, refresh, granted := issue(scope)
+	for _, scope := range []string{"", "openid profile", scopeControl, scopeFull} {
+		_, _, granted := issue(scope, false)
 		if granted != scopeRead {
-			t.Fatalf("scope %q granted %q, want %q", scope, granted, scopeRead)
+			t.Errorf("unchecked: scope %q granted %q, want read-only", scope, granted)
 		}
-		if _, out := click(access); out["error_code"] != "insufficient_scope" {
-			t.Fatalf("scope %q was not enforced as read-only: %v", scope, out)
+		access, _, granted = issue(scope, true)
+		if granted != scopeFull {
+			t.Errorf("checked: scope %q granted %q, want control", scope, granted)
 		}
-		status, out := exchange(t, srv, url.Values{
-			"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {clientID},
-		})
-		if status != http.StatusOK || out["scope"] != scopeRead {
-			t.Fatalf("refresh for scope %q: status %d %v, want read-only", scope, status, out)
+		// An allowed call fails later because this test has no phone bridge.
+		if _, out := click(access); out["error_code"] == "insufficient_scope" || out["error_code"] == nil {
+			t.Errorf("scope %q: %v, want the call let through to the (absent) bridge", scope, out)
 		}
-	}
-
-	access, _, granted = issue("phone:control")
-	if granted != scopeFull {
-		t.Fatalf("explicit control granted %q, want %q", granted, scopeFull)
-	}
-	// The bridge is not running in this test; an allowed call fails later.
-	if _, out := click(access); out["error_code"] == "insufficient_scope" || out["error_code"] == nil {
-		t.Errorf("explicit control: %v, want the call let through to the (absent) bridge", out)
 	}
 }
 
-func TestConsentPageSaysWhatTheScopeAllows(t *testing.T) {
+// Exercise the actual GET form and its permission choice before exchanging
+// the authorization code. Unknown scopes must not be reflected in the page.
+func consentForm(t *testing.T, srv *httptest.Server, clientID, scope string) (url.Values, string, string) {
+	t.Helper()
+	form := authorizeForm(clientID, "")
+	form.Del("pairing_code")
+	if scope == "" {
+		form.Del("scope")
+	} else {
+		form.Set("scope", scope)
+	}
+	resp, err := http.Get(srv.URL + "/oauth/authorize?" + form.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("get consent page: %v, status %d", err, resp.StatusCode)
+	}
+	page := string(b)
+	_, rest, ok := strings.Cut(page, `name="scope" value="`)
+	if !ok {
+		t.Fatal("missing request scope")
+	}
+	posted, _, _ := strings.Cut(rest, `"`)
+	form.Set("scope", posted)
+	_, rest, _ = strings.Cut(page, `name="allow_control" value="`)
+	choice, _, _ := strings.Cut(rest, `"`)
+	return form, choice, page
+}
+
+func TestConsentPagePermissionChoice(t *testing.T) {
 	_, _, srv := newTestApp(t)
 	clientID := registerClient(t, srv, testRedirect)
-	page := func(scope string) string {
-		form := authorizeForm(clientID, "")
-		form.Del("pairing_code")
-		if scope == "" {
-			form.Del("scope")
-		} else {
-			form.Set("scope", scope)
-		}
-		resp, err := http.Get(srv.URL + "/oauth/authorize?" + form.Encode())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		var b strings.Builder
-		buf := make([]byte, 4096)
-		for {
-			n, err := resp.Body.Read(buf)
-			b.Write(buf[:n])
-			if err != nil {
-				break
-			}
-		}
-		return b.String()
-	}
-	for _, scope := range []string{"", "phone:read", "openid profile"} {
-		readOnly := page(scope)
-		if !strings.Contains(readOnly, "cannot tap") || strings.Contains(readOnly, "phone:control") {
-			t.Errorf("consent page for %q does not describe a read-only grant:\n%s", scope, readOnly)
+	for _, scope := range []string{scopeRead, "phone:read offline_access"} {
+		_, choice, page := consentForm(t, srv, clientID, scope)
+		if choice != "" || !strings.Contains(page, "cannot tap") || strings.Contains(page, scopeControl) {
+			t.Errorf("explicit read-only should not offer control for %q", scope)
 		}
 	}
-	full := page("phone:read phone:control <script>")
-	if !strings.Contains(full, "read and control the screen") || strings.Contains(full, "script") {
-		t.Errorf("full consent page is wrong or shows an unknown scope:\n%s", full)
+	for _, scope := range []string{"", "openid profile", scopeControl, scopeFull + " <script>"} {
+		form, choice, page := consentForm(t, srv, clientID, scope)
+		if choice == "" || !strings.Contains(page, "Also allow phone control") || strings.Contains(page, "script") {
+			t.Fatalf("missing or unsafe choice for %q", scope)
+		}
+		full := strings.Contains(scope, scopeControl)
+		if strings.Contains(page, " checked") != full {
+			t.Errorf("incorrect default for %q", scope)
+		}
+		// A retry must keep the user's choice, not reset to the client's request.
+		if !full {
+			form.Set("allow_control", choice)
+		}
+		form.Set("pairing_code", "000000")
+		resp, retry := postAuthorize(t, srv, form)
+		if resp.StatusCode != http.StatusUnauthorized || strings.Contains(retry, " checked") == full {
+			t.Errorf("wrong selection on retry for %q", scope)
+		}
+	}
+}
+
+func TestControlChoiceBoundToRequest(t *testing.T) {
+	app, _, srv := newTestApp(t)
+	clientID := registerClient(t, srv, testRedirect)
+	form, choice, _ := consentForm(t, srv, clientID, "")
+	form.Set("allow_control", choice)
+	form.Set("pairing_code", testCode)
+	for _, scope := range []string{scopeRead, scopeFull} {
+		form.Set("scope", scope)
+		resp, _ := postAuthorize(t, srv, form)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("accepted a choice for a different request: %d", resp.StatusCode)
+		}
+	}
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if len(app.authCodes) != 0 {
+		t.Fatal("issued a code for a mismatched selection")
+	}
+}
+
+func TestRefreshKeepsLegacyScope(t *testing.T) {
+	app, clock, srv := newTestApp(t)
+	clientID := registerClient(t, srv, testRedirect)
+	for _, original := range []string{"", "openid profile", scopeRead, scopeFull} {
+		app.mu.Lock()
+		_, refresh := app.issueTokensLocked(clientID, original, clock.now())
+		app.mu.Unlock()
+		status, out := exchange(t, srv, url.Values{
+			"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {clientID},
+		})
+		access, _ := out["access_token"].(string)
+		app.mu.Lock()
+		rec, ok := app.state.Tokens[tokenHash(access)]
+		app.mu.Unlock()
+		if status != http.StatusOK || !ok || out["scope"] != original || rec.Scope != original {
+			t.Errorf("refresh did not preserve stored scope %q", original)
+		}
 	}
 }

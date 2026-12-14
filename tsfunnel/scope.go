@@ -12,39 +12,23 @@ const (
 	scopeFull    = scopeRead + " " + scopeControl
 )
 
-// normalizeScope turns a requested scope into what DroidPod grants and shows
-// on the consent page. Control must be explicitly requested.
-func normalizeScope(raw string) string {
-	return normalizeScopeWithDefault(raw, scopeRead)
-}
-
-func normalizeScopeWithDefault(raw, fallback string) string {
-	read := false
+// requestedScope keeps an unspecified request distinct from explicit read-only.
+// Both default to read-only, but only the former may opt into control.
+func requestedScope(raw string) string {
+	scope := ""
 	for _, s := range strings.Fields(raw) {
 		switch s {
 		case scopeRead:
-			read = true
+			scope = scopeRead
 		case scopeControl:
 			return scopeFull
 		}
 	}
-	if read {
-		return scopeRead
-	}
-	return fallback
+	return scope
 }
 
-// Preserve access already granted to tokens from before scope enforcement;
-// new grants are always saved with an explicit, canonical scope.
+// Tokens issued before scope enforcement can contain empty or unrelated scopes.
+// Preserve those existing grants. New approvals always store an explicit scope.
 func scopeAllowsControl(stored string) bool {
-	return normalizeScopeWithDefault(stored, scopeFull) == scopeFull
-}
-
-// scopeSummary says in plain words what a scope lets a client do, for the
-// consent page.
-func scopeSummary(scope string) string {
-	if scopeAllowsControl(scope) {
-		return "it can read and control the screen, and read and reply to notifications"
-	}
-	return "it can read the screen and notifications, but cannot tap, type, open apps or reply"
+	return requestedScope(stored) != scopeRead
 }

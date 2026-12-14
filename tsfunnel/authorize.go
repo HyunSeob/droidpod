@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"log"
@@ -248,20 +251,20 @@ func redirectAllowed(c OAuthClient, redirectURI string) bool {
 // pkceProblem explains why an authorization request does not meet the PKCE
 // requirement, or returns "" when it does. An S256 challenge is the
 // unpadded base64url form of a SHA-256 digest: always 43 characters.
-func pkceProblem(challenge, method string) string {
+func pkceProblem(cat *catalog, challenge, method string) string {
 	if challenge == "" {
-		return "This client did not send a PKCE code challenge. DroidPod only accepts connections that use PKCE with the S256 method; update the MCP client and try again."
+		return cat.T("err_pkce_missing")
 	}
 	if method != "S256" {
-		return "This client asked for an unsupported PKCE method. DroidPod only accepts the S256 method; update the MCP client and try again."
+		return cat.T("err_pkce_method")
 	}
 	if len(challenge) != 43 {
-		return "This client sent a PKCE code challenge that is not a valid S256 value, so the request cannot be approved."
+		return cat.T("err_pkce_invalid")
 	}
 	for i := 0; i < len(challenge); i++ {
 		c := challenge[i]
 		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
-			return "This client sent a PKCE code challenge that is not a valid S256 value, so the request cannot be approved."
+			return cat.T("err_pkce_invalid")
 		}
 	}
 	return ""
@@ -276,8 +279,34 @@ type consentData struct {
 	CodeChallenge       string
 	CodeChallengeMethod string
 	Scope               string
+	ControlValue        string
+	ControlChecked      bool
 	Error               string
 	Fatal               bool
+}
+
+func (d consentData) requestFields() [][2]string {
+	return [][2]string{
+		{"client_id", d.ClientID},
+		{"redirect_uri", d.RedirectURI},
+		{"state", d.State},
+		{"code_challenge", d.CodeChallenge},
+		{"code_challenge_method", d.CodeChallengeMethod},
+		{"scope", d.Scope},
+	}
+}
+
+// Bind the optional checkbox to the request displayed on the consent page.
+// This needs no pending-request store and never replaces pairing or PKCE.
+func (a *App) controlChoice(d consentData) string {
+	if d.Scope == scopeRead {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(a.consentKey))
+	for _, f := range d.requestFields() {
+		fmt.Fprintf(mac, "%d:%s", len(f[1]), f[1])
+	}
+	return fmt.Sprintf("%x", mac.Sum(nil))
 }
 
 // The page is assembled by hand rather than with html/template: the template
@@ -285,12 +314,16 @@ type consentData struct {
 // costs about 7 MB in the Android binary. Every value goes through esc().
 const consentBrandMark = `<div class="brand"><svg class="mark" viewBox="0 0 40 40" width="32" height="32" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#141619" stroke="#2A3038"/><path d="M13.5 9.8 L15.5 13.4 M26.5 9.8 L24.5 13.4" stroke="#3FB950" stroke-width="1.8" stroke-linecap="round"/><path d="M9.5 21.6 A10.5 9.2 0 0 1 30.5 21.6 Z" fill="#3FB950"/><circle cx="15.5" cy="18.6" r="1.35" fill="#141619"/><circle cx="24.5" cy="18.6" r="1.35" fill="#141619"/><rect x="9.5" y="24.2" width="21" height="6.2" rx="3.1" fill="#F1F3F5"/><circle cx="13.2" cy="27.3" r="1.3" fill="#3FB950"/><rect x="21.5" y="26.1" width="5.8" height="1" rx="0.5" fill="#2A3038"/><rect x="21.5" y="27.9" width="5.8" height="1" rx="0.5" fill="#2A3038"/></svg>`
 
-const consentHead = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
+const consentHeadPrefix = `<!doctype html>
+<html lang="`
+
+const consentHeadMid = `"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="dark">
-<title>Connect to DroidPod</title>
+<title>`
+
+const consentHeadStyle = `</title>
 <style>
 *{box-sizing:border-box}
 ::selection{background:rgba(63,185,80,.28);color:#f1f3f5}
@@ -306,6 +339,8 @@ dt{color:#9aa4b0;font-size:12px;margin-bottom:2px}
 dd{margin:0 0 10px;color:#e6edf3;word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
 dd:last-child{margin-bottom:0}
 label{display:block;font-size:13px;font-weight:600;color:#e6edf3;margin-bottom:8px}
+input[type=checkbox]{accent-color:#3fb950;vertical-align:middle;margin:0 6px 0 0}
+.control{margin-bottom:16px}
 input[type=text]{width:100%;padding:14px;border-radius:10px;border:1px solid #353d47;background:#141619;color:#f1f3f5;caret-color:#3fb950;font:700 26px ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;letter-spacing:.26em;text-align:center}
 input[type=text]::placeholder{color:#8b96a3}
 input[type=text]:focus{outline:2px solid #3fb950;outline-offset:1px;border-color:transparent}
@@ -319,92 +354,161 @@ button:focus-visible{outline:2px solid #56d364;outline-offset:2px}
 </style></head><body><main class="card">
 `
 
-const consentTail = `
-<div class="foot">OAuth 2.0 · PKCE S256 · Direct on-device TLS</div>
-</main></body></html>`
-
 var esc = html.EscapeString
 
-func renderConsent(w http.ResponseWriter, status int, d consentData) {
+func consentHeadHTML(cat *catalog) string {
+	return consentHeadPrefix + esc(cat.Lang) + consentHeadMid + esc(cat.T("page_title")) + consentHeadStyle
+}
+
+// consentIntroHTML escapes both the translation template and the client name
+// before placing the client name inside <strong>, so a translation cannot
+// inject HTML.
+func consentIntroHTML(cat *catalog, d consentData) string {
+	key := "consent_intro_read"
+	if d.ControlValue != "" {
+		key = "consent_intro_choose"
+	} else if d.Scope == scopeFull {
+		key = "consent_intro_full"
+	}
+	tmpl := esc(cat.T(key))
+	strongName := "<strong>" + esc(d.ClientName) + "</strong>"
+	if strings.Contains(tmpl, "%s") {
+		return strings.Replace(tmpl, "%s", strongName, 1)
+	}
+	return strongName + " " + tmpl
+}
+
+func renderConsent(w http.ResponseWriter, status int, cat *catalog, d consentData) {
+	if cat == nil {
+		cat = defaultCatalog
+	}
 	var b strings.Builder
-	b.WriteString(consentHead)
+	b.WriteString(consentHeadHTML(cat))
 	if d.Fatal {
-		b.WriteString(consentBrandMark + "<h1>This connection was not approved</h1></div>\n<p>" + esc(d.Error) + "</p>")
+		b.WriteString(consentBrandMark + "<h1>" + esc(cat.T("fatal_heading")) + "</h1></div>\n<p>" + esc(d.Error) + "</p>")
 	} else {
 		name := esc(d.ClientName)
-		b.WriteString(consentBrandMark + "<h1>Connect to DroidPod</h1></div>\n")
-		b.WriteString("<p><strong>" + name + "</strong> wants to connect to this Android phone. If you approve, " + scopeSummary(d.Scope) + ".</p>\n")
-		b.WriteString("<dl>\n<dt>Client</dt><dd>" + name + "</dd>\n")
+		b.WriteString(consentBrandMark + "<h1>" + esc(cat.T("consent_heading")) + "</h1></div>\n")
+		b.WriteString("<p>" + consentIntroHTML(cat, d) + "</p>\n")
+		b.WriteString("<dl>\n<dt>" + esc(cat.T("label_client")) + "</dt><dd>" + name + "</dd>\n")
 		if d.UserCode != "" {
-			b.WriteString("<dt>Request code</dt><dd>" + esc(d.UserCode) + "</dd>")
+			b.WriteString("<dt>" + esc(cat.T("label_request_code")) + "</dt><dd>" + esc(d.UserCode) + "</dd>")
 		} else {
-			b.WriteString("<dt>Returns to</dt><dd>" + esc(d.RedirectURI) + "</dd>\n")
+			b.WriteString("<dt>" + esc(cat.T("label_returns_to")) + "</dt><dd>" + esc(d.RedirectURI) + "</dd>\n")
 		}
-		b.WriteString("<dt>Permissions</dt><dd>" + esc(d.Scope) + "</dd>\n</dl>\n")
+		label, permissions := "label_permissions", d.Scope
+		if d.ControlValue != "" {
+			label, permissions = "label_base_permission", scopeRead
+		}
+		b.WriteString("<dt>" + esc(cat.T(label)) + "</dt><dd>" + esc(permissions) + "</dd>\n</dl>\n")
 		if d.Error != "" {
 			b.WriteString(`<div class="err" role="alert">` + esc(d.Error) + "</div>\n")
 		}
 		if d.UserCode != "" {
-			b.WriteString(`<p>Only approve a request you started. Check that the request code above matches the one in your agent.</p><br>
+			b.WriteString(`<p>` + esc(cat.T("device_verify_warning")) + `</p><br>
 <form method="POST" action="/oauth/verify" autocomplete="off"><input type="hidden" name="user_code" value="` + esc(d.UserCode) + `">`)
 		} else {
 			b.WriteString(`<form method="POST" action="/oauth/authorize" autocomplete="off">` + "\n")
-			for _, f := range [][2]string{
-				{"client_id", d.ClientID},
-				{"redirect_uri", d.RedirectURI},
-				{"state", d.State},
-				{"code_challenge", d.CodeChallenge},
-				{"code_challenge_method", d.CodeChallengeMethod},
-				{"scope", d.Scope},
-			} {
+			for _, f := range d.requestFields() {
 				b.WriteString(`<input type="hidden" name="` + f[0] + `" value="` + esc(f[1]) + `">` + "\n")
 			}
+			if d.ControlValue != "" {
+				b.WriteString(`<label class="control"><input type="checkbox" name="allow_control" value="` + esc(d.ControlValue) + `"`)
+				if d.ControlChecked {
+					b.WriteString(" checked")
+				}
+				b.WriteString(">" + esc(cat.T("label_allow_control")) + " (" + scopeControl + ")</label>\n")
+			}
 		}
-		b.WriteString(`<label for="pairing_code">Pairing code</label>
+		b.WriteString(`<label for="pairing_code">` + esc(cat.T("label_pairing_code")) + `</label>
 <input type="text" id="pairing_code" name="pairing_code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" placeholder="000 000" required autofocus>
-<p class="hint">Enter the 6-digit code shown in the DroidPod app on the phone.</p>
-<button type="submit">Approve and connect</button>`)
+<p class="hint">` + esc(cat.T("pairing_code_hint")) + `</p>
+<button type="submit">` + esc(cat.T("btn_approve")) + `</button>`)
 		if d.UserCode != "" {
-			b.WriteString(`<button style="background:#353d47" name="deny" value="1" formnovalidate>Decline</button>`)
+			b.WriteString(`<button style="background:#353d47" name="deny" value="1" formnovalidate>` + esc(cat.T("btn_decline")) + `</button>`)
 		}
 		b.WriteString("</form>")
 	}
-	writeConsentPage(w, status, b.String(), d.UserCode != "")
+	writeConsentPage(w, status, cat, b.String(), d.UserCode != "")
 }
 
-func writeConsentPage(w http.ResponseWriter, status int, page string, device bool) {
-	tail := consentTail
-	if device {
-		tail = strings.Replace(tail, "PKCE S256", "Device Flow", 1)
+func writeConsentPage(w http.ResponseWriter, status int, cat *catalog, page string, device bool) {
+	if cat == nil {
+		cat = defaultCatalog
 	}
+	footKey := "footer_pkce"
+	if device {
+		footKey = "footer_device"
+	}
+	tail := "\n<div class=\"foot\">" + esc(cat.T(footKey)) + "</div>\n</main></body></html>"
 
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
+	h.Set("Vary", "Accept-Language")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(status)
 	_, _ = io.WriteString(w, page+tail)
 }
 
-func plural(n int, unit string) string {
-	if n == 1 {
-		return "1 " + unit
-	}
-	return strconv.Itoa(n) + " " + unit + "s"
-}
-
 // formatWait rounds a lockout up to whole seconds, or whole minutes from one
 // minute on, so the page never tells the user to come back too early.
 func formatWait(d time.Duration) string {
+	return formatWaitWith(defaultCatalog, d)
+}
+
+func formatWaitWith(cat *catalog, d time.Duration) string {
+	if cat == nil {
+		cat = defaultCatalog
+	}
 	secs := int((d + time.Second - 1) / time.Second)
 	if secs < 1 {
 		secs = 1
 	}
 	if secs < 60 {
-		return plural(secs, "second")
+		if secs == 1 {
+			return cat.T("wait_second_one")
+		}
+		return cat.Tf("wait_second_other", secs)
 	}
-	return plural((secs+59)/60, "minute")
+	mins := (secs + 59) / 60
+	if mins == 1 {
+		return cat.T("wait_minute_one")
+	}
+	return cat.Tf("wait_minute_other", mins)
+}
+
+// isDroidPodClientID reports whether id has the exact shape produced by
+// handleRegister ("client_" followed by 16 unpadded base64url characters).
+func isDroidPodClientID(id string) bool {
+	const prefix = "client_"
+	if len(id) != len(prefix)+16 || !strings.HasPrefix(id, prefix) {
+		return false
+	}
+	for i := len(prefix); i < len(id); i++ {
+		c := id[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// describeClientIDForLog classifies an unrecognized client_id for diagnostics
+// without echoing any caller-chosen text into the log.
+func describeClientIDForLog(id string) string {
+	if id == "" {
+		return "client_id=missing"
+	}
+	if isDroidPodClientID(id) {
+		return fmt.Sprintf("format=droidpod, hash=%s", tokenHash(id)[len(hashPrefix):len(hashPrefix)+8])
+	}
+	lower := strings.ToLower(id)
+	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
+		return fmt.Sprintf("format=url, len=%d", len(id))
+	}
+	return fmt.Sprintf("format=other, len=%d", len(id))
 }
 
 func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
@@ -412,50 +516,61 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
 		return
 	}
+	cat := catalogForRequest(r)
 	// Request parameters come from the query on GET and from the form the
 	// consent page posts back, so one reader covers both.
 	if a.isPaused() {
 		// The kill switch also closes the door to new clients, before any
 		// request parameter is looked at.
-		renderConsent(w, http.StatusServiceUnavailable, consentData{Fatal: true, Error: pausedPageMessage})
+		renderConsent(w, http.StatusServiceUnavailable, cat, consentData{Fatal: true, Error: cat.T("err_paused")})
 		return
 	}
 	if r.Method == http.MethodPost {
 		// The consent form is a handful of short fields.
 		raw, err := readBody(w, r, maxAuthorizeBody, a.bodyTimeout)
 		if err != nil {
-			renderConsent(w, bodyErrorStatus(err), consentData{Fatal: true,
-				Error: "This request could not be read. Go back to the app you are connecting and start again."})
+			renderConsent(w, bodyErrorStatus(err), cat, consentData{Fatal: true,
+				Error: cat.T("err_body_unreadable")})
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 	}
-	_ = r.ParseForm()
-	d := consentData{
-		ClientID:            r.Form.Get("client_id"),
-		RedirectURI:         r.Form.Get("redirect_uri"),
-		State:               r.Form.Get("state"),
-		CodeChallenge:       r.Form.Get("code_challenge"),
-		CodeChallengeMethod: r.Form.Get("code_challenge_method"),
-		Scope:               r.Form.Get("scope"),
+	if err := r.ParseForm(); err != nil || len(r.Form["scope"]) > 1 {
+		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: cat.T("err_body_unreadable")})
+		return
 	}
-	// What is shown, approved and stored is the scope DroidPod enforces, not
-	// the raw request.
-	d.Scope = normalizeScope(d.Scope)
+	form := r.Form
+	if r.Method == http.MethodPost {
+		form = r.PostForm
+	}
+	d := consentData{
+		ClientID:            form.Get("client_id"),
+		RedirectURI:         form.Get("redirect_uri"),
+		State:               form.Get("state"),
+		CodeChallenge:       form.Get("code_challenge"),
+		CodeChallengeMethod: form.Get("code_challenge_method"),
+		Scope:               requestedScope(form.Get("scope")),
+	}
 
 	// The client and its redirect target are checked before anything else:
 	// until they are known-good, errors must not be sent to redirect_uri.
 	a.mu.Lock()
 	client, known := a.state.Clients[d.ClientID]
+	registeredCount := len(a.state.Clients)
+	readOnly := a.stateReadOnly
 	a.mu.Unlock()
 	if !known {
-		renderConsent(w, http.StatusBadRequest, consentData{Fatal: true,
-			Error: "This client is not registered with DroidPod. Remove the DroidPod server from your MCP client, add it again, and retry."})
+		log.Printf("[OAuth] Rejected authorization: unknown client (%s, registered=%d, state_read_only=%v)",
+			describeClientIDForLog(d.ClientID), registeredCount, readOnly)
+		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true,
+			Error: cat.T("err_client_unregistered")})
 		return
 	}
 	if !redirectAllowed(client, d.RedirectURI) {
-		renderConsent(w, http.StatusBadRequest, consentData{Fatal: true,
-			Error: "This request would return to an address the client did not register, so it cannot be approved."})
+		log.Printf("[OAuth] Rejected authorization: redirect_uri not registered (client=%s, registered_redirects=%d, redirect_present=%v)",
+			d.ClientID, len(client.RedirectURIs), d.RedirectURI != "")
+		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true,
+			Error: cat.T("err_redirect_not_registered")})
 		return
 	}
 	d.ClientName = client.ClientName
@@ -466,24 +581,37 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	// PKCE with S256 is required, on the page request and again on the form
 	// post. A missing method is not read as S256: RFC 7636 defines the default
 	// as "plain", which is exactly what must not get through.
-	if msg := pkceProblem(d.CodeChallenge, d.CodeChallengeMethod); msg != "" {
+	if msg := pkceProblem(cat, d.CodeChallenge, d.CodeChallengeMethod); msg != "" {
 		log.Printf("[OAuth] Rejected authorization without PKCE S256 (client=%s)", d.ClientID)
-		renderConsent(w, http.StatusBadRequest, consentData{Fatal: true, Error: msg})
+		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: msg})
 		return
 	}
 
+	d.ControlValue = a.controlChoice(d)
 	if r.Method == http.MethodGet {
-		renderConsent(w, http.StatusOK, d)
+		d.ControlChecked = d.Scope == scopeFull
+		renderConsent(w, http.StatusOK, cat, d)
 		return
 	}
 
-	if !a.approvePairing(w, d, r.PostForm.Get("pairing_code")) {
+	// Only the checkbox submitted by the user can grant control. An unchecked
+	// box is absent, including when the client requested both scopes.
+	grant := scopeRead
+	if choices, present := r.PostForm["allow_control"]; present {
+		if len(choices) != 1 || d.ControlValue == "" || !hmac.Equal([]byte(choices[0]), []byte(d.ControlValue)) {
+			renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: cat.T("err_body_unreadable")})
+			return
+		}
+		d.ControlChecked = true
+		grant = scopeFull
+	}
+	if !a.approvePairing(w, cat, d, r.PostForm.Get("pairing_code")) {
 		return
 	}
 
 	u, err := url.Parse(d.RedirectURI)
 	if err != nil {
-		renderConsent(w, http.StatusBadRequest, consentData{Fatal: true, Error: "The return address is not valid."})
+		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: cat.T("err_redirect_invalid")})
 		return
 	}
 	code := randomB64(24)
@@ -492,7 +620,7 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		ClientID:      d.ClientID,
 		RedirectURI:   d.RedirectURI,
 		CodeChallenge: d.CodeChallenge,
-		Scope:         d.Scope,
+		Scope:         grant,
 		ExpiresAt:     a.now().Add(authCodeTTL).UnixMilli(),
 	}
 	a.mu.Unlock()
@@ -506,25 +634,25 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, u.String(), http.StatusFound)
 }
 
-func (a *App) approvePairing(w http.ResponseWriter, d consentData, input string) bool {
+func (a *App) approvePairing(w http.ResponseWriter, cat *catalog, d consentData, input string) bool {
 	switch res, wait := a.checkPairingCode(input); res {
 	case pairingOK:
 		return true
 	case pairingLocked:
 		log.Printf("[OAuth] Pairing locked out for %s (client=%s)", wait.Round(time.Second), d.ClientID)
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
-		d.Error = "Too many incorrect codes. Pairing is locked for now; try again in " + formatWait(wait) + "."
-		renderConsent(w, http.StatusTooManyRequests, d)
+		d.Error = cat.Tf("err_pairing_locked", formatWaitWith(cat, wait))
+		renderConsent(w, http.StatusTooManyRequests, cat, d)
 		return false
 	case pairingUnavailable:
 		log.Printf("[OAuth] Pairing code unavailable (client=%s)", d.ClientID)
-		d.Error = "The phone did not provide its pairing code. Make sure the DroidPod app is running, then try again."
-		renderConsent(w, http.StatusServiceUnavailable, d)
+		d.Error = cat.T("err_pairing_unavailable")
+		renderConsent(w, http.StatusServiceUnavailable, cat, d)
 		return false
 	default:
 		log.Printf("[OAuth] Pairing code mismatch (client=%s)", d.ClientID)
-		d.Error = "That pairing code does not match. Check the 6-digit code shown in the DroidPod app and try again."
-		renderConsent(w, http.StatusUnauthorized, d)
+		d.Error = cat.T("err_pairing_mismatch")
+		renderConsent(w, http.StatusUnauthorized, cat, d)
 		return false
 	}
 }

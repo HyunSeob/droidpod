@@ -73,6 +73,7 @@ type App struct {
 	stateReadOnly bool
 	devices       map[string]*deviceGrant
 	authCodes     map[string]AuthCodeRecord
+	consentKey    string // Per-process key for authorization-code permission choices.
 	localRPCURL   string
 	// link seals everything exchanged with the Android app over loopback.
 	link       *localLink
@@ -209,6 +210,7 @@ func newApp(stateDir, localRPCURL, localSecret string) *App {
 		statePath:   filepath.Join(stateDir, "mcp-state.json"),
 		devices:     make(map[string]*deviceGrant),
 		authCodes:   make(map[string]AuthCodeRecord),
+		consentKey:  randomB64(32),
 		localRPCURL: localRPCURL,
 		link:        newLocalLink(localSecret),
 		httpClient:  &http.Client{Timeout: phoneRPCTimeout},

@@ -19,6 +19,7 @@ final class RulesTest {
         bs.authUrl = "";
         bs.setupError = "";
         bs.funnelHelpUrl = "";
+        bs.tsStartError = "";
         bs.certProvisioning = false;
         bs.certProvisioningSince = 0L;
         bs.certError = "";
@@ -111,6 +112,14 @@ final class RulesTest {
         o = apply(bs -> { }, "TS_LOGIN_URL=https://login.tailscale.com/a/1", false);
         Check.eq("https://login.tailscale.com/a/1", BridgeState.get().authUrl, "a sign-in link while not live is kept");
         Check.that(o.refreshAlert, "and refreshes the alert");
+
+        o = apply(bs -> bs.funnelReady = true, "TS_START_ERROR=could not pick an IPv6 address: no IP available", false);
+        Check.eq("could not pick an IPv6 address: no IP available", BridgeState.get().tsStartError,
+                "TS_START_ERROR records the startup error");
+        Check.that(!BridgeState.get().funnelReady && !BridgeState.get().tsOnline, "and marks the node down");
+        Check.eq("Tailscale start failed: could not pick an IPv6 address: no IP available", o.status, "with status");
+        o = apply(bs -> bs.tsStartError = "ipv6", "MCP_URL=https://p.ts.net/mcp", false);
+        Check.eq("", BridgeState.get().tsStartError, "MCP_URL clears any previous startup error");
 
         o = apply(bs -> bs.setupError = "x", "noise MCP_URL=https://p.ts.net/mcp", false);
         Check.eq("", BridgeState.get().mcpUrl, "a marker that does not open the line is no event");

@@ -20,6 +20,7 @@ import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
+import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -118,6 +119,43 @@ public class BridgeService extends Service {
         } else {
             ensureStarted(app);
         }
+    }
+
+    /**
+     * Clears local Tailscale node state (machine keys, cached TLS certs, saved
+     * auth key) while preserving Android permissions and OAuth client state
+     * ({@code mcp-state.json}), then restarts tsfunnel for a clean sign-in.
+     */
+    public static void resetTailscaleNode(Context ctx) {
+        Context app = ctx.getApplicationContext();
+        app.getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).edit().remove(Prefs.KEY_AUTHKEY).commit();
+        Log.i(TAG, "tailscale_node_reset");
+        String resettingStatus = app.getString(R.string.status_resetting_tailscale);
+        BridgeState.update(bs -> {
+            bs.funnelReady = false;
+            bs.mcpUrl = "";
+            bs.authUrl = "";
+            bs.lastStatus = resettingStatus;
+            bs.setupError = "";
+            bs.funnelHelpUrl = "";
+            bs.tsStartError = "";
+            bs.certProvisioning = false;
+            bs.certProvisioningSince = 0L;
+            bs.tsOnline = true;
+            bs.tsBackendState = "";
+            bs.tsKeyExpired = false;
+            bs.tsKeyExpiryAt = 0L;
+            bs.tsKeyExpiringSoon = false;
+        });
+        BridgeService svc = instance;
+        if (svc != null) {
+            svc.postStatus();
+            svc.supervisor.resetTsStateAndRestart();
+        } else {
+            TsSupervisor.clearTailscaleState(new File(app.getFilesDir(), "tsnet-state"));
+            ensureStarted(app);
+        }
+        refreshAlertNotification(app);
     }
 
     /**

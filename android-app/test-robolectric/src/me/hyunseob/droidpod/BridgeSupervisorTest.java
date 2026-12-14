@@ -202,6 +202,50 @@ public class BridgeSupervisorTest {
         Golden.check("supervisor-network", all.toString());
     }
 
+    @Test
+    public void resetTailscaleStatePreservesMcpState() throws Exception {
+        File stateDir = new File(TestApp.app().getFilesDir(), "tsnet-state");
+        File certsDir = new File(stateDir, "certs");
+        certsDir.mkdirs();
+        File tsState = new File(stateDir, "tailscaled.state");
+        File certFile = new File(certsDir, "droidpod.crt");
+        File mcpState = new File(stateDir, "mcp-state.json");
+        File mcpBackup = new File(stateDir, "mcp-state.json.unreadable-123");
+        Files.write(tsState.toPath(), "node-key".getBytes(StandardCharsets.UTF_8));
+        Files.write(certFile.toPath(), "cert".getBytes(StandardCharsets.UTF_8));
+        Files.write(mcpState.toPath(), "{\"clients\":{}}".getBytes(StandardCharsets.UTF_8));
+        Files.write(mcpBackup.toPath(), "corrupt".getBytes(StandardCharsets.UTF_8));
+
+        TestApp.prefs().edit()
+                .putString(Prefs.KEY_AUTHKEY, "tskey-auth-stale")
+                .putString(Prefs.KEY_HOSTNAME, "pixel")
+                .commit();
+        BridgeState.update(e -> {
+            e.funnelReady = true;
+            e.mcpUrl = BASE + "/mcp";
+            e.tsStartError = "could not pick an IPv6 address: no IP available";
+        });
+
+        BridgeService.resetTailscaleNode(TestApp.app());
+
+        if (tsState.exists() || certsDir.exists() || certFile.exists()) {
+            throw new AssertionError("tsnet state files were not removed");
+        }
+        if (!mcpState.exists() || !mcpBackup.exists()) {
+            throw new AssertionError("mcp-state.json files must be preserved on Tailscale reset");
+        }
+        if (!TestApp.prefs().getString(Prefs.KEY_AUTHKEY, "").isEmpty()) {
+            throw new AssertionError("saved auth key must be cleared on Tailscale reset");
+        }
+        if (!"pixel".equals(TestApp.prefs().getString(Prefs.KEY_HOSTNAME, ""))) {
+            throw new AssertionError("hostname must be preserved on Tailscale reset");
+        }
+        BridgeState after = BridgeState.get();
+        if (after.funnelReady || !after.mcpUrl.isEmpty() || !after.tsStartError.isEmpty()) {
+            throw new AssertionError("BridgeState Tailscale fields were not cleared");
+        }
+    }
+
     private static LinkAddress address(String host, int prefix) throws Exception {
         return ReflectionHelpers.callConstructor(LinkAddress.class,
                 ClassParameter.from(InetAddress.class, InetAddress.getByName(host)),

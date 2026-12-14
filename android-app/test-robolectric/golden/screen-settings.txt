@@ -23,6 +23,12 @@ ScrollView
           LinearLayout top=8
             Field "droidpod" hint="" color=#FFF1F3F5 size=14 bg=#FF141619 stroke=#FF353D47/1 pad=12,0,12,0
             Button "Save & Restart" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+          View bg=#FF2A3038 top=16
+          LinearLayout top=14
+            LinearLayout
+              Text "Tailscale node" color=#FFF1F3F5 size=14
+              Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions and paired clients stay saved." color=#FF9AA4B0 size=12 top=2
+            Button "Reset" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout
             LinearLayout
@@ -242,6 +248,28 @@ ScrollView
 +                 LinearLayout top=6
 +                   Spinner tint=#FF56D364
 +                   Text "Opening Tailscale Funnel…" color=#FF9AA4B0 size=13
+> preference: a saved Tailscale auth key
+> tap "Reset"
+  pref ts_authkey: null -> tskey-auth-stale
+  dialog: "Reset Tailscale node?" / "This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions and paired clients stay saved (use Revoke All to disconnect them). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1)." [Cancel | Reset]
+> dismiss the dialog ("Cancel")
+> tap "Reset"
+  dialog: "Reset Tailscale node?" / "This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions and paired clients stay saved (use Revoke All to disconnect them). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1)." [Cancel | Reset]
+> confirm the dialog ("Reset")
+  state mcpUrl: "https://droidpod.tail1234.ts.net/mcp" -> ""
+  state lastStatus: "Serving MCP over Tailscale Funnel." -> "Resetting Tailscale node…"
+  pref ts_authkey: tskey-auth-stale -> null
+  starts service: .BridgeService
+  toast: "Resetting Tailscale node… Sign in again once ready."
+== resetting the Tailscale node clears state and restarts (changes)
+                  LinearLayout
+-                   Text "✓" color=#FF56D364 size=12
+-                   Text "Tailscale connected" color=#FFF1F3F5 size=13
+-                 LinearLayout top=6
+  ...
+                    Spinner tint=#FF56D364
+-                   Text "Opening Tailscale Funnel…" color=#FF9AA4B0 size=13
++                   Text "Connecting to Tailscale…" color=#FF9AA4B0 size=13
 > go back
 == back goes Home (changes)
           LinearLayout bg=#FF1E2227 stroke=#FF2A3038/1 pad=3,3,3,3
@@ -262,6 +290,12 @@ ScrollView
 -           LinearLayout top=8
 -             Field "---" hint="" color=#FFF1F3F5 size=14 bg=#FF141619 stroke=#FF353D47/1 pad=12,0,12,0
 -             Button "Save & Restart" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+-           View bg=#FF2A3038 top=16
+-           LinearLayout top=14
+-             LinearLayout
+-               Text "Tailscale node" color=#FFF1F3F5 size=14
+-               Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions and paired clients stay saved." color=#FF9AA4B0 size=12 top=2
+-             Button "Reset" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 -         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
 +         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,16,18,16
   ...
@@ -270,8 +304,8 @@ ScrollView
 -               Text "Keeps an unlocked screen on for up to 30 seconds after each control action. Reading does not extend it. Pause releases it immediately." color=#FF9AA4B0 size=12 top=2
 -             Switch "" color=#FFFFFFFF size=14 on desc="Keep screen on while controlling"
 +               Spinner tint=#FF9AA4B0
-+               Text "Starting listener…" color=#FFF1F3F5 size=16
-+             Text "Serving MCP over Tailscale Funnel." color=#FF9AA4B0 size=13 top=3
++               Text "Connecting to Tailscale…" color=#FFF1F3F5 size=16
++             Text "Resetting Tailscale node…" color=#FF9AA4B0 size=13 top=3
 +           Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
   ...
             LinearLayout
@@ -297,9 +331,9 @@ ScrollView
 +           View bg=#FF2A3038 top=16
 +           LinearLayout top=10
 +             Text "MCP URL" color=#FF9AA4B0 size=13
-+             Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
-+             Text "Share" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
-+           Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
++             Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 disabled alpha=0.4 tappable
++             Text "Share" color=#FF6CB6FF size=13 pad=10,8,2,8 disabled alpha=0.4 tappable
++           Text "Appears once Tailscale is connected" color=#FF9AA4B0 size=13 top=2
   ...
           LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
 -           LinearLayout tappable
@@ -328,11 +362,8 @@ ScrollView
 -                 Text "Tailscale & Funnel" color=#FFF1F3F5 size=14
 -               LinearLayout top=10
 -                 LinearLayout
--                   Text "✓" color=#FF56D364 size=12
--                   Text "Tailscale connected" color=#FFF1F3F5 size=13
--                 LinearLayout top=6
 -                   Spinner tint=#FF56D364
--                   Text "Opening Tailscale Funnel…" color=#FF9AA4B0 size=13
+-                   Text "Connecting to Tailscale…" color=#FF9AA4B0 size=13
 -         Text "DroidPod v<version> · OAuth 2.0 (PKCE S256) · Standalone tsnet" color=#FF8B96A3 size=12 top=20
 +           Text "Access & Protection" color=#FFF1F3F5 size=16
 +           LinearLayout top=14

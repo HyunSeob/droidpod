@@ -39,12 +39,16 @@
     <string name="setup_step_battery_action">允许后台运行</string>
 
     <string name="setup_tailnet_switch_hint">想改用仅限 Tailnet 的私密访问，而非 Public Funnel？在设置中切换模式 →</string>
+    <string name="setup_continue_without_all">暂不授予全部权限并继续 →</string>
 
     <!-- Tailscale Step (shared by Setup and Settings System Checks) -->
     <string name="ts_step_title_funnel">Tailscale 与 Funnel</string>
     <string name="ts_step_title_tailnet">Tailscale（仅 Tailnet）</string>
-    <string name="ts_step_login_desc">登录以将此设备加入你的 Tailscale Tailnet。</string>
+    <string name="ts_step_login_desc">登录以将此设备加入你的 Tailscale Tailnet。若登录失败（例如 IPv6 地址错误），请检查管理控制台或在设置中重置 Tailscale 节点。</string>
     <string name="ts_step_login_action">打开 Tailscale 登录</string>
+    <string name="ts_step_start_error_ipv6_desc">分配 IPv6 地址时 Tailscale 登录失败。请检查此手机是否已出现在 Tailscale 管理控制台中，重试登录，或在设置中重置 Tailscale 节点。</string>
+    <string name="ts_step_start_error_desc">Tailscale 无法启动（%1$s）。请重试或在设置中重置 Tailscale 节点。</string>
+    <string name="ts_step_start_error_action">打开网络设置</string>
     <string name="ts_step_tailnet_dns_desc">在 Tailscale 管理控制台中启用 MagicDNS 和 HTTPS 证书。</string>
     <string name="ts_step_tailnet_dns_action">打开 DNS 设置</string>
     <string name="ts_step_https_desc">HTTPS 证书尚未启用。请在 Tailscale 管理控制台中启用 HTTPS 和 Funnel。</string>
@@ -71,7 +75,9 @@
     <string name="action_resume">继续</string>
     <string name="action_sign_in">登录</string>
     <string name="action_configure">配置</string>
-    <string name="action_fix">修复</string>
+    <string name="action_checks">检查</string>
+    <string name="action_open">打开</string>
+    <string name="action_reset">重置</string>
     <string name="action_console">控制台</string>
     <string name="action_dismiss">关闭</string>
 
@@ -90,6 +96,7 @@
     <string name="banner_key_expired_detail">请重新登录，并在 Tailscale 管理控制台中禁用密钥过期。</string>
     <string name="banner_login_title">需要登录 Tailscale</string>
     <string name="banner_login_detail">登录以将此设备连接到你的 Tailnet。</string>
+    <string name="banner_start_error_title">Tailscale 登录错误</string>
     <string name="banner_https_setup_title">需要设置 HTTPS</string>
     <string name="banner_funnel_setup_title">需要设置 Funnel</string>
     <string name="banner_cert_title">正在签发 HTTPS 证书…</string>
@@ -99,10 +106,7 @@
     <string name="banner_connecting_title">正在连接 Tailscale…</string>
 
     <!-- Home Warning Banner -->
-    <string name="warning_accessibility_off">无障碍服务已关闭。</string>
-    <string name="warning_notification_access_off">通知使用权已关闭。</string>
-    <string name="warning_notifications_off">通知已被禁用。</string>
-    <string name="warning_battery_restricted">电池优化正在限制后台运行。</string>
+    <string name="warning_setup_incomplete">设置未完成 · 已完成 %1$d/5</string>
     <string name="warning_key_expires_24h">Tailscale 密钥将在 24 小时内过期。请在管理控制台中禁用密钥过期。</string>
     <plurals name="warning_key_expires_days">
         <item quantity="other">Tailscale 密钥将在 %1$d 天后过期。请在管理控制台中禁用密钥过期。</item>
@@ -161,6 +165,8 @@
     <string name="settings_network_mode_hint">Public Funnel：适用于 Claude、ChatGPT、Meta Muse · 仅 Tailnet：仅限你的 Tailscale 设备私密访问</string>
     <string name="settings_hostname_label">Tailscale 主机名</string>
     <string name="action_save_and_restart">保存并重启</string>
+    <string name="settings_reset_tailscale_title">Tailscale 节点</string>
+    <string name="settings_reset_tailscale_desc">清除本地 Tailscale 登录状态和缓存证书以从登录错误中恢复。应用权限和已配对客户端将保留。</string>
 
     <!-- Settings: Notification Webhook -->
     <string name="settings_webhook_title">通知 Webhook</string>
@@ -208,6 +214,8 @@
     <string name="dialog_revoke_client_message">该客户端将立即失去访问权限。如需再次连接，必须使用配对码重新批准。</string>
     <string name="dialog_revoke_all_title">撤销所有客户端？</string>
     <string name="dialog_revoke_all_message">所有已连接的客户端将立即失去访问权限。如需再次连接，客户端必须使用配对码重新批准。</string>
+    <string name="dialog_reset_tailscale_title">重置 Tailscale 节点？</string>
+    <string name="dialog_reset_tailscale_message">这将清除本地 Tailscale 登录状态、已保存的授权密钥和缓存证书，并重启 Tailscale 以重新登录。\n\nAndroid 权限和已配对客户端将保留（如需断开现有客户端，请使用「全部撤销」）。如果此设备已出现在 Tailscale 管理控制台中，请先将其移除，否则主机名可能会变更（例如 droidpod-1）。</string>
     <string name="dialog_incoming_title">应用 Tailscale 设置？</string>
     <string name="dialog_incoming_intro">应用外部的来源（adb 或这台手机上的其他应用）请求更改 DroidPod 的 Tailscale 设置：</string>
     <string name="dialog_incoming_hostname">• 主机名：%1$s</string>
@@ -232,6 +240,7 @@
     </plurals>
     <string name="toast_hostname_invalid">请使用字母、数字和连字符。</string>
     <string name="toast_hostname_restarting">正在以 %1$s 重启</string>
+    <string name="toast_tailscale_resetting">正在重置 Tailscale 节点… 就绪后请重新登录。</string>
     <string name="toast_mode_tailnet">仅 Tailnet。正在重启；公开访问已关闭。</string>
     <string name="toast_mode_funnel">Public Funnel。正在重启；MCP URL 已重新公开。</string>
     <string name="toast_webhook_url_invalid">请输入完整的 http:// 或 https:// URL。</string>
@@ -251,6 +260,7 @@
     <string name="status_paused">已暂停。在你继续之前，远程访问已关闭。</string>
     <string name="status_switching_tailnet">正在切换到仅 Tailnet…</string>
     <string name="status_switching_funnel">正在切换到 Public Funnel…</string>
+    <string name="status_resetting_tailscale">正在重置 Tailscale 节点…</string>
     <string name="status_starting_hostname">正在以「%1$s」启动 Tailscale…</string>
     <string name="status_missing_binary">缺少 libtsfunnel.so，路径为 %1$s</string>
     <string name="status_ts_stopped">Tailscale 进程已停止（%1$d），正在重启…</string>
@@ -268,6 +278,7 @@
     <string name="status_ts_login_required">需要登录 Tailscale。</string>
     <string name="status_ts_reconnecting">Tailscale 连接已中断，正在重新连接…</string>
     <string name="status_ts_sign_in_bring_online">登录 Tailscale 以使这台手机上线。</string>
+    <string name="status_ts_start_error">Tailscale 启动失败：%1$s</string>
     <string name="notice_bg_kill_low_memory">Android 因内存不足停止了 DroidPod。请将电池使用设置为「不受限制」。</string>
     <string name="notice_bg_kill_generic">Android 此前在后台停止了 DroidPod。请检查电池和自启动设置。</string>
 

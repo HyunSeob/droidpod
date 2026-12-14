@@ -97,6 +97,12 @@ public class HomeScreenTest {
         }).show("Funnel setup required");
         s.tap("Configure");
 
+        s.state("Tailscale failed during IPv6 startup", e -> {
+            e.setupError = "";
+            e.funnelHelpUrl = "";
+            e.tsStartError = "Authorization failed: could not pick an IPv6 address: no IP available";
+        }).show("Tailscale start error");
+
         Golden.check("screen-home-connection", log.text());
     }
 
@@ -144,6 +150,8 @@ public class HomeScreenTest {
         s.allow(false, true, true, false).show("notifications are off too");
         s.allow(false, true, false, false).show("notification access is off too");
         s.allow(false, false, false, false).show("everything is off");
+        s.tap("Accessibility service");
+        s.tap("Notification access");
         s.allow(true, true, true, true).show("all restored");
 
         long now = System.currentTimeMillis() / 1000L;

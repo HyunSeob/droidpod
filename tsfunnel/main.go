@@ -385,6 +385,7 @@ func main() {
 	st, err := srv.Up(ctx)
 	cancel()
 	if err != nil {
+		emit("TS_START_ERROR=%v", err)
 		log.Fatalf("tsnet.Up failed: %v", err)
 	}
 	dnsName := strings.TrimSuffix(st.Self.DNSName, ".")

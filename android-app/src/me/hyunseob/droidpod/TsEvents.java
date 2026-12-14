@@ -65,11 +65,13 @@ final class TsEvents {
         if (event.equals("FUNNEL_LISTENING") || event.equals("TAILNET_LISTENING")) {
             bs.setupError = "";
             bs.funnelHelpUrl = "";
+            bs.tsStartError = "";
             return NOTHING;
         }
         if ((v = marker(event, "MCP_URL=")) != null) {
             bs.mcpUrl = v;
             bs.authUrl = "";
+            bs.tsStartError = "";
             return status(text.get(tailnetOnly
                     ? UiStrings.Key.STATUS_JOINED_TAILNET_ONLY
                     : UiStrings.Key.STATUS_JOINED_FUNNEL));
@@ -118,6 +120,7 @@ final class TsEvents {
             bs.tsOnline = true;
             bs.tsKeyExpired = false;
             bs.authUrl = "";
+            bs.tsStartError = "";
             if (bs.mcpUrl.isEmpty() || bs.certProvisioning || !bs.setupError.isEmpty()) {
                 return statusAndAlert(null);
             }
@@ -125,6 +128,12 @@ final class TsEvents {
             return statusAndAlert(text.get(tailnetOnly
                     ? UiStrings.Key.STATUS_SERVING_TAILNET
                     : UiStrings.Key.STATUS_SERVING_FUNNEL));
+        }
+        if ((v = marker(event, "TS_START_ERROR=")) != null) {
+            bs.funnelReady = false;
+            bs.tsOnline = false;
+            bs.tsStartError = v;
+            return status(text.get(UiStrings.Key.STATUS_TS_START_ERROR, v));
         }
         if ((v = marker(event, "TS_LOGIN_URL=")) != null) {
             // The sign-in link tsnet prints while the node is logged out.
@@ -144,6 +153,7 @@ final class TsEvents {
         bs.certProvisioning = false;
         bs.certProvisioningSince = 0L;
         bs.certError = "";
+        bs.tsStartError = "";
     }
 
     /** The value of an event that opens with key, or null for any other event. */

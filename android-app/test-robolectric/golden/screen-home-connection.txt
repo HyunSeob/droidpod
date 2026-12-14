@@ -281,3 +281,15 @@ ScrollView
 +             Text "Funnel is not enabled for this tailnet yet." color=#FF9AA4B0 size=13 top=3
 > tap "Configure"
   opens: android.intent.action.VIEW https://login.tailscale.com/f/funnel?node=n1234
+> state: Tailscale failed during IPv6 startup
+  state setupError: "Funnel is not enabled for this tailnet." -> ""
+  state funnelHelpUrl: "https://login.tailscale.com/f/funnel?node=n1234" -> ""
+  state tsStartError: "" -> "Authorization failed: could not pick an IPv6 address: no IP available"
+== Tailscale start error (changes)
+                View bg=#FFF0B072
+-               Text "Funnel setup required" color=#FFF0B072 size=16
+-             Text "Funnel is not enabled for this tailnet yet." color=#FF9AA4B0 size=13 top=3
+-           Button "Configure" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=14,0,14,0 tappable
++               Text "Tailscale sign-in error" color=#FFF0B072 size=16
++             Text "Tailscale sign-in failed while assigning an IPv6 address. Check whether this phone appeared in the Tailscale admin console, retry sign-in, or reset the Tailscale node in Settings." color=#FF9AA4B0 size=13 top=3
++           Button "Settings" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=14,0,14,0 tappable

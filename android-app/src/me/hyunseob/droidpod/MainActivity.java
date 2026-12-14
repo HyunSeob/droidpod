@@ -121,6 +121,7 @@ public class MainActivity extends Activity {
     private View setupRestrictedBox;
     private SetupStep[] setupSteps;
     private TextView tailnetSwitchHint;
+    private TextView setupSkipLink;
 
     // Home views
     private LinearLayout statusBanner;
@@ -132,6 +133,8 @@ public class MainActivity extends Activity {
     private LinearLayout warningBanner;
     private TextView warningText;
     private Button warningActionBtn;
+    private LinearLayout warningChecksList;
+    private String lastMissingChecksSignature = "";
     private TextView codeText;
     private TextView copyCodeLink;
     private TextView regenCodeLink;
@@ -381,6 +384,19 @@ public class MainActivity extends Activity {
         tailnetSwitchHint.setOnClickListener(v -> selectTab(TAB_SETTINGS));
         container.addView(tailnetSwitchHint, topMargin(6));
 
+        setupSkipLink = text(getString(R.string.setup_continue_without_all), 12, BLUE, true);
+        setupSkipLink.setPadding(dp(16), dp(12), dp(16), dp(12));
+        setupSkipLink.setMinHeight(dp(48));
+        setupSkipLink.setGravity(Gravity.CENTER_VERTICAL);
+        setupSkipLink.setOnClickListener(v -> {
+            getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(Prefs.KEY_SETUP_COMPLETED, true).apply();
+            manualSetupStep = -1;
+            updateUi();
+        });
+        setupSkipLink.setVisibility(View.GONE);
+        container.addView(setupSkipLink, topMargin(2));
+
         return container;
     }
 
@@ -445,10 +461,9 @@ public class MainActivity extends Activity {
         statusBanner.addView(statusActionBtn, alp);
         container.addView(statusBanner);
 
-        // 2) Inline Warning Banner (shown only if a permission/service drops after setup)
+        // 2) Inline Warning / Persistent Setup Checklist Banner (shown when permissions drop, key nears expiry, or OS killed app)
         warningBanner = new LinearLayout(this);
-        warningBanner.setOrientation(LinearLayout.HORIZONTAL);
-        warningBanner.setGravity(Gravity.CENTER_VERTICAL);
+        warningBanner.setOrientation(LinearLayout.VERTICAL);
         warningBanner.setPadding(dp(16), dp(12), dp(14), dp(12));
         GradientDrawable wbg = new GradientDrawable();
         wbg.setCornerRadius(dp(12));
@@ -456,17 +471,27 @@ public class MainActivity extends Activity {
         wbg.setStroke(dp(1), AMBER_STROKE);
         warningBanner.setBackground(wbg);
 
+        LinearLayout warningHeader = new LinearLayout(this);
+        warningHeader.setOrientation(LinearLayout.HORIZONTAL);
+        warningHeader.setGravity(Gravity.CENTER_VERTICAL);
+
         warningText = text("", 13, AMBER_TEXT, true);
         warningText.setLineSpacing(dp(2), 1f);
-        warningActionBtn = button(getString(R.string.action_fix), false);
+        warningActionBtn = button(getString(R.string.action_checks), false);
         warningActionBtn.setOnClickListener(v -> {
             checksExpanded = true;
             selectTab(TAB_SETTINGS);
         });
-        warningBanner.addView(warningText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        warningHeader.addView(warningText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout.LayoutParams flp = wrap();
         flp.leftMargin = dp(10);
-        warningBanner.addView(warningActionBtn, flp);
+        warningHeader.addView(warningActionBtn, flp);
+        warningBanner.addView(warningHeader);
+
+        warningChecksList = new LinearLayout(this);
+        warningChecksList.setOrientation(LinearLayout.VERTICAL);
+        warningChecksList.setVisibility(View.GONE);
+        warningBanner.addView(warningChecksList, topMargin(8));
         container.addView(warningBanner, topMargin(12));
 
         // 3) Connect Card (Pairing Code + MCP URL)
@@ -667,6 +692,14 @@ public class MainActivity extends Activity {
         hlp.leftMargin = dp(8);
         hostRow.addView(saveHost, hlp);
         netCard.addView(hostRow, topMargin(8));
+
+        addDivider(netCard, 16);
+        TextView resetDesc = text(getString(R.string.settings_reset_tailscale_desc), 12, TEXT_DIM, false);
+        resetDesc.setLineSpacing(dp(2), 1f);
+        Button resetTailscale = dangerButton(getString(R.string.action_reset));
+        resetTailscale.setOnClickListener(v -> confirmResetTailscale());
+        netCard.addView(settingRow(getString(R.string.settings_reset_tailscale_title), resetDesc, resetTailscale),
+                topMargin(14));
         container.addView(netCard);
 
         LinearLayout displayCard = card();
@@ -877,6 +910,7 @@ public class MainActivity extends Activity {
         bindStep(setupSteps[4], ui.tsState, ui.activeSetupIdx == 4,
                 ui.tsTitle, ui.tsDesc, ui.tsAction, ui.tsPrimary, tsRun, ui.tsSubDone, ui.tsSubProgress);
         tailnetSwitchHint.setVisibility(!ui.live && !ui.tailnetOnly ? View.VISIBLE : View.GONE);
+        setupSkipLink.setVisibility(ui.canSkipSetup ? View.VISIBLE : View.GONE);
 
         // ---- Home Hero Banner
         styleBanner(surfaceOf(ui.bannerTone), strokeOf(ui.bannerTone));
@@ -897,8 +931,10 @@ public class MainActivity extends Activity {
             setText(warningActionBtn, ui.warningAction);
             Runnable warningRun = runner(ui.warningRun);
             warningActionBtn.setOnClickListener(v -> warningRun.run());
+            renderMissingChecks(ui.missingChecks);
         } else {
             warningBanner.setVisibility(View.GONE);
+            renderMissingChecks(null);
         }
 
         // Home Connect & Access cards
@@ -980,11 +1016,21 @@ public class MainActivity extends Activity {
                 return () -> openTailscale(url);
             case OPEN_WEB:
                 return () -> open(new Intent(Intent.ACTION_VIEW, Uri.parse(url)), null);
+            case OPEN_SETTINGS:
+                return () -> selectTab(TAB_SETTINGS);
             case SHOW_CHECKS:
                 return () -> {
                     checksExpanded = true;
                     selectTab(TAB_SETTINGS);
                 };
+            case REQUEST_NOTIFICATIONS:
+                return this::requestNotifications;
+            case OPEN_ACCESSIBILITY:
+                return () -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), null);
+            case OPEN_NOTIFICATION_ACCESS:
+                return () -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), null);
+            case REQUEST_BATTERY:
+                return this::requestBatteryExemption;
             case DISMISS_KILL_NOTICE:
                 return () -> {
                     BridgeService.dismissBackgroundKillNotice(this);
@@ -1091,6 +1137,72 @@ public class MainActivity extends Activity {
         BridgeService.setPaused(this, pause);
         updateUi();
         Toast.makeText(this, pause ? R.string.toast_paused : R.string.toast_resumed, Toast.LENGTH_SHORT).show();
+    }
+
+    private void renderMissingChecks(List<MainUi.MissingCheck> checks) {
+        if (checks == null || checks.isEmpty()) {
+            warningChecksList.setVisibility(View.GONE);
+            if (!lastMissingChecksSignature.isEmpty()) {
+                warningChecksList.removeAllViews();
+                lastMissingChecksSignature = "";
+            }
+            return;
+        }
+        warningChecksList.setVisibility(View.VISIBLE);
+        StringBuilder sig = new StringBuilder();
+        for (MainUi.MissingCheck item : checks) {
+            sig.append(item.id).append('|').append(item.label).append('|').append(item.actionLabel).append('\n');
+        }
+        String nextSig = sig.toString();
+        if (nextSig.equals(lastMissingChecksSignature)) return;
+        lastMissingChecksSignature = nextSig;
+
+        warningChecksList.removeAllViews();
+        for (int i = 0; i < checks.size(); i++) {
+            View row = buildMissingCheckRow(checks.get(i));
+            warningChecksList.addView(row, i == 0 ? new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) : topMargin(6));
+        }
+    }
+
+    private View buildMissingCheckRow(MainUi.MissingCheck item) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(44));
+        row.setPadding(dp(12), dp(8), dp(12), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(9));
+        bg.setColor(BG);
+        bg.setStroke(dp(1), AMBER_STROKE);
+        row.setBackground(bg);
+
+        TextView labelView = text(item.label, 13, TEXT, true);
+        row.addView(labelView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView actionView = text(item.actionLabel, 13, BLUE, true);
+        LinearLayout.LayoutParams alp = wrap();
+        alp.leftMargin = dp(10);
+        row.addView(actionView, alp);
+
+        Runnable run = runner(item.run);
+        row.setOnClickListener(v -> {
+            if (run != null) run.run();
+        });
+        return row;
+    }
+
+    private void confirmResetTailscale() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_reset_tailscale_title)
+                .setMessage(R.string.dialog_reset_tailscale_message)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_reset, (dialog, which) -> {
+                    BridgeService.resetTailscaleNode(this);
+                    updateUi();
+                    Toast.makeText(this, R.string.toast_tailscale_resetting, Toast.LENGTH_LONG).show();
+                })
+                .show();
     }
 
     private void renderClientsList(List<BridgeState.ConnectedClient> clients) {

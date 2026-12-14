@@ -48,6 +48,14 @@ public class SettingsScreenTest {
         s.tap("Save & Restart").show("a hostname with nothing usable in it");
 
         s.state("the listener is down", e -> e.funnelReady = false).show("the Tailscale check opens while it is not live");
+
+        s.note("preference: a saved Tailscale auth key");
+        TestApp.prefs().edit().putString(Prefs.KEY_AUTHKEY, "tskey-auth-stale").commit();
+        s.tap("Reset");
+        s.dismissDialog();
+        s.tap("Reset");
+        s.confirmDialog().show("resetting the Tailscale node clears state and restarts");
+
         s.back().show("back goes Home");
         s.back();
 

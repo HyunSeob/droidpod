@@ -13,12 +13,14 @@ import java.io.File;
 import java.io.InputStreamReader;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 /**
@@ -36,6 +38,8 @@ final class TsSupervisor {
     /** What a line of tsfunnel's output starts with when it is an event and not log text. */
     private static final String EVENT_PREFIX = "@" + LocalLink.eventTag(BridgeService.localSecret) + " ";
     private volatile Process tsProcess;
+    /** Set when the user requests a clean Tailscale node reset; consumed only after the child exits. */
+    private final AtomicBoolean pendingTsStateReset = new AtomicBoolean(false);
     private final Object networkPushLock = new Object();
     private ScheduledFuture<?> pendingNetworkPush;
     private String lastPushedNetworkKey = "";
@@ -53,6 +57,10 @@ final class TsSupervisor {
                         continue;
                     }
                     File stateDir = new File(svc.getFilesDir(), "tsnet-state");
+                    if (pendingTsStateReset.compareAndSet(true, false)) {
+                        boolean cleared = clearTailscaleState(stateDir);
+                        Log.i(TAG, "Cleared Tailscale node state (ok=" + cleared + ")");
+                    }
                     if (!stateDir.exists()) stateDir.mkdirs();
 
                     SharedPreferences sp = svc.getSharedPreferences(Prefs.PREFS, Context.MODE_PRIVATE);
@@ -116,23 +124,67 @@ final class TsSupervisor {
                         }
                     }
                     int code = proc.waitFor();
+                    tsProcess = null;
                     BridgeState.update(bs -> {
                         bs.funnelReady = false;
                         bs.certProvisioning = false;
                         bs.certProvisioningSince = 0L;
                         bs.certError = "";
                     });
+                    if (pendingTsStateReset.get()) {
+                        continue;
+                    }
                     svc.updateStatus(svc.getString(R.string.status_ts_stopped, code));
                 } catch (Exception e) {
                     BridgeState.update(bs -> bs.funnelReady = false);
                     Log.e(TAG, "tsfunnel supervisor error", e);
                     svc.updateStatus(svc.getString(R.string.status_supervisor_error, e.getMessage()));
                 }
-                BridgeService.sleepMs(3000);
+                if (!pendingTsStateReset.get()) {
+                    BridgeService.sleepMs(3000);
+                }
             }
         });
         t.setDaemon(true);
         t.start();
+    }
+
+    void resetTsStateAndRestart() {
+        pendingTsStateReset.set(true);
+        restartTsProcess();
+    }
+
+    /**
+     * Deletes tsnet's own node state (machine keys, cached TLS certs, etc.)
+     * inside {@code stateDir} while preserving DroidPod's OAuth client/token
+     * and pairing-lockout store ({@code mcp-state.json} and its backups).
+     */
+    static boolean clearTailscaleState(File stateDir) {
+        if (stateDir == null || !stateDir.exists() || !stateDir.isDirectory()) return true;
+        File[] children = stateDir.listFiles();
+        if (children == null) return false;
+        boolean ok = true;
+        for (File child : children) {
+            if (isMcpStateFile(child.getName())) continue;
+            if (!deleteRecursively(child)) ok = false;
+        }
+        return ok;
+    }
+
+    static boolean isMcpStateFile(String name) {
+        return "mcp-state.json".equals(name) || name.startsWith("mcp-state.json.");
+    }
+
+    private static boolean deleteRecursively(File f) {
+        if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) {
+            File[] children = f.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    if (!deleteRecursively(child)) return false;
+                }
+            }
+        }
+        return f.delete() || !f.exists();
     }
 
     void restartTsProcess() {

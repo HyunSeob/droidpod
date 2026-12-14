@@ -43,6 +43,8 @@ final class BridgeState {
     final String setupError;
     /** Tailscale admin link that enables Funnel for this node, when control offers one. */
     final String funnelHelpUrl;
+    /** Non-empty when tsnet.Up fails before joining the tailnet (e.g. IPv6 allocation error). */
+    final String tsStartError;
     final boolean certProvisioning;
     /** SystemClock.elapsedRealtime() when the current ACME certificate request started, or 0. */
     final long certProvisioningSince;
@@ -83,6 +85,7 @@ final class BridgeState {
         lastStatus = e.lastStatus;
         setupError = e.setupError;
         funnelHelpUrl = e.funnelHelpUrl;
+        tsStartError = e.tsStartError;
         certProvisioning = e.certProvisioning;
         certProvisioningSince = e.certProvisioningSince;
         certError = e.certError;
@@ -112,6 +115,7 @@ final class BridgeState {
         String lastStatus = "Starting…";
         String setupError = "";
         String funnelHelpUrl = "";
+        String tsStartError = "";
         boolean certProvisioning = false;
         long certProvisioningSince = 0L;
         String certError = "";
@@ -142,6 +146,7 @@ final class BridgeState {
             lastStatus = s.lastStatus;
             setupError = s.setupError;
             funnelHelpUrl = s.funnelHelpUrl;
+            tsStartError = s.tsStartError;
             certProvisioning = s.certProvisioning;
             certProvisioningSince = s.certProvisioningSince;
             certError = s.certError;

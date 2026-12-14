@@ -21,6 +21,7 @@ final class MainUiTest {
         bs.lastStatus = "Starting…";
         bs.setupError = "";
         bs.funnelHelpUrl = "";
+        bs.tsStartError = "";
         bs.certProvisioning = false;
         bs.certProvisioningSince = 0L;
         bs.certError = "";
@@ -169,6 +170,16 @@ final class MainUiTest {
         Check.eq(MainUi.WAITING, ui.tsState, "with a link but no listener the step waits");
         Check.eq("Opening Tailscale Funnel…", ui.tsSubProgress, "on Funnel");
         Check.eq("Tailscale connected", ui.tsSubDone, "after the connection");
+
+        ui = MainUi.of(inputs(bs -> bs.tsStartError = "Authorization failed: could not pick an IPv6 address: no IP available"));
+        Check.eq(MainUi.TODO, ui.tsState, "an IPv6 startup failure leaves the Tailscale step actionable");
+        Check.that(ui.tsDesc.contains("IPv6"), "and explains the IPv6 recovery options");
+        Check.eq(MainUi.Act.OPEN_SETTINGS, ui.tsRun.act, "pointing to Network Settings");
+        Check.eq("Tailscale sign-in error", ui.statusTitle, "and the Home banner reports the sign-in error");
+
+        ui = MainUi.of(inputs(bs -> bs.tsStartError = "dial tcp: timeout"));
+        Check.eq(MainUi.TODO, ui.tsState, "a generic startup failure is also actionable");
+        Check.that(ui.tsDesc.contains("dial tcp: timeout"), "quoting the startup error");
     }
 
     private static void setup() {
@@ -178,9 +189,13 @@ final class MainUiTest {
         in.listenerOk = false;
         MainUi ui = MainUi.of(in);
         Check.that(ui.showFirstRunSetup && !ui.markSetupCompleted, "an unfinished first run shows the setup");
+        Check.that(!ui.canSkipSetup, "cannot skip before Tailscale is live");
         Check.eq(1, ui.activeSetupIdx, "opened at the first step still to do");
         Check.that(ui.needRestricted, "with the restricted-settings help on Android 13 and later");
-        Check.eq("Accessibility service is off.", ui.warningText, "and the warning names the first missing permission");
+        Check.eq("Setup incomplete · 2/5 ready", ui.warningText, "the Home warning counts ready checks");
+        Check.eq(2, ui.missingChecks.size(), "and lists every missing permission");
+        Check.eq("Accessibility service", ui.missingChecks.get(0).label, "first missing item");
+        Check.eq("Notification access", ui.missingChecks.get(1).label, "second missing item");
         Check.eq(MainUi.Act.SHOW_CHECKS, ui.warningRun.act, "with a way to the checks");
 
         in.manualSetupStep = 2;
@@ -200,7 +215,9 @@ final class MainUiTest {
 
         in.batteryOk = false;
         ui = MainUi.of(in);
-        Check.that(ui.markSetupCompleted && !ui.showFirstRunSetup, "a live server counts as set up even with a check missing");
+        Check.that(!ui.markSetupCompleted && ui.showFirstRunSetup,
+                "a live server does not skip first-run setup while permissions are still missing");
+        Check.that(ui.canSkipSetup, "but offers an opt-in escape hatch once Tailscale is live");
         Check.eq(3, ui.manualSetupStep, "and leaves the open step alone");
         Check.eq("4/5 ready · Hide", ui.checksSummary, "with the checks shown");
     }

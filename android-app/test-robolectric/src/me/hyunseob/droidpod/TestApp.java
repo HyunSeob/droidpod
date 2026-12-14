@@ -53,6 +53,7 @@ final class TestApp {
             e.lastStatus = "Starting…";
             e.setupError = "";
             e.funnelHelpUrl = "";
+            e.tsStartError = "";
             e.certProvisioning = false;
             e.certProvisioningSince = 0L;
             e.certError = "";

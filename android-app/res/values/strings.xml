@@ -40,12 +40,16 @@
     <string name="setup_step_battery_action">Allow Background Use</string>
 
     <string name="setup_tailnet_switch_hint">Want private tailnet-only access instead of Public Funnel? Switch mode in Settings →</string>
+    <string name="setup_continue_without_all">Continue without all permissions →</string>
 
     <!-- Tailscale Step (shared by Setup and Settings System Checks) -->
     <string name="ts_step_title_funnel">Tailscale &amp; Funnel</string>
     <string name="ts_step_title_tailnet">Tailscale (Tailnet only)</string>
-    <string name="ts_step_login_desc">Sign in to add this device to your Tailscale tailnet.</string>
+    <string name="ts_step_login_desc">Sign in to add this device to your Tailscale tailnet. If sign-in fails (such as an IPv6 address error), check the admin console or reset the Tailscale node in Settings.</string>
     <string name="ts_step_login_action">Open Tailscale Login</string>
+    <string name="ts_step_start_error_ipv6_desc">Tailscale sign-in failed while assigning an IPv6 address. Check whether this phone appeared in the Tailscale admin console, retry sign-in, or reset the Tailscale node in Settings.</string>
+    <string name="ts_step_start_error_desc">Tailscale could not start (%1$s). Retry or reset the Tailscale node in Settings.</string>
+    <string name="ts_step_start_error_action">Open Network Settings</string>
     <string name="ts_step_tailnet_dns_desc">Enable MagicDNS and HTTPS certificates in the Tailscale admin console.</string>
     <string name="ts_step_tailnet_dns_action">Open DNS Settings</string>
     <string name="ts_step_https_desc">HTTPS certificates are off. Enable HTTPS and Funnel in the Tailscale admin console.</string>
@@ -72,7 +76,9 @@
     <string name="action_resume">Resume</string>
     <string name="action_sign_in">Sign In</string>
     <string name="action_configure">Configure</string>
-    <string name="action_fix">Fix</string>
+    <string name="action_checks">Checks</string>
+    <string name="action_open">Open</string>
+    <string name="action_reset">Reset</string>
     <string name="action_console">Console</string>
     <string name="action_dismiss">Dismiss</string>
 
@@ -92,6 +98,7 @@
     <string name="banner_key_expired_detail">Sign in again and disable key expiry in the Tailscale admin console.</string>
     <string name="banner_login_title">Tailscale login required</string>
     <string name="banner_login_detail">Sign in to connect this device to your tailnet.</string>
+    <string name="banner_start_error_title">Tailscale sign-in error</string>
     <string name="banner_https_setup_title">HTTPS setup required</string>
     <string name="banner_funnel_setup_title">Funnel setup required</string>
     <string name="banner_cert_title">Issuing HTTPS certificate…</string>
@@ -101,10 +108,7 @@
     <string name="banner_connecting_title">Connecting to Tailscale…</string>
 
     <!-- Home Warning Banner -->
-    <string name="warning_accessibility_off">Accessibility service is off.</string>
-    <string name="warning_notification_access_off">Notification access is off.</string>
-    <string name="warning_notifications_off">Notifications are disabled.</string>
-    <string name="warning_battery_restricted">Battery optimization is restricting background use.</string>
+    <string name="warning_setup_incomplete">Setup incomplete · %1$d/5 ready</string>
     <string name="warning_key_expires_24h">Tailscale key expires within 24 hours. Disable key expiry in the admin console.</string>
     <plurals name="warning_key_expires_days">
         <item quantity="one">Tailscale key expires in %1$d day. Disable key expiry in the admin console.</item>
@@ -167,6 +171,8 @@
     <string name="settings_network_mode_hint">Public Funnel: for Claude, ChatGPT, Meta Muse · Tailnet Only: private to your Tailscale devices</string>
     <string name="settings_hostname_label">Tailscale hostname</string>
     <string name="action_save_and_restart">Save &amp; Restart</string>
+    <string name="settings_reset_tailscale_title">Tailscale node</string>
+    <string name="settings_reset_tailscale_desc">Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions and paired clients stay saved.</string>
 
     <!-- Settings: Notification Webhook -->
     <string name="settings_webhook_title">Notification webhook</string>
@@ -216,6 +222,8 @@
     <string name="dialog_revoke_client_message">This client loses access right away. To connect again, it has to be approved with the pairing code.</string>
     <string name="dialog_revoke_all_title">Revoke all clients?</string>
     <string name="dialog_revoke_all_message">Every connected client loses access right away. To connect again, a client has to be approved with the pairing code.</string>
+    <string name="dialog_reset_tailscale_title">Reset Tailscale node?</string>
+    <string name="dialog_reset_tailscale_message">This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions and paired clients stay saved (use Revoke All to disconnect them). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1).</string>
     <string name="dialog_incoming_title">Apply Tailscale settings?</string>
     <string name="dialog_incoming_intro">Something outside the app (adb, or another app on this phone) asked to change DroidPod\'s Tailscale settings:</string>
     <string name="dialog_incoming_hostname">• Hostname: %1$s</string>
@@ -241,6 +249,7 @@
     </plurals>
     <string name="toast_hostname_invalid">Use letters, digits and hyphens.</string>
     <string name="toast_hostname_restarting">Restarting as %1$s</string>
+    <string name="toast_tailscale_resetting">Resetting Tailscale node… Sign in again once ready.</string>
     <string name="toast_mode_tailnet">Tailnet Only. Restarting; public access is off.</string>
     <string name="toast_mode_funnel">Public Funnel. Restarting; the MCP URL is public again.</string>
     <string name="toast_webhook_url_invalid">Enter a full http:// or https:// URL.</string>
@@ -260,6 +269,7 @@
     <string name="status_paused">Paused. Remote access is off until you resume.</string>
     <string name="status_switching_tailnet">Switching to Tailnet Only…</string>
     <string name="status_switching_funnel">Switching to Public Funnel…</string>
+    <string name="status_resetting_tailscale">Resetting Tailscale node…</string>
     <string name="status_starting_hostname">Starting Tailscale as \"%1$s\"…</string>
     <string name="status_missing_binary">Missing libtsfunnel.so at %1$s</string>
     <string name="status_ts_stopped">Tailscale process stopped (%1$d). Restarting…</string>
@@ -277,6 +287,7 @@
     <string name="status_ts_login_required">Tailscale sign-in required.</string>
     <string name="status_ts_reconnecting">Tailscale connection interrupted. Reconnecting…</string>
     <string name="status_ts_sign_in_bring_online">Sign in to Tailscale to bring this phone online.</string>
+    <string name="status_ts_start_error">Tailscale start failed: %1$s</string>
     <string name="notice_bg_kill_low_memory">Android stopped DroidPod due to low memory. Keep battery usage Unrestricted.</string>
     <string name="notice_bg_kill_generic">Android stopped DroidPod in the background earlier. Check battery and autostart settings.</string>
 

@@ -83,17 +83,20 @@ public class SetupScreenTest {
     }
 
     @Test
-    public void liveInstallWithoutPermissionsSkipsSetup() {
+    public void liveInstallWithoutPermissionsKeepsSetupUntilOptOut() {
         Transcript log = new Transcript();
-        log.step("state: the listener is already up, as after an update from an older version");
+        log.step("state: the listener is already up while local permissions are still missing");
         BridgeState.update(e -> {
             e.funnelReady = true;
             e.mcpUrl = MCP;
             e.lastStatus = "Serving MCP over Tailscale Funnel.";
         });
         Screen s = Screen.launch(log);
-        s.showAll("Home, with a warning, not setup");
-        s.tap("Fix").showAll("Fix opens Settings with the checks open");
+        s.showAll("Setup stays visible until all 5 are ready, with an opt-in continue link");
+        s.tap("Continue without all permissions →").showAll("Home, with a persistent multi-item checklist");
+        s.tap("Accessibility service");
+        s.tap("Notification access");
+        s.tap("Checks").showAll("Checks opens Settings with System checks expanded");
         s.tap("Allow", 0);
         s.tap("Open Settings", 0);
         s.tap("Open Settings", 1);

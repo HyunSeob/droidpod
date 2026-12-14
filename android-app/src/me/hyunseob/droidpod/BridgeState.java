@@ -117,6 +117,10 @@ final class BridgeState {
     final long tempPolicyUntil;
     /** Saved scripts as last reported by tsfunnel. Never modified once it is here. */
     final List<SavedScript> savedScripts;
+    /** Legacy (SDK<30) MediaProjection screenshot consent is granted and usable. */
+    final boolean legacyScreenshotReady;
+    /** Legacy consent dialog is showing; remote tree/input is refused meanwhile. */
+    final boolean legacyConsentPending;
 
     private BridgeState(Editor e) {
         funnelReady = e.funnelReady;
@@ -150,6 +154,8 @@ final class BridgeState {
         effectiveScriptPolicy = e.effectiveScriptPolicy;
         tempPolicyUntil = e.tempPolicyUntil;
         savedScripts = e.savedScripts;
+        legacyScreenshotReady = e.legacyScreenshotReady;
+        legacyConsentPending = e.legacyConsentPending;
     }
 
     /** A working copy that an {@link #update} changes before it becomes the next state. */
@@ -185,6 +191,8 @@ final class BridgeState {
         String effectiveScriptPolicy = "";
         long tempPolicyUntil = 0L;
         List<SavedScript> savedScripts = Collections.<SavedScript>emptyList();
+        boolean legacyScreenshotReady = false;
+        boolean legacyConsentPending = false;
 
         private Editor() {
         }
@@ -221,6 +229,8 @@ final class BridgeState {
             effectiveScriptPolicy = s.effectiveScriptPolicy;
             tempPolicyUntil = s.tempPolicyUntil;
             savedScripts = s.savedScripts;
+            legacyScreenshotReady = s.legacyScreenshotReady;
+            legacyConsentPending = s.legacyConsentPending;
         }
     }
 

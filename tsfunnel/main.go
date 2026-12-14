@@ -328,6 +328,22 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found", "path": r.URL.Path})
 }
 
+// classifyStartError maps a tsnet.Up error to a fixed event code so raw
+// backend error strings never reach Android notifications or UI state.
+func classifyStartError(err error) string {
+	if err == nil {
+		return ""
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "ipv6") || strings.Contains(lower, "no ip available") {
+		return "ipv6_unavailable"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	return "start_failed"
+}
+
 func main() {
 	setupAndroidNetworkEnv()
 
@@ -385,8 +401,9 @@ func main() {
 	st, err := srv.Up(ctx)
 	cancel()
 	if err != nil {
-		emit("TS_START_ERROR=%v", err)
-		log.Fatalf("tsnet.Up failed: %v", err)
+		code := classifyStartError(err)
+		emit("TS_START_ERROR=%s", code)
+		log.Fatalf("tsnet.Up failed (%s)", code)
 	}
 	dnsName := strings.TrimSuffix(st.Self.DNSName, ".")
 	app.publicBase = "https://" + dnsName

@@ -113,13 +113,30 @@ final class RulesTest {
         Check.eq("https://login.tailscale.com/a/1", BridgeState.get().authUrl, "a sign-in link while not live is kept");
         Check.that(o.refreshAlert, "and refreshes the alert");
 
-        o = apply(bs -> bs.funnelReady = true, "TS_START_ERROR=could not pick an IPv6 address: no IP available", false);
-        Check.eq("could not pick an IPv6 address: no IP available", BridgeState.get().tsStartError,
-                "TS_START_ERROR records the startup error");
+        o = apply(bs -> {
+            bs.funnelReady = true;
+            bs.authUrl = "https://login.tailscale.com/a/stale";
+        }, "TS_START_ERROR=ipv6_unavailable", false);
+        Check.eq(TsEvents.ERR_IPV6_UNAVAILABLE, BridgeState.get().tsStartError,
+                "TS_START_ERROR records the classified error code");
+        Check.eq("", BridgeState.get().authUrl, "and clears any previous login URL so the error is not shadowed");
         Check.that(!BridgeState.get().funnelReady && !BridgeState.get().tsOnline, "and marks the node down");
-        Check.eq("Tailscale start failed: could not pick an IPv6 address: no IP available", o.status, "with status");
-        o = apply(bs -> bs.tsStartError = "ipv6", "MCP_URL=https://p.ts.net/mcp", false);
+        Check.eq("Tailscale sign-in failed while assigning an IPv6 address.", o.status, "with localized IPv6 status");
+
+        o = apply(bs -> { }, "TS_START_ERROR=raw secret token=abc123", false);
+        Check.eq(TsEvents.ERR_START_FAILED, BridgeState.get().tsStartError,
+                "unrecognized startup errors collapse to start_failed without echoing raw text");
+        Check.eq("Tailscale could not start. Open DroidPod to recover.", o.status, "with generic status");
+
+        o = apply(bs -> bs.tsStartError = TsEvents.ERR_START_FAILED, "TS_LOGIN_URL=https://login.tailscale.com/a/fresh", false);
+        Check.eq("", BridgeState.get().tsStartError, "a fresh login URL clears an earlier startup error");
+        Check.eq("https://login.tailscale.com/a/fresh", BridgeState.get().authUrl, "and stores the login URL");
+
+        o = apply(bs -> bs.tsStartError = TsEvents.ERR_IPV6_UNAVAILABLE, "MCP_URL=https://p.ts.net/mcp", false);
         Check.eq("", BridgeState.get().tsStartError, "MCP_URL clears any previous startup error");
+
+        o = apply(bs -> bs.tsStartError = TsEvents.ERR_IPV6_UNAVAILABLE, "FUNNEL_ERROR=Funnel is off", false);
+        Check.eq("", BridgeState.get().tsStartError, "FUNNEL_ERROR clears any previous startup error");
 
         o = apply(bs -> bs.setupError = "x", "noise MCP_URL=https://p.ts.net/mcp", false);
         Check.eq("", BridgeState.get().mcpUrl, "a marker that does not open the line is no event");

@@ -3,7 +3,6 @@ package me.hyunseob.droidpod;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -516,11 +515,17 @@ final class MainUi {
     }
 
     private static String startErrorDesc(String err, UiStrings s) {
-        String lower = err.toLowerCase(Locale.US);
-        if (lower.contains("ipv6") || lower.contains("no ip available")) {
+        String code = TsEvents.normalizeStartError(err);
+        if (TsEvents.ERR_IPV6_UNAVAILABLE.equals(code)) {
             return s.get(UiStrings.Key.TS_STEP_START_ERROR_IPV6_DESC);
         }
-        return s.get(UiStrings.Key.TS_STEP_START_ERROR_DESC, err);
+        if (TsEvents.ERR_TIMEOUT.equals(code)) {
+            return s.get(UiStrings.Key.TS_STEP_START_ERROR_TIMEOUT_DESC);
+        }
+        if (TsEvents.ERR_RESET_FAILED.equals(code)) {
+            return s.get(UiStrings.Key.TS_STEP_START_ERROR_RESET_DESC);
+        }
+        return s.get(UiStrings.Key.TS_STEP_START_ERROR_DESC);
     }
 
     /** How long the certificate has been on its way, for a line that starts with prefix. */

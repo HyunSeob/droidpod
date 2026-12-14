@@ -100,7 +100,7 @@ public class HomeScreenTest {
         s.state("Tailscale failed during IPv6 startup", e -> {
             e.setupError = "";
             e.funnelHelpUrl = "";
-            e.tsStartError = "Authorization failed: could not pick an IPv6 address: no IP available";
+            e.tsStartError = TsEvents.ERR_IPV6_UNAVAILABLE;
         }).show("Tailscale start error");
 
         Golden.check("screen-home-connection", log.text());

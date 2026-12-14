@@ -41,6 +41,8 @@ final class Prefs {
     public static final String DEFAULT_HOSTNAME = "droidpod";
     /** Set by MainActivity once the initial 5-step setup has completed at least once. */
     public static final String KEY_SETUP_COMPLETED = "setup_completed_once";
+    /** Set when the user requests a Tailscale node reset; cleared only after tsnet state is deleted. */
+    static final String KEY_PENDING_TS_RESET = "pending_ts_reset";
     static final String KEY_LAST_EXIT_TS = "last_seen_exit_ts";
     private static volatile Pattern pairingCodePattern;
     /** The saved webhook URL and signing secret, blanked out of DroidPod's own screen like the code. */
@@ -120,6 +122,17 @@ final class Prefs {
 
     public static boolean isPaused(Context ctx) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_PAUSED, false);
+    }
+
+    static boolean isPendingTsReset(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_PENDING_TS_RESET, false);
+    }
+
+    static boolean setPendingTsReset(Context ctx, boolean pending) {
+        SharedPreferences.Editor ed = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
+        if (pending) ed.putBoolean(KEY_PENDING_TS_RESET, true);
+        else ed.remove(KEY_PENDING_TS_RESET);
+        return ed.commit();
     }
 
     public static boolean sensitiveGuardEnabled(Context ctx) {

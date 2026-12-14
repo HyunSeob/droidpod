@@ -171,15 +171,23 @@ final class MainUiTest {
         Check.eq("Opening Tailscale Funnel…", ui.tsSubProgress, "on Funnel");
         Check.eq("Tailscale connected", ui.tsSubDone, "after the connection");
 
-        ui = MainUi.of(inputs(bs -> bs.tsStartError = "Authorization failed: could not pick an IPv6 address: no IP available"));
+        ui = MainUi.of(inputs(bs -> bs.tsStartError = TsEvents.ERR_IPV6_UNAVAILABLE));
         Check.eq(MainUi.TODO, ui.tsState, "an IPv6 startup failure leaves the Tailscale step actionable");
         Check.that(ui.tsDesc.contains("IPv6"), "and explains the IPv6 recovery options");
         Check.eq(MainUi.Act.OPEN_SETTINGS, ui.tsRun.act, "pointing to Network Settings");
         Check.eq("Tailscale sign-in error", ui.statusTitle, "and the Home banner reports the sign-in error");
 
-        ui = MainUi.of(inputs(bs -> bs.tsStartError = "dial tcp: timeout"));
+        ui = MainUi.of(inputs(bs -> bs.tsStartError = TsEvents.ERR_TIMEOUT));
+        Check.eq(MainUi.TODO, ui.tsState, "a timeout startup failure is actionable");
+        Check.that(ui.tsDesc.contains("timed out"), "and explains the timeout");
+
+        ui = MainUi.of(inputs(bs -> bs.tsStartError = TsEvents.ERR_RESET_FAILED));
+        Check.eq(MainUi.TODO, ui.tsState, "a failed node reset is actionable");
+        Check.that(ui.tsDesc.contains("Could not clear"), "and explains the reset failure");
+
+        ui = MainUi.of(inputs(bs -> bs.tsStartError = "raw-secret-should-not-echo"));
         Check.eq(MainUi.TODO, ui.tsState, "a generic startup failure is also actionable");
-        Check.that(ui.tsDesc.contains("dial tcp: timeout"), "quoting the startup error");
+        Check.that(!ui.tsDesc.contains("raw-secret"), "never echoing raw backend error text");
     }
 
     private static void setup() {

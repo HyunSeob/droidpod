@@ -244,6 +244,81 @@ public class BridgeSupervisorTest {
         if (after.funnelReady || !after.mcpUrl.isEmpty() || !after.tsStartError.isEmpty()) {
             throw new AssertionError("BridgeState Tailscale fields were not cleared");
         }
+        if (Prefs.isPendingTsReset(TestApp.app())) {
+            throw new AssertionError("pending reset flag must be cleared after successful deletion");
+        }
+    }
+
+    @Test
+    public void pendingResetSurvivesRestartAndRunsBeforeTsfunnelLaunch() throws Exception {
+        File stateDir = new File(TestApp.app().getFilesDir(), "tsnet-state");
+        stateDir.mkdirs();
+        File tsState = new File(stateDir, "tailscaled.state");
+        File mcpState = new File(stateDir, "mcp-state.json");
+        Files.write(tsState.toPath(), "stale-node".getBytes(StandardCharsets.UTF_8));
+        Files.write(mcpState.toPath(), "{\"clients\":{}}".getBytes(StandardCharsets.UTF_8));
+
+        TestApp.prefs().edit()
+                .putString(Prefs.KEY_AUTHKEY, "tskey-auth-stale")
+                .putBoolean(Prefs.KEY_PENDING_TS_RESET, true)
+                .commit();
+
+        installFakeTsfunnel();
+        Transcript log = new Transcript();
+        Bridge b = new Bridge(log);
+        b.service.getApplicationInfo().nativeLibraryDir = LIB.getPath();
+        Set<Thread> before = Thread.getAllStackTraces().keySet();
+
+        b.running(true).startSupervisor();
+        await("launch after persisted reset", () -> new File(RUN, "started.1").exists());
+
+        if (tsState.exists()) {
+            throw new AssertionError("stale tailscaled.state must be deleted before tsfunnel launches");
+        }
+        if (!mcpState.exists()) {
+            throw new AssertionError("mcp-state.json must survive persisted reset");
+        }
+        if (Prefs.isPendingTsReset(TestApp.app())) {
+            throw new AssertionError("pending reset flag must be cleared once cleanup succeeds");
+        }
+        String env1 = new String(Files.readAllBytes(new File(RUN, "env.1").toPath()), StandardCharsets.UTF_8);
+        if (!env1.contains("TS_AUTHKEY is not set")) {
+            throw new AssertionError("stale TS_AUTHKEY must not be passed after reset:\n" + env1);
+        }
+
+        b.running(false);
+        new File(RUN, "go.1").createNewFile();
+        new File(RUN, "exit.1").createNewFile();
+        for (Thread t : Thread.getAllStackTraces().keySet()) {
+            if (before.contains(t) || t.getName().startsWith("droidpod-") || !t.getName().startsWith("Thread-")) continue;
+            t.join(20_000);
+            if (t.isAlive()) throw new AssertionError("the loop did not end");
+        }
+    }
+
+    @Test
+    public void resetFailurePreservesPendingFlagAndSurfacesError() throws Exception {
+        File stateDir = new File(TestApp.app().getFilesDir(), "tsnet-state");
+        File lockedDir = new File(stateDir, "certs");
+        lockedDir.mkdirs();
+        File pinned = new File(lockedDir, "locked.crt");
+        Files.write(pinned.toPath(), "cert".getBytes(StandardCharsets.UTF_8));
+        // Make the parent directory read-only so deleting locked.crt fails.
+        if (!lockedDir.setWritable(false)) return;
+        try {
+            boolean ok = BridgeService.resetTailscaleNode(TestApp.app());
+            if (ok) throw new AssertionError("resetTailscaleNode must report false when deletion fails");
+            if (!Prefs.isPendingTsReset(TestApp.app())) {
+                throw new AssertionError("pending reset flag must remain set after a failed deletion");
+            }
+            if (!TsEvents.ERR_RESET_FAILED.equals(BridgeState.get().tsStartError)) {
+                throw new AssertionError("tsStartError should be reset_failed, got: " + BridgeState.get().tsStartError);
+            }
+        } finally {
+            lockedDir.setWritable(true);
+            pinned.delete();
+            lockedDir.delete();
+        }
     }
 
     private static LinkAddress address(String host, int prefix) throws Exception {

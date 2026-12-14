@@ -47,7 +47,9 @@
     <string name="ts_step_login_desc">이 기기를 Tailscale tailnet에 추가하려면 로그인하세요. 로그인 오류가 나면(예: IPv6 주소 오류) 관리 콘솔을 확인하거나 설정에서 Tailscale 노드를 초기화하세요.</string>
     <string name="ts_step_login_action">Tailscale 로그인 열기</string>
     <string name="ts_step_start_error_ipv6_desc">IPv6 주소를 할당하는 중 Tailscale 로그인이 실패했습니다. Tailscale 관리 콘솔에 이 기기가 등록되었는지 확인하고 다시 로그인하거나, 설정에서 Tailscale 노드를 초기화하세요.</string>
-    <string name="ts_step_start_error_desc">Tailscale을 시작하지 못했습니다(%1$s). 다시 시도하거나 설정에서 Tailscale 노드를 초기화하세요.</string>
+    <string name="ts_step_start_error_timeout_desc">Tailscale 로그인 시간이 초과되었습니다. 다시 로그인하거나 설정에서 Tailscale 노드를 초기화하세요.</string>
+    <string name="ts_step_start_error_reset_desc">로컬 Tailscale 노드 상태를 지우지 못했습니다. 설정에서 Tailscale 노드 초기화를 다시 시도하세요.</string>
+    <string name="ts_step_start_error_desc">Tailscale을 시작하지 못했습니다. 다시 시도하거나 설정에서 Tailscale 노드를 초기화하세요.</string>
     <string name="ts_step_start_error_action">네트워크 설정 열기</string>
     <string name="ts_step_tailnet_dns_desc">Tailscale 관리 콘솔에서 MagicDNS와 HTTPS 인증서를 켜세요.</string>
     <string name="ts_step_tailnet_dns_action">DNS 설정 열기</string>
@@ -240,6 +242,7 @@
     <string name="toast_hostname_invalid">영문자, 숫자, 하이픈(-)만 사용하세요.</string>
     <string name="toast_hostname_restarting">%1$s(으)로 재시작 중</string>
     <string name="toast_tailscale_resetting">Tailscale 노드를 초기화하는 중… 준비되면 다시 로그인하세요.</string>
+    <string name="toast_tailscale_reset_failed">Tailscale 노드 상태를 초기화하지 못했습니다. 다시 시도하세요.</string>
     <string name="toast_mode_tailnet">Tailnet 전용. 재시작 중이며 공개 접근이 꺼집니다.</string>
     <string name="toast_mode_funnel">Public Funnel. 재시작 중이며 MCP URL이 다시 공개됩니다.</string>
     <string name="toast_webhook_url_invalid">http:// 또는 https://로 시작하는 전체 URL을 입력하세요.</string>
@@ -260,6 +263,7 @@
     <string name="status_switching_tailnet">Tailnet 전용으로 전환 중…</string>
     <string name="status_switching_funnel">Public Funnel로 전환 중…</string>
     <string name="status_resetting_tailscale">Tailscale 노드 초기화 중…</string>
+    <string name="status_reset_tailscale_failed">Tailscale 노드 상태를 지우지 못했습니다. 재시도 중…</string>
     <string name="status_starting_hostname">\"%1$s\"(으)로 Tailscale 시작 중…</string>
     <string name="status_missing_binary">%1$s에 libtsfunnel.so가 없습니다</string>
     <string name="status_ts_stopped">Tailscale 프로세스가 중지되었습니다(%1$d). 재시작 중…</string>
@@ -277,7 +281,9 @@
     <string name="status_ts_login_required">Tailscale 로그인이 필요합니다.</string>
     <string name="status_ts_reconnecting">Tailscale 연결이 끊겼습니다. 재연결 중…</string>
     <string name="status_ts_sign_in_bring_online">이 기기를 온라인으로 연결하려면 Tailscale에 로그인하세요.</string>
-    <string name="status_ts_start_error">Tailscale 시작 실패: %1$s</string>
+    <string name="status_ts_start_error_ipv6">IPv6 주소 할당 중 Tailscale 로그인이 실패했습니다.</string>
+    <string name="status_ts_start_error_timeout">Tailscale 로그인 시간이 초과되었습니다. 재시도 중…</string>
+    <string name="status_ts_start_error">Tailscale을 시작하지 못했습니다. 복구하려면 DroidPod를 여세요.</string>
     <string name="notice_bg_kill_low_memory">메모리 부족으로 Android가 DroidPod를 중지했습니다. 배터리 사용을 제한 없음으로 유지하세요.</string>
     <string name="notice_bg_kill_generic">이전에 Android가 백그라운드에서 DroidPod를 중지했습니다. 배터리 및 자동 시작 설정을 확인하세요.</string>
 

@@ -48,7 +48,9 @@
     <string name="ts_step_login_desc">Sign in to add this device to your Tailscale tailnet. If sign-in fails (such as an IPv6 address error), check the admin console or reset the Tailscale node in Settings.</string>
     <string name="ts_step_login_action">Open Tailscale Login</string>
     <string name="ts_step_start_error_ipv6_desc">Tailscale sign-in failed while assigning an IPv6 address. Check whether this phone appeared in the Tailscale admin console, retry sign-in, or reset the Tailscale node in Settings.</string>
-    <string name="ts_step_start_error_desc">Tailscale could not start (%1$s). Retry or reset the Tailscale node in Settings.</string>
+    <string name="ts_step_start_error_timeout_desc">Tailscale sign-in timed out before completing. Retry sign-in or reset the Tailscale node in Settings.</string>
+    <string name="ts_step_start_error_reset_desc">Could not clear local Tailscale node state. Try resetting the Tailscale node again in Settings.</string>
+    <string name="ts_step_start_error_desc">Tailscale could not start. Retry or reset the Tailscale node in Settings.</string>
     <string name="ts_step_start_error_action">Open Network Settings</string>
     <string name="ts_step_tailnet_dns_desc">Enable MagicDNS and HTTPS certificates in the Tailscale admin console.</string>
     <string name="ts_step_tailnet_dns_action">Open DNS Settings</string>
@@ -250,6 +252,7 @@
     <string name="toast_hostname_invalid">Use letters, digits and hyphens.</string>
     <string name="toast_hostname_restarting">Restarting as %1$s</string>
     <string name="toast_tailscale_resetting">Resetting Tailscale node… Sign in again once ready.</string>
+    <string name="toast_tailscale_reset_failed">Could not reset Tailscale node state. Try again.</string>
     <string name="toast_mode_tailnet">Tailnet Only. Restarting; public access is off.</string>
     <string name="toast_mode_funnel">Public Funnel. Restarting; the MCP URL is public again.</string>
     <string name="toast_webhook_url_invalid">Enter a full http:// or https:// URL.</string>
@@ -270,6 +273,7 @@
     <string name="status_switching_tailnet">Switching to Tailnet Only…</string>
     <string name="status_switching_funnel">Switching to Public Funnel…</string>
     <string name="status_resetting_tailscale">Resetting Tailscale node…</string>
+    <string name="status_reset_tailscale_failed">Could not clear Tailscale node state. Retrying…</string>
     <string name="status_starting_hostname">Starting Tailscale as \"%1$s\"…</string>
     <string name="status_missing_binary">Missing libtsfunnel.so at %1$s</string>
     <string name="status_ts_stopped">Tailscale process stopped (%1$d). Restarting…</string>
@@ -287,7 +291,9 @@
     <string name="status_ts_login_required">Tailscale sign-in required.</string>
     <string name="status_ts_reconnecting">Tailscale connection interrupted. Reconnecting…</string>
     <string name="status_ts_sign_in_bring_online">Sign in to Tailscale to bring this phone online.</string>
-    <string name="status_ts_start_error">Tailscale start failed: %1$s</string>
+    <string name="status_ts_start_error_ipv6">Tailscale sign-in failed while assigning an IPv6 address.</string>
+    <string name="status_ts_start_error_timeout">Tailscale sign-in timed out. Retrying…</string>
+    <string name="status_ts_start_error">Tailscale could not start. Open DroidPod to recover.</string>
     <string name="notice_bg_kill_low_memory">Android stopped DroidPod due to low memory. Keep battery usage Unrestricted.</string>
     <string name="notice_bg_kill_generic">Android stopped DroidPod in the background earlier. Check battery and autostart settings.</string>
 

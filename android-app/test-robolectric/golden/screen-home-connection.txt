@@ -284,7 +284,7 @@ ScrollView
 > state: Tailscale failed during IPv6 startup
   state setupError: "Funnel is not enabled for this tailnet." -> ""
   state funnelHelpUrl: "https://login.tailscale.com/f/funnel?node=n1234" -> ""
-  state tsStartError: "" -> "Authorization failed: could not pick an IPv6 address: no IP available"
+  state tsStartError: "" -> "ipv6_unavailable"
 == Tailscale start error (changes)
                 View bg=#FFF0B072
 -               Text "Funnel setup required" color=#FFF0B072 size=16

@@ -1017,7 +1017,13 @@ public class MainActivity extends Activity {
             case OPEN_WEB:
                 return () -> open(new Intent(Intent.ACTION_VIEW, Uri.parse(url)), null);
             case OPEN_SETTINGS:
-                return () -> selectTab(TAB_SETTINGS);
+                return () -> {
+                    if (activeTab == TAB_SETTINGS) {
+                        scroll.scrollTo(0, 0);
+                    } else {
+                        selectTab(TAB_SETTINGS);
+                    }
+                };
             case SHOW_CHECKS:
                 return () -> {
                     checksExpanded = true;
@@ -1198,9 +1204,11 @@ public class MainActivity extends Activity {
                 .setMessage(R.string.dialog_reset_tailscale_message)
                 .setNegativeButton(R.string.action_cancel, null)
                 .setPositiveButton(R.string.action_reset, (dialog, which) -> {
-                    BridgeService.resetTailscaleNode(this);
+                    boolean started = BridgeService.resetTailscaleNode(this);
                     updateUi();
-                    Toast.makeText(this, R.string.toast_tailscale_resetting, Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, started
+                            ? R.string.toast_tailscale_resetting
+                            : R.string.toast_tailscale_reset_failed, Toast.LENGTH_LONG).show();
                 })
                 .show();
     }

@@ -43,6 +43,8 @@ final class AndroidStrings implements UiStrings {
             case TS_STEP_LOGIN_DESC: return R.string.ts_step_login_desc;
             case TS_STEP_LOGIN_ACTION: return R.string.ts_step_login_action;
             case TS_STEP_START_ERROR_IPV6_DESC: return R.string.ts_step_start_error_ipv6_desc;
+            case TS_STEP_START_ERROR_TIMEOUT_DESC: return R.string.ts_step_start_error_timeout_desc;
+            case TS_STEP_START_ERROR_RESET_DESC: return R.string.ts_step_start_error_reset_desc;
             case TS_STEP_START_ERROR_DESC: return R.string.ts_step_start_error_desc;
             case TS_STEP_START_ERROR_ACTION: return R.string.ts_step_start_error_action;
             case TS_STEP_TAILNET_DNS_DESC: return R.string.ts_step_tailnet_dns_desc;
@@ -131,7 +133,10 @@ final class AndroidStrings implements UiStrings {
             case STATUS_TS_LOGIN_REQUIRED: return R.string.status_ts_login_required;
             case STATUS_TS_RECONNECTING: return R.string.status_ts_reconnecting;
             case STATUS_TS_SIGN_IN_BRING_ONLINE: return R.string.status_ts_sign_in_bring_online;
+            case STATUS_TS_START_ERROR_IPV6: return R.string.status_ts_start_error_ipv6;
+            case STATUS_TS_START_ERROR_TIMEOUT: return R.string.status_ts_start_error_timeout;
             case STATUS_TS_START_ERROR: return R.string.status_ts_start_error;
+            case STATUS_RESET_TAILSCALE_FAILED: return R.string.status_reset_tailscale_failed;
             case ALERT_KEY_EXPIRED_TITLE: return R.string.alert_key_expired_title;
             case ALERT_KEY_EXPIRED_BODY: return R.string.alert_key_expired_body;
             case ALERT_NEEDS_LOGIN_TITLE: return R.string.alert_needs_login_title;

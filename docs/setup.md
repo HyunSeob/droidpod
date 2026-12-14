@@ -4,7 +4,9 @@
 
 ## Quick start
 
-You need an arm64 phone on Android 9 or newer and a free [Tailscale](https://tailscale.com) account.
+You need Android 9 or newer and a free [Tailscale](https://tailscale.com) account.
+The release APK requires a 64-bit ARM version of Android (`arm64-v8a`). For 32-bit ARM
+(`armeabi-v7a`), [build the APK from source](development.md#build-from-source).
 A spare phone is strongly recommended; see [Security and privacy](security.md).
 
 ### 1. Install the APK
@@ -160,7 +162,8 @@ Things to expect elsewhere:
   lists them per manufacturer.
 - **Waking the screen** from a background service works on the tested ROM; some devices refuse it, in
   which case tools answer `wake_failed`.
-- **arm64 only.** There is no x86 or 32-bit build, so most emulators will not run it.
+- **CPU architectures.** Releases include only the `arm64-v8a` APK. CI also builds and checks an
+  `armeabi-v7a` APK for 32-bit ARM. The build script does not support x86 or x86_64.
 - **Older Android.** The minimum is Android 9; screenshots need Android 11, and reading a field's IME action
   needs Android 13. Versions below 17 have not been tested by the project.
 

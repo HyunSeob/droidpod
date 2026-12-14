@@ -40,11 +40,26 @@ func scopeAllowsControl(stored string) bool {
 	return normalizeScope(stored) == scopeFull
 }
 
-// scopeSummary says in plain words what a scope lets a client do, for the
-// consent page.
-func scopeSummary(scope string) string {
-	if scopeAllowsControl(scope) {
-		return "it can read and control the screen, and read and reply to notifications"
+// resolveGrantedScope returns the scope to grant for a request whose
+// normalized scope is requested, given an optional owner choice from the
+// consent form. The owner may narrow a full request to read-only
+// (RFC 6749 §3.3), can never widen a read-only request, and any unrecognized
+// non-empty choice is rejected rather than falling back to full access.
+func resolveGrantedScope(requested, chosen string) (string, bool) {
+	req := normalizeScope(requested)
+	chosen = strings.TrimSpace(chosen)
+	if chosen == "" {
+		return req, true
 	}
-	return "it can read the screen and notifications, but cannot tap, type, open apps or reply"
+	switch chosen {
+	case scopeRead:
+		return scopeRead, true
+	case scopeFull:
+		if !scopeAllowsControl(req) {
+			return "", false
+		}
+		return scopeFull, true
+	default:
+		return "", false
+	}
 }

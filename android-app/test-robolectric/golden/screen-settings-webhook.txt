@@ -25,6 +25,12 @@ ScrollView
             Button "Save & Restart" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout
+            LinearLayout
+              Text "Keep screen on while controlling" color=#FFF1F3F5 size=14
+              Text "Keeps an unlocked screen on for up to 30 seconds after each control action. Reading does not extend it. Pause releases it immediately." color=#FF9AA4B0 size=12 top=2
+            Switch "" color=#FFFFFFFF size=14 on desc="Keep screen on while controlling"
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
+          LinearLayout
             Text "Notification webhook" color=#FFF1F3F5 size=16
             Text "Off" color=#FF9AA4B0 size=12
           Text "Pushes each new notification as JSON to a public or tailnet endpoint." color=#FF9AA4B0 size=12 top=4

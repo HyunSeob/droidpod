@@ -43,6 +43,9 @@ final class RpcDispatcher {
     /** Actions that capture or touch whatever is on screen right now. */
     private static final Set<String> SCREEN_INPUTS = new HashSet<>(Arrays.asList(
             "screenshot", "click", "type", "scroll"));
+    // The condition can clear before the input returns; the original refusal still ends the hold.
+    private static final Set<String> HOLD_CANCELLATIONS = new HashSet<>(Arrays.asList(
+            "paused", "screen_off", "device_locked", "blocked_app", "protected_ui", "blocked_notification"));
     private static final Set<String> BLOCKED_SCHEMES = new HashSet<>(Arrays.asList(
             "intent", "android-app", "file", "content", "javascript", "data", "about", "blob"));
     private static final int JOURNAL_SIZE = 5;
@@ -73,15 +76,22 @@ final class RpcDispatcher {
      * can tell "nothing happened" from "something may have happened".
      */
     JSONObject dispatch(String action, JSONObject p, long deadline, String callerName, long leaseTtlMs) {
+        boolean mutating = MUTATING.contains(action);
+        boolean showOverlay = OVERLAY_ACTIONS.contains(action);
+        PhoneAccessibilityService ax = showOverlay ? PhoneAccessibilityService.instance : null;
+        // A read can carry the previous control's full TTL. Never renew from the read path.
+        ControlScreenHold hold = ax == null || !mutating || leaseTtlMs <= 0
+                || ("global_action".equals(action) && "wake".equalsIgnoreCase(p.optString("action")))
+                ? null : ax.screenHold;
+        // Capture before checking pause so a quick pause/resume also invalidates this request.
+        long ticket = hold == null ? 0 : hold.generation();
         // tsfunnel already refuses everything while paused; this holds even if
         // the two ever disagree. Only the consent page's code lookup passes,
         // and tsfunnel does not approve anything while paused either.
         if (Prefs.isPaused(ctx) && !"pairing_code".equals(action)) {
             return BridgeException.guarded("paused", "DroidPod is paused on the phone.").toJson(true);
         }
-        boolean showOverlay = OVERLAY_ACTIONS.contains(action);
-        PhoneAccessibilityService ax = showOverlay ? PhoneAccessibilityService.instance : null;
-        if (!MUTATING.contains(action)) {
+        if (!mutating) {
             boolean overlayStarted = startOverlay(ax, callerName, action);
             JSONObject result;
             try {
@@ -101,11 +111,13 @@ final class RpcDispatcher {
                     "Another input (phone_" + busyWith + ") is still running on the phone.").toJson(true);
         }
         JournalEntry entry = journalBegin(action, p);
-        JSONObject result;
+        JSONObject result = null;
         boolean overlayStarted = false;
+        boolean provisional = false;
         try {
             busyWith = action;
             overlayStarted = startOverlay(ax, callerName, action);
+            if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
             try {
                 result = dispatchInner(action, p, deadline);
             } catch (BridgeException e) {
@@ -116,6 +128,16 @@ final class RpcDispatcher {
                 result = BridgeException.unknown("internal_error", String.valueOf(t)).toJson(true);
             }
         } finally {
+            if (hold != null && overlayStarted) {
+                if (result != null && BridgeException.SENT.equals(result.optString("outcome"))) {
+                    hold.sent(ticket, leaseTtlMs);
+                } else if (provisional || result == null || HOLD_CANCELLATIONS.contains(result.optString("error_code"))) {
+                    hold.cancel();
+                } else {
+                    // Keep only the previous timeout, and only while the display is still eligible.
+                    hold.checkWindow(null);
+                }
+            }
             busyWith = "";
             inputLock.unlock();
         }
@@ -133,6 +155,7 @@ final class RpcDispatcher {
     private static boolean startOverlay(PhoneAccessibilityService ax, String callerName, String action) {
         if (ax == null) return false;
         if (ax.sensitiveOnScreen() != null) {
+            ax.screenHold.cancel();
             ax.hideOverlay();
             return false;
         }
@@ -143,6 +166,7 @@ final class RpcDispatcher {
     private void finishOverlay(PhoneAccessibilityService ax, JSONObject result, long leaseTtlMs) {
         String code = result != null ? result.optString("error_code", "") : "";
         if ("blocked_app".equals(code) || "paused".equals(code) || ax.sensitiveOnScreen() != null) {
+            ax.screenHold.cancel();
             ax.hideOverlay();
             return;
         }

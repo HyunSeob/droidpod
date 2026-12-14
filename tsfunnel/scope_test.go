@@ -220,11 +220,131 @@ func TestConsentPageSaysWhatTheScopeAllows(t *testing.T) {
 		return b.String()
 	}
 	readOnly := page("phone:read")
-	if !strings.Contains(readOnly, "cannot tap") || strings.Contains(readOnly, "phone:control") {
-		t.Errorf("read-only consent page does not describe a read-only grant:\n%s", readOnly)
+	if !strings.Contains(readOnly, "cannot tap") || strings.Contains(readOnly, "phone:control") || strings.Contains(readOnly, `name="grant_scope"`) || strings.Contains(readOnly, "autofocus") {
+		t.Errorf("read-only consent page does not describe a read-only grant, offers widening, or autofocuses on initial load:\n%s", readOnly)
 	}
 	full := page("phone:read phone:control <script>")
-	if !strings.Contains(full, "read and control the screen") || strings.Contains(full, "script") {
-		t.Errorf("full consent page is wrong or shows an unknown scope:\n%s", full)
+	if !strings.Contains(full, "read and control the screen") || !strings.Contains(full, `name="grant_scope"`) || strings.Contains(full, "script") || strings.Contains(full, "autofocus") {
+		t.Errorf("full consent page is wrong, shows an unknown scope, or autofocuses on initial load:\n%s", full)
+	}
+}
+
+func TestResolveGrantedScope(t *testing.T) {
+	cases := []struct {
+		req, chosen, want string
+		ok                bool
+	}{
+		{scopeFull, "", scopeFull, true},
+		{scopeFull, scopeFull, scopeFull, true},
+		{scopeFull, scopeRead, scopeRead, true},
+		{scopeFull, "  " + scopeRead + "  ", scopeRead, true},
+		{scopeFull, "unknown", "", false},
+		{scopeFull, scopeControl, "", false},
+		{scopeRead, "", scopeRead, true},
+		{scopeRead, scopeRead, scopeRead, true},
+		{scopeRead, scopeFull, "", false},
+		{scopeRead, scopeControl, "", false},
+		{scopeRead, "unknown", "", false},
+		{"", scopeRead, scopeRead, true},
+	}
+	for _, tc := range cases {
+		got, ok := resolveGrantedScope(tc.req, tc.chosen)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("resolveGrantedScope(%q, %q) = (%q, %v), want (%q, %v)", tc.req, tc.chosen, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestConsentDownscopingAuthCode(t *testing.T) {
+	_, _, srv := newTestApp(t)
+	clientID := registerClient(t, srv, testRedirect)
+
+	// Narrowing a full request preserves the read-only choice and autofocuses pairing_code across a bad code retry.
+	bad := authorizeForm(clientID, "111111")
+	bad.Set("scope", scopeFull)
+	bad.Set("grant_scope", scopeRead)
+	resp, body := postAuthorize(t, srv, bad)
+	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, `value="`+scopeRead+`" checked`) || !strings.Contains(body, "autofocus") {
+		t.Fatalf("bad code retry did not keep read-only choice with autofocus: status=%d\n%s", resp.StatusCode, body)
+	}
+
+	// Duplicate or unrecognized grant_scope / duplicate scope is rejected fail-closed with 400.
+	dupScope := authorizeForm(clientID, testCode)
+	dupScope["scope"] = []string{scopeRead, scopeFull}
+	if r, _ := postAuthorize(t, srv, dupScope); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("duplicate scope: status %d, want 400", r.StatusCode)
+	}
+	dupGrant := authorizeForm(clientID, testCode)
+	dupGrant.Set("scope", scopeFull)
+	dupGrant["grant_scope"] = []string{scopeRead, scopeFull}
+	if r, _ := postAuthorize(t, srv, dupGrant); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("duplicate grant_scope: status %d, want 400", r.StatusCode)
+	}
+	unknownGrant := authorizeForm(clientID, testCode)
+	unknownGrant.Set("scope", scopeFull)
+	unknownGrant.Set("grant_scope", "phone:admin")
+	if r, _ := postAuthorize(t, srv, unknownGrant); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown grant_scope: status %d, want 400", r.StatusCode)
+	}
+
+	// A read-only request rejects widening attempts via grant_scope with 400.
+	widen := authorizeForm(clientID, testCode)
+	widen.Set("scope", scopeRead)
+	widen.Set("grant_scope", scopeFull)
+	if r, _ := postAuthorize(t, srv, widen); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("widening read-only request: status %d, want 400", r.StatusCode)
+	}
+
+	// Approving the full request as read-only issues a read-only token that blocks control and stays read-only on refresh.
+	form := authorizeForm(clientID, testCode)
+	form.Set("scope", scopeFull)
+	form.Set("grant_scope", scopeRead)
+	resp, body = postAuthorize(t, srv, form)
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("downscoped approve: status %d, body %s", resp.StatusCode, body)
+	}
+	loc, _ := url.Parse(resp.Header.Get("Location"))
+	status, out := exchange(t, srv, url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {loc.Query().Get("code")},
+		"code_verifier": {testVerifier},
+		"client_id":     {clientID},
+		"redirect_uri":  {testRedirect},
+	})
+	if status != http.StatusOK || out["scope"] != scopeRead {
+		t.Fatalf("downscoped exchange: status %d %v, want %q", status, out, scopeRead)
+	}
+	callHome := func(token string) map[string]any {
+		t.Helper()
+		req, _ := http.NewRequest("POST", srv.URL+"/mcp", strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"phone_global_action","arguments":{"action":"home"}}}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		var rpc map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&rpc)
+		content := rpc["result"].(map[string]any)["content"].([]any)
+		var payload map[string]any
+		_ = json.Unmarshal([]byte(content[0].(map[string]any)["text"].(string)), &payload)
+		return payload
+	}
+	if payload := callHome(out["access_token"].(string)); payload["error_code"] != "insufficient_scope" {
+		t.Fatalf("downscoped token allowed control: %v", payload)
+	}
+	status, refreshed := exchange(t, srv, url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {out["refresh_token"].(string)},
+		"client_id":     {clientID},
+		"scope":         {scopeFull},
+	})
+	if status != http.StatusOK || refreshed["scope"] != scopeRead {
+		t.Fatalf("downscoped refresh: status %d %v, want %q", status, refreshed, scopeRead)
+	}
+	if payload := callHome(refreshed["access_token"].(string)); payload["error_code"] != "insufficient_scope" {
+		t.Fatalf("refreshed downscoped token allowed control: %v", payload)
 	}
 }

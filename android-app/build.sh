@@ -5,6 +5,8 @@
 # Environment (all optional):
 #   ANDROID_HOME / ANDROID_SDK_ROOT   Android SDK location
 #   JAVA_HOME                         JDK 17 or newer
+#   TARGET_ABI                        arm64-v8a (default) or armeabi-v7a;
+#                                     must match the libtsfunnel.so build
 #   KEYSTORE_PATH, KEYSTORE_PASS,     release signing key; without KEYSTORE_PATH
 #   KEY_ALIAS, KEY_PASS               the APK is signed with a local debug key
 set -euo pipefail
@@ -80,14 +82,55 @@ done
 echo "Using JDK $(javac -version 2>&1 | awk '{print $2}'), build-tools $BT_VERSION, platform $PLATFORM"
 
 # ---- Native binary -----------------------------------------------------------
+TARGET_ABI="${TARGET_ABI:-arm64-v8a}"
+case "$TARGET_ABI" in
+  arm64-v8a|armeabi-v7a) ;;
+  *) die "TARGET_ABI must be arm64-v8a or armeabi-v7a (got: $TARGET_ABI)." ;;
+esac
+
+# Reads the first 20 bytes of an ELF binary and maps little-endian
+# (EI_CLASS, e_machine) to the Android ABI name.
+detect_elf_abi() {
+  local hdr magic class data machine
+  hdr="$(od -An -tx1 -N20 "$1" | tr -d '[:space:]')"
+  [ "${#hdr}" -ge 40 ] || { echo "not an ELF binary"; return 0; }
+  magic="${hdr:0:8}"
+  class="${hdr:8:2}"
+  data="${hdr:10:2}"
+  machine="${hdr:36:4}"
+  if [ "$magic" != "7f454c46" ]; then
+    echo "not an ELF binary"
+    return 0
+  fi
+  case "$class:$data:$machine" in
+    02:01:b700) echo "arm64-v8a" ;;
+    01:01:2800) echo "armeabi-v7a" ;;
+    *) echo "unsupported ELF (class=0x$class, data=0x$data, machine=0x$machine)" ;;
+  esac
+}
+
 TSBIN="$ROOT/tsfunnel/libtsfunnel.so"
 [ -f "$TSBIN" ] || die "$TSBIN not found. Build it first:
-  (cd tsfunnel && CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -ldflags=\"-s -w\" -o libtsfunnel.so .)"
+  arm64-v8a:   (cd tsfunnel && CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -ldflags=\"-s -w\" -o libtsfunnel.so .)
+  armeabi-v7a: (cd tsfunnel && CGO_ENABLED=1 GOOS=android GOARCH=arm GOARM=7 CC=<ndk>/toolchains/llvm/prebuilt/<host>/bin/armv7a-linux-androideabi28-clang go build -ldflags=\"-s -w\" -o libtsfunnel.so .)
+  then re-run this script with TARGET_ABI=$TARGET_ABI"
+
+TSBIN_ABI="$(detect_elf_abi "$TSBIN")"
+if [ "$TSBIN_ABI" != "$TARGET_ABI" ]; then
+  case "$TSBIN_ABI" in
+    arm64-v8a|armeabi-v7a)
+      die "$TSBIN is built for $TSBIN_ABI, but TARGET_ABI=$TARGET_ABI. Rebuild libtsfunnel.so for $TARGET_ABI or pass TARGET_ABI=$TSBIN_ABI."
+      ;;
+    *)
+      die "$TSBIN is $TSBIN_ABI (expected $TARGET_ABI). Rebuild libtsfunnel.so for $TARGET_ABI."
+      ;;
+  esac
+fi
 
 rm -rf "$BUILD"
-mkdir -p "$BUILD/gen" "$BUILD/classes" "$BUILD/dex" "$BUILD/native/lib/arm64-v8a"
-cp "$TSBIN" "$BUILD/native/lib/arm64-v8a/libtsfunnel.so"
-chmod 755 "$BUILD/native/lib/arm64-v8a/libtsfunnel.so"
+mkdir -p "$BUILD/gen" "$BUILD/classes" "$BUILD/dex" "$BUILD/native/lib/$TARGET_ABI"
+cp "$TSBIN" "$BUILD/native/lib/$TARGET_ABI/libtsfunnel.so"
+chmod 755 "$BUILD/native/lib/$TARGET_ABI/libtsfunnel.so"
 
 echo "[1/6] aapt2 compile..."
 "$BT/aapt2" compile --dir "$DIR/res" -o "$BUILD/res.zip"
@@ -114,7 +157,7 @@ echo "[5/6] package classes.dex + libtsfunnel.so & zipalign..."
 cp "$BUILD/unaligned.apk" "$BUILD/with-dex.apk"
 (cd "$BUILD/dex" && zip -q -u "$BUILD/with-dex.apk" classes.dex)
 # Stored, not compressed: the binary is run from the extracted native lib dir.
-(cd "$BUILD/native" && zip -q -u -0 "$BUILD/with-dex.apk" lib/arm64-v8a/libtsfunnel.so)
+(cd "$BUILD/native" && zip -q -u -0 "$BUILD/with-dex.apk" "lib/$TARGET_ABI/libtsfunnel.so")
 "$BT/zipalign" -f -p 4 "$BUILD/with-dex.apk" "$BUILD/aligned.apk"
 
 echo "[6/6] sign..."
@@ -148,5 +191,5 @@ fi
   --out "$BUILD/droidpod.apk" "$BUILD/aligned.apk"
 "$BT/apksigner" verify "$BUILD/droidpod.apk"
 
-echo "Built $BUILD/droidpod.apk (signed with $SIGNED_WITH)"
+echo "Built $BUILD/droidpod.apk ($TARGET_ABI, signed with $SIGNED_WITH)"
 ls -lh "$BUILD/droidpod.apk"

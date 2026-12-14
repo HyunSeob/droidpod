@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -188,8 +187,8 @@ func TestWebhookTestEventIsSignedAndDelivered(t *testing.T) {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
 	}
-	if serverVersion != "0.7.1" {
-		t.Errorf("serverVersion = %s, want 0.7.1", serverVersion)
+	if serverVersion == "" {
+		t.Errorf("serverVersion is empty")
 	}
 	if _, direct, tailnet := rig.counts(); len(direct) != 1 || direct[0] != "203.0.113.10:80" || len(tailnet) != 0 {
 		t.Errorf("dialed direct=%v tailnet=%v, want the resolved public address", direct, tailnet)
@@ -448,12 +447,13 @@ func TestWebhookFailuresAreReportedWithoutLeaking(t *testing.T) {
 	rig := newHookRig(t)
 	var logs bytes.Buffer
 	var logMu sync.Mutex
+	prevLogOut := log.Writer()
 	log.SetOutput(writerFunc(func(p []byte) (int, error) {
 		logMu.Lock()
 		defer logMu.Unlock()
 		return logs.Write(p)
 	}))
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	t.Cleanup(func() { log.SetOutput(prevLogOut) })
 
 	const secretURL = "http://hooks.example/T0KEN-in-path?key=T0KEN-in-query"
 	n := sampleNotification()

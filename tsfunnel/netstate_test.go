@@ -43,20 +43,28 @@ func TestNetworkManagerCooldownAndOffline(t *testing.T) {
 	})
 
 	// Offline update does not trigger rebind and flips online=false.
-	rebound, err := nm.applyUpdate(context.Background(), "", "", false, "lost")
+	rebound, err := nm.applyUpdate(context.Background(), "", "", "", false, "lost")
 	if err != nil || rebound || rebinds != 0 || nm.isOnline() {
 		t.Fatalf("offline update: rebound=%v err=%v rebinds=%d online=%v", rebound, err, rebinds, nm.isOnline())
 	}
 
-	// Back online triggers rebind immediately.
-	rebound, err = nm.applyUpdate(context.Background(), "rmnet0=10.0.0.5/32", "rmnet0", true, "available")
+	// Back online triggers rebind immediately and wakes cert retries.
+	rebound, err = nm.applyUpdate(context.Background(), "rmnet0=10.0.0.5/32", "rmnet0", "164.124.101.2", true, "available")
 	if err != nil || !rebound || rebinds != 1 || !nm.isOnline() {
 		t.Fatalf("online update: rebound=%v err=%v rebinds=%d online=%v", rebound, err, rebinds, nm.isOnline())
 	}
+	select {
+	case <-nm.certWakeCh():
+	default:
+		t.Fatal("expected certWake on offline->online transition")
+	}
+	if gotDNS := androidDNS.currentSystemDNS(); len(gotDNS) != 1 || gotDNS[0] != "164.124.101.2:53" {
+		t.Fatalf("system DNS after update = %v, want [164.124.101.2:53]", gotDNS)
+	}
 
-	// Rapid follow-up within cooldown is suppressed, though ifaces still update.
+	// Rapid follow-up within cooldown is suppressed, though ifaces and DNS still update.
 	clock.t = clock.t.Add(500 * time.Millisecond)
-	rebound, err = nm.applyUpdate(context.Background(), "wlan0=192.168.1.20/24", "wlan0", true, "link_props")
+	rebound, err = nm.applyUpdate(context.Background(), "wlan0=192.168.1.20/24", "wlan0", "203.248.252.2;2001:4860:4860::8888", true, "link_props")
 	if err != nil || rebound || rebinds != 1 {
 		t.Fatalf("within cooldown: rebound=%v err=%v rebinds=%d", rebound, err, rebinds)
 	}
@@ -64,12 +72,25 @@ func TestNetworkManagerCooldownAndOffline(t *testing.T) {
 	if len(got) != 1 || got[0].Name != "wlan0" {
 		t.Fatalf("ifaces not updated during cooldown: %+v", got)
 	}
+	if gotDNS := androidDNS.currentSystemDNS(); len(gotDNS) != 2 || gotDNS[0] != "203.248.252.2:53" || gotDNS[1] != "[2001:4860:4860::8888]:53" {
+		t.Fatalf("system DNS during cooldown = %v", gotDNS)
+	}
+	select {
+	case <-nm.certWakeCh():
+	default:
+		t.Fatal("expected certWake when ifaces/DNS changed")
+	}
 
-	// After cooldown expires, rebind runs again.
+	// After cooldown expires, rebind runs again; unchanged snapshot does not spuriously wake cert retries.
 	clock.t = clock.t.Add(rebindCooldown)
-	rebound, err = nm.applyUpdate(context.Background(), "wlan0=192.168.1.20/24", "wlan0", true, "roam")
+	rebound, err = nm.applyUpdate(context.Background(), "wlan0=192.168.1.20/24", "wlan0", "203.248.252.2;2001:4860:4860::8888", true, "roam")
 	if err != nil || !rebound || rebinds != 2 {
 		t.Fatalf("after cooldown: rebound=%v err=%v rebinds=%d", rebound, err, rebinds)
+	}
+	select {
+	case <-nm.certWakeCh():
+		t.Fatal("unexpected certWake when online snapshot was unchanged")
+	default:
 	}
 }
 
@@ -85,9 +106,12 @@ func TestControlNetworkEndpoint(t *testing.T) {
 	})
 
 	status, out := control(t, ctl, "secret", "POST", "/control/network",
-		`{"ifaces":"wlan0=192.168.1.44/24","default_iface":"wlan0","online":true,"reason":"wifi"}`)
+		`{"ifaces":"wlan0=192.168.1.44/24","default_iface":"wlan0","dns":"164.124.101.2;2001:4860:4860::8888","online":true,"reason":"wifi"}`)
 	if status != http.StatusOK || out["ok"] != true || out["rebound"] != true || out["online"] != true || rebinds != 1 {
 		t.Fatalf("network online: status=%d body=%v rebinds=%d", status, out, rebinds)
+	}
+	if gotDNS := androidDNS.currentSystemDNS(); len(gotDNS) != 2 || gotDNS[0] != "164.124.101.2:53" {
+		t.Fatalf("control/network did not update system DNS: %v", gotDNS)
 	}
 
 	// Offline skips rebind and marks host offline.

@@ -234,7 +234,7 @@ ScrollView
 -             LinearLayout
 -               Spinner tint=#FF56D364
 -               Text "Connecting to Tailscale…" color=#FF9AA4B0 size=13
-+           Text "Sign in to add this device to your Tailscale tailnet." color=#FF9AA4B0 size=13 top=8
++           Text "Sign in to add this device to your Tailscale tailnet. If sign-in fails (such as an IPv6 address error), check the admin console or reset the Tailscale node in Settings." color=#FF9AA4B0 size=13 top=8
 +           Button "Open Tailscale Login" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=20,0,20,0 top=12 tappable
 > tap "Open Tailscale Login"
   opens: android.intent.action.VIEW https://login.tailscale.com/a/1a2b3c4d
@@ -258,7 +258,7 @@ ScrollView
 +             Text "" color=#B3FFFFFF size=11 bg=#00000000 stroke=#FF56D364/2
   ...
               Text "Tailscale & Funnel" color=#FFF1F3F5 size=14
--           Text "Sign in to add this device to your Tailscale tailnet." color=#FF9AA4B0 size=13 top=8
+-           Text "Sign in to add this device to your Tailscale tailnet. If sign-in fails (such as an IPv6 address error), check the admin console or reset the Tailscale node in Settings." color=#FF9AA4B0 size=13 top=8
 -           Button "Open Tailscale Login" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=20,0,20,0 top=12 tappable
 +           LinearLayout top=10
 +             LinearLayout
@@ -343,6 +343,12 @@ ScrollView
           LinearLayout top=8
             Field "droidpod" hint="" color=#FFF1F3F5 size=14 bg=#FF141619 stroke=#FF353D47/1 pad=12,0,12,0
             Button "Save & Restart" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+          View bg=#FF2A3038 top=16
+          LinearLayout top=14
+            LinearLayout
+              Text "Tailscale node" color=#FFF1F3F5 size=14
+              Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions and paired clients stay saved." color=#FF9AA4B0 size=12 top=2
+            Button "Reset" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout
             LinearLayout
@@ -365,6 +371,21 @@ ScrollView
             Button "Save" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
             Button "Send Test" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
           Text "Off. Add a URL to push new notifications as they arrive." color=#FF9AA4B0 size=12 top=10
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
+          LinearLayout
+            Text "Scripts" color=#FFF1F3F5 size=16
+            Text "Saved scripts only" color=#FF56D364 size=12
+          Text "AI clients can run JavaScript on the phone in one call and save scripts to run again. The policy decides what needs your approval; a request you must approve opens as a link the client gives you." color=#FF9AA4B0 size=12 top=4
+          LinearLayout top=10
+            LinearLayout
+              Text "Policy" color=#FFF1F3F5 size=14
+              Text "Saved scripts only" color=#FF9AA4B0 size=12 top=2
+            Text "Change" color=#FF56D364 size=13 pad=10,8,2,8 tappable
+          Text "Only saved scripts you approved run. Anything else asks you first." color=#FF8B96A3 size=12 top=2
+          LinearLayout bg=#FF141619 stroke=#FF2A3038/1 top=12
+            LinearLayout desc="tidy. Approved · Disabled · Runs: 0" pad=12,10,12,10 tappable
+              Text "tidy" color=#FF9AA4B0 size=14
+              Text "Approved · Disabled · Runs: 0" color=#FF56D364 size=12 top=2
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout tappable
             Text "System checks" color=#FFF1F3F5 size=16

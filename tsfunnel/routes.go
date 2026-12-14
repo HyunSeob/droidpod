@@ -283,7 +283,14 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 		writeJSON(w, bodyErrorStatus(err), map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": code, "message": err.Error()}})
 		return
 	}
-	ctx := withCaller(r.Context(), caller)
+	// Revoke All, or Revoke on this client, cancels the request where it
+	// stands: a script in it stops, and no further batch item runs.
+	ctx, untrack := a.trackRun(withCaller(r.Context(), caller), caller.ClientID)
+	defer untrack()
+	if a.callerRevoked(caller) {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+		return
+	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) > 0 && trimmed[0] == '[' {
 		var batch []map[string]any
@@ -293,6 +300,12 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 		}
 		var resps []map[string]any
 		for _, item := range batch {
+			// The token is checked again before every item: one checked
+			// before the loop would let a long batch outlive Revoke.
+			if ctx.Err() != nil || a.callerRevoked(caller) {
+				resps = append(resps, revokedRPCError(item["id"]))
+				continue
+			}
 			if resp := a.handleRPC(ctx, item); resp != nil {
 				resps = append(resps, resp)
 			}
@@ -317,4 +330,11 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 	} else {
 		writeJSON(w, http.StatusOK, resp)
 	}
+}
+
+// revokedRPCError answers a batch item that was not run because the
+// caller's access was revoked (or the request went away) on the way.
+func revokedRPCError(id any) map[string]any {
+	return map[string]any{"jsonrpc": "2.0", "id": id,
+		"error": map[string]any{"code": -32001, "message": "unauthorized: access was revoked on the phone"}}
 }

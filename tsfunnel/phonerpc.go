@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -16,7 +18,19 @@ const (
 	// own structured result instead of being cut off by a transport timeout.
 	phoneBudgetMs   = 15000
 	phoneRPCTimeout = (phoneBudgetMs + 5000) * time.Millisecond
+	// longPhoneBudgetMs is the budget of the few actions that run a loop of
+	// inputs on the phone (read_list): BridgeService.LONG_BUDGET_MS.
+	longPhoneBudgetMs   = 45000
+	longPhoneRPCTimeout = (longPhoneBudgetMs + 5000) * time.Millisecond
 )
+
+// phoneBudgetFor is the budget tsfunnel asks the phone to keep for action.
+func phoneBudgetFor(action string) int64 {
+	if action == "read_list" {
+		return longPhoneBudgetMs
+	}
+	return phoneBudgetMs
+}
 
 // The outcome contract of every tool that changes something on the phone.
 const (
@@ -82,13 +96,30 @@ func linkPhoneError(le *linkError) *phoneError {
 // the on-screen indicator, the id is what the phone keys a client's own
 // state by (an operation_id belongs to the client that chose it).
 func (a *App) callPhoneRPCWithMeta(ctx context.Context, action string, params map[string]any, caller rpcCaller, leaseTTLMs int64) (json.RawMessage, error) {
+	return a.callPhoneRPCBudget(ctx, action, params, caller, leaseTTLMs, phoneBudgetFor(action))
+}
+
+// callPhoneRPCBudget is callPhoneRPCWithMeta with an explicit budget, which a
+// script uses to keep a step inside its own time limit.
+func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[string]any, caller rpcCaller, leaseTTLMs, budgetMs int64) (json.RawMessage, error) {
 	if params == nil {
 		params = map[string]any{}
+	}
+	// DroidPod's own pages (/approve, /oauth) are the owner's: an
+	// agent opening them in the phone's browser, which may hold the owner
+	// cookie, could approve its own requests. The phone checks this too.
+	if action == "open_url" {
+		if raw, _ := params["url"].(string); a.isSelfHostURL(raw) {
+			return nil, &phoneError{outcomeNotSent, "protected_ui", "DroidPod's own pages cannot be opened on the phone by an agent"}
+		}
+	}
+	if budgetMs <= 0 || budgetMs > phoneBudgetFor(action) {
+		budgetMs = phoneBudgetFor(action)
 	}
 	reqBody := map[string]any{
 		"action":      action,
 		"params":      params,
-		"deadline_ms": phoneBudgetMs,
+		"deadline_ms": budgetMs,
 	}
 	if caller.ClientID != "" {
 		reqBody["caller_name"] = caller.displayName()
@@ -98,7 +129,11 @@ func (a *App) callPhoneRPCWithMeta(ctx context.Context, action string, params ma
 		reqBody["lease_ttl_ms"] = leaseTTLMs
 	}
 	payload, _ := json.Marshal(reqBody)
-	_, body, lerr := a.link.call(ctx, a.httpClient, a.localRPCURL, http.MethodPost, payload)
+	client := a.httpClient
+	if budgetMs > phoneBudgetMs {
+		client = a.longHTTPClient
+	}
+	_, body, lerr := a.link.call(ctx, client, a.localRPCURL, http.MethodPost, payload)
 	if lerr != nil {
 		return nil, linkPhoneError(lerr)
 	}
@@ -122,4 +157,33 @@ func (a *App) callPhoneRPCWithMeta(ctx context.Context, action string, params ma
 		return nil, &phoneError{outcomeNotSent, rpcResp.ErrorCode, rpcResp.Error}
 	}
 	return rpcResp.Result, nil
+}
+
+// isSelfHostURL reports whether raw points at DroidPod's own public host,
+// compared without case, port or a trailing dot. A URL without a scheme is
+// read the way a browser would read it, as https.
+func (a *App) isSelfHostURL(raw string) bool {
+	self := hostOnly(a.publicBase)
+	if self == "" {
+		return false
+	}
+	// Browsers drop tabs and newlines inside a URL and read \ as /.
+	raw = strings.NewReplacer("\t", "", "\n", "", "\r", "", "\\", "/").Replace(strings.TrimSpace(raw))
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		u, err = url.Parse("https://" + raw)
+		if err != nil {
+			return false
+		}
+	}
+	return strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), self)
+}
+
+// hostOnly is the host of a base URL such as https://phone.tailnet.ts.net.
+func hostOnly(base string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(u.Hostname(), ".")
 }

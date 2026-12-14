@@ -36,6 +36,7 @@
   returns: 3
   state clientCount: 3 -> 0
   state clientNames: "Claude, Cursor" -> ""
+  state ownerSessionCount: -1 -> 0
   state connectedClients: [c1|Claude|1765500000, c2||0, c3|Cursor|0] -> []
   sent to tsfunnel: POST /control/revoke_all {}
   state clientCount: 0 -> 3

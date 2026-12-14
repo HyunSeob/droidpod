@@ -18,6 +18,7 @@
   given: TMPDIR=<cache>
   given: ANDROID_IFACES is not set
   given: ANDROID_DEFAULT_IFACE is not set
+  given: ANDROID_DNS is not set
 == tsfunnel prints lines: only those with this launch's tag count, from either stream
   state funnelReady: false -> true
   state mcpUrl: "" -> "https://pixel.tail1234.ts.net/mcp"
@@ -46,6 +47,7 @@
   given: TMPDIR=<cache>
   given: ANDROID_IFACES is not set
   given: ANDROID_DEFAULT_IFACE is not set
+  given: ANDROID_DNS is not set
 == the service stops: the loop ends after the process does
   state lastStatus: "Starting Tailscale as \"pixel-two\"…" -> "Tailscale process stopped (7). Restarting…"
   launches: 2

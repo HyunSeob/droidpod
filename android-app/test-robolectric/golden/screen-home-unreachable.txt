@@ -13,7 +13,7 @@
   state clientNames: "" -> "Claude"
   state connectedClients: [] -> [c1|Claude|1765500000]
 > tap "Revoke All"
-  dialog: "Revoke all clients?" / "Every connected client loses access right away. To connect again, a client has to be approved with the pairing code." [Cancel | Revoke All]
+  dialog: "Revoke all access?" / "Every connected client loses access right away, every browser signed in to the script approval pages is signed out, and running scripts stop. To connect again, a client has to be approved with the pairing code." [Cancel | Revoke All]
 > confirm the dialog ("Revoke All")
   state clientCount: 1 -> -1
   state clientNames: "Claude" -> ""

@@ -1,5 +1,7 @@
 package me.hyunseob.droidpod;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -33,10 +35,35 @@ final class MainUi {
         OPEN_TAILSCALE,
         /** Open {@link Action#url}, a link written into the app. */
         OPEN_WEB,
+        /** Switch to the Settings tab (for Tailscale node reset / network config). */
+        OPEN_SETTINGS,
         /** Go to Settings with the system checks unfolded. */
         SHOW_CHECKS,
+        /** Ask Android for the POST_NOTIFICATIONS permission or open notification settings. */
+        REQUEST_NOTIFICATIONS,
+        /** Open Android Accessibility settings. */
+        OPEN_ACCESSIBILITY,
+        /** Open Android Notification listener settings. */
+        OPEN_NOTIFICATION_ACCESS,
+        /** Ask Android for the battery optimization exemption. */
+        REQUEST_BATTERY,
         /** Clear the notice that Android stopped the app in the background. */
         DISMISS_KILL_NOTICE
+    }
+
+    /** A local Android permission or exemption that is currently missing. */
+    static final class MissingCheck {
+        final String id;
+        final String label;
+        final String actionLabel;
+        final Action run;
+
+        MissingCheck(String id, String label, String actionLabel, Action run) {
+            this.id = id;
+            this.label = label;
+            this.actionLabel = actionLabel;
+            this.run = run;
+        }
     }
 
     static final class Action {
@@ -92,6 +119,8 @@ final class MainUi {
 
     int activeTab;
     boolean showFirstRunSetup;
+    /** True when Tailscale is already live during first-run setup, offering an opt-in escape hatch to Home. */
+    boolean canSkipSetup;
     boolean tailnetOnly;
     boolean live;
     boolean paused;
@@ -132,6 +161,8 @@ final class MainUi {
     String warningText;
     String warningAction;
     Action warningRun;
+    /** Missing local permissions listed inside the persistent Home checklist card. */
+    List<MissingCheck> missingChecks = Collections.emptyList();
 
     // ---- Home: pairing, address and clients
 
@@ -149,7 +180,10 @@ final class MainUi {
     String setupPrompt;
     String firstPrompt;
     String clientsText;
+    /** Revoke All is offered while anyone has access: a client, or a browser signed in to the owner pages. */
     boolean canRevoke;
+    /** The one state this pass was computed from; whatever else the pass draws reads it too. */
+    BridgeState st;
     List<BridgeState.ConnectedClient> clientList;
     boolean guardOn;
     boolean overlayOn;
@@ -174,10 +208,12 @@ final class MainUi {
         BridgeState st = in.st;
         String authUrl = st.authUrl;
         String setupError = st.setupError;
+        String tsStartError = st.tsStartError;
         boolean tailnetOnly = in.tailnetOnly;
         boolean live = st.funnelReady;
         boolean needsLogin = !live && !authUrl.isEmpty();
         boolean needsFunnel = !live && !needsLogin && !setupError.isEmpty();
+        boolean hasStartError = !live && !needsLogin && !needsFunnel && !tsStartError.isEmpty();
         boolean paused = in.paused;
 
         boolean notifOk = in.notifOk;
@@ -200,15 +236,11 @@ final class MainUi {
             setupCompletedOnce = true;
             manualSetupStep = -1;
         }
-        // If already live on an upgraded install, treat setup as completed once.
-        if (live && !setupCompletedOnce) {
-            ui.markSetupCompleted = true;
-            setupCompletedOnce = true;
-        }
         ui.manualSetupStep = manualSetupStep;
 
         ui.activeTab = in.activeTab;
         ui.showFirstRunSetup = in.activeTab == TAB_HOME && !setupCompletedOnce && done < 5;
+        ui.canSkipSetup = ui.showFirstRunSetup && live;
         ui.tailnetOnly = tailnetOnly;
         ui.live = live;
         ui.paused = paused;
@@ -244,12 +276,22 @@ final class MainUi {
             ui.tsAction = s.get(UiStrings.Key.TS_STEP_FUNNEL_ACTION);
             ui.tsPrimary = true;
             ui.tsRun = new Action(Act.OPEN_TAILSCALE, target);
+        } else if (hasStartError) {
+            ui.tsState = TODO;
+            ui.tsDesc = startErrorDesc(tsStartError, s);
+            ui.tsAction = s.get(UiStrings.Key.TS_STEP_START_ERROR_ACTION);
+            ui.tsPrimary = true;
+            ui.tsRun = new Action(Act.OPEN_SETTINGS);
         } else {
             ui.tsState = WAITING;
             if (st.certProvisioning) {
                 ui.tsSubDone = s.get(UiStrings.Key.TS_STEP_SUB_CONNECTED);
-                ui.tsSubProgress = certWait(s.get(UiStrings.Key.TS_STEP_SUB_CERT_PREFIX),
-                        st.certProvisioningSince, in.elapsedNow, s);
+                if (!st.certError.isEmpty()) {
+                    ui.tsSubProgress = certErrorDetail(st.certError, s);
+                } else {
+                    ui.tsSubProgress = certWait(s.get(UiStrings.Key.TS_STEP_SUB_CERT_PREFIX),
+                            st.certProvisioningSince, in.elapsedNow, s);
+                }
             } else if (!st.mcpUrl.isEmpty()) {
                 ui.tsSubDone = s.get(UiStrings.Key.TS_STEP_SUB_CONNECTED);
                 ui.tsSubProgress = s.get(tailnetOnly
@@ -270,7 +312,7 @@ final class MainUi {
         String names = st.clientNames;
         String modeLabel = s.get(tailnetOnly ? UiStrings.Key.MODE_TAILNET_ONLY : UiStrings.Key.MODE_PUBLIC_FUNNEL);
         String lastStatus = "Starting…".equals(st.lastStatus) ? s.get(UiStrings.Key.STATUS_STARTING) : st.lastStatus;
-        if (paused && !needsLogin && !needsFunnel) {
+        if (paused && !needsLogin && !needsFunnel && !hasStartError) {
             ui.banner(Tone.AMBER, false, Tone.AMBER, Tone.AMBER);
             ui.statusTitle = s.get(UiStrings.Key.BANNER_PAUSED_TITLE);
             ui.statusDetail = s.get(UiStrings.Key.BANNER_PAUSED_DETAIL);
@@ -306,11 +348,22 @@ final class MainUi {
                     : UiStrings.Key.BANNER_FUNNEL_SETUP_TITLE);
             ui.statusDetail = lastStatus;
             ui.statusButton(s.get(UiStrings.Key.ACTION_CONFIGURE), true, new Action(Act.OPEN_TAILSCALE, target));
+        } else if (hasStartError) {
+            ui.banner(Tone.AMBER, false, Tone.AMBER, Tone.AMBER);
+            ui.statusTitle = s.get(UiStrings.Key.BANNER_START_ERROR_TITLE);
+            ui.statusDetail = startErrorDesc(tsStartError, s);
+            ui.statusButton(s.get(UiStrings.Key.TAB_SETTINGS), true, new Action(Act.OPEN_SETTINGS));
         } else if (st.certProvisioning) {
-            ui.banner(Tone.PLAIN, true, Tone.GREEN, Tone.PLAIN);
-            ui.statusTitle = s.get(UiStrings.Key.BANNER_CERT_TITLE);
-            ui.statusDetail = s.get(UiStrings.Key.BANNER_CERT_DETAIL,
-                    certWait("Let's Encrypt", st.certProvisioningSince, in.elapsedNow, s));
+            if (!st.certError.isEmpty()) {
+                ui.banner(Tone.AMBER, true, Tone.AMBER, Tone.AMBER);
+                ui.statusTitle = s.get(UiStrings.Key.BANNER_CERT_RETRYING_TITLE);
+                ui.statusDetail = certErrorDetail(st.certError, s);
+            } else {
+                ui.banner(Tone.PLAIN, true, Tone.GREEN, Tone.PLAIN);
+                ui.statusTitle = s.get(UiStrings.Key.BANNER_CERT_TITLE);
+                ui.statusDetail = s.get(UiStrings.Key.BANNER_CERT_DETAIL,
+                        certWait("Let's Encrypt", st.certProvisioningSince, in.elapsedNow, s));
+            }
             ui.statusButton(s.get(paused ? UiStrings.Key.ACTION_RESUME : UiStrings.Key.ACTION_PAUSE),
                     paused, new Action(Act.TOGGLE_PAUSE));
         } else {
@@ -323,17 +376,39 @@ final class MainUi {
                     paused, new Action(Act.TOGGLE_PAUSE));
         }
 
-        // Home warning banner when a permission drops, Tailscale key expiry is
-        // close, or Android killed the app.
-        int missingLocal = (notifOk ? 0 : 1) + (accessOk ? 0 : 1) + (listenerOk ? 0 : 1) + (batteryOk ? 0 : 1);
-        if (missingLocal > 0) {
+        // Home warning banner when one or more permissions drop, Tailscale key
+        // expiry is close, or Android killed the app.
+        List<MissingCheck> missing = new ArrayList<>();
+        if (!accessOk) {
+            missing.add(new MissingCheck("accessibility",
+                    s.get(UiStrings.Key.SETUP_STEP_ACCESSIBILITY_TITLE),
+                    s.get(UiStrings.Key.ACTION_OPEN),
+                    new Action(Act.OPEN_ACCESSIBILITY)));
+        }
+        if (!listenerOk) {
+            missing.add(new MissingCheck("notification_access",
+                    s.get(UiStrings.Key.SETUP_STEP_NOTIFICATION_ACCESS_TITLE),
+                    s.get(UiStrings.Key.ACTION_OPEN),
+                    new Action(Act.OPEN_NOTIFICATION_ACCESS)));
+        }
+        if (!notifOk) {
+            missing.add(new MissingCheck("notifications",
+                    s.get(UiStrings.Key.SETUP_STEP_NOTIFICATIONS_TITLE),
+                    s.get(UiStrings.Key.ACTION_ALLOW),
+                    new Action(Act.REQUEST_NOTIFICATIONS)));
+        }
+        if (!batteryOk) {
+            missing.add(new MissingCheck("battery",
+                    s.get(UiStrings.Key.SETUP_STEP_BATTERY_TITLE),
+                    s.get(UiStrings.Key.ACTION_ALLOW),
+                    new Action(Act.REQUEST_BATTERY)));
+        }
+        if (!missing.isEmpty()) {
             ui.warningVisible = true;
-            ui.warningText = s.get(!accessOk ? UiStrings.Key.WARNING_ACCESSIBILITY_OFF
-                    : !listenerOk ? UiStrings.Key.WARNING_NOTIFICATION_ACCESS_OFF
-                    : !notifOk ? UiStrings.Key.WARNING_NOTIFICATIONS_OFF
-                    : UiStrings.Key.WARNING_BATTERY_RESTRICTED);
-            ui.warningAction = s.get(UiStrings.Key.ACTION_FIX);
+            ui.warningText = s.get(UiStrings.Key.WARNING_SETUP_INCOMPLETE, done);
+            ui.warningAction = s.get(UiStrings.Key.ACTION_CHECKS);
             ui.warningRun = new Action(Act.SHOW_CHECKS);
+            ui.missingChecks = Collections.unmodifiableList(missing);
         } else if (!st.tsKeyExpired && st.tsKeyExpiringSoon && st.tsKeyExpiryAt > 0L) {
             int days = Alerts.daysUntilKeyExpiry(st.tsKeyExpiryAt, in.nowSeconds);
             ui.warningVisible = true;
@@ -395,7 +470,12 @@ final class MainUi {
         } else {
             ui.clientsText = s.get(UiStrings.Key.CLIENTS_CONNECTED_WITH_NAMES, clients, names);
         }
-        ui.canRevoke = clients > 0;
+        if (st.ownerSessionCount > 0) {
+            ui.clientsText = ui.clientsText + "\n"
+                    + s.get(UiStrings.Key.CLIENTS_OWNER_SESSIONS, st.ownerSessionCount);
+        }
+        ui.canRevoke = clients > 0 || st.ownerSessionCount > 0;
+        ui.st = st;
         ui.clientList = clientList;
         ui.guardOn = in.guardOn;
         ui.overlayOn = in.overlayOn;
@@ -442,6 +522,20 @@ final class MainUi {
         webhookTestEnabled = !testing;
     }
 
+    private static String startErrorDesc(String err, UiStrings s) {
+        String code = TsEvents.normalizeStartError(err);
+        if (TsEvents.ERR_IPV6_UNAVAILABLE.equals(code)) {
+            return s.get(UiStrings.Key.TS_STEP_START_ERROR_IPV6_DESC);
+        }
+        if (TsEvents.ERR_TIMEOUT.equals(code)) {
+            return s.get(UiStrings.Key.TS_STEP_START_ERROR_TIMEOUT_DESC);
+        }
+        if (TsEvents.ERR_RESET_FAILED.equals(code)) {
+            return s.get(UiStrings.Key.TS_STEP_START_ERROR_RESET_DESC);
+        }
+        return s.get(UiStrings.Key.TS_STEP_START_ERROR_DESC);
+    }
+
     /** How long the certificate has been on its way, for a line that starts with prefix. */
     static String certWait(String prefix, long since, long elapsedNow) {
         return certWait(prefix, since, elapsedNow, UiStrings.english());
@@ -455,5 +549,30 @@ final class MainUi {
         return sec > 0L
                 ? s.get(UiStrings.Key.CERT_WAIT_ELAPSED, prefix, sec)
                 : s.get(UiStrings.Key.CERT_WAIT_INITIAL, prefix);
+    }
+
+    private static final int MAX_CERT_ERROR_CHARS = 140;
+
+    static String certErrorDetail(String rawError, UiStrings s) {
+        String clean = rawError == null ? "" : rawError.trim();
+        if (clean.isEmpty()) return s.get(UiStrings.Key.CERT_ERROR_GENERIC);
+        String lower = clean.toLowerCase(java.util.Locale.US);
+        String hint;
+        if (lower.contains("429") || lower.contains("too many requests")
+                || lower.contains("ratelimited") || lower.contains("rate limit")) {
+            hint = s.get(UiStrings.Key.CERT_ERROR_RATE_LIMIT);
+        } else if (lower.contains("timeout") || lower.contains("deadline")
+                || lower.contains("lookup") || lower.contains("no such host")
+                || lower.contains("unreachable") || lower.contains("refused")
+                || lower.contains("reset") || lower.contains("no route")
+                || lower.contains("dial") || lower.contains("eof")) {
+            hint = s.get(UiStrings.Key.CERT_ERROR_NETWORK);
+        } else {
+            hint = s.get(UiStrings.Key.CERT_ERROR_GENERIC);
+        }
+        String clipped = clean.length() > MAX_CERT_ERROR_CHARS
+                ? clean.substring(0, MAX_CERT_ERROR_CHARS) + "…"
+                : clean;
+        return hint + "\n" + clipped;
     }
 }

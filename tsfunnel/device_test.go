@@ -97,8 +97,9 @@ func TestDeviceFlow(t *testing.T) {
 	verifyDevice(t, s, form, true, 401)
 	form.Set("pairing_code", testCode)
 	form.Set("scope", scopeFull)
-	if !strings.Contains(verifyDevice(t, s, form, true, 200), "Request approved") {
-		t.Fatal("approval failed")
+	approvedPage := verifyDevice(t, s, form, true, 200)
+	if !strings.Contains(approvedPage, "Request approved") || !strings.Contains(approvedPage, `href="https://github.com/HyunSeob/droidpod"`) {
+		t.Fatal("approval failed or missing GitHub star link")
 	}
 	verifyDevice(t, s, form, true, 400)
 	clock.t = clock.t.Add(2 * deviceInterval)
@@ -141,7 +142,10 @@ func TestDeviceLimitsAndDecisions(t *testing.T) {
 		t.Fatal("control scope missing")
 	}
 	form.Set("deny", "1")
-	verifyDevice(t, s, form, true, 200)
+	declinedPage := verifyDevice(t, s, form, true, 200)
+	if !strings.Contains(declinedPage, "Request declined") || strings.Contains(declinedPage, "github.com/HyunSeob/droidpod") {
+		t.Fatal("declined page unexpected")
+	}
 	deviceError(t, s, poll, "access_denied")
 	poll, form = deviceRequest(t, s, f, 200)
 	poll.Set("client_secret", c.ClientSecret)

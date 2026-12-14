@@ -36,7 +36,8 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   screenshotted, tapped or typed into through MCP, and on Android 13+ it is left out of the recents
   thumbnail. A connected agent therefore cannot read the code and hand it to someone else.
 - **Revoke All.** One button (with confirmation) deletes every client registration, access token, refresh
-  token and pending approval. Tokens stop working on the next request.
+  token and pending approval, and signs every browser out of the owner pages. Tokens stop working on the
+  next request.
 - **Pause.** A kill switch in the top card: while paused, `/mcp` answers `503 server_paused`, no new client
   can be approved, no token is issued or refreshed, and the app refuses local commands as a second layer.
   It stays paused across restarts and reboots until you tap **Resume**.
@@ -45,6 +46,37 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   sender refuses to connect to loopback addresses.
 - **Tailnet Only mode.** If no cloud client needs the phone, take it off the public internet altogether:
   see [Network mode](setup.md#network-mode-public-funnel-or-tailnet-only).
+
+- **Scripts run under the owner's policy.** `phone_script` and saved scripts use the same phone functions
+  as the tools, with the same scope checks, guards and outcome contract; a script cannot do anything a
+  client could not do step by step. The policy (`off`, `saved_only`, `run_approve_save` by default, `full`)
+  is set only on the phone or on the owner pages, never through MCP. Saving a script, and under
+  `saved_only` running one, needs the owner's approval; an *allow once* approval covers one run of that
+  exact code with those exact arguments from that client. Approvals, switches and deletes apply only to the
+  version of a script the owner was shown (`script_changed` otherwise). `off` is strict: nothing runs, is
+  saved or deleted, no approval can be requested, and no temporary full access applies; agents can only
+  list and read saved scripts. Temporary full access lasts at most 60 minutes. A policy change that cannot
+  be written to disk is undone. A script stops for good, whatever it catches, on its timeout (at most
+  60 s), on pause, on Revoke, after 30 inputs, on an `unknown` outcome and on every protection refusal,
+  including one nested in a step's answer (`screen.error`, `stopped_by`). Script code, arguments and error
+  codes a script chose are never written to the log.
+- **The script engine is contained.** Scripts run in goja, a pure-Go JavaScript engine, with no file,
+  network, process or timer access. Source maps are disabled, so a `//# sourceMappingURL=` comment cannot
+  make the parser read a file. A value leaving a script (its result, an output, a log line, a phone
+  function's options) is converted within fixed limits (depth 16, 4,096 entries, 64 KiB per string,
+  256 KiB in all) without running any script code: getters and proxies are skipped. One regular-expression
+  search is cut off after 1 second.
+- **Owner approval page.** `/approve/<id>` (one pending script request) is served on the same listener.
+  Signing in takes the pairing code, under the same lockout as pairing; a browser that approves a client
+  with the code is signed in only if the owner ticks *Remember this browser* (off by default; never tick
+  it in a browser on the DroidPod phone itself). The sign-in is a `droidpod_owner` cookie (HttpOnly,
+  SameSite=Strict, and Secure on the Funnel and tailnet listeners) kept for 30 days; the server stores
+  only its hash, and at most 10 sign-ins. Opening `/approve/<id>` never changes anything, not even a
+  sign-in's last use: every decision is a form post that carries a token bound to that sign-in, and the
+  sign-in is checked again together with the change. An approval request expires after 5 minutes.
+  Revoke All and Pause close the approval page; the app offers Revoke All while any owner browser is
+  signed in, and manages policies and saved scripts directly on the phone. Agents cannot open DroidPod's
+  own address on the phone (`protected_ui`).
 
 **What protects your data on the phone**
 

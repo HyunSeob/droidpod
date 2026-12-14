@@ -9,6 +9,11 @@ package me.hyunseob.droidpod;
  * status and refreshes the alert.
  */
 final class TsEvents {
+    static final String ERR_IPV6_UNAVAILABLE = "ipv6_unavailable";
+    static final String ERR_TIMEOUT = "timeout";
+    static final String ERR_RESET_FAILED = "reset_failed";
+    static final String ERR_START_FAILED = "start_failed";
+
     private TsEvents() {
     }
 
@@ -54,20 +59,26 @@ final class TsEvents {
         }
         if ((v = marker(event, "FUNNEL_ERROR=")) != null) {
             bs.setupError = v;
+            bs.certError = "";
+            bs.tsStartError = "";
             return status(text.get(UiStrings.Key.STATUS_FUNNEL_NOT_ENABLED));
         }
         if ((v = marker(event, "TAILNET_ERROR=")) != null) {
             bs.setupError = v;
+            bs.certError = "";
+            bs.tsStartError = "";
             return status(text.get(UiStrings.Key.STATUS_TAILNET_HTTPS_NOT_ENABLED));
         }
         if (event.equals("FUNNEL_LISTENING") || event.equals("TAILNET_LISTENING")) {
             bs.setupError = "";
             bs.funnelHelpUrl = "";
+            bs.tsStartError = "";
             return NOTHING;
         }
         if ((v = marker(event, "MCP_URL=")) != null) {
             bs.mcpUrl = v;
             bs.authUrl = "";
+            bs.tsStartError = "";
             return status(text.get(tailnetOnly
                     ? UiStrings.Key.STATUS_JOINED_TAILNET_ONLY
                     : UiStrings.Key.STATUS_JOINED_FUNNEL));
@@ -78,11 +89,13 @@ final class TsEvents {
             return status(text.get(UiStrings.Key.STATUS_CERT_PROVISIONING));
         }
         if ((v = marker(event, "CERT_ERROR=")) != null) {
+            bs.certError = v;
             return status(text.get(UiStrings.Key.STATUS_CERT_RETRYING, v));
         }
         if (marker(event, "CERT_READY=") != null) {
             bs.certProvisioning = false;
             bs.certProvisioningSince = 0L;
+            bs.certError = "";
             return NOTHING;
         }
         if (event.startsWith("READY Funnel listening")) {
@@ -96,6 +109,7 @@ final class TsEvents {
         if ((v = marker(event, "TS_NEEDS_LOGIN=")) != null) {
             bs.funnelReady = false;
             bs.tsOnline = false;
+            bs.tsStartError = "";
             bs.authUrl = SafeUrls.tailscaleOrEmpty(v);
             return statusAndAlert(text.get(UiStrings.Key.STATUS_TS_NEEDS_LOGIN));
         }
@@ -114,20 +128,52 @@ final class TsEvents {
             bs.tsOnline = true;
             bs.tsKeyExpired = false;
             bs.authUrl = "";
-            if (bs.mcpUrl.isEmpty()) return statusAndAlert(null);
+            bs.tsStartError = "";
+            if (bs.mcpUrl.isEmpty() || bs.certProvisioning || !bs.setupError.isEmpty()) {
+                return statusAndAlert(null);
+            }
             bs.funnelReady = true;
             return statusAndAlert(text.get(tailnetOnly
                     ? UiStrings.Key.STATUS_SERVING_TAILNET
                     : UiStrings.Key.STATUS_SERVING_FUNNEL));
+        }
+        if ((v = marker(event, "TS_START_ERROR=")) != null) {
+            String code = normalizeStartError(v);
+            bs.funnelReady = false;
+            bs.tsOnline = false;
+            bs.authUrl = "";
+            bs.tsStartError = code;
+            return status(text.get(startErrorStatusKey(code)));
         }
         if ((v = marker(event, "TS_LOGIN_URL=")) != null) {
             // The sign-in link tsnet prints while the node is logged out.
             String link = SafeUrls.tailscaleOrEmpty(v);
             if (link.isEmpty() || bs.funnelReady) return NOTHING;
             bs.authUrl = link;
+            bs.tsStartError = "";
             return statusAndAlert(text.get(UiStrings.Key.STATUS_TS_SIGN_IN_BRING_ONLINE));
         }
         return NOTHING;
+    }
+
+    /** Maps a TS_START_ERROR payload to a fixed code so raw backend text never reaches UI or notifications. */
+    static String normalizeStartError(String raw) {
+        if (raw == null || raw.isEmpty()) return ERR_START_FAILED;
+        if (ERR_IPV6_UNAVAILABLE.equals(raw) || ERR_TIMEOUT.equals(raw)
+                || ERR_RESET_FAILED.equals(raw) || ERR_START_FAILED.equals(raw)) {
+            return raw;
+        }
+        String lower = raw.toLowerCase(java.util.Locale.US);
+        if (lower.contains("ipv6") || lower.contains("no ip available")) return ERR_IPV6_UNAVAILABLE;
+        if (lower.contains("timeout") || lower.contains("deadline exceeded")) return ERR_TIMEOUT;
+        return ERR_START_FAILED;
+    }
+
+    private static UiStrings.Key startErrorStatusKey(String code) {
+        if (ERR_IPV6_UNAVAILABLE.equals(code)) return UiStrings.Key.STATUS_TS_START_ERROR_IPV6;
+        if (ERR_TIMEOUT.equals(code)) return UiStrings.Key.STATUS_TS_START_ERROR_TIMEOUT;
+        if (ERR_RESET_FAILED.equals(code)) return UiStrings.Key.STATUS_RESET_TAILSCALE_FAILED;
+        return UiStrings.Key.STATUS_TS_START_ERROR;
     }
 
     private static void listening(BridgeState.Editor bs) {
@@ -135,6 +181,10 @@ final class TsEvents {
         bs.tsOnline = true;
         bs.tsKeyExpired = false;
         bs.authUrl = "";
+        bs.certProvisioning = false;
+        bs.certProvisioningSince = 0L;
+        bs.certError = "";
+        bs.tsStartError = "";
     }
 
     /** The value of an event that opens with key, or null for any other event. */

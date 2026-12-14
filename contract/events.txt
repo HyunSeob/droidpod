@@ -24,4 +24,5 @@ TS_LOGIN_URL= | handles | TS_LOGIN_URL=https://login.tailscale.com/a/1a2b3c4d5e
 TS_NEEDS_LOGIN= | handles | TS_NEEDS_LOGIN=https://login.tailscale.com/a/1a2b3c4d5e
 TS_OFFLINE= | handles | TS_OFFLINE=status_error
 TS_ONLINE | handles | TS_ONLINE
+TS_START_ERROR= | handles | TS_START_ERROR=ipv6_unavailable
 TS_WATCHDOG_RESTART= | ignores | TS_WATCHDOG_RESTART=offline_too_long

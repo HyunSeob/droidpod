@@ -34,6 +34,12 @@ type rpcCaller struct {
 	ClientName string
 	// Scope is the scope of the token the request came with.
 	Scope string
+	// TokenHash and AuthGen say which token, issued under which Revoke All
+	// generation, the request came with, so a long request (a script, a
+	// batch) can check that it is still allowed (callerRevoked). Both are
+	// empty for callers that did not come through authenticateBearer.
+	TokenHash string
+	AuthGen   uint64
 }
 
 func (c rpcCaller) displayName() string {

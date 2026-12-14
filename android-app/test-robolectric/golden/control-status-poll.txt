@@ -1,6 +1,7 @@
 == what the app keeps of tsfunnel's status
 > tsfunnel reports nothing but that it is not paused
   state clientCount: -1 -> 0
+  state ownerSessionCount: -1 -> 0
   sent to tsfunnel: GET /control/status
 > tsfunnel reports three clients, one without a name and one without an id
   state tsBackendState: "" -> "Running"
@@ -27,6 +28,12 @@
 > tsfunnel reports pairing open again
   state pairingLockedUntilElapsed: now+90000ms -> 0
   state pairingFailures: 5 -> 0
+  sent to tsfunnel: GET /control/status
+> tsfunnel reports a browser signed in to the script approval pages
+  state ownerSessionCount: 0 -> 1
+  sent to tsfunnel: GET /control/status
+> tsfunnel reports and signed out again
+  state ownerSessionCount: 1 -> 0
   sent to tsfunnel: GET /control/status
 == the pause flag follows the phone's preference
 > tsfunnel reports that it is paused, the phone is not

@@ -72,6 +72,13 @@ code,pre{font-family:var(--mono)}
 .btn-primary:hover{background:var(--green-cta-hover)}
 .btn-ghost{border:1px solid var(--stroke-2);color:var(--text)}
 .btn-ghost:hover{border-color:#4a5562;background:var(--surface)}
+.hero .cta{gap:10px}
+.hero .cta .btn{padding:0 18px;font-size:15.5px}
+.hero .cta .btn-ghost:has(.gh-stars:not([hidden])){padding:0 14px 0 16px}
+.gh-stars{display:inline-flex;align-items:center;gap:4px;margin-left:1px;padding-left:9px;border-left:1px solid var(--stroke-2);font-size:13.5px;font-weight:600;font-variant-numeric:tabular-nums;color:#D0D7DE;transition:color .15s}
+.gh-stars[hidden]{display:none}
+.btn-ghost:hover .gh-stars{color:var(--text)}
+.gh-stars svg{font-size:14px;color:var(--amber)}
 .btn-sm{height:38px;padding:0 16px;font-size:14.5px;border-radius:10px}
 
 /* ---------- hero ---------- */
@@ -475,7 +482,7 @@ h3{font-size:18px;line-height:1.35;font-weight:600;letter-spacing:-.005em}
 .o-not{background:var(--amber-bg);color:var(--amber)}
 .o-unk{background:var(--surface-2);color:var(--dim)}
 
-/* tools: the 13, grouped */
+/* tools: grouped */
 .kit-wrap{margin-top:36px}
 .kit{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px}
 .kit h3{display:flex;align-items:center;gap:9px;padding-bottom:12px;border-bottom:1px solid var(--stroke);font-size:16px}
@@ -990,6 +997,7 @@ html.og .stage-body{margin:0}
 <symbol id="m-tune" viewBox="0 0 24 24"><path fill="currentColor" d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></symbol>
 <symbol id="m-login" viewBox="0 0 24 24"><path fill="currentColor" d="M11 7L9.6 8.4l2.6 2.6H2v2h10.2l-2.6 2.6L11 17l5-5-5-5zm9 12h-8v2h8c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2h-8v2h8v14z"/></symbol>
 <symbol id="m-link" viewBox="0 0 24 24"><path fill="currentColor" d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></symbol>
+<symbol id="m-star" viewBox="0 0 24 24"><path fill="currentColor" d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></symbol>
 </defs></svg>
 
 <header class="wrap">
@@ -1020,7 +1028,7 @@ html.og .stage-body{margin:0}
       <p class="lead-2" data-i18n="lead2">One APK. No PC, no server, no root.</p>
       <div class="cta">
         <a class="btn btn-primary" href="install.html" data-keep-lang rel="noopener"><svg aria-hidden="true"><use href="#m-download"/></svg><span data-i18n="cta_dl">Download APK</span></a>
-        <a class="btn btn-ghost" href="https://github.com/HyunSeob/droidpod" rel="noopener"><svg aria-hidden="true"><use href="#i-github"/></svg><span data-i18n="cta_gh">View on GitHub</span></a>
+        <a class="btn btn-ghost" href="https://github.com/HyunSeob/droidpod" rel="noopener"><svg aria-hidden="true"><use href="#i-github"/></svg><span data-i18n="cta_gh">View on GitHub</span><span class="gh-stars" id="gh-stars" hidden aria-hidden="true"><svg><use href="#m-star"/></svg><span class="gh-stars-n"></span></span></a>
       </div>
       <p class="fine" data-i18n="fine">Free and open source · Android 9+ (arm64)</p>
       <div class="works">
@@ -1240,7 +1248,7 @@ html.og .stage-body{margin:0}
 <section id="tools" class="band">
   <div class="wrap">
     <div class="head">
-      <h2 data-i18n="tl_h">13 tools made for agents</h2>
+      <h2 data-i18n="tl_h">17 tools made for agents</h2>
       <p data-i18n="tl_p">Pick a tool to try it on a simulated Android phone. No device connected.</p>
     </div>
 
@@ -1353,7 +1361,7 @@ html.og .stage-body{margin:0}
         <ul class="flow-mods">
           <li><svg aria-hidden="true"><use href="#m-check"/></svg><span data-i18n="fl_m1">Tailscale tunnel</span></li>
           <li><svg aria-hidden="true"><use href="#m-check"/></svg><span data-i18n="fl_m2">OAuth login</span></li>
-          <li><svg aria-hidden="true"><use href="#m-check"/></svg><span data-i18n="fl_m3">13 MCP tools</span></li>
+          <li><svg aria-hidden="true"><use href="#m-check"/></svg><span data-i18n="fl_m3">17 MCP tools</span></li>
         </ul>
         <div class="gest"></div>
       </div>
@@ -1501,11 +1509,11 @@ html.og .stage-body{margin:0}
           <button class="tab" type="button" role="tab" id="pt-cli" data-p="cli" aria-selected="false" aria-controls="pp-cli" tabindex="-1"><span class="logo"><svg aria-hidden="true"><use href="#i-claude"/></svg></span><span>Claude Code</span></button>
           <button class="tab" type="button" role="tab" id="pt-try" data-p="try" aria-selected="false" aria-controls="pp-try" tabindex="-1"><svg aria-hidden="true"><use href="#m-send"/></svg><span data-i18n="pp_t3">First prompt</span></button>
         </div>
-        <div class="pp" id="pp-install" role="tabpanel" aria-labelledby="pt-install" data-pp="install"><span class="pp-copy" data-i18n="pp_1">Read https://raw.githubusercontent.com/HyunSeob/droidpod/main/docs/agent-setup.md and guide me through DroidPod setup one step at a time. I’ll enter the pairing code only on the consent page. Verify the connection with phone_status.</span></div>
+        <div class="pp" id="pp-install" role="tabpanel" aria-labelledby="pt-install" data-pp="install"><span class="pp-copy" data-i18n="pp_1">Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through DroidPod setup one step at a time. I’ll enter the pairing code only on the consent page. Verify the connection with phone_status.</span></div>
         <div class="pp pp-cli" id="pp-cli" role="tabpanel" aria-labelledby="pt-cli" data-pp="cli" lang="en" hidden><b>$</b><span class="pp-copy">claude mcp add --transport http droidpod https://droidpod.&lt;your-tailnet&gt;.ts.net/mcp</span></div>
         <div class="pp" id="pp-try" role="tabpanel" aria-labelledby="pt-try" data-pp="try" hidden><span class="pp-copy" data-i18n="pp_3">Call phone_status and suggest three tasks based on my goals. Offer a Calculator demo and wait for me to choose.</span></div>
         <div class="prompt-foot">
-          <span class="pp-for" data-pp="install" data-i18n="pp_f1">Paste into an agent that can read GitHub links.</span>
+          <span class="pp-for" data-pp="install" data-i18n="pp_f1">Paste into an agent that can read web links.</span>
           <span class="pp-for" data-pp="cli" data-i18n="pp_f2" hidden>Run it once the phone shows Live, then type the code.</span>
           <span class="pp-for" data-pp="try" data-i18n="pp_f3" hidden>Paired? Try it in Muse, Dots or Grok Bot.</span>
           <button type="button" class="copy" id="copy"><svg aria-hidden="true"><use href="#m-copy"/></svg><span data-i18n="copy">Copy</span></button>
@@ -1891,6 +1899,47 @@ html.og .stage-body{margin:0}
   });
 
   if(!doc.classList.contains("og")){
+    // GitHub star count inside the hero button: cached in localStorage, hidden on failure.
+    (function(){
+      var wrap=document.getElementById("gh-stars");
+      var num=wrap&&wrap.querySelector(".gh-stars-n");
+      if(!wrap||!num)return;
+      var KEY="droidpod_gh_stars_v1", TTL=3600000, MAX_STALE=7*86400000;
+      function fmt(n){
+        if(typeof n!=="number"||!isFinite(n)||n<1)return "";
+        if(n>=10000)return (n/1000).toFixed(1).replace(/\.0$/,"")+"k";
+        return Math.floor(n).toLocaleString("en-US");
+      }
+      function show(n){
+        var text=fmt(n);
+        if(!text)return;
+        num.textContent=text;
+        wrap.hidden=false;
+      }
+      var fresh=false;
+      try{
+        var raw=localStorage.getItem(KEY);
+        if(raw){
+          var cached=JSON.parse(raw);
+          var age=cached&&typeof cached.ts==="number"?Date.now()-cached.ts:Infinity;
+          if(cached&&typeof cached.n==="number"&&cached.n>0&&age>=0&&age<MAX_STALE){
+            show(cached.n);
+            fresh=age<TTL;
+          }
+        }
+      }catch(e){}
+      if(fresh||!window.fetch)return;
+      fetch("https://api.github.com/repos/HyunSeob/droidpod",{headers:{Accept:"application/vnd.github+json"}})
+        .then(function(res){if(!res.ok)throw new Error("http");return res.json();})
+        .then(function(data){
+          var n=data&&typeof data.stargazers_count==="number"?data.stargazers_count:0;
+          if(n>0){
+            show(n);
+            try{localStorage.setItem(KEY,JSON.stringify({n:n,ts:Date.now()}));}catch(e){}
+          }
+        })
+        .catch(function(){});
+    })();
     if("IntersectionObserver" in window){
       new IntersectionObserver(function(entries){
         visible=entries[0].intersectionRatio>=.22;

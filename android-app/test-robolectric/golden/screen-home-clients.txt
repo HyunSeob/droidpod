@@ -92,6 +92,7 @@ ScrollView
 > tsfunnel answers
   state clientCount: 2 -> 1
   state clientNames: "Claude, Cursor" -> "Cursor"
+  state ownerSessionCount: -1 -> 0
   state connectedClients: [client-claude-0123456789|Claude|1765500000, c2|Cursor|0] -> [c2|Cursor|0]
   toast: "Revoked Claude."
   sent to tsfunnel: GET /control/status
@@ -141,7 +142,7 @@ ScrollView
   state clientNames: "Cursor" -> "Claude, Cursor"
   state connectedClients: [c2|Cursor|0] -> [client-claude-0123456789|Claude|1765500000, c2|Cursor|0]
 > tap "Revoke All"
-  dialog: "Revoke all clients?" / "Every connected client loses access right away. To connect again, a client has to be approved with the pairing code." [Cancel | Revoke All]
+  dialog: "Revoke all access?" / "Every connected client loses access right away, every browser signed in to the script approval pages is signed out, and running scripts stop. To connect again, a client has to be approved with the pairing code." [Cancel | Revoke All]
 > confirm the dialog ("Revoke All")
   state clientCount: 2 -> 0
   state clientNames: "Claude, Cursor" -> ""

@@ -33,10 +33,20 @@ final class AndroidStrings implements UiStrings {
 
     private static int stringRes(Key key) {
         switch (key) {
+            case SETUP_STEP_NOTIFICATIONS_TITLE: return R.string.setup_step_notifications_title;
+            case SETUP_STEP_ACCESSIBILITY_TITLE: return R.string.setup_step_accessibility_title;
+            case SETUP_STEP_NOTIFICATION_ACCESS_TITLE: return R.string.setup_step_notification_access_title;
+            case SETUP_STEP_BATTERY_TITLE: return R.string.setup_step_battery_title;
+            case TAB_SETTINGS: return R.string.tab_settings;
             case TS_STEP_TITLE_FUNNEL: return R.string.ts_step_title_funnel;
             case TS_STEP_TITLE_TAILNET: return R.string.ts_step_title_tailnet;
             case TS_STEP_LOGIN_DESC: return R.string.ts_step_login_desc;
             case TS_STEP_LOGIN_ACTION: return R.string.ts_step_login_action;
+            case TS_STEP_START_ERROR_IPV6_DESC: return R.string.ts_step_start_error_ipv6_desc;
+            case TS_STEP_START_ERROR_TIMEOUT_DESC: return R.string.ts_step_start_error_timeout_desc;
+            case TS_STEP_START_ERROR_RESET_DESC: return R.string.ts_step_start_error_reset_desc;
+            case TS_STEP_START_ERROR_DESC: return R.string.ts_step_start_error_desc;
+            case TS_STEP_START_ERROR_ACTION: return R.string.ts_step_start_error_action;
             case TS_STEP_TAILNET_DNS_DESC: return R.string.ts_step_tailnet_dns_desc;
             case TS_STEP_TAILNET_DNS_ACTION: return R.string.ts_step_tailnet_dns_action;
             case TS_STEP_HTTPS_DESC: return R.string.ts_step_https_desc;
@@ -50,13 +60,18 @@ final class AndroidStrings implements UiStrings {
             case CERT_WAIT_INITIAL: return R.string.cert_wait_initial;
             case CERT_WAIT_ELAPSED: return R.string.cert_wait_elapsed;
             case CERT_WAIT_SLOW: return R.string.cert_wait_slow;
+            case CERT_ERROR_NETWORK: return R.string.cert_error_network;
+            case CERT_ERROR_RATE_LIMIT: return R.string.cert_error_rate_limit;
+            case CERT_ERROR_GENERIC: return R.string.cert_error_generic;
             case MODE_PUBLIC_FUNNEL: return R.string.mode_public_funnel;
             case MODE_TAILNET_ONLY: return R.string.mode_tailnet_only;
             case ACTION_PAUSE: return R.string.action_pause;
             case ACTION_RESUME: return R.string.action_resume;
             case ACTION_SIGN_IN: return R.string.action_sign_in;
             case ACTION_CONFIGURE: return R.string.action_configure;
-            case ACTION_FIX: return R.string.action_fix;
+            case ACTION_CHECKS: return R.string.action_checks;
+            case ACTION_OPEN: return R.string.action_open;
+            case ACTION_ALLOW: return R.string.action_allow;
             case ACTION_CONSOLE: return R.string.action_console;
             case ACTION_DISMISS: return R.string.action_dismiss;
             case BANNER_PAUSED_TITLE: return R.string.banner_paused_title;
@@ -71,17 +86,16 @@ final class AndroidStrings implements UiStrings {
             case BANNER_KEY_EXPIRED_DETAIL: return R.string.banner_key_expired_detail;
             case BANNER_LOGIN_TITLE: return R.string.banner_login_title;
             case BANNER_LOGIN_DETAIL: return R.string.banner_login_detail;
+            case BANNER_START_ERROR_TITLE: return R.string.banner_start_error_title;
             case BANNER_HTTPS_SETUP_TITLE: return R.string.banner_https_setup_title;
             case BANNER_FUNNEL_SETUP_TITLE: return R.string.banner_funnel_setup_title;
             case BANNER_CERT_TITLE: return R.string.banner_cert_title;
+            case BANNER_CERT_RETRYING_TITLE: return R.string.banner_cert_retrying_title;
             case BANNER_CERT_DETAIL: return R.string.banner_cert_detail;
             case BANNER_STARTING_LISTENER_TITLE: return R.string.banner_starting_listener_title;
             case BANNER_CONNECTING_TITLE: return R.string.banner_connecting_title;
             case STATUS_STARTING: return R.string.status_starting;
-            case WARNING_ACCESSIBILITY_OFF: return R.string.warning_accessibility_off;
-            case WARNING_NOTIFICATION_ACCESS_OFF: return R.string.warning_notification_access_off;
-            case WARNING_NOTIFICATIONS_OFF: return R.string.warning_notifications_off;
-            case WARNING_BATTERY_RESTRICTED: return R.string.warning_battery_restricted;
+            case WARNING_SETUP_INCOMPLETE: return R.string.warning_setup_incomplete;
             case WARNING_KEY_EXPIRES_24H: return R.string.warning_key_expires_24h;
             case PAIRING_LOCK_LESS_THAN_MINUTE: return R.string.pairing_lock_less_than_minute;
             case MCP_URL_PLACEHOLDER: return R.string.mcp_url_placeholder;
@@ -96,6 +110,7 @@ final class AndroidStrings implements UiStrings {
             case CLIENTS_NONE: return R.string.clients_none;
             case CLIENTS_CONNECTED_COUNT: return R.string.clients_connected_count;
             case CLIENTS_CONNECTED_WITH_NAMES: return R.string.clients_connected_with_names;
+            case CLIENTS_OWNER_SESSIONS: return R.string.clients_owner_sessions;
             case WEBHOOK_BADGE_OFF: return R.string.webhook_badge_off;
             case WEBHOOK_BADGE_ON: return R.string.webhook_badge_on;
             case WEBHOOK_BADGE_PAUSED: return R.string.webhook_badge_paused;
@@ -119,6 +134,10 @@ final class AndroidStrings implements UiStrings {
             case STATUS_TS_LOGIN_REQUIRED: return R.string.status_ts_login_required;
             case STATUS_TS_RECONNECTING: return R.string.status_ts_reconnecting;
             case STATUS_TS_SIGN_IN_BRING_ONLINE: return R.string.status_ts_sign_in_bring_online;
+            case STATUS_TS_START_ERROR_IPV6: return R.string.status_ts_start_error_ipv6;
+            case STATUS_TS_START_ERROR_TIMEOUT: return R.string.status_ts_start_error_timeout;
+            case STATUS_TS_START_ERROR: return R.string.status_ts_start_error;
+            case STATUS_RESET_TAILSCALE_FAILED: return R.string.status_reset_tailscale_failed;
             case ALERT_KEY_EXPIRED_TITLE: return R.string.alert_key_expired_title;
             case ALERT_KEY_EXPIRED_BODY: return R.string.alert_key_expired_body;
             case ALERT_NEEDS_LOGIN_TITLE: return R.string.alert_needs_login_title;

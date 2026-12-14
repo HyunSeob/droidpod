@@ -192,6 +192,7 @@ type networkManager struct {
 	now        func() time.Time
 	cooldown   time.Duration
 	lastRebind time.Time
+	certWake   chan struct{}
 }
 
 func newNetworkManager(now func() time.Time) *networkManager {
@@ -201,11 +202,25 @@ func newNetworkManager(now func() time.Time) *networkManager {
 	m := &networkManager{
 		now:      now,
 		cooldown: rebindCooldown,
+		certWake: make(chan struct{}, 1),
 	}
 	// Assume online until Android explicitly reports offline, so the watchdog
 	// still works if running outside Android or before the first callback.
 	m.online.Store(true)
 	return m
+}
+
+// certWakeCh returns a channel signaled whenever the host network comes back
+// online or its interfaces/DNS change, so ACME retries do not sit in backoff.
+func (m *networkManager) certWakeCh() <-chan struct{} {
+	return m.certWake
+}
+
+func (m *networkManager) signalCertWake() {
+	select {
+	case m.certWake <- struct{}{}:
+	default:
+	}
 }
 
 func (m *networkManager) setRebind(fn func(context.Context) error) {
@@ -247,9 +262,17 @@ func (m *networkManager) rebind(ctx context.Context, reason string) (bool, error
 // online, rebinds on every update: Android also reports changes that leave the
 // interface list as it was (a Wi-Fi roam, a NAT table reset). rebind holds
 // the cooldown that keeps a burst of updates from rebinding over and over.
-func (m *networkManager) applyUpdate(ctx context.Context, ifaces, defaultIface string, online bool, reason string) (bool, error) {
+func (m *networkManager) applyUpdate(ctx context.Context, ifaces, defaultIface, dns string, online bool, reason string) (bool, error) {
 	wasOnline := m.online.Swap(online)
-	updateAndroidIfaces(ifaces, defaultIface)
+	ifacesChanged := updateAndroidIfaces(ifaces, defaultIface)
+	resetDNS := ifacesChanged || wasOnline != online
+	dnsChanged := androidDNS.update(dns, resetDNS)
+	if resetDNS || dnsChanged {
+		androidDNS.closeIdleConnections()
+		if tr, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr.CloseIdleConnections()
+		}
+	}
 	if reason == "" {
 		reason = "android_network_change"
 	}
@@ -261,6 +284,9 @@ func (m *networkManager) applyUpdate(ctx context.Context, ifaces, defaultIface s
 	}
 	if !wasOnline {
 		log.Printf("[Network] Host network back online (%s, default=%s)", reason, defaultIface)
+	}
+	if !wasOnline || ifacesChanged || dnsChanged {
+		m.signalCertWake()
 	}
 	return m.rebind(ctx, reason)
 }

@@ -1,0 +1,351 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App & Services -->
+    <string name="service_accessibility_label">Accesibilidad de DroidPod</string>
+    <string name="service_notifications_label">Notificaciones de DroidPod</string>
+
+    <!-- Top Navigation -->
+    <string name="tab_home">Inicio</string>
+    <string name="tab_settings">Ajustes</string>
+
+    <!-- First-Run Setup -->
+    <string name="setup_title">Finalizar configuración</string>
+    <string name="setup_progress">%1$d de 5 listos</string>
+    <string name="setup_intro">Completa estos pasos una sola vez para convertir este teléfono en un servidor MCP independiente.</string>
+    <string name="setup_restricted_title">Primero permite los ajustes restringidos (Android 13 o superior)</string>
+    <string name="setup_restricted_body">Android bloquea el acceso a accesibilidad y a notificaciones de las apps instaladas manualmente. Abre Información de la app → menú ⋮ arriba a la derecha → Permitir ajustes restringidos. Si no aparece, intenta activar Accesibilidad una vez y vuelve.</string>
+    <string name="setup_restricted_action">Información de la app</string>
+
+    <string name="setup_step_notifications_initial">Permitir notificaciones</string>
+    <string name="setup_step_accessibility_initial">Activar el servicio de accesibilidad</string>
+    <string name="setup_step_notification_access_initial">Activar el acceso a notificaciones</string>
+    <string name="setup_step_battery_initial">Desactivar la optimización de batería</string>
+    <string name="setup_step_tailscale_initial">Conectar Tailscale y Funnel</string>
+
+    <string name="setup_step_notifications_title">Notificaciones</string>
+    <string name="setup_step_notifications_desc">Muestra la notificación de estado permanente que mantiene vivo el servidor.</string>
+    <string name="setup_step_notifications_action">Permitir notificaciones</string>
+
+    <string name="setup_step_accessibility_title">Servicio de accesibilidad</string>
+    <string name="setup_step_accessibility_desc">Permite que los agentes conectados lean la pantalla y hagan toques. Activa Accesibilidad de DroidPod.</string>
+    <string name="setup_step_accessibility_action">Abrir ajustes de accesibilidad</string>
+
+    <string name="setup_step_notification_access_title">Acceso a notificaciones</string>
+    <string name="setup_step_notification_access_desc">Permite que los agentes lean las notificaciones entrantes y respondan desde ellas. Activa Notificaciones de DroidPod.</string>
+    <string name="setup_step_notification_access_action">Abrir acceso a notificaciones</string>
+
+    <string name="setup_step_battery_title">Optimización de batería</string>
+    <string name="setup_step_battery_desc">Evita que Android congele el servidor mientras el dispositivo está inactivo.</string>
+    <string name="setup_step_battery_action">Permitir en segundo plano</string>
+
+    <string name="setup_tailnet_switch_hint">¿Prefieres acceso privado solo por Tailnet en vez de Funnel público? Cambia el modo en Ajustes →</string>
+    <string name="setup_continue_without_all">Continuar sin todos los permisos →</string>
+
+    <!-- Tailscale Step (shared by Setup and Settings System Checks) -->
+    <string name="ts_step_title_funnel">Tailscale y Funnel</string>
+    <string name="ts_step_title_tailnet">Tailscale (solo Tailnet)</string>
+    <string name="ts_step_login_desc">Inicia sesión para agregar este dispositivo a tu tailnet de Tailscale. Si falla el inicio de sesión (por ejemplo, un error de dirección IPv6), revisa la consola de administración o restablece el nodo de Tailscale en Ajustes.</string>
+    <string name="ts_step_login_action">Iniciar sesión en Tailscale</string>
+    <string name="ts_step_start_error_ipv6_desc">Falló el inicio de sesión en Tailscale al asignar una dirección IPv6. Comprueba si este teléfono apareció en la consola de administración de Tailscale, vuelve a intentar iniciar sesión o restablece el nodo de Tailscale en Ajustes.</string>
+    <string name="ts_step_start_error_timeout_desc">El inicio de sesión en Tailscale agotó el tiempo de espera antes de completarse. Vuelve a intentar iniciar sesión o restablece el nodo de Tailscale en Ajustes.</string>
+    <string name="ts_step_start_error_reset_desc">No se pudo borrar el estado local del nodo de Tailscale. Intenta restablecer el nodo de Tailscale otra vez en Ajustes.</string>
+    <string name="ts_step_start_error_desc">No se pudo iniciar Tailscale. Vuelve a intentarlo o restablece el nodo de Tailscale en Ajustes.</string>
+    <string name="ts_step_start_error_action">Abrir ajustes de red</string>
+    <string name="ts_step_tailnet_dns_desc">Activa MagicDNS y los certificados HTTPS en la consola de administración de Tailscale.</string>
+    <string name="ts_step_tailnet_dns_action">Abrir ajustes de DNS</string>
+    <string name="ts_step_https_desc">Los certificados HTTPS están desactivados. Activa HTTPS y Funnel en la consola de administración de Tailscale.</string>
+    <string name="ts_step_funnel_desc">Funnel todavía no está habilitado para este nodo. Permítelo en la consola de administración de Tailscale.</string>
+    <string name="ts_step_funnel_action">Abrir ajustes de Funnel</string>
+    <string name="ts_step_sub_connected">Tailscale conectado</string>
+    <string name="ts_step_sub_cert_prefix">Emitiendo certificado HTTPS con Let\'s Encrypt</string>
+    <string name="ts_step_sub_opening_funnel">Abriendo Tailscale Funnel…</string>
+    <string name="ts_step_sub_starting_tailnet">Iniciando el servicio HTTPS solo para Tailnet…</string>
+    <string name="ts_step_sub_connecting">Conectando a Tailscale…</string>
+
+    <!-- Certificate wait formatting -->
+    <string name="cert_wait_initial">%1$s (normalmente 20–45 s)…</string>
+    <string name="cert_wait_elapsed">%1$s (normalmente 20–45 s · %2$d s)</string>
+    <string name="cert_wait_slow">%1$s (aún trabajando · %2$d s)</string>
+    <string name="cert_error_network">No se pudo contactar a Let\'s Encrypt. Revisa los datos móviles o el DNS o prueba con Wi-Fi; se reintentará automáticamente.</string>
+    <string name="cert_error_rate_limit">Límite de solicitudes de Let\'s Encrypt alcanzado. Se reintentará automáticamente más tarde.</string>
+    <string name="cert_error_generic">La solicitud del certificado falló; se reintentará automáticamente.</string>
+
+    <!-- Home Status Hero Banner -->
+    <string name="mode_public_funnel">Funnel público</string>
+    <string name="mode_tailnet_only">Solo Tailnet</string>
+    <string name="action_pause">Pausar</string>
+    <string name="action_resume">Reanudar</string>
+    <string name="action_sign_in">Iniciar sesión</string>
+    <string name="action_configure">Configurar</string>
+    <string name="action_checks">Comprobaciones</string>
+    <string name="action_open">Abrir</string>
+    <string name="action_reset">Restablecer</string>
+    <string name="action_console">Consola</string>
+    <string name="action_dismiss">Descartar</string>
+
+    <string name="banner_paused_title">En pausa</string>
+    <string name="banner_paused_detail">El acceso remoto y los webhooks están apagados hasta que reanudes.</string>
+    <string name="banner_reconnecting_title">Reconectando…</string>
+    <string name="banner_reconnecting_detail">Se interrumpió la conexión con Tailscale. Reconectando automáticamente.</string>
+    <string name="banner_live_title">Activo · %1$s</string>
+    <string name="banner_live_detail">%1$s · TLS activo</string>
+    <string name="banner_clients_checking">Comprobando clientes…</string>
+    <string name="banner_clients_none">Aún no hay clientes emparejados</string>
+    <plurals name="banner_clients_count">
+        <item quantity="one">%1$d cliente</item>
+        <item quantity="other">%1$d clientes</item>
+    </plurals>
+    <string name="banner_key_expired_title">La clave de Tailscale venció</string>
+    <string name="banner_key_expired_detail">Inicia sesión otra vez y desactiva la expiración de la clave en la consola de administración de Tailscale.</string>
+    <string name="banner_login_title">Inicia sesión en Tailscale</string>
+    <string name="banner_login_detail">Inicia sesión para conectar este dispositivo a tu tailnet.</string>
+    <string name="banner_start_error_title">Error al iniciar sesión en Tailscale</string>
+    <string name="banner_https_setup_title">Hace falta configurar HTTPS</string>
+    <string name="banner_funnel_setup_title">Hace falta configurar Funnel</string>
+    <string name="banner_cert_title">Emitiendo certificado HTTPS…</string>
+    <string name="banner_cert_detail">Tailscale conectado · %1$s</string>
+    <string name="banner_cert_retrying_title">Reintentando el certificado HTTPS…</string>
+    <string name="banner_starting_listener_title">Iniciando el servicio…</string>
+    <string name="banner_connecting_title">Conectando a Tailscale…</string>
+
+    <!-- Home Warning Banner -->
+    <string name="warning_setup_incomplete">Configuración incompleta · %1$d/5 listos</string>
+    <string name="warning_key_expires_24h">La clave de Tailscale vence en menos de 24 horas. Desactiva la expiración de la clave en la consola de administración.</string>
+    <plurals name="warning_key_expires_days">
+        <item quantity="one">La clave de Tailscale vence en %1$d día. Desactiva la expiración de la clave en la consola de administración.</item>
+        <item quantity="other">La clave de Tailscale vence en %1$d días. Desactiva la expiración de la clave en la consola de administración.</item>
+    </plurals>
+
+    <!-- Home Connect Card -->
+    <string name="pairing_code_label">Código de emparejamiento</string>
+    <string name="action_copy">Copiar</string>
+    <string name="action_new">Nuevo</string>
+    <string name="action_share">Compartir</string>
+    <string name="action_unlock">Desbloquear</string>
+    <string name="pairing_code_hint">Ingresa este código en la página de consentimiento del navegador cuando conectes un cliente nuevo.</string>
+    <string name="pairing_lock_less_than_minute">El emparejamiento queda bloqueado durante menos de un minuto después de códigos incorrectos. Si no fuiste tú, alguien más está adivinando.</string>
+    <plurals name="pairing_lock_minutes">
+        <item quantity="one">El emparejamiento queda bloqueado durante %1$d minuto después de códigos incorrectos. Si no fuiste tú, alguien más está adivinando.</item>
+        <item quantity="other">El emparejamiento queda bloqueado durante %1$d minutos después de códigos incorrectos. Si no fuiste tú, alguien más está adivinando.</item>
+    </plurals>
+
+    <string name="mcp_url_label">URL de MCP</string>
+    <string name="mcp_url_placeholder">Aparece cuando Tailscale está conectado</string>
+    <string name="mcp_url_share_title">Compartir URL de MCP</string>
+    <string name="connection_names_format">"Dispositivo  %1$s\nTailnet      %2$s"</string>
+
+    <string name="agent_hint_paired">Pega el primer prompt en un agente emparejado para comprobar la conexión y recibir ideas.</string>
+    <string name="agent_hint_tailnet">Usa un cliente en tu tailnet. Los agentes en la nube necesitan Funnel público en Ajustes.</string>
+    <string name="agent_hint_funnel">Pega el prompt de configuración en Muse, Grok Bot u otro agente. Si hace falta, agrega la URL de MCP en los ajustes de conectores.</string>
+    <string name="action_copy_first_prompt">Copiar primer prompt</string>
+    <string name="action_copy_setup_prompt">Copiar prompt de configuración</string>
+    <string name="clipboard_agent_prompt">Prompt para el agente</string>
+    <!-- Keep MCP tool names and OAuth protocol identifiers (RFC 8628, phone:read, phone:control, phone_status) untranslated. -->
+    <string name="prompt_setup_funnel">Ayúdame a conectar mi teléfono Android mediante DroidPod en %1$s usando Streamable HTTP y OAuth. Si gestionas OAuth directamente, usa el Device Flow de RFC 8628 cuando se anuncie. Regístrate para urn:ietf:params:oauth:grant-type:device_code y solicita phone:read phone:control sin callback de localhost. Muéstrame el código de solicitud y el enlace de verificación, mantén los tokens en privado y consulta la aprobación periódicamente. Si no puedes agregar un servidor MCP remoto, guíame por los ajustes de conectores. Ingresaré el código de emparejamiento solo en la página de consentimiento de DroidPod. Una vez autorizado, llama a phone_status e informa cualquier problema de configuración.</string>
+    <string name="prompt_setup_tailnet">Ayúdame a conectar mi teléfono Android mediante DroidPod en %1$s usando Streamable HTTP y OAuth. El cliente MCP debe estar en mi tailnet. Si gestionas OAuth directamente, usa el Device Flow de RFC 8628 cuando se anuncie. Regístrate para urn:ietf:params:oauth:grant-type:device_code y solicita phone:read phone:control sin callback de localhost. Muéstrame el código de solicitud y el enlace de verificación, mantén los tokens en privado y consulta la aprobación periódicamente. Si no puedes agregar un servidor MCP remoto, guíame por los ajustes de conectores. Ingresaré el código de emparejamiento solo en la página de consentimiento de DroidPod. Una vez autorizado, llama a phone_status e informa cualquier problema de configuración.</string>
+    <string name="prompt_first">Llama a phone_status para revisar mi teléfono Android. Según mis objetivos, sugiere tres tareas útiles que puedas hacer con él. Ofrece una demostración de la calculadora. Espera a que yo elija.</string>
+
+    <!-- Home Access & Protection Card -->
+    <string name="access_card_title">Acceso y protección</string>
+    <string name="clients_label">Clientes conectados</string>
+    <string name="clients_checking">Comprobando…</string>
+    <string name="clients_none">Aún no hay ninguno emparejado</string>
+    <string name="clients_connected_count">Conectados: %1$d</string>
+    <string name="clients_connected_with_names">Conectados: %1$d · %2$s</string>
+    <string name="clients_paired_meta">Emparejado %1$s · %2$s</string>
+    <string name="action_revoke">Revocar</string>
+    <string name="action_revoking">Revocando…</string>
+    <string name="action_revoke_client_desc">Revocar %1$s</string>
+    <string name="action_revoke_all">Revocar todos</string>
+
+    <string name="guard_title">Proteger apps sensibles</string>
+    <string name="guard_desc">Bloquea apps bancarias, autenticadores de 2FA, gestores de contraseñas y billeteras</string>
+    <string name="keep_screen_on_title">Mantener pantalla encendida al controlar</string>
+    <string name="keep_screen_on_detail">Mantiene encendida una pantalla desbloqueada hasta 30 segundos después de cada acción de control. Leer no lo extiende. Pausar la libera de inmediato.</string>
+    <string name="overlay_title">Indicador de control</string>
+    <string name="overlay_desc">Muestra un borde luminoso en la pantalla, una etiqueta de estado y un cursor que se desliza hasta cada toque y deslizamiento mientras un agente tiene el control. La entrada espera al cursor hasta 0,3 s.</string>
+    <string name="overlay_controlling">%1$s tiene el control</string>
+    <string name="overlay_default_agent">Agente</string>
+
+    <!-- Settings: Network -->
+    <string name="settings_network_title">Red</string>
+    <string name="settings_network_mode_hint">Funnel público: para Claude, ChatGPT, Meta Muse · Solo Tailnet: privado para tus dispositivos Tailscale</string>
+    <string name="settings_hostname_label">Nombre de host de Tailscale</string>
+    <string name="action_save_and_restart">Guardar y reiniciar</string>
+    <string name="settings_reset_tailscale_title">Nodo de Tailscale</string>
+    <string name="settings_reset_tailscale_desc">Borra el estado local de inicio de sesión de Tailscale y los certificados en caché para recuperarse de errores de acceso. Los permisos y clientes emparejados se mantienen.</string>
+
+    <!-- Settings: Notification Webhook -->
+    <string name="settings_webhook_title">Webhook de notificaciones</string>
+    <string name="settings_webhook_desc">Envía cada notificación nueva como JSON a un endpoint público o de tailnet.</string>
+    <string name="settings_webhook_url_label">URL del webhook</string>
+    <string name="settings_webhook_secret_label">Secreto de firma (opcional)</string>
+    <string name="settings_webhook_secret_hint">Firma cada envío con HMAC-SHA256</string>
+    <string name="settings_webhook_packages_label">Filtro de apps (opcional)</string>
+    <string name="settings_webhook_packages_desc">Déjalo en blanco para enviar todas las apps permitidas por la protección de apps sensibles.</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_send_test">Enviar prueba</string>
+    <string name="webhook_badge_off">Apagado</string>
+    <string name="webhook_badge_on">Encendido</string>
+    <string name="webhook_badge_paused">En pausa</string>
+    <string name="webhook_status_testing">Enviando prueba…</string>
+    <string name="webhook_status_off">Apagado. Agrega una URL para enviar las notificaciones nuevas a medida que llegan.</string>
+    <string name="webhook_status_paused_idle">En pausa. Las notificaciones no se envían hasta que reanudes.</string>
+    <string name="webhook_status_active_idle">Activo. Todavía no se ha enviado ninguna notificación.</string>
+    <string name="webhook_status_paused_last">En pausa · %1$s</string>
+    <string name="webhook_delivery_test_ok">Última prueba: %1$d OK</string>
+    <string name="webhook_delivery_notification_ok">Última notificación: %1$d OK</string>
+    <string name="webhook_delivery_test_failed">La última prueba falló: %1$s</string>
+    <string name="webhook_delivery_notification_failed">La última notificación falló: %1$s</string>
+    <string name="webhook_delivery_no_answer">sin respuesta</string>
+    <string name="webhook_delivery_with_time">%1$s · %2$s</string>
+    <string name="webhook_test_server_starting">La última prueba falló: el servidor está iniciando. Inténtalo de nuevo en un momento.</string>
+
+    <!-- Settings: System Checks -->
+    <string name="settings_checks_title">Comprobaciones del sistema</string>
+    <string name="checks_summary_show">%1$d/5 listos · Mostrar</string>
+    <string name="checks_summary_hide">%1$d/5 listos · Ocultar</string>
+    <string name="checks_notifications_desc">Mantiene visible la notificación de estado del servidor.</string>
+    <string name="checks_accessibility_desc">Activa Accesibilidad de DroidPod para leer y operar la pantalla.</string>
+    <string name="checks_notification_access_desc">Activa Notificaciones de DroidPod para leer y responder notificaciones.</string>
+    <string name="checks_battery_desc">Permite que funcione sin restricciones en segundo plano.</string>
+    <string name="action_allow">Permitir</string>
+    <string name="action_open_settings">Abrir Ajustes</string>
+    <string name="settings_footer">DroidPod v%1$s · OAuth 2.0 (PKCE S256) · tsnet independiente</string>
+
+    <!-- Dialogs -->
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_ignore">Ignorar</string>
+    <string name="action_apply">Aplicar</string>
+    <string name="dialog_revoke_client_title">¿Revocar %1$s?</string>
+    <string name="dialog_revoke_client_message">Este cliente pierde el acceso de inmediato. Para volver a conectarlo, hay que aprobarlo con el código de emparejamiento.</string>
+    <string name="dialog_revoke_all_title">¿Revocar todos los accesos?</string>
+    <string name="dialog_revoke_all_message">Todos los clientes conectados pierden el acceso de inmediato y se cierra la sesión en cualquier navegador recordado para aprobar scripts. Para volver a conectarse, cada cliente debe aprobarse con el código de emparejamiento.</string>
+    <string name="dialog_reset_tailscale_title">¿Restablecer el nodo de Tailscale?</string>
+    <string name="dialog_reset_tailscale_message">Esto borra el estado local de inicio de sesión de Tailscale, cualquier clave de autenticación guardada y los certificados en caché, y luego reinicia Tailscale para iniciar sesión de nuevo.\n\nLos permisos de Android y los clientes emparejados se mantienen (usa Revocar todos para desconectarlos). Si este dispositivo ya aparece en la consola de administración de Tailscale, elimínalo allí primero o su nombre de host podría cambiar (por ejemplo, droidpod-1).</string>
+    <string name="dialog_incoming_title">¿Aplicar la configuración de Tailscale?</string>
+    <string name="dialog_incoming_intro">Algo externo a la app (adb u otra app de este teléfono) pidió cambiar la configuración de Tailscale de DroidPod:</string>
+    <string name="dialog_incoming_hostname">• Nombre de host: %1$s</string>
+    <string name="dialog_incoming_authkey">• Una clave de autenticación de Tailscale. Este teléfono se unirá al tailnet al que pertenece la clave.</string>
+    <string name="dialog_incoming_footer">Aplícalo solo si lo iniciaste tú. El servidor se reinicia.</string>
+
+    <!-- Toasts -->
+    <string name="toast_code_rotated">Nuevo código de emparejamiento. Los clientes existentes siguen conectados.</string>
+    <string name="toast_guard_on">Las apps sensibles están protegidas.</string>
+    <string name="toast_guard_off">Las apps sensibles ya no están protegidas.</string>
+    <string name="toast_overlay_on">Indicador de control activado.</string>
+    <string name="toast_overlay_off">Indicador de control oculto.</string>
+    <string name="toast_paused">En pausa. El acceso remoto está apagado.</string>
+    <string name="toast_resumed">Reanudado. Los clientes conectados pueden volver a alcanzar este teléfono.</string>
+    <string name="toast_client_revoked">Se revocó %1$s.</string>
+    <string name="toast_client_already_revoked">%1$s ya estaba revocado.</string>
+    <string name="toast_revoke_unreachable">No se pudo contactar al servidor. No se revocó nada; inténtalo de nuevo en un momento.</string>
+    <string name="toast_pairing_unlocked">Emparejamiento desbloqueado. Ingresa el código otra vez en la página de consentimiento.</string>
+    <string name="toast_pairing_unlock_unreachable">No se pudo contactar al servidor. El emparejamiento sigue bloqueado; inténtalo de nuevo en un momento.</string>
+    <plurals name="toast_revoked_all">
+        <item quantity="one">Se revocó %1$d cliente.</item>
+        <item quantity="other">Se revocaron %1$d clientes.</item>
+    </plurals>
+    <string name="toast_hostname_invalid">Usa letras, números y guiones.</string>
+    <string name="toast_hostname_restarting">Reiniciando como %1$s</string>
+    <string name="toast_tailscale_resetting">Restableciendo el nodo de Tailscale… Inicia sesión de nuevo cuando esté listo.</string>
+    <string name="toast_tailscale_reset_failed">No se pudo restablecer el estado del nodo de Tailscale. Inténtalo de nuevo.</string>
+    <string name="toast_mode_tailnet">Solo Tailnet. Reiniciando; el acceso público está apagado.</string>
+    <string name="toast_mode_funnel">Funnel público. Reiniciando; la URL de MCP vuelve a ser pública.</string>
+    <string name="toast_webhook_url_invalid">Ingresa una URL completa que empiece por http:// o https://.</string>
+    <string name="toast_webhook_off">El webhook está apagado.</string>
+    <string name="toast_webhook_saved">Webhook guardado.</string>
+    <string name="toast_webhook_add_url_first">Primero agrega una URL de webhook.</string>
+    <string name="toast_copied">Se copió %1$s</string>
+    <string name="toast_not_tailscale_link">Ese enlace no es de Tailscale, así que no se abrió.</string>
+    <string name="toast_cannot_open_screen">No se pudo abrir esa pantalla en este dispositivo.</string>
+    <string name="toast_ignored_bad_authkey">Se ignoraron datos de configuración que no son una clave de autenticación de Tailscale.</string>
+
+    <!-- Foreground Service, Channels & Runtime Status -->
+    <string name="channel_alerts_name">Alertas de DroidPod</string>
+    <string name="channel_alerts_desc">Avisos de conectividad, restricción de batería y vencimiento de la clave de Tailscale</string>
+    <string name="status_starting">Iniciando…</string>
+    <string name="status_standalone_starting">Iniciando DroidPod independiente…</string>
+    <string name="status_paused">En pausa. El acceso remoto está apagado hasta que reanudes.</string>
+    <string name="status_switching_tailnet">Cambiando a Solo Tailnet…</string>
+    <string name="status_switching_funnel">Cambiando a Funnel público…</string>
+    <string name="status_resetting_tailscale">Restableciendo el nodo de Tailscale…</string>
+    <string name="status_reset_tailscale_failed">No se pudo borrar el estado del nodo de Tailscale. Reintentando…</string>
+    <string name="status_starting_hostname">Iniciando Tailscale como \"%1$s\"…</string>
+    <string name="status_missing_binary">Falta libtsfunnel.so en %1$s</string>
+    <string name="status_ts_stopped">El proceso de Tailscale se detuvo (%1$d). Reiniciando…</string>
+    <string name="status_supervisor_error">Error: %1$s</string>
+    <string name="status_funnel_not_enabled">Funnel todavía no está habilitado para este tailnet.</string>
+    <string name="status_tailnet_https_not_enabled">Todavía no están habilitados MagicDNS ni los certificados HTTPS para este tailnet.</string>
+    <string name="status_joined_tailnet_only">Conectado al tailnet. Iniciando el servicio solo para Tailnet…</string>
+    <string name="status_joined_funnel">Conectado al tailnet. Abriendo Funnel…</string>
+    <string name="status_cert_provisioning">Obteniendo un certificado de Let\'s Encrypt… La primera vez puede tardar un minuto.</string>
+    <string name="status_cert_retrying">Falló la solicitud del certificado, reintentando: %1$s</string>
+    <string name="status_serving_funnel">MCP disponible por Tailscale Funnel.</string>
+    <string name="status_serving_tailnet">MCP disponible solo en tu tailnet.</string>
+    <string name="status_ts_needs_login">Inicia sesión en Tailscale. Abre DroidPod para reconectar.</string>
+    <string name="status_ts_key_expired">La clave de Tailscale venció. Inicia sesión otra vez para reconectar.</string>
+    <string name="status_ts_login_required">Inicia sesión en Tailscale.</string>
+    <string name="status_ts_reconnecting">Se interrumpió la conexión con Tailscale. Reconectando…</string>
+    <string name="status_ts_sign_in_bring_online">Inicia sesión en Tailscale para poner este teléfono en línea.</string>
+    <string name="status_ts_start_error_ipv6">Falló el inicio de sesión en Tailscale al asignar una dirección IPv6.</string>
+    <string name="status_ts_start_error_timeout">El inicio de sesión en Tailscale agotó el tiempo de espera. Reintentando…</string>
+    <string name="status_ts_start_error">No se pudo iniciar Tailscale. Abre DroidPod para recuperarlo.</string>
+    <string name="notice_bg_kill_low_memory">Android detuvo DroidPod por falta de memoria. Mantén el uso de batería en Sin restricciones.</string>
+    <string name="notice_bg_kill_generic">Android detuvo DroidPod en segundo plano hace un rato. Revisa los ajustes de batería y de inicio automático.</string>
+
+    <!-- Heads-up Alert Notifications -->
+    <string name="alert_key_expired_title">La clave de Tailscale venció</string>
+    <string name="alert_key_expired_body">Inicia sesión otra vez y desactiva la expiración de la clave en la consola de administración de Tailscale.</string>
+    <string name="alert_needs_login_title">Inicia sesión en Tailscale</string>
+    <string name="alert_needs_login_body">Abre DroidPod para reconectar este teléfono a tu tailnet.</string>
+    <string name="alert_battery_title">La optimización de batería está activada</string>
+    <string name="alert_battery_body">Configura el uso de batería de DroidPod en Sin restricciones para que Android no lo detenga.</string>
+    <string name="alert_key_expiring_title">La clave de Tailscale vence pronto</string>
+    <string name="alert_key_expiring_24h">Vence en menos de 24 horas. Desactiva la expiración de la clave en la consola de administración de Tailscale.</string>
+    <plurals name="alert_key_expiring_days">
+        <item quantity="one">Vence en %1$d día. Desactiva la expiración de la clave en la consola de administración de Tailscale.</item>
+        <item quantity="other">Vence en %1$d días. Desactiva la expiración de la clave en la consola de administración de Tailscale.</item>
+    </plurals>
+    <string name="alert_bg_kill_title">Android detuvo DroidPod</string>
+
+    <!-- Scripts & Owner Sessions -->
+    <string name="clients_owner_sessions">Navegadores con sesión iniciada para aprobar scripts: %1$d</string>
+    <string name="settings_scripts_title">Scripts</string>
+    <string name="settings_scripts_desc">Los clientes de IA pueden ejecutar JavaScript en el teléfono en una sola llamada y guardar scripts para volver a ejecutarlos. La política decide qué necesita tu aprobación; cada solicitud que debes aprobar se abre mediante un enlace que te da el cliente.</string>
+    <string name="settings_scripts_policy_label">Política</string>
+    <string name="action_change">Cambiar</string>
+    <string name="script_policy_off">Desactivado</string>
+    <string name="script_policy_saved_only">Solo scripts guardados</string>
+    <string name="script_policy_run_approve_save">Ejecutar libremente, aprobar guardados</string>
+    <string name="script_policy_full">Acceso completo</string>
+    <string name="script_policy_off_hint">Los scripts nunca se ejecutan y los clientes no pueden guardar ni eliminar ninguno, ni siquiera con una aprobación única. Aún puedes revisar y eliminar los scripts guardados aquí.</string>
+    <string name="script_policy_saved_only_hint">Solo se ejecutan los scripts guardados que hayas aprobado. Todo lo demás te pide permiso primero.</string>
+    <string name="script_policy_run_approve_save_hint">Los clientes pueden ejecutar scripts puntuales. Guardar o eliminar un script te pide permiso primero.</string>
+    <string name="script_policy_full_hint">Los clientes ejecutan y guardan scripts sin preguntar. Úsalo solo con clientes de confianza.</string>
+    <string name="script_policy_unknown">No disponible mientras el servidor se inicia</string>
+    <string name="dialog_script_policy_title">Política de scripts</string>
+    <string name="dialog_script_full_title">¿Permitir acceso completo a scripts?</string>
+    <string name="dialog_script_full_message">Los clientes emparejados ejecutarán y guardarán scripts sin preguntarte. Un script puede hacer todo lo que un cliente puede hacer paso a paso, solo que más rápido.</string>
+    <string name="scripts_temp_banner">Acceso completo hasta las %1$s</string>
+    <string name="action_end_now">Terminar ahora</string>
+    <string name="scripts_empty">No hay scripts guardados.</string>
+    <string name="script_meta_approved">Aprobado</string>
+    <string name="script_meta_not_approved">Sin aprobar</string>
+    <string name="script_meta_disabled">Desactivado</string>
+    <string name="script_meta_runs">Ejecuciones: %1$d</string>
+    <string name="script_meta_by">Por %1$s</string>
+    <string name="script_loading_code">Cargando código…</string>
+    <string name="action_approve">Aprobar</string>
+    <string name="action_withdraw_approval">Retirar aprobación</string>
+    <string name="action_enable">Activar</string>
+    <string name="action_disable">Desactivar</string>
+    <string name="action_delete">Eliminar</string>
+    <string name="dialog_delete_script_title">¿Eliminar %1$s?</string>
+    <string name="dialog_delete_script_message">Los clientes ya no podrán ejecutarlo.</string>
+    <string name="toast_script_policy_set">Política de scripts: %1$s</string>
+    <string name="toast_script_temp_ended">El acceso completo temporal terminó.</string>
+    <string name="toast_script_deleted">Se eliminó %1$s.</string>
+    <string name="toast_script_unreachable">No se pudo contactar con el servidor de DroidPod. Inténtalo de nuevo.</string>
+    <string name="toast_script_changed">El script cambió desde que se mostró. Ábrelo de nuevo y lee el código nuevo primero.</string>
+</resources>

@@ -330,8 +330,13 @@ input[type=text]:focus{outline:2px solid #3fb950;outline-offset:1px;border-color
 button{width:100%;margin-top:18px;padding:13px 16px;min-height:48px;border-radius:10px;border:0;background:#1f7a31;color:#fff;font-weight:600;font-size:15px;cursor:pointer;transition:background-color .12s ease}
 button:hover{background:#196829}
 button:focus-visible{outline:2px solid #56d364;outline-offset:2px}
+.star{margin-top:16px}
+.star a{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border-radius:8px;border:1px solid #2a3038;background:#141619;color:#e6edf3;font-size:13px;font-weight:500;text-decoration:none;transition:border-color .12s ease,color .12s ease}
+.star a:hover{border-color:#3fb950;color:#fff}
+.star a:focus-visible{outline:2px solid #56d364;outline-offset:2px}
+.star svg{flex:none;color:#e3b341}
 .foot{margin-top:16px;padding-top:12px;border-top:1px solid #2a3038;font-size:12px;color:#8b96a3;text-align:center}
-@media (prefers-reduced-motion:reduce){button{transition:none}}
+@media (prefers-reduced-motion:reduce){button,.star a{transition:none}}
 </style></head><body><main class="card">
 `
 
@@ -412,6 +417,8 @@ func renderConsent(w http.ResponseWriter, status int, cat *catalog, d consentDat
 		b.WriteString(`<label for="pairing_code">` + esc(cat.T("label_pairing_code")) + `</label>
 <input type="text" id="pairing_code" name="pairing_code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" placeholder="000 000" required` + autofocus + `>
 <p class="hint">` + esc(cat.T("pairing_code_hint")) + `</p>
+<label style="display:flex;gap:10px;align-items:flex-start;font-weight:400;margin-top:16px"><input type="checkbox" name="remember_owner" value="1" style="margin-top:2px;width:18px;height:18px;flex:none;accent-color:#3fb950"><span>` + esc(cat.T("remember_owner_label")) + `</span></label>
+<p class="hint">` + esc(cat.T("remember_owner_hint")) + `</p>
 <button type="submit">` + esc(cat.T("btn_approve")) + `</button>`)
 		if d.UserCode != "" {
 			b.WriteString(`<button style="background:#353d47" name="deny" value="1" formnovalidate>` + esc(cat.T("btn_decline")) + `</button>`)
@@ -589,6 +596,13 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 
 	if !a.approvePairing(w, cat, d, r.PostForm.Get("pairing_code")) {
 		return
+	}
+	// Only when the owner asked for it does this browser stay signed in as
+	// the owner (/approve). The box is unticked by default: a
+	// browser on the phone itself must never hold the cookie, since an agent
+	// driving the phone could then approve its own requests.
+	if r.PostForm.Get("remember_owner") == "1" {
+		a.issueOwnerSession(w, r, "oauth")
 	}
 
 	u, err := url.Parse(d.RedirectURI)

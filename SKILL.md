@@ -23,6 +23,12 @@ Run one input at a time. Read the verdict and the settled tree returned by each 
 3. For an off-screen item, use `phone_scroll` with `{"direction":"down","until_text":"Network & internet"}`, substituting the visible label in the phone's language. Check `found` and the matched row before tapping. A spent scroll budget does not prove the list ended.
 4. For a canvas or an image missing from the tree, use `phone_screenshot`. Pass image pixels to `phone_click` with `coord_space:"screenshot"` only while the screen is unchanged. If an overlay obscures the target, wait for it to clear and inspect again.
 
+### Lists and repeated steps
+
+- To collect a whole list (transactions, chats, search results), call `phone_read_list` once instead of scrolling and reading by hand. Use `item_res_id` or `within` when the screen has more than one list, `stop_on_text` to stop at a known row, and `group_selector` for date headers. Check `stopped_by` and `truncated` before saying you saw everything.
+- Name targets with a selector when IDs would go stale: `{"text":"Remove","within":"#cart_list","index":1}`. On `ambiguous_selector`, add `index` or a narrower key rather than guessing.
+- For a fixed sequence of several steps, `phone_script` runs it in one call. Keep scripts short, use `try`/`catch` only for optional dialogs, and read `outcome`, `failed_call` and `logs`. If the answer is `script_policy_blocked` with an `approval_url`, give the user that link and retry with `approval_id` after they approve; when scripting is `off` (no `approval_url`), ask the user to change the policy in the DroidPod app. Do not rewrite the code to get around the policy. Offer to save a script (`phone_scripts` `save`) only when the user wants to repeat the task.
+
 ### Example — search an app
 
 Open the app, tap Search, then identify the editable field in the returned tree. For example, if its current ID is 7012, call `phone_type` with `{"node_id":7012,"text":"train tickets","submit":true}`. Typing replaces existing content by default. Use `append:true` to preserve a draft. If `submit_sent:false`, inspect the screen for a Search button. Verify the results or empty state before reporting what you found.
@@ -40,6 +46,6 @@ Match the app, sender and conversation in `phone_notifications`. If the user ask
 | --- | --- |
 | `sent` | Check the intended effect, such as a changed toggle or a saved item. Input delivery alone does not prove success. |
 | `not_sent` | Read `error_code` and `hint`. Correct the cause before retrying. |
-| `unknown` or lost connection | Inspect the current screen or `phone_status.last_actions` before doing anything else. If a consequential result remains uncertain, stop and tell the user what you could verify. |
+| `unknown` or lost connection | Inspect the current screen or `phone_status.last_actions` before doing anything else. If a consequential result remains uncertain, stop and tell the user what you could verify. This holds for a script whose `outcome` is `unknown`: do not run it again until you have checked. |
 
 Respect `blocked_app`, `blocked_notification`, `protected_ui` and `server_paused`. Do not try another input or capture method to bypass a protection. Ask the user to handle the protected step locally.

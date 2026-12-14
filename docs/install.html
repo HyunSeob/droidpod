@@ -103,7 +103,7 @@ button:disabled{opacity:.48;cursor:default}
 </section>
 </div>
 <button id="copy" type="button" data-i18n="install_btn_guided">Copy guided setup prompt</button>
-<p id="prompt" data-i18n="install_guided_prompt">Read https://raw.githubusercontent.com/HyunSeob/droidpod/main/docs/agent-setup.md and guide me through DroidPod setup one step at a time. I’ll enter the pairing code only on the consent page. Verify the connection with phone_status.</p>
+<p id="prompt" data-i18n="install_guided_prompt">Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through DroidPod setup one step at a time. I’ll enter the pairing code only on the consent page. Verify the connection with phone_status.</p>
 <a href="https://github.com/HyunSeob/droidpod/blob/main/docs/setup.md" data-i18n="install_full_guide">Full setup guide</a>
 </main>
 <script src="i18n/i18n.js"></script>
@@ -162,7 +162,7 @@ function updateAddress() {
   const url = 'https://' + names.join('.') + '.ts.net/mcp';
   address.textContent = url;
   generated.textContent = I18n.t('install_generated_prompt', { url })
-    || ('Read https://raw.githubusercontent.com/HyunSeob/droidpod/main/docs/agent-setup.md and connect my phone at ' + url
+    || ('Read https://hyunseob.github.io/droidpod/agent-setup.md and connect my phone at ' + url
       + ' using Streamable HTTP and OAuth. If a browser callback is unavailable, use Device Flow with phone:read phone:control when supported. Otherwise guide me through connector settings.'
       + ' I will enter the pairing code only on the DroidPod consent page.'
       + ' Once authorized, call phone_status and report any setup issues.');

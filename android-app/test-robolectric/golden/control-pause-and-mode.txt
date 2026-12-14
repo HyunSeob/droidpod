@@ -1,6 +1,7 @@
 == pause and resume, the service not running
 > pause
   state clientCount: -1 -> 0
+  state ownerSessionCount: -1 -> 0
   pref paused: null -> true
   sent to tsfunnel: GET /control/status
   sent to tsfunnel: POST /control/pause {"paused":true}

@@ -59,45 +59,84 @@ ScrollView
 == battery optimization is back on (changes)
             Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 +         LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
-+           Text "Battery optimization is restricting background use." color=#FFF0B072 size=13
-+           Button "Fix" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++           LinearLayout
++             Text "Setup incomplete · 4/5 ready" color=#FFF0B072 size=13
++             Button "Checks" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++           LinearLayout top=8
++             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 tappable
++               Text "Battery optimization" color=#FFF1F3F5 size=13
++               Text "Allow" color=#FF6CB6FF size=13
 > android: notifications denied, accessibility service on, notification access on, battery optimized
 == notifications are off too (changes)
-          LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
--           Text "Battery optimization is restricting background use." color=#FFF0B072 size=13
-+           Text "Notifications are disabled." color=#FFF0B072 size=13
+            LinearLayout
+-             Text "Setup incomplete · 4/5 ready" color=#FFF0B072 size=13
++             Text "Setup incomplete · 3/5 ready" color=#FFF0B072 size=13
+  ...
+              LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 tappable
++               Text "Notifications" color=#FFF1F3F5 size=13
++               Text "Allow" color=#FF6CB6FF size=13
++             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
 > android: notifications denied, accessibility service on, notification access off, battery optimized
 == notification access is off too (changes)
-          LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
--           Text "Notifications are disabled." color=#FFF0B072 size=13
-+           Text "Notification access is off." color=#FFF0B072 size=13
+            LinearLayout
+-             Text "Setup incomplete · 3/5 ready" color=#FFF0B072 size=13
++             Text "Setup incomplete · 2/5 ready" color=#FFF0B072 size=13
+  ...
+              LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 tappable
++               Text "Notification access" color=#FFF1F3F5 size=13
++               Text "Open" color=#FF6CB6FF size=13
++             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
 > android: notifications denied, accessibility service off, notification access off, battery optimized
 == everything is off (changes)
-          LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
--           Text "Notification access is off." color=#FFF0B072 size=13
-+           Text "Accessibility service is off." color=#FFF0B072 size=13
+            LinearLayout
+-             Text "Setup incomplete · 2/5 ready" color=#FFF0B072 size=13
++             Text "Setup incomplete · 1/5 ready" color=#FFF0B072 size=13
+  ...
+              LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 tappable
++               Text "Accessibility service" color=#FFF1F3F5 size=13
++               Text "Open" color=#FF6CB6FF size=13
++             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
+> tap "Accessibility service"
+  opens: android.settings.ACCESSIBILITY_SETTINGS
+> tap "Notification access"
+  opens: android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
 > android: notifications allowed, accessibility service on, notification access on, battery unrestricted
 == all restored (changes)
             Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 -         LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
--           Text "Accessibility service is off." color=#FFF0B072 size=13
--           Button "Fix" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+-           LinearLayout
+-             Text "Setup incomplete · 1/5 ready" color=#FFF0B072 size=13
+-             Button "Checks" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+-           LinearLayout top=8
+-             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 tappable
+-               Text "Accessibility service" color=#FFF1F3F5 size=13
+-               Text "Open" color=#FF6CB6FF size=13
+-             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
+-               Text "Notification access" color=#FFF1F3F5 size=13
+-               Text "Open" color=#FF6CB6FF size=13
+-             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
+-               Text "Notifications" color=#FFF1F3F5 size=13
+-               Text "Allow" color=#FF6CB6FF size=13
+-             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
+-               Text "Battery optimization" color=#FFF1F3F5 size=13
+-               Text "Allow" color=#FF6CB6FF size=13
 > state: the node key expires in under three days
   state tsKeyExpiryAt: 0 -> now+4260min
   state tsKeyExpiringSoon: false -> true
 == key expires in 3 days (changes)
             Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 +         LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
-+           Text "Tailscale key expires in 3 days. Disable key expiry in the admin console." color=#FFF0B072 size=13
-+           Button "Console" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++           LinearLayout
++             Text "Tailscale key expires in 3 days. Disable key expiry in the admin console." color=#FFF0B072 size=13
++             Button "Console" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 > tap "Console"
   opens: android.intent.action.VIEW https://login.tailscale.com/admin/machines
 > state: the node key expires in an hour
   state tsKeyExpiryAt: now+4260min -> now+60min
 == key expires within 24 hours (changes)
-          LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
--           Text "Tailscale key expires in 3 days. Disable key expiry in the admin console." color=#FFF0B072 size=13
-+           Text "Tailscale key expires within 24 hours. Disable key expiry in the admin console." color=#FFF0B072 size=13
+            LinearLayout
+-             Text "Tailscale key expires in 3 days. Disable key expiry in the admin console." color=#FFF0B072 size=13
++             Text "Tailscale key expires within 24 hours. Disable key expiry in the admin console." color=#FFF0B072 size=13
 > state: Android stopped the app earlier
   state recentBackgroundKillNotice: "" -> "Android stopped DroidPod in the background 2 hours ago."
 == the key warning comes first (changes)
@@ -106,18 +145,19 @@ ScrollView
   state tsKeyExpiryAt: now+60min -> 0
   state tsKeyExpiringSoon: true -> false
 == the stop notice shows (changes)
-          LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
--           Text "Tailscale key expires within 24 hours. Disable key expiry in the admin console." color=#FFF0B072 size=13
--           Button "Console" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
-+           Text "Android stopped DroidPod in the background 2 hours ago." color=#FFF0B072 size=13
-+           Button "Dismiss" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+            LinearLayout
+-             Text "Tailscale key expires within 24 hours. Disable key expiry in the admin console." color=#FFF0B072 size=13
+-             Button "Console" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++             Text "Android stopped DroidPod in the background 2 hours ago." color=#FFF0B072 size=13
++             Button "Dismiss" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 > tap "Dismiss"
   state recentBackgroundKillNotice: "Android stopped DroidPod in the background 2 hours ago." -> ""
 == dismissed (changes)
             Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 -         LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
--           Text "Android stopped DroidPod in the background 2 hours ago." color=#FFF0B072 size=13
--           Button "Dismiss" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+-           LinearLayout
+-             Text "Android stopped DroidPod in the background 2 hours ago." color=#FFF0B072 size=13
+-             Button "Dismiss" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 > state: the key expired and still counts as expiring
   state tsKeyExpired: false -> true
   state tsKeyExpiryAt: 0 -> now-1min

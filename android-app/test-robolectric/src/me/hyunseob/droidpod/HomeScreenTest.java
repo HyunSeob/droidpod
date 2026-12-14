@@ -54,6 +54,9 @@ public class HomeScreenTest {
             e.lastStatus = "Serving MCP over Tailscale Funnel.";
         }).show("live, checking clients");
         s.state("no clients", e -> e.clientCount = 0).show("live, nobody paired");
+        s.state("no client, but a browser is signed in to the script approval pages",
+                e -> e.ownerSessionCount = 1).show("Revoke All is offered for the owner browser");
+        s.state("the browser signed out", e -> e.ownerSessionCount = 0).show("nothing left to revoke");
         s.state("one client, only its name known", e -> {
             e.clientCount = 1;
             e.clientNames = "Claude";
@@ -96,6 +99,12 @@ public class HomeScreenTest {
             e.lastStatus = "Funnel is not enabled for this tailnet yet.";
         }).show("Funnel setup required");
         s.tap("Configure");
+
+        s.state("Tailscale failed during IPv6 startup", e -> {
+            e.setupError = "";
+            e.funnelHelpUrl = "";
+            e.tsStartError = TsEvents.ERR_IPV6_UNAVAILABLE;
+        }).show("Tailscale start error");
 
         Golden.check("screen-home-connection", log.text());
     }
@@ -144,6 +153,8 @@ public class HomeScreenTest {
         s.allow(false, true, true, false).show("notifications are off too");
         s.allow(false, true, false, false).show("notification access is off too");
         s.allow(false, false, false, false).show("everything is off");
+        s.tap("Accessibility service");
+        s.tap("Notification access");
         s.allow(true, true, true, true).show("all restored");
 
         long now = System.currentTimeMillis() / 1000L;

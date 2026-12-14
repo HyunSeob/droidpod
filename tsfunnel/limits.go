@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -46,7 +48,31 @@ func newPublicServer(h http.Handler) *http.Server {
 		ReadHeaderTimeout: publicHeaderTimeout,
 		IdleTimeout:       publicIdleTimeout,
 		MaxHeaderBytes:    maxPublicHeader,
+		ConnContext:       markTLSConn,
 	}
+}
+
+type tlsConnKey struct{}
+
+// markTLSConn notes in a connection's context that it is TLS. net/http sets
+// r.TLS only when the accepted conn is itself a *tls.Conn, and limitListener
+// wraps it, so without this every request on the public listener would look
+// like plain HTTP.
+func markTLSConn(ctx context.Context, c net.Conn) context.Context {
+	if lc, ok := c.(*limitedConn); ok {
+		c = lc.Conn
+	}
+	if _, ok := c.(*tls.Conn); ok {
+		return context.WithValue(ctx, tlsConnKey{}, true)
+	}
+	return ctx
+}
+
+// connIsTLS reports whether the request arrived on a TLS connection that
+// markTLSConn saw.
+func connIsTLS(ctx context.Context) bool {
+	v, _ := ctx.Value(tlsConnKey{}).(bool)
+	return v
 }
 
 // errBodyTooLarge and errBodyTimeout are the two ways readBody refuses.

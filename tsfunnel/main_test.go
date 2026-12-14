@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1030,6 +1032,24 @@ func TestOAuthRejectionLogsAreDiagnosticAndSafe(t *testing.T) {
 	} {
 		if strings.Contains(logs, leaked) {
 			t.Errorf("log output echoed untrusted caller text %q\n--- logs ---\n%s", leaked, logs)
+		}
+	}
+}
+
+func TestClassifyStartError(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{nil, ""},
+		{errors.New("Authorization failed: could not pick an IPv6 address: no IP available"), "ipv6_unavailable"},
+		{errors.New("NO IP AVAILABLE for node"), "ipv6_unavailable"},
+		{fmt.Errorf("tsnet.Up: %w", context.DeadlineExceeded), "timeout"},
+		{errors.New("https://controlplane.tailscale.com/key?token=secret-123 failed"), "start_failed"},
+	}
+	for _, tc := range cases {
+		if got := classifyStartError(tc.err); got != tc.want {
+			t.Errorf("classifyStartError(%v) = %q, want %q", tc.err, got, tc.want)
 		}
 	}
 }

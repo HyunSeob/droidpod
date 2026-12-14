@@ -19,8 +19,10 @@ final class RulesTest {
         bs.authUrl = "";
         bs.setupError = "";
         bs.funnelHelpUrl = "";
+        bs.tsStartError = "";
         bs.certProvisioning = false;
         bs.certProvisioningSince = 0L;
+        bs.certError = "";
         bs.tsOnline = true;
         bs.tsKeyExpired = false;
         bs.tsKeyExpiryAt = 0L;
@@ -53,6 +55,19 @@ final class RulesTest {
         Check.eq(5000L, BridgeState.get().certProvisioningSince, "from the time of the first such event");
         o = apply(bs -> bs.certProvisioningSince = 1000L, "CERT_PROVISIONING=p.ts.net", false);
         Check.eq(1000L, BridgeState.get().certProvisioningSince, "a second one keeps the first time");
+        o = apply(bs -> bs.certProvisioning = true, "CERT_ERROR=acme.GetReg: i/o timeout", false);
+        Check.eq("acme.GetReg: i/o timeout", BridgeState.get().certError, "CERT_ERROR records the last error");
+        o = apply(bs -> {
+            bs.certProvisioning = true;
+            bs.certError = "acme.GetReg: i/o timeout";
+        }, "CERT_PROVISIONING=p.ts.net", false);
+        Check.eq("acme.GetReg: i/o timeout", BridgeState.get().certError,
+                "a retry keeps the last cert error visible until it succeeds");
+        o = apply(bs -> {
+            bs.certProvisioning = true;
+            bs.certError = "acme.GetReg: i/o timeout";
+        }, "CERT_READY=p.ts.net", false);
+        Check.eq("", BridgeState.get().certError, "CERT_READY clears the cert error");
 
         o = apply(bs -> bs.funnelReady = true, "TS_OFFLINE=status_error", false);
         Check.that(BridgeState.get().funnelReady && !BridgeState.get().tsOnline, "a passing outage keeps the listener ready");
@@ -70,6 +85,24 @@ final class RulesTest {
         o = apply(bs -> bs.mcpUrl = "https://p.ts.net/mcp", "TS_ONLINE", true);
         Check.that(BridgeState.get().funnelReady, "TS_ONLINE with a link is ready");
         Check.eq("Serving MCP on your Tailnet only.", o.status, "with the mode's status");
+        o = apply(bs -> {
+            bs.mcpUrl = "https://p.ts.net/mcp";
+            bs.certProvisioning = true;
+            bs.certError = "acme.GetReg: i/o timeout";
+            bs.tsOnline = false;
+        }, "TS_ONLINE", false);
+        Check.that(BridgeState.get().tsOnline && !BridgeState.get().funnelReady && BridgeState.get().certProvisioning,
+                "TS_ONLINE while cert provisioning is still active does not mark the listener ready");
+        Check.eq("acme.GetReg: i/o timeout", BridgeState.get().certError,
+                "and keeps the cert error visible until READY or CERT_READY");
+        Check.eq(null, o.status, "without overwriting the cert status");
+        o = apply(bs -> {
+            bs.mcpUrl = "https://p.ts.net/mcp";
+            bs.setupError = "Funnel is off";
+            bs.tsOnline = false;
+        }, "TS_ONLINE", false);
+        Check.that(BridgeState.get().tsOnline && !BridgeState.get().funnelReady,
+                "TS_ONLINE with an active setup error does not mark the listener ready");
 
         o = apply(bs -> { }, "TS_LOGIN_URL=https://evil.example.com/a/1", false);
         Check.eq("", BridgeState.get().authUrl, "a sign-in link outside Tailscale is dropped");
@@ -79,6 +112,31 @@ final class RulesTest {
         o = apply(bs -> { }, "TS_LOGIN_URL=https://login.tailscale.com/a/1", false);
         Check.eq("https://login.tailscale.com/a/1", BridgeState.get().authUrl, "a sign-in link while not live is kept");
         Check.that(o.refreshAlert, "and refreshes the alert");
+
+        o = apply(bs -> {
+            bs.funnelReady = true;
+            bs.authUrl = "https://login.tailscale.com/a/stale";
+        }, "TS_START_ERROR=ipv6_unavailable", false);
+        Check.eq(TsEvents.ERR_IPV6_UNAVAILABLE, BridgeState.get().tsStartError,
+                "TS_START_ERROR records the classified error code");
+        Check.eq("", BridgeState.get().authUrl, "and clears any previous login URL so the error is not shadowed");
+        Check.that(!BridgeState.get().funnelReady && !BridgeState.get().tsOnline, "and marks the node down");
+        Check.eq("Tailscale sign-in failed while assigning an IPv6 address.", o.status, "with localized IPv6 status");
+
+        o = apply(bs -> { }, "TS_START_ERROR=raw secret token=abc123", false);
+        Check.eq(TsEvents.ERR_START_FAILED, BridgeState.get().tsStartError,
+                "unrecognized startup errors collapse to start_failed without echoing raw text");
+        Check.eq("Tailscale could not start. Open DroidPod to recover.", o.status, "with generic status");
+
+        o = apply(bs -> bs.tsStartError = TsEvents.ERR_START_FAILED, "TS_LOGIN_URL=https://login.tailscale.com/a/fresh", false);
+        Check.eq("", BridgeState.get().tsStartError, "a fresh login URL clears an earlier startup error");
+        Check.eq("https://login.tailscale.com/a/fresh", BridgeState.get().authUrl, "and stores the login URL");
+
+        o = apply(bs -> bs.tsStartError = TsEvents.ERR_IPV6_UNAVAILABLE, "MCP_URL=https://p.ts.net/mcp", false);
+        Check.eq("", BridgeState.get().tsStartError, "MCP_URL clears any previous startup error");
+
+        o = apply(bs -> bs.tsStartError = TsEvents.ERR_IPV6_UNAVAILABLE, "FUNNEL_ERROR=Funnel is off", false);
+        Check.eq("", BridgeState.get().tsStartError, "FUNNEL_ERROR clears any previous startup error");
 
         o = apply(bs -> bs.setupError = "x", "noise MCP_URL=https://p.ts.net/mcp", false);
         Check.eq("", BridgeState.get().mcpUrl, "a marker that does not open the line is no event");

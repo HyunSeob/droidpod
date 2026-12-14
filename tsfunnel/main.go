@@ -7,13 +7,17 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -25,6 +29,7 @@ import (
 	"tailscale.com/ipn/localapi"
 	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
+	"tailscale.com/tsweb"
 )
 
 // AuthCodeRecord has no challenge method: S256 is the only one accepted.
@@ -78,6 +83,8 @@ type App struct {
 	link       *localLink
 	publicBase string
 	httpClient *http.Client
+	// longHTTPClient waits for the actions with a longer budget (read_list).
+	longHTTPClient *http.Client
 
 	// pairingCode returns the 6-digit code currently shown in the Android app.
 	// It is looked up on every approval so rotating it in the app takes effect
@@ -101,6 +108,25 @@ type App struct {
 
 	webhooks *webhookSender
 	lease    *screenLease
+	// scripts are the saved scripts (scripts.json next to the state file).
+	scripts *scriptStore
+	// approvals are script actions waiting for the owner (memory only).
+	approvals map[string]*approvalRequest
+	// csrfKey signs the forms of the owner pages; it lives as long as the
+	// process, so a page from an earlier run cannot be posted.
+	csrfKey []byte
+	// ownerGate orders owner-page changes against Revoke All: a change holds
+	// it shared while it checks the session and applies, Revoke All holds it
+	// exclusively while it clears the sessions.
+	ownerGate sync.RWMutex
+	// authGen changes on every Revoke All; a caller authenticated under an
+	// earlier generation is no longer valid (see callerRevoked).
+	authGen atomic.Uint64
+	// runs are the in-flight MCP requests and scripts, by client, so Revoke
+	// All and Revoke stop them where they stand.
+	runsMu   sync.Mutex
+	runs     map[uint64]activeRun
+	runSeq   uint64
 	net      *networkManager
 	watchdog atomic.Pointer[tsWatchdog]
 }
@@ -143,7 +169,13 @@ func init() {
 		}
 		pair, err := h.LocalBackend().GetCertPEMWithValidity(r.Context(), domain, minValidity)
 		if err != nil {
-			log.Printf("[ACME] GetCertPEMWithValidity(%s) error: %v", domain, err)
+			log.Printf("[ACME] GetCertPEMWithValidity(%s) error: %s", domain, formatCertError(err))
+			if hs, ok := errors.AsType[tsweb.HTTPStatuser](err); ok {
+				resp := hs.HTTPStatus()
+				maps.Copy(w.Header(), resp.Header)
+				http.Error(w, resp.Msg, resp.Code)
+				return
+			}
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -163,16 +195,13 @@ func init() {
 }
 
 func setupAndroidNetworkEnv() {
-	// Android lacks /etc/resolv.conf; configure Go pure-Go DNS resolver directly.
+	// Android lacks /etc/resolv.conf; configure Go pure-Go DNS resolver to use
+	// Android's active LinkProperties DNS servers first, with real-response
+	// failover to interleaved IPv4/IPv6 public DNS and IP-literal DoH.
+	updateAndroidDNS(os.Getenv("ANDROID_DNS"))
 	net.DefaultResolver = &net.Resolver{
 		PreferGo: true,
-		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-			d := net.Dialer{Timeout: 5 * time.Second}
-			if conn, err := d.DialContext(ctx, "udp", "1.1.1.1:53"); err == nil {
-				return conn, nil
-			}
-			return d.DialContext(ctx, "udp", "8.8.8.8:53")
-		},
+		Dial:     androidDNS.Dial,
 	}
 
 	// Ensure Android Conscrypt / system CA certs are visible to Go's crypto/x509.
@@ -206,15 +235,22 @@ func setupAndroidNetworkEnv() {
 
 func newApp(stateDir, localRPCURL, localSecret string) *App {
 	a := &App{
-		statePath:   filepath.Join(stateDir, "mcp-state.json"),
-		devices:     make(map[string]*deviceGrant),
-		authCodes:   make(map[string]AuthCodeRecord),
-		localRPCURL: localRPCURL,
-		link:        newLocalLink(localSecret),
-		httpClient:  &http.Client{Timeout: phoneRPCTimeout},
-		now:         time.Now,
-		bodyTimeout: publicBodyTimeout,
+		statePath:      filepath.Join(stateDir, "mcp-state.json"),
+		devices:        make(map[string]*deviceGrant),
+		authCodes:      make(map[string]AuthCodeRecord),
+		localRPCURL:    localRPCURL,
+		link:           newLocalLink(localSecret),
+		httpClient:     &http.Client{Timeout: phoneRPCTimeout},
+		longHTTPClient: &http.Client{Timeout: longPhoneRPCTimeout},
+		now:            time.Now,
+		bodyTimeout:    publicBodyTimeout,
+		approvals:      make(map[string]*approvalRequest),
+		csrfKey:        make([]byte, 32),
+		runs:           make(map[uint64]activeRun),
 	}
+	a.authGen.Store(1)
+	_, _ = rand.Read(a.csrfKey)
+	a.scripts = newScriptStore(filepath.Join(stateDir, scriptsFileName), func() time.Time { return a.now() })
 	a.pairingCode = a.fetchPairingCode
 	a.webhooks = newWebhookSender(a.isPaused)
 	a.lease = newScreenLease(func() time.Time { return a.now() })
@@ -266,7 +302,7 @@ func (a *App) authenticateBearer(r *http.Request) (rpcCaller, bool) {
 	if rec.ExpiresAt > 0 && a.now().UnixMilli() > rec.ExpiresAt {
 		return rpcCaller{}, false
 	}
-	caller := rpcCaller{ClientID: rec.ClientID, Scope: rec.Scope}
+	caller := rpcCaller{ClientID: rec.ClientID, Scope: rec.Scope, TokenHash: tokenHash(tok), AuthGen: a.authGen.Load()}
 	if c, ok := a.state.Clients[rec.ClientID]; ok {
 		caller.ClientName = c.ClientName
 	}
@@ -316,8 +352,28 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(r.URL.Path, "/approve/") {
+		a.handleApprove(w, r)
+		return
+	}
 
 	writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found", "path": r.URL.Path})
+}
+
+// classifyStartError maps a tsnet.Up error to a fixed event code so raw
+// backend error strings never reach Android notifications or UI state.
+func classifyStartError(err error) string {
+	if err == nil {
+		return ""
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "ipv6") || strings.Contains(lower, "no ip available") {
+		return "ipv6_unavailable"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	return "start_failed"
 }
 
 func main() {
@@ -377,7 +433,9 @@ func main() {
 	st, err := srv.Up(ctx)
 	cancel()
 	if err != nil {
-		log.Fatalf("tsnet.Up failed: %v", err)
+		code := classifyStartError(err)
+		emit("TS_START_ERROR=%s", code)
+		log.Fatalf("tsnet.Up failed (%s)", code)
 	}
 	dnsName := strings.TrimSuffix(st.Self.DNSName, ".")
 	app.publicBase = "https://" + dnsName
@@ -438,7 +496,7 @@ func main() {
 	// Provision the Let's Encrypt cert up front so the first client request
 	// does not stall on ACME, and so the app can show progress meanwhile.
 	go func() {
-		warmCert(lc, dnsName)
+		warmCert(lc, dnsName, app.net.certWakeCh())
 		if mode == modeTailnet {
 			emit("READY Tailnet-only listening on %s/mcp", app.publicBase)
 		} else {
@@ -532,22 +590,156 @@ func clearFunnel(sc *ipn.ServeConfig) bool {
 	return true
 }
 
-func warmCert(lc *local.Client, domain string) {
-	backoff := 15 * time.Second
+const (
+	certInitialBackoff  = 15 * time.Second
+	certMaxBackoff      = 10 * time.Minute
+	certWakeMinInterval = 5 * time.Second
+	certMaxErrorLen     = 200
+)
+
+var certURLPattern = regexp.MustCompile(`https?://[^\s"'<>]+`)
+
+// formatCertError strips redundant in-process localapi HTTP wrappers, removes
+// URL paths/queries (keeping only host), and flattens whitespace so CERT_ERROR
+// and logs stay concise without leaking URL paths or query parameters.
+func formatCertError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.Join(strings.Fields(err.Error()), " ")
+	msg = strings.TrimPrefix(msg, "500 Internal Server Error: ")
+	msg = strings.TrimPrefix(msg, "429 Too Many Requests: ")
+	msg = certURLPattern.ReplaceAllStringFunc(msg, func(raw string) string {
+		trimmed := strings.TrimRight(raw, ".,:;)]}")
+		suffix := raw[len(trimmed):]
+		u, uerr := url.Parse(trimmed)
+		if uerr != nil || u.Host == "" {
+			return "[redacted-url]" + suffix
+		}
+		return u.Host + suffix
+	})
+	return clipText(strings.TrimSpace(msg), certMaxErrorLen)
+}
+
+func certRetryDelay(backoff, retryAfter time.Duration, rateLimited bool) time.Duration {
+	if rateLimited && retryAfter > backoff {
+		return retryAfter
+	}
+	return backoff
+}
+
+func certRateLimitWait(err error) (time.Duration, bool) {
+	if err == nil {
+		return 0, false
+	}
+	if d, ok := local.RateLimitRetryAfter(err); ok {
+		return d, true
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "429") ||
+		strings.Contains(lower, "too many requests") ||
+		strings.Contains(lower, "ratelimited") ||
+		strings.Contains(lower, "rate limit") {
+		return 0, true
+	}
+	return 0, false
+}
+
+func warmCert(lc *local.Client, domain string, wake <-chan struct{}) {
+	warmCertLoop(
+		context.Background(),
+		domain,
+		func(ctx context.Context) error {
+			cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+			defer cancel()
+			_, _, err := lc.CertPair(cctx, domain)
+			return err
+		},
+		wake,
+		certInitialBackoff,
+		certMaxBackoff,
+		certWakeMinInterval,
+	)
+}
+
+func warmCertLoop(
+	ctx context.Context,
+	domain string,
+	fetch func(context.Context) error,
+	wake <-chan struct{},
+	initialBackoff, maxBackoff, wakeMinInterval time.Duration,
+) {
+	backoff := initialBackoff
 	for {
+		if ctx.Err() != nil {
+			return
+		}
+		// Drain any stale wake signal from before this attempt starts.
+		select {
+		case <-wake:
+		default:
+		}
 		emit("CERT_PROVISIONING=%s", domain)
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		_, _, err := lc.CertPair(ctx, domain)
-		cancel()
+		err := fetch(ctx)
 		if err == nil {
 			emit("CERT_READY=%s", domain)
 			return
 		}
-		emit("CERT_ERROR=%v", err)
-		time.Sleep(backoff)
+		emit("CERT_ERROR=%s", formatCertError(err))
+
+		retryAfter, rateLimited := certRateLimitWait(err)
+		wait := certRetryDelay(backoff, retryAfter, rateLimited)
 		// Stay well under Let's Encrypt's failed-validation limits.
-		if backoff *= 2; backoff > 10*time.Minute {
-			backoff = 10 * time.Minute
+		if backoff *= 2; backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+
+		timer := time.NewTimer(wait)
+		var minGate <-chan time.Time
+		var minTimer *time.Timer
+		if !rateLimited && wake != nil && wakeMinInterval > 0 {
+			minTimer = time.NewTimer(wakeMinInterval)
+			minGate = minTimer.C
+		}
+
+		woke := false
+		minPassed := wakeMinInterval <= 0
+		pendingWake := false
+	waitLoop:
+		for {
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				if minTimer != nil {
+					minTimer.Stop()
+				}
+				return
+			case <-timer.C:
+				break waitLoop
+			case <-minGate:
+				minPassed = true
+				minGate = nil
+				if pendingWake {
+					woke = true
+					break waitLoop
+				}
+			case <-wake:
+				if rateLimited {
+					continue
+				}
+				if minPassed {
+					woke = true
+					break waitLoop
+				}
+				pendingWake = true
+			}
+		}
+		timer.Stop()
+		if minTimer != nil {
+			minTimer.Stop()
+		}
+		if woke {
+			backoff = initialBackoff
 		}
 	}
 }

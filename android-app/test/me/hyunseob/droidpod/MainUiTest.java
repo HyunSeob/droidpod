@@ -21,14 +21,17 @@ final class MainUiTest {
         bs.lastStatus = "Starting…";
         bs.setupError = "";
         bs.funnelHelpUrl = "";
+        bs.tsStartError = "";
         bs.certProvisioning = false;
         bs.certProvisioningSince = 0L;
+        bs.certError = "";
         bs.tsOnline = true;
         bs.tsKeyExpired = false;
         bs.tsKeyExpiryAt = 0L;
         bs.tsKeyExpiringSoon = false;
         bs.recentBackgroundKillNotice = "";
         bs.clientCount = -1;
+        bs.ownerSessionCount = -1;
         bs.clientNames = "";
         bs.pairingLockedUntilElapsed = 0L;
         bs.webhookLast = "";
@@ -119,6 +122,28 @@ final class MainUiTest {
                 "one that has not started counting shows the usual time");
         Check.eq("Let's Encrypt (usually 20–45s · 12s)", MainUi.certWait("Let's Encrypt", 1000L, 13_500L),
                 "one under a minute shows both");
+
+        in = inputs(bs -> {
+            bs.certProvisioning = true;
+            bs.certProvisioningSince = 30_000L;
+            bs.certError = "acme.GetReg: lookup acme-v02.api.letsencrypt.org: i/o timeout";
+        });
+        ui = MainUi.of(in);
+        Check.eq("Retrying HTTPS certificate…", ui.statusTitle, "a cert failure says it is retrying");
+        Check.eq(MainUi.Tone.AMBER, ui.bannerTone, "in amber so the user notices");
+        Check.that(ui.statusDetail.startsWith("Could not reach Let's Encrypt."),
+                "network/DNS cert failure gives cellular/DNS guidance");
+        Check.that(ui.statusDetail.contains("lookup acme-v02.api.letsencrypt.org: i/o timeout"),
+                "and surfaces the concise root error");
+        Check.eq(ui.statusDetail, ui.tsSubProgress, "and shows it in the setup step too");
+
+        in = inputs(bs -> {
+            bs.certProvisioning = true;
+            bs.certError = "429 urn:ietf:params:acme:error:rateLimited: too many requests";
+        });
+        ui = MainUi.of(in);
+        Check.that(ui.statusDetail.startsWith("Let's Encrypt rate limit reached."),
+                "rate limit error shows rate-limit guidance");
     }
 
     private static void tailscaleStep() {
@@ -146,6 +171,24 @@ final class MainUiTest {
         Check.eq(MainUi.WAITING, ui.tsState, "with a link but no listener the step waits");
         Check.eq("Opening Tailscale Funnel…", ui.tsSubProgress, "on Funnel");
         Check.eq("Tailscale connected", ui.tsSubDone, "after the connection");
+
+        ui = MainUi.of(inputs(bs -> bs.tsStartError = TsEvents.ERR_IPV6_UNAVAILABLE));
+        Check.eq(MainUi.TODO, ui.tsState, "an IPv6 startup failure leaves the Tailscale step actionable");
+        Check.that(ui.tsDesc.contains("IPv6"), "and explains the IPv6 recovery options");
+        Check.eq(MainUi.Act.OPEN_SETTINGS, ui.tsRun.act, "pointing to Network Settings");
+        Check.eq("Tailscale sign-in error", ui.statusTitle, "and the Home banner reports the sign-in error");
+
+        ui = MainUi.of(inputs(bs -> bs.tsStartError = TsEvents.ERR_TIMEOUT));
+        Check.eq(MainUi.TODO, ui.tsState, "a timeout startup failure is actionable");
+        Check.that(ui.tsDesc.contains("timed out"), "and explains the timeout");
+
+        ui = MainUi.of(inputs(bs -> bs.tsStartError = TsEvents.ERR_RESET_FAILED));
+        Check.eq(MainUi.TODO, ui.tsState, "a failed node reset is actionable");
+        Check.that(ui.tsDesc.contains("Could not clear"), "and explains the reset failure");
+
+        ui = MainUi.of(inputs(bs -> bs.tsStartError = "raw-secret-should-not-echo"));
+        Check.eq(MainUi.TODO, ui.tsState, "a generic startup failure is also actionable");
+        Check.that(!ui.tsDesc.contains("raw-secret"), "never echoing raw backend error text");
     }
 
     private static void setup() {
@@ -155,9 +198,13 @@ final class MainUiTest {
         in.listenerOk = false;
         MainUi ui = MainUi.of(in);
         Check.that(ui.showFirstRunSetup && !ui.markSetupCompleted, "an unfinished first run shows the setup");
+        Check.that(!ui.canSkipSetup, "cannot skip before Tailscale is live");
         Check.eq(1, ui.activeSetupIdx, "opened at the first step still to do");
         Check.that(ui.needRestricted, "with the restricted-settings help on Android 13 and later");
-        Check.eq("Accessibility service is off.", ui.warningText, "and the warning names the first missing permission");
+        Check.eq("Setup incomplete · 2/5 ready", ui.warningText, "the Home warning counts ready checks");
+        Check.eq(2, ui.missingChecks.size(), "and lists every missing permission");
+        Check.eq("Accessibility service", ui.missingChecks.get(0).label, "first missing item");
+        Check.eq("Notification access", ui.missingChecks.get(1).label, "second missing item");
         Check.eq(MainUi.Act.SHOW_CHECKS, ui.warningRun.act, "with a way to the checks");
 
         in.manualSetupStep = 2;
@@ -177,7 +224,9 @@ final class MainUiTest {
 
         in.batteryOk = false;
         ui = MainUi.of(in);
-        Check.that(ui.markSetupCompleted && !ui.showFirstRunSetup, "a live server counts as set up even with a check missing");
+        Check.that(!ui.markSetupCompleted && ui.showFirstRunSetup,
+                "a live server does not skip first-run setup while permissions are still missing");
+        Check.that(ui.canSkipSetup, "but offers an opt-in escape hatch once Tailscale is live");
         Check.eq(3, ui.manualSetupStep, "and leaves the open step alone");
         Check.eq("4/5 ready · Hide", ui.checksSummary, "with the checks shown");
     }
@@ -218,6 +267,24 @@ final class MainUiTest {
         Check.eq("Off", ui.webhookBadge, "no webhook is off");
         in.elapsedNow = 200_000L;
         Check.eq(null, MainUi.of(in).pairingLockText, "a lock that has run out is not shown");
+
+        // A browser signed in to the owner pages is access too: Revoke All signs it out.
+        in = inputs(bs -> {
+            bs.clientCount = 0;
+            bs.ownerSessionCount = 1;
+        });
+        ui = MainUi.of(in);
+        Check.that(ui.canRevoke, "an owner browser alone still offers Revoke All");
+        Check.eq("None paired yet\nBrowsers signed in to script approvals: 1", ui.clientsText,
+                "and the owner browsers are counted");
+        Check.that(ui.st == in.st, "the pass keeps the one state it was computed from");
+        in = inputs(bs -> {
+            bs.clientCount = 0;
+            bs.ownerSessionCount = 0;
+        });
+        Check.that(!MainUi.of(in).canRevoke, "nobody with access: nothing to revoke");
+        in = inputs(bs -> bs.ownerSessionCount = -1);
+        Check.that(!MainUi.of(in).canRevoke, "unknown counts offer nothing either");
     }
 
     private static void localized() {

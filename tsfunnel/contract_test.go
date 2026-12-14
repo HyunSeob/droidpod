@@ -58,6 +58,14 @@ func TestToolActionsMatchTheContract(t *testing.T) {
 			t.Errorf("%s is in the contract but tsfunnel has no such tool", tool)
 			continue
 		}
+		if action == "-" {
+			action = ""
+			if !spec.local {
+				t.Errorf("%s: the contract says it runs in tsfunnel, but it is a phone action", tool)
+			}
+		} else if spec.local {
+			t.Errorf("%s: tsfunnel runs it locally, but the contract names phone action %s", tool, action)
+		}
 		if spec.action != action || spec.mutating != input || spec.screen != screen {
 			t.Errorf("%s: contract says action=%s input=%v screen=%s, tsfunnel has action=%s input=%v screen=%d",
 				tool, action, input, row[3], spec.action, spec.mutating, spec.screen)

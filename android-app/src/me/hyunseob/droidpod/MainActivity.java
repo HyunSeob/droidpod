@@ -124,6 +124,7 @@ public class MainActivity extends Activity {
     private View setupRestrictedBox;
     private SetupStep[] setupSteps;
     private TextView tailnetSwitchHint;
+    private TextView setupSkipLink;
 
     // Home views
     private LinearLayout statusBanner;
@@ -135,6 +136,8 @@ public class MainActivity extends Activity {
     private LinearLayout warningBanner;
     private TextView warningText;
     private Button warningActionBtn;
+    private LinearLayout warningChecksList;
+    private String lastMissingChecksSignature = "";
     private TextView codeText;
     private TextView copyCodeLink;
     private TextView regenCodeLink;
@@ -157,6 +160,7 @@ public class MainActivity extends Activity {
     private Switch guardSwitch;
     private Switch overlaySwitch;
     private Button legacyScreenshotButton;
+    private long legacyConsentGen;
 
     // Settings views
     private TextView modeFunnelSeg;
@@ -175,6 +179,15 @@ public class MainActivity extends Activity {
     private LinearLayout checksListBox;
     private View settingsRestrictedBox;
     private SetupStep[] settingsSteps;
+    private TextView scriptsBadge;
+    private TextView scriptPolicyDetail;
+    private TextView scriptPolicyHint;
+    private TextView scriptPolicyChange;
+    private LinearLayout scriptTempBox;
+    private TextView scriptTempText;
+    private LinearLayout scriptsListBox;
+    private TextView scriptsEmpty;
+    private String lastScriptsSignature = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -251,6 +264,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        // A consent dialog that dies with this activity must not leave the
+        // pending flag stuck (a configuration change keeps the dialog, and
+        // its result, alive — only a real finish cancels).
+        if (isFinishing()) LegacyScreenCapture.cancelConsent(legacyConsentGen);
         if (pendingSetupDialog != null) pendingSetupDialog.dismiss();
         super.onDestroy();
         syncBackCallback(false);
@@ -385,6 +402,19 @@ public class MainActivity extends Activity {
         tailnetSwitchHint.setOnClickListener(v -> selectTab(TAB_SETTINGS));
         container.addView(tailnetSwitchHint, topMargin(6));
 
+        setupSkipLink = text(getString(R.string.setup_continue_without_all), 12, BLUE, true);
+        setupSkipLink.setPadding(dp(16), dp(12), dp(16), dp(12));
+        setupSkipLink.setMinHeight(dp(48));
+        setupSkipLink.setGravity(Gravity.CENTER_VERTICAL);
+        setupSkipLink.setOnClickListener(v -> {
+            getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(Prefs.KEY_SETUP_COMPLETED, true).apply();
+            manualSetupStep = -1;
+            updateUi();
+        });
+        setupSkipLink.setVisibility(View.GONE);
+        container.addView(setupSkipLink, topMargin(2));
+
         return container;
     }
 
@@ -449,10 +479,9 @@ public class MainActivity extends Activity {
         statusBanner.addView(statusActionBtn, alp);
         container.addView(statusBanner);
 
-        // 2) Inline Warning Banner (shown only if a permission/service drops after setup)
+        // 2) Inline Warning / Persistent Setup Checklist Banner (shown when permissions drop, key nears expiry, or OS killed app)
         warningBanner = new LinearLayout(this);
-        warningBanner.setOrientation(LinearLayout.HORIZONTAL);
-        warningBanner.setGravity(Gravity.CENTER_VERTICAL);
+        warningBanner.setOrientation(LinearLayout.VERTICAL);
         warningBanner.setPadding(dp(16), dp(12), dp(14), dp(12));
         GradientDrawable wbg = new GradientDrawable();
         wbg.setCornerRadius(dp(12));
@@ -460,17 +489,27 @@ public class MainActivity extends Activity {
         wbg.setStroke(dp(1), AMBER_STROKE);
         warningBanner.setBackground(wbg);
 
+        LinearLayout warningHeader = new LinearLayout(this);
+        warningHeader.setOrientation(LinearLayout.HORIZONTAL);
+        warningHeader.setGravity(Gravity.CENTER_VERTICAL);
+
         warningText = text("", 13, AMBER_TEXT, true);
         warningText.setLineSpacing(dp(2), 1f);
-        warningActionBtn = button(getString(R.string.action_fix), false);
+        warningActionBtn = button(getString(R.string.action_checks), false);
         warningActionBtn.setOnClickListener(v -> {
             checksExpanded = true;
             selectTab(TAB_SETTINGS);
         });
-        warningBanner.addView(warningText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        warningHeader.addView(warningText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout.LayoutParams flp = wrap();
         flp.leftMargin = dp(10);
-        warningBanner.addView(warningActionBtn, flp);
+        warningHeader.addView(warningActionBtn, flp);
+        warningBanner.addView(warningHeader);
+
+        warningChecksList = new LinearLayout(this);
+        warningChecksList.setOrientation(LinearLayout.VERTICAL);
+        warningChecksList.setVisibility(View.GONE);
+        warningBanner.addView(warningChecksList, topMargin(8));
         container.addView(warningBanner, topMargin(12));
 
         // 3) Connect Card (Pairing Code + MCP URL)
@@ -684,6 +723,14 @@ public class MainActivity extends Activity {
         hlp.leftMargin = dp(8);
         hostRow.addView(saveHost, hlp);
         netCard.addView(hostRow, topMargin(8));
+
+        addDivider(netCard, 16);
+        TextView resetDesc = text(getString(R.string.settings_reset_tailscale_desc), 12, TEXT_DIM, false);
+        resetDesc.setLineSpacing(dp(2), 1f);
+        Button resetTailscale = dangerButton(getString(R.string.action_reset));
+        resetTailscale.setOnClickListener(v -> confirmResetTailscale());
+        netCard.addView(settingRow(getString(R.string.settings_reset_tailscale_title), resetDesc, resetTailscale),
+                topMargin(14));
         container.addView(netCard);
 
         LinearLayout displayCard = card();
@@ -747,6 +794,8 @@ public class MainActivity extends Activity {
         webhookStatus.setLineSpacing(dp(2), 1f);
         hookCard.addView(webhookStatus, topMargin(10));
         container.addView(hookCard, topMargin(14));
+
+        container.addView(buildScriptsCard(), topMargin(14));
 
         // 3) System Checks Card (collapsible)
         LinearLayout checksCard = card();
@@ -894,6 +943,7 @@ public class MainActivity extends Activity {
         bindStep(setupSteps[4], ui.tsState, ui.activeSetupIdx == 4,
                 ui.tsTitle, ui.tsDesc, ui.tsAction, ui.tsPrimary, tsRun, ui.tsSubDone, ui.tsSubProgress);
         tailnetSwitchHint.setVisibility(!ui.live && !ui.tailnetOnly ? View.VISIBLE : View.GONE);
+        setupSkipLink.setVisibility(ui.canSkipSetup ? View.VISIBLE : View.GONE);
 
         // ---- Home Hero Banner
         styleBanner(surfaceOf(ui.bannerTone), strokeOf(ui.bannerTone));
@@ -914,8 +964,10 @@ public class MainActivity extends Activity {
             setText(warningActionBtn, ui.warningAction);
             Runnable warningRun = runner(ui.warningRun);
             warningActionBtn.setOnClickListener(v -> warningRun.run());
+            renderMissingChecks(ui.missingChecks);
         } else {
             warningBanner.setVisibility(View.GONE);
+            renderMissingChecks(null);
         }
 
         // Home Connect & Access cards
@@ -997,6 +1049,7 @@ public class MainActivity extends Activity {
                 getString(R.string.action_allow), false, this::requestBatteryExemption, null, null);
         bindStep(settingsSteps[4], ui.tsState, !ui.live,
                 ui.tsTitle, ui.tsDesc, ui.tsAction, ui.tsPrimary, tsRun, ui.tsSubDone, ui.tsSubProgress);
+        renderScripts(ui.st);
     }
 
     /** What a tap on a button {@link MainUi} described does. Null when there is nothing to tap. */
@@ -1010,11 +1063,27 @@ public class MainActivity extends Activity {
                 return () -> openTailscale(url);
             case OPEN_WEB:
                 return () -> open(new Intent(Intent.ACTION_VIEW, Uri.parse(url)), null);
+            case OPEN_SETTINGS:
+                return () -> {
+                    if (activeTab == TAB_SETTINGS) {
+                        scroll.scrollTo(0, 0);
+                    } else {
+                        selectTab(TAB_SETTINGS);
+                    }
+                };
             case SHOW_CHECKS:
                 return () -> {
                     checksExpanded = true;
                     selectTab(TAB_SETTINGS);
                 };
+            case REQUEST_NOTIFICATIONS:
+                return this::requestNotifications;
+            case OPEN_ACCESSIBILITY:
+                return () -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), null);
+            case OPEN_NOTIFICATION_ACCESS:
+                return () -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), null);
+            case REQUEST_BATTERY:
+                return this::requestBatteryExemption;
             case DISMISS_KILL_NOTICE:
                 return () -> {
                     BridgeService.dismissBackgroundKillNotice(this);
@@ -1078,9 +1147,9 @@ public class MainActivity extends Activity {
     private String appVersionName() {
         try {
             String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            return TextUtils.isEmpty(v) ? "0.7.2" : v;
+            return TextUtils.isEmpty(v) ? "0.7.6" : v;
         } catch (Exception e) {
-            return "0.7.2";
+            return "0.7.6";
         }
     }
 
@@ -1121,6 +1190,74 @@ public class MainActivity extends Activity {
         BridgeService.setPaused(this, pause);
         updateUi();
         Toast.makeText(this, pause ? R.string.toast_paused : R.string.toast_resumed, Toast.LENGTH_SHORT).show();
+    }
+
+    private void renderMissingChecks(List<MainUi.MissingCheck> checks) {
+        if (checks == null || checks.isEmpty()) {
+            warningChecksList.setVisibility(View.GONE);
+            if (!lastMissingChecksSignature.isEmpty()) {
+                warningChecksList.removeAllViews();
+                lastMissingChecksSignature = "";
+            }
+            return;
+        }
+        warningChecksList.setVisibility(View.VISIBLE);
+        StringBuilder sig = new StringBuilder();
+        for (MainUi.MissingCheck item : checks) {
+            sig.append(item.id).append('|').append(item.label).append('|').append(item.actionLabel).append('\n');
+        }
+        String nextSig = sig.toString();
+        if (nextSig.equals(lastMissingChecksSignature)) return;
+        lastMissingChecksSignature = nextSig;
+
+        warningChecksList.removeAllViews();
+        for (int i = 0; i < checks.size(); i++) {
+            View row = buildMissingCheckRow(checks.get(i));
+            warningChecksList.addView(row, i == 0 ? new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) : topMargin(6));
+        }
+    }
+
+    private View buildMissingCheckRow(MainUi.MissingCheck item) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(44));
+        row.setPadding(dp(12), dp(8), dp(12), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(9));
+        bg.setColor(BG);
+        bg.setStroke(dp(1), AMBER_STROKE);
+        row.setBackground(bg);
+
+        TextView labelView = text(item.label, 13, TEXT, true);
+        row.addView(labelView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView actionView = text(item.actionLabel, 13, BLUE, true);
+        LinearLayout.LayoutParams alp = wrap();
+        alp.leftMargin = dp(10);
+        row.addView(actionView, alp);
+
+        Runnable run = runner(item.run);
+        row.setOnClickListener(v -> {
+            if (run != null) run.run();
+        });
+        return row;
+    }
+
+    private void confirmResetTailscale() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_reset_tailscale_title)
+                .setMessage(R.string.dialog_reset_tailscale_message)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_reset, (dialog, which) -> {
+                    boolean started = BridgeService.resetTailscaleNode(this);
+                    updateUi();
+                    Toast.makeText(this, started
+                            ? R.string.toast_tailscale_resetting
+                            : R.string.toast_tailscale_reset_failed, Toast.LENGTH_LONG).show();
+                })
+                .show();
     }
 
     private void renderClientsList(List<BridgeState.ConnectedClient> clients) {
@@ -1219,7 +1356,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String message;
             try {
-                boolean revoked = ControlClient.revokeClient(c.clientId);
+                boolean revoked = ControlClient.revokeClient(this, c.clientId);
                 LegacyScreenCapture.release(this);
                 message = getString(revoked ? R.string.toast_client_revoked : R.string.toast_client_already_revoked,
                         c.clientName);
@@ -1234,6 +1371,314 @@ public class MainActivity extends Activity {
                 updateUi();
             });
         }, "droidpod-revoke-one").start();
+    }
+
+    // ---- Scripts ------------------------------------------------------------
+
+    private static final String[] SCRIPT_POLICIES = {"off", "saved_only", "run_approve_save", "full"};
+
+    private LinearLayout buildScriptsCard() {
+        LinearLayout card = card();
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(text(getString(R.string.settings_scripts_title), 16, TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        scriptsBadge = text("", 12, TEXT_DIM, true);
+        header.addView(scriptsBadge, wrap());
+        card.addView(header);
+
+        TextView desc = text(getString(R.string.settings_scripts_desc), 12, TEXT_DIM, false);
+        desc.setLineSpacing(dp(2), 1f);
+        card.addView(desc, topMargin(4));
+
+        scriptPolicyDetail = text("", 12, TEXT_DIM, false);
+        scriptPolicyChange = inlineAction(getString(R.string.action_change), GREEN_TEXT, true);
+        scriptPolicyChange.setOnClickListener(v -> chooseScriptPolicy());
+        card.addView(settingRow(getString(R.string.settings_scripts_policy_label), scriptPolicyDetail,
+                scriptPolicyChange), topMargin(10));
+        scriptPolicyHint = text("", 12, HINT, false);
+        scriptPolicyHint.setLineSpacing(dp(2), 1f);
+        card.addView(scriptPolicyHint, topMargin(2));
+
+        scriptTempBox = new LinearLayout(this);
+        scriptTempBox.setGravity(Gravity.CENTER_VERTICAL);
+        scriptTempBox.setPadding(dp(12), dp(4), dp(8), dp(4));
+        GradientDrawable tbg = new GradientDrawable();
+        tbg.setCornerRadius(dp(10));
+        tbg.setColor(AMBER_SURFACE);
+        tbg.setStroke(dp(1), AMBER_STROKE);
+        scriptTempBox.setBackground(tbg);
+        scriptTempText = text("", 12, AMBER_TEXT, true);
+        scriptTempBox.addView(scriptTempText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView endNow = inlineAction(getString(R.string.action_end_now), AMBER_TEXT, true);
+        endNow.setOnClickListener(v -> setScriptPolicy(null, true));
+        scriptTempBox.addView(endNow, wrap());
+        scriptTempBox.setVisibility(View.GONE);
+        card.addView(scriptTempBox, topMargin(10));
+
+        scriptsEmpty = text(getString(R.string.scripts_empty), 12, HINT, false);
+        card.addView(scriptsEmpty, topMargin(12));
+
+        scriptsListBox = new LinearLayout(this);
+        scriptsListBox.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable lbg = new GradientDrawable();
+        lbg.setCornerRadius(dp(10));
+        lbg.setColor(BG);
+        lbg.setStroke(dp(1), STROKE);
+        scriptsListBox.setBackground(lbg);
+        scriptsListBox.setVisibility(View.GONE);
+        card.addView(scriptsListBox, topMargin(12));
+        return card;
+    }
+
+    private String scriptPolicyLabel(String policy) {
+        switch (policy == null ? "" : policy) {
+            case "off":
+                return getString(R.string.script_policy_off);
+            case "saved_only":
+                return getString(R.string.script_policy_saved_only);
+            case "run_approve_save":
+                return getString(R.string.script_policy_run_approve_save);
+            case "full":
+                return getString(R.string.script_policy_full);
+            default:
+                return getString(R.string.script_policy_unknown);
+        }
+    }
+
+    private String scriptPolicyHintText(String policy) {
+        switch (policy == null ? "" : policy) {
+            case "off":
+                return getString(R.string.script_policy_off_hint);
+            case "saved_only":
+                return getString(R.string.script_policy_saved_only_hint);
+            case "run_approve_save":
+                return getString(R.string.script_policy_run_approve_save_hint);
+            case "full":
+                return getString(R.string.script_policy_full_hint);
+            default:
+                return "";
+        }
+    }
+
+    /** Shows the script policy and the saved scripts as tsfunnel last reported them. */
+    private void renderScripts(BridgeState st) {
+        if (scriptsBadge == null) return;
+        boolean known = !st.scriptPolicy.isEmpty();
+        long now = System.currentTimeMillis();
+        boolean temp = known && st.tempPolicyUntil > now && !st.effectiveScriptPolicy.equals(st.scriptPolicy);
+        String effective = known ? st.effectiveScriptPolicy : "";
+        setText(scriptsBadge, known ? scriptPolicyLabel(effective) : "");
+        scriptsBadge.setTextColor("full".equals(effective) ? AMBER_TEXT : "off".equals(effective) ? TEXT_DIM : GREEN_TEXT);
+        setText(scriptPolicyDetail, scriptPolicyLabel(st.scriptPolicy));
+        setText(scriptPolicyHint, scriptPolicyHintText(st.scriptPolicy));
+        setEnabled(scriptPolicyChange, known);
+        scriptTempBox.setVisibility(temp ? View.VISIBLE : View.GONE);
+        if (temp) {
+            String until = android.text.format.DateFormat.getTimeFormat(this).format(new Date(st.tempPolicyUntil));
+            setText(scriptTempText, getString(R.string.scripts_temp_banner, until));
+        }
+
+        List<BridgeState.SavedScript> scripts = st.savedScripts;
+        scriptsEmpty.setVisibility(known && scripts.isEmpty() ? View.VISIBLE : View.GONE);
+        scriptsListBox.setVisibility(scripts.isEmpty() ? View.GONE : View.VISIBLE);
+        StringBuilder sig = new StringBuilder();
+        for (BridgeState.SavedScript sc : scripts) {
+            sig.append(sc.name).append('|').append(sc.description).append('|').append(sc.approved)
+                    .append('|').append(sc.enabled).append('|').append(sc.runCount).append('\n');
+        }
+        String nextSig = sig.toString();
+        if (nextSig.equals(lastScriptsSignature)) return;
+        lastScriptsSignature = nextSig;
+        scriptsListBox.removeAllViews();
+        for (int i = 0; i < scripts.size(); i++) {
+            if (i > 0) {
+                View sep = new View(this);
+                sep.setBackgroundColor(STROKE);
+                scriptsListBox.addView(sep, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+            }
+            scriptsListBox.addView(buildScriptRow(scripts.get(i)));
+        }
+    }
+
+    private String scriptMeta(BridgeState.SavedScript sc) {
+        StringBuilder meta = new StringBuilder();
+        meta.append(getString(sc.approved ? R.string.script_meta_approved : R.string.script_meta_not_approved));
+        if (!sc.enabled) meta.append(" · ").append(getString(R.string.script_meta_disabled));
+        meta.append(" · ").append(getString(R.string.script_meta_runs, (int) Math.min(Integer.MAX_VALUE, sc.runCount)));
+        if (!sc.createdBy.isEmpty()) meta.append(" · ").append(getString(R.string.script_meta_by, sc.createdBy));
+        return meta.toString();
+    }
+
+    private View buildScriptRow(BridgeState.SavedScript sc) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        TextView name = text(sc.name, 14, sc.enabled ? TEXT : TEXT_DIM, true);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(name);
+        if (!sc.description.isEmpty()) {
+            TextView d = text(sc.description, 12, TEXT_DIM, false);
+            d.setMaxLines(2);
+            d.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(d, topMargin(2));
+        }
+        TextView meta = text(scriptMeta(sc), 12, sc.approved ? GREEN_TEXT : AMBER_TEXT, false);
+        meta.setSingleLine(true);
+        meta.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(meta, topMargin(2));
+        row.setClickable(true);
+        row.setContentDescription(sc.name + ". " + scriptMeta(sc));
+        row.setOnClickListener(v -> showScript(sc));
+        return row;
+    }
+
+    private void chooseScriptPolicy() {
+        String current = BridgeState.get().scriptPolicy;
+        String[] labels = new String[SCRIPT_POLICIES.length];
+        int checked = -1;
+        for (int i = 0; i < SCRIPT_POLICIES.length; i++) {
+            labels[i] = scriptPolicyLabel(SCRIPT_POLICIES[i]);
+            if (SCRIPT_POLICIES[i].equals(current)) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_script_policy_title)
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    String chosen = SCRIPT_POLICIES[which];
+                    if (chosen.equals(current)) return;
+                    if ("full".equals(chosen)) {
+                        new AlertDialog.Builder(this)
+                                .setTitle(R.string.dialog_script_full_title)
+                                .setMessage(R.string.dialog_script_full_message)
+                                .setNegativeButton(R.string.action_cancel, null)
+                                .setPositiveButton(R.string.action_allow, (d2, w2) -> setScriptPolicy(chosen, false))
+                                .show();
+                    } else {
+                        setScriptPolicy(chosen, false);
+                    }
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    /** Sets the policy (null keeps it) and/or ends a temporary elevation, off the main thread. */
+    private void setScriptPolicy(String policy, boolean clearTemp) {
+        new Thread(() -> {
+            String message;
+            try {
+                ControlClient.setScriptPolicy(policy, clearTemp);
+                message = policy != null
+                        ? getString(R.string.toast_script_policy_set, scriptPolicyLabel(policy))
+                        : getString(R.string.toast_script_temp_ended);
+            } catch (Exception e) {
+                message = getString(R.string.toast_script_unreachable);
+            }
+            final String toast = message;
+            runOnUiThread(() -> {
+                Toast.makeText(this, toast, Toast.LENGTH_SHORT).show();
+                ControlClient.pollControl(this);
+                updateUi();
+            });
+        }, "droidpod-script-policy").start();
+    }
+
+    /**
+     * The script's code, read on the phone, with its switches. Every switch
+     * carries the hash of the code shown, so a script an agent replaced in the
+     * meantime is never approved, enabled or deleted unseen; Approve stays off
+     * until the code is on screen.
+     */
+    private void showScript(BridgeState.SavedScript sc) {
+        ScrollView box = new ScrollView(this);
+        TextView code = text(getString(R.string.script_loading_code), 12, TEXT, false);
+        code.setTypeface(Typeface.MONOSPACE);
+        code.setPadding(dp(20), dp(8), dp(20), dp(8));
+        box.addView(code);
+        // The hash of the code on screen; until it loads, the one in the list.
+        final String[] shownHash = {sc.codeHash};
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(sc.name)
+                .setView(box)
+                .setPositiveButton(sc.approved ? R.string.action_withdraw_approval : R.string.action_approve,
+                        (d, w) -> updateScript(sc, shownHash[0], !sc.approved, null))
+                .setNeutralButton(sc.enabled ? R.string.action_disable : R.string.action_enable,
+                        (d, w) -> updateScript(sc, shownHash[0], null, !sc.enabled))
+                .setNegativeButton(R.string.action_delete, (d, w) -> confirmDeleteScript(sc, shownHash[0]))
+                .show();
+        android.widget.Button approve = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (!sc.approved && approve != null) approve.setEnabled(false);
+        new Thread(() -> {
+            String text;
+            String hash = "";
+            try {
+                ControlClient.ScriptCode c = ControlClient.scriptCode(sc.name);
+                text = c.code;
+                hash = c.hash;
+            } catch (Exception e) {
+                text = getString(R.string.toast_script_unreachable);
+            }
+            final String shown = text;
+            final String loadedHash = hash;
+            runOnUiThread(() -> {
+                if (!dialog.isShowing()) return;
+                code.setText(shown);
+                if (!loadedHash.isEmpty()) {
+                    shownHash[0] = loadedHash;
+                    if (approve != null) approve.setEnabled(true);
+                }
+            });
+        }, "droidpod-script-code").start();
+    }
+
+    private void updateScript(BridgeState.SavedScript sc, String codeHash, Boolean approved, Boolean enabled) {
+        new Thread(() -> {
+            int failure;
+            try {
+                ControlClient.updateScript(sc.name, codeHash, approved, enabled);
+                failure = 0;
+            } catch (ControlClient.ScriptChangedException e) {
+                failure = R.string.toast_script_changed;
+            } catch (Exception e) {
+                failure = R.string.toast_script_unreachable;
+            }
+            final int message = failure;
+            runOnUiThread(() -> {
+                if (message != 0) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                ControlClient.pollControl(this);
+                updateUi();
+            });
+        }, "droidpod-script-update").start();
+    }
+
+    private void confirmDeleteScript(BridgeState.SavedScript sc, String codeHash) {
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.dialog_delete_script_title, sc.name))
+                .setMessage(R.string.dialog_delete_script_message)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_delete, (d, w) -> deleteScript(sc, codeHash))
+                .show();
+    }
+
+    private void deleteScript(BridgeState.SavedScript sc, String codeHash) {
+        new Thread(() -> {
+            String message;
+            try {
+                ControlClient.deleteScript(sc.name, codeHash);
+                message = getString(R.string.toast_script_deleted, sc.name);
+            } catch (ControlClient.ScriptChangedException e) {
+                message = getString(R.string.toast_script_changed);
+            } catch (Exception e) {
+                message = getString(R.string.toast_script_unreachable);
+            }
+            final String toast = message;
+            runOnUiThread(() -> {
+                Toast.makeText(this, toast, Toast.LENGTH_SHORT).show();
+                ControlClient.pollControl(this);
+                updateUi();
+            });
+        }, "droidpod-script-delete").start();
     }
 
     private void unlockPairing() {
@@ -1270,7 +1715,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String message;
             try {
-                int revoked = ControlClient.revokeAll();
+                int revoked = ControlClient.revokeAll(this);
                 LegacyScreenCapture.release(this);
                 message = getResources().getQuantityString(R.plurals.toast_revoked_all, revoked, revoked);
             } catch (Exception e) {
@@ -1465,9 +1910,16 @@ public class MainActivity extends Activity {
         MediaProjectionManager mgr =
                 (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         if (mgr == null) return;
-        LegacyScreenCapture.beginConsent();
+        long gen = LegacyScreenCapture.beginConsent();
+        legacyConsentGen = gen;
         updateUi();
-        startActivityForResult(mgr.createScreenCaptureIntent(), REQ_LEGACY_SCREENSHOT);
+        try {
+            startActivityForResult(mgr.createScreenCaptureIntent(), REQ_LEGACY_SCREENSHOT);
+        } catch (Exception e) {
+            // The dialog never showed; pending must not stick.
+            LegacyScreenCapture.cancelConsent(gen);
+            updateUi();
+        }
     }
 
     @Override

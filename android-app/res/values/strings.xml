@@ -40,12 +40,18 @@
     <string name="setup_step_battery_action">Allow Background Use</string>
 
     <string name="setup_tailnet_switch_hint">Want private tailnet-only access instead of Public Funnel? Switch mode in Settings →</string>
+    <string name="setup_continue_without_all">Continue without all permissions →</string>
 
     <!-- Tailscale Step (shared by Setup and Settings System Checks) -->
     <string name="ts_step_title_funnel">Tailscale &amp; Funnel</string>
     <string name="ts_step_title_tailnet">Tailscale (Tailnet only)</string>
-    <string name="ts_step_login_desc">Sign in to add this device to your Tailscale tailnet.</string>
+    <string name="ts_step_login_desc">Sign in to add this device to your Tailscale tailnet. If sign-in fails (such as an IPv6 address error), check the admin console or reset the Tailscale node in Settings.</string>
     <string name="ts_step_login_action">Open Tailscale Login</string>
+    <string name="ts_step_start_error_ipv6_desc">Tailscale sign-in failed while assigning an IPv6 address. Check whether this phone appeared in the Tailscale admin console, retry sign-in, or reset the Tailscale node in Settings.</string>
+    <string name="ts_step_start_error_timeout_desc">Tailscale sign-in timed out before completing. Retry sign-in or reset the Tailscale node in Settings.</string>
+    <string name="ts_step_start_error_reset_desc">Could not clear local Tailscale node state. Try resetting the Tailscale node again in Settings.</string>
+    <string name="ts_step_start_error_desc">Tailscale could not start. Retry or reset the Tailscale node in Settings.</string>
+    <string name="ts_step_start_error_action">Open Network Settings</string>
     <string name="ts_step_tailnet_dns_desc">Enable MagicDNS and HTTPS certificates in the Tailscale admin console.</string>
     <string name="ts_step_tailnet_dns_action">Open DNS Settings</string>
     <string name="ts_step_https_desc">HTTPS certificates are off. Enable HTTPS and Funnel in the Tailscale admin console.</string>
@@ -61,6 +67,9 @@
     <string name="cert_wait_initial">%1$s (usually 20–45s)…</string>
     <string name="cert_wait_elapsed">%1$s (usually 20–45s · %2$ds)</string>
     <string name="cert_wait_slow">%1$s (still working · %2$ds)</string>
+    <string name="cert_error_network">Could not reach Let\'s Encrypt. Check mobile data/DNS or try Wi-Fi — retrying automatically.</string>
+    <string name="cert_error_rate_limit">Let\'s Encrypt rate limit reached. Retrying automatically later.</string>
+    <string name="cert_error_generic">Certificate request failed — retrying automatically.</string>
 
     <!-- Home Status Hero Banner -->
     <string name="mode_public_funnel">Public Funnel</string>
@@ -69,7 +78,9 @@
     <string name="action_resume">Resume</string>
     <string name="action_sign_in">Sign In</string>
     <string name="action_configure">Configure</string>
-    <string name="action_fix">Fix</string>
+    <string name="action_checks">Checks</string>
+    <string name="action_open">Open</string>
+    <string name="action_reset">Reset</string>
     <string name="action_console">Console</string>
     <string name="action_dismiss">Dismiss</string>
 
@@ -89,18 +100,17 @@
     <string name="banner_key_expired_detail">Sign in again and disable key expiry in the Tailscale admin console.</string>
     <string name="banner_login_title">Tailscale login required</string>
     <string name="banner_login_detail">Sign in to connect this device to your tailnet.</string>
+    <string name="banner_start_error_title">Tailscale sign-in error</string>
     <string name="banner_https_setup_title">HTTPS setup required</string>
     <string name="banner_funnel_setup_title">Funnel setup required</string>
     <string name="banner_cert_title">Issuing HTTPS certificate…</string>
+    <string name="banner_cert_retrying_title">Retrying HTTPS certificate…</string>
     <string name="banner_cert_detail">Tailscale connected · %1$s</string>
     <string name="banner_starting_listener_title">Starting listener…</string>
     <string name="banner_connecting_title">Connecting to Tailscale…</string>
 
     <!-- Home Warning Banner -->
-    <string name="warning_accessibility_off">Accessibility service is off.</string>
-    <string name="warning_notification_access_off">Notification access is off.</string>
-    <string name="warning_notifications_off">Notifications are disabled.</string>
-    <string name="warning_battery_restricted">Battery optimization is restricting background use.</string>
+    <string name="warning_setup_incomplete">Setup incomplete · %1$d/5 ready</string>
     <string name="warning_key_expires_24h">Tailscale key expires within 24 hours. Disable key expiry in the admin console.</string>
     <plurals name="warning_key_expires_days">
         <item quantity="one">Tailscale key expires in %1$d day. Disable key expiry in the admin console.</item>
@@ -143,6 +153,7 @@
     <string name="clients_none">None paired yet</string>
     <string name="clients_connected_count">%1$d connected</string>
     <string name="clients_connected_with_names">%1$d connected · %2$s</string>
+    <string name="clients_owner_sessions">Browsers signed in to script approvals: %1$d</string>
     <string name="clients_paired_meta">Paired %1$s · %2$s</string>
     <string name="action_revoke">Revoke</string>
     <string name="action_revoking">Revoking…</string>
@@ -163,6 +174,8 @@
     <string name="settings_network_mode_hint">Public Funnel: for Claude, ChatGPT, Meta Muse · Tailnet Only: private to your Tailscale devices</string>
     <string name="settings_hostname_label">Tailscale hostname</string>
     <string name="action_save_and_restart">Save &amp; Restart</string>
+    <string name="settings_reset_tailscale_title">Tailscale node</string>
+    <string name="settings_reset_tailscale_desc">Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions and paired clients stay saved.</string>
 
     <!-- Settings: Notification Webhook -->
     <string name="settings_webhook_title">Notification webhook</string>
@@ -192,6 +205,45 @@
     <string name="webhook_delivery_with_time">%1$s · %2$s</string>
     <string name="webhook_test_server_starting">Last test failed: the server is starting. Try again in a moment.</string>
 
+    <!-- Settings: Scripts -->
+    <string name="settings_scripts_title">Scripts</string>
+    <string name="settings_scripts_desc">AI clients can run JavaScript on the phone in one call and save scripts to run again. The policy decides what needs your approval; a request you must approve opens as a link the client gives you.</string>
+    <string name="settings_scripts_policy_label">Policy</string>
+    <string name="action_change">Change</string>
+    <string name="script_policy_off">Off</string>
+    <string name="script_policy_saved_only">Saved scripts only</string>
+    <string name="script_policy_run_approve_save">Run freely, approve saves</string>
+    <string name="script_policy_full">Full access</string>
+    <string name="script_policy_off_hint">Scripts never run, and clients cannot save or delete any, not even with a one-time approval. You can still review and delete saved scripts here.</string>
+    <string name="script_policy_saved_only_hint">Only saved scripts you approved run. Anything else asks you first.</string>
+    <string name="script_policy_run_approve_save_hint">Clients may run one-off scripts. Saving or deleting a script asks you first.</string>
+    <string name="script_policy_full_hint">Clients run and save scripts without asking. Use only with clients you trust.</string>
+    <string name="script_policy_unknown">Unavailable while the server is starting</string>
+    <string name="dialog_script_policy_title">Script policy</string>
+    <string name="dialog_script_full_title">Allow full script access?</string>
+    <string name="dialog_script_full_message">Paired clients will run and save scripts without asking you. A script can do anything a client can do step by step, only faster.</string>
+    <string name="scripts_temp_banner">Full access until %1$s</string>
+    <string name="action_end_now">End now</string>
+    <string name="scripts_empty">No saved scripts.</string>
+    <string name="script_meta_approved">Approved</string>
+    <string name="script_meta_not_approved">Not approved</string>
+    <string name="script_meta_disabled">Disabled</string>
+    <string name="script_meta_runs">Runs: %1$d</string>
+    <string name="script_meta_by">By %1$s</string>
+    <string name="script_loading_code">Loading code…</string>
+    <string name="action_approve">Approve</string>
+    <string name="action_withdraw_approval">Withdraw approval</string>
+    <string name="action_enable">Enable</string>
+    <string name="action_disable">Disable</string>
+    <string name="action_delete">Delete</string>
+    <string name="dialog_delete_script_title">Delete %1$s?</string>
+    <string name="dialog_delete_script_message">Clients will no longer be able to run it.</string>
+    <string name="toast_script_policy_set">Script policy: %1$s</string>
+    <string name="toast_script_temp_ended">Temporary full access ended.</string>
+    <string name="toast_script_deleted">Deleted %1$s.</string>
+    <string name="toast_script_unreachable">Could not reach the DroidPod server. Try again.</string>
+    <string name="toast_script_changed">The script changed since it was shown. Open it again and read the new code first.</string>
+
     <!-- Settings: System Checks -->
     <string name="settings_checks_title">System checks</string>
     <string name="checks_summary_show">%1$d/5 ready · Show</string>
@@ -210,8 +262,10 @@
     <string name="action_apply">Apply</string>
     <string name="dialog_revoke_client_title">Revoke %1$s?</string>
     <string name="dialog_revoke_client_message">This client loses access right away. To connect again, it has to be approved with the pairing code.</string>
-    <string name="dialog_revoke_all_title">Revoke all clients?</string>
-    <string name="dialog_revoke_all_message">Every connected client loses access right away. To connect again, a client has to be approved with the pairing code.</string>
+    <string name="dialog_revoke_all_title">Revoke all access?</string>
+    <string name="dialog_revoke_all_message">Every connected client loses access right away, every browser signed in to the script approval pages is signed out, and running scripts stop. To connect again, a client has to be approved with the pairing code.</string>
+    <string name="dialog_reset_tailscale_title">Reset Tailscale node?</string>
+    <string name="dialog_reset_tailscale_message">This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions and paired clients stay saved (use Revoke All to disconnect them). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1).</string>
     <string name="dialog_incoming_title">Apply Tailscale settings?</string>
     <string name="dialog_incoming_intro">Something outside the app (adb, or another app on this phone) asked to change DroidPod\'s Tailscale settings:</string>
     <string name="dialog_incoming_hostname">• Hostname: %1$s</string>
@@ -237,6 +291,8 @@
     </plurals>
     <string name="toast_hostname_invalid">Use letters, digits and hyphens.</string>
     <string name="toast_hostname_restarting">Restarting as %1$s</string>
+    <string name="toast_tailscale_resetting">Resetting Tailscale node… Sign in again once ready.</string>
+    <string name="toast_tailscale_reset_failed">Could not reset Tailscale node state. Try again.</string>
     <string name="toast_mode_tailnet">Tailnet Only. Restarting; public access is off.</string>
     <string name="toast_mode_funnel">Public Funnel. Restarting; the MCP URL is public again.</string>
     <string name="toast_webhook_url_invalid">Enter a full http:// or https:// URL.</string>
@@ -256,6 +312,8 @@
     <string name="status_paused">Paused. Remote access is off until you resume.</string>
     <string name="status_switching_tailnet">Switching to Tailnet Only…</string>
     <string name="status_switching_funnel">Switching to Public Funnel…</string>
+    <string name="status_resetting_tailscale">Resetting Tailscale node…</string>
+    <string name="status_reset_tailscale_failed">Could not clear Tailscale node state. Retrying…</string>
     <string name="status_starting_hostname">Starting Tailscale as \"%1$s\"…</string>
     <string name="status_missing_binary">Missing libtsfunnel.so at %1$s</string>
     <string name="status_ts_stopped">Tailscale process stopped (%1$d). Restarting…</string>
@@ -273,6 +331,9 @@
     <string name="status_ts_login_required">Tailscale sign-in required.</string>
     <string name="status_ts_reconnecting">Tailscale connection interrupted. Reconnecting…</string>
     <string name="status_ts_sign_in_bring_online">Sign in to Tailscale to bring this phone online.</string>
+    <string name="status_ts_start_error_ipv6">Tailscale sign-in failed while assigning an IPv6 address.</string>
+    <string name="status_ts_start_error_timeout">Tailscale sign-in timed out. Retrying…</string>
+    <string name="status_ts_start_error">Tailscale could not start. Open DroidPod to recover.</string>
     <string name="notice_bg_kill_low_memory">Android stopped DroidPod due to low memory. Keep battery usage Unrestricted.</string>
     <string name="notice_bg_kill_generic">Android stopped DroidPod in the background earlier. Check battery and autostart settings.</string>
 

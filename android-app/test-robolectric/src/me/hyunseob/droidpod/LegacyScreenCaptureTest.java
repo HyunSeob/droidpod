@@ -2,16 +2,31 @@ package me.hyunseob.droidpod;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static org.robolectric.Shadows.shadowOf;
 
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import java.nio.ByteBuffer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowService;
 
 /** Legacy (SDK &lt; 30) MediaProjection screenshot facade, with a fake frame source. */
 @RunWith(RobolectricTestRunner.class)
@@ -35,6 +50,7 @@ public class LegacyScreenCaptureTest {
     public void tearDown() {
         LegacyScreenCapture.setBackendForTest(null);
         LegacyScreenCapture.release(TestApp.app());
+        LegacyScreenCapture.cancelConsent(0);
     }
 
     @Test
@@ -67,25 +83,111 @@ public class LegacyScreenCaptureTest {
         Bitmap[] made = new Bitmap[1];
         LegacyScreenCapture.setBackendForTest(ctx -> {
             made[0] = Bitmap.createBitmap(4, 3, Bitmap.Config.ARGB_8888);
+            // The screen turns protected while the frame is being taken:
+            // the pre-capture check passed, the post-capture one must not.
+            guardFails = true;
             return made[0];
         });
-        guardFails = true;
         try {
             LegacyScreenCapture.capture(TestApp.app(), guards);
             fail("expected protected_ui");
         } catch (BridgeException e) {
             assertEquals("protected_ui", e.code);
         }
+        assertEquals(2, guardChecks);
+        assertNotNull(made[0]);
+        assertTrue(made[0].isRecycled());
     }
 
     @Test
     @Config(sdk = 29)
-    public void consentPendingAndReleaseClearReadiness() {
-        LegacyScreenCapture.beginConsent();
+    public void releaseDuringCaptureRecyclesAndRefuses() throws Exception {
+        Bitmap[] made = new Bitmap[1];
+        LegacyScreenCapture.setBackendForTest(ctx -> {
+            made[0] = Bitmap.createBitmap(4, 3, Bitmap.Config.ARGB_8888);
+            // Pause/revoke lands mid-capture: the generation moves on.
+            LegacyScreenCapture.release(TestApp.app());
+            return made[0];
+        });
+        try {
+            LegacyScreenCapture.capture(TestApp.app(), guards);
+            fail("expected refusal after release");
+        } catch (BridgeException e) {
+            assertEquals("protected_ui", e.code);
+        }
+        assertTrue(made[0].isRecycled());
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void consentPendingSurvivesReleaseAndBlocksRemoteActions() throws Exception {
+        long gen = LegacyScreenCapture.beginConsent();
         assertTrue(LegacyScreenCapture.consentPending());
+        // onInterrupt/release must not clear a dialog still on screen.
         LegacyScreenCapture.release(TestApp.app());
-        assertFalse(LegacyScreenCapture.consentPending());
+        assertTrue(LegacyScreenCapture.consentPending());
         assertFalse(LegacyScreenCapture.ready());
+
+        Bridge bridge = new Bridge(new Transcript());
+        for (String[] call : new String[][] {
+                {"open_app", "{\"package\":\"com.example\"}"},
+                {"open_url", "{\"url\":\"https://example.com\"}"},
+                {"list_apps", "{}"},
+                {"get_tree", "{}"},
+                {"find", "{\"text\":\"Allow\"}"},
+                {"read_list", "{}"},
+                {"click", "{\"x\":1,\"y\":1}"},
+                {"global_action", "{\"action\":\"back\"}"},
+        }) {
+            JSONObject out = bridge.dispatch(call[0], call[1]);
+            assertEquals(call[0], "protected_ui", out.optString("error_code"));
+        }
+        // Status still answers, and reports consent not granted.
+        JSONObject status = bridge.dispatch("status", "{}");
+        assertEquals("not_granted", status.optString("screenshot_consent"));
+
+        LegacyScreenCapture.cancelConsent(gen);
+        assertFalse(LegacyScreenCapture.consentPending());
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void staleGenerationCannotReleaseNewerSession() {
+        long first = LegacyScreenCapture.beginConsent();
+        long second = LegacyScreenCapture.beginConsent();
+        assertTrue(second > first);
+        // A late teardown for the first session leaves the second alone.
+        LegacyScreenCapture.releaseSession(TestApp.app(), first);
+        assertTrue(LegacyScreenCapture.consentPending());
+        LegacyScreenCapture.cancelConsent(first);
+        assertTrue(LegacyScreenCapture.consentPending());
+        LegacyScreenCapture.cancelConsent(second);
+        assertFalse(LegacyScreenCapture.consentPending());
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void grantingConsentWhilePausedStartsNothing() {
+        TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, true).commit();
+        LegacyScreenCapture.beginConsent();
+        boolean ok = LegacyScreenCapture.onConsentResult(
+                TestApp.app(), Activity.RESULT_OK, new Intent());
+        assertFalse(ok);
+        assertFalse(LegacyScreenCapture.ready());
+        assertFalse(LegacyScreenCapture.consentPending());
+        assertNull(shadowOf(TestApp.app()).getNextStartedService());
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void captureServiceReuseCountsDownLatchInOnStartCommand() throws Exception {
+        LegacyCaptureService service = Robolectric.buildService(LegacyCaptureService.class)
+                .create().get();
+        CountDownLatch latch = LegacyCaptureService.expectForeground();
+        Intent start = new Intent(TestApp.app(), LegacyCaptureService.class)
+                .putExtra(LegacyScreenCapture.EXTRA_GENERATION, 7L);
+        service.onStartCommand(start, 0, 1);
+        assertTrue(latch.await(1, TimeUnit.SECONDS));
     }
 
     @Test
@@ -96,9 +198,95 @@ public class LegacyScreenCaptureTest {
         assertFalse(LegacyScreenCapture.consentPending());
         LegacyScreenCapture.beginConsent();
         assertFalse(BridgeState.get().legacyConsentPending);
+        // release() must not stopService the legacy service on API 30+.
+        LegacyScreenCapture.release(TestApp.app());
+        assertNull(shadowOf(TestApp.app()).getNextStartedService());
         try {
             LegacyScreenCapture.capture(TestApp.app(), guards);
             fail("expected refusal on modern SDK");
+        } catch (BridgeException e) {
+            assertEquals("screenshot_failed", e.code);
+        }
+    }
+
+    @Test
+    @Config(sdk = 35)
+    public void captureServiceStopsItselfOnModernSdk() {
+        LegacyCaptureService service = Robolectric.buildService(LegacyCaptureService.class)
+                .create().get();
+        ShadowService shadow = shadowOf(service);
+        assertTrue(shadow.isStoppedBySelf());
+        service.onStartCommand(new Intent(), 0, 1);
+        assertTrue(shadow.isStoppedBySelf());
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void mainActivityShowsLegacyScreenshotButtonOnSdk29() {
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).create().get();
+        assertNotNull(findButton(activity.getWindow().getDecorView(),
+                activity.getString(R.string.legacy_screenshot_enable)));
+    }
+
+    @Test
+    @Config(sdk = 35)
+    public void mainActivityHidesLegacyScreenshotButtonOnSdk35() {
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).create().get();
+        assertNull(findButton(activity.getWindow().getDecorView(),
+                activity.getString(R.string.legacy_screenshot_enable)));
+    }
+
+    private static Button findButton(View root, String text) {
+        if (root instanceof Button && text.contentEquals(((Button) root).getText())) {
+            return (Button) root;
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                Button found = findButton(group.getChildAt(i), text);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    // ---- bitmapFrom stride/padding validation ----
+    // Image/Plane have package-private constructors, so tests drive the
+    // plane-data core bitmapFrom delegates to.
+
+    @Test
+    @Config(sdk = 29)
+    public void bitmapFromCropsRowPadding() throws Exception {
+        // 2x2 RGBA with one padding pixel per row: rowStride 12, pixelStride 4.
+        Bitmap out = LegacyScreenCapture.bitmapFromPlane(
+                ByteBuffer.allocate(12 * 2), 4, 12, 2, 2);
+        assertEquals(2, out.getWidth());
+        assertEquals(2, out.getHeight());
+        out.recycle();
+        // No padding: rowStride == pixelStride * width.
+        Bitmap tight = LegacyScreenCapture.bitmapFromPlane(
+                ByteBuffer.allocate(8 * 2), 4, 8, 2, 2);
+        assertEquals(2, tight.getWidth());
+        tight.recycle();
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void bitmapFromRejectsBadStridesAndSizes() {
+        assertBitmapRefused(ByteBuffer.allocate(16), 0, 8, 2, 2);    // pixelStride 0
+        assertBitmapRefused(ByteBuffer.allocate(16), 4, 4, 2, 2);    // rowStride < pixelStride*width
+        assertBitmapRefused(ByteBuffer.allocate(64), 4, 10, 2, 2);   // unaligned padding
+        assertBitmapRefused(ByteBuffer.allocate(4), 4, 8, 2, 2);     // buffer too small
+        assertBitmapRefused(ByteBuffer.allocate(16), 4, 8, 0, 2);    // width 0
+        assertBitmapRefused(ByteBuffer.allocate(16), 4, 8, 2, -1);   // height < 0
+        assertBitmapRefused(null, 4, 8, 2, 2);                        // no buffer
+    }
+
+    private static void assertBitmapRefused(ByteBuffer buffer, int pixelStride,
+            int rowStride, int width, int height) {
+        try {
+            LegacyScreenCapture.bitmapFromPlane(buffer, pixelStride, rowStride, width, height);
+            fail("expected screenshot_failed");
         } catch (BridgeException e) {
             assertEquals("screenshot_failed", e.code);
         }

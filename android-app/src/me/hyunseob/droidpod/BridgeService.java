@@ -20,6 +20,7 @@ import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
+import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -76,6 +77,8 @@ public class BridgeService extends Service {
 
     /** Longest a single RPC may run. tsfunnel's HTTP timeout is this plus 5 seconds. */
     private static final long MAX_BUDGET_MS = 15000;
+    /** read_list scrolls a whole list in one call; tsfunnel gives it the same longer budget. */
+    private static final long LONG_BUDGET_MS = 45000;
 
     /** Starts the service if needed. Safe to call repeatedly; a running bridge is left untouched. */
     public static void ensureStarted(Context ctx) {
@@ -118,6 +121,77 @@ public class BridgeService extends Service {
         } else {
             ensureStarted(app);
         }
+    }
+
+    /**
+     * Clears local Tailscale node state (machine keys, cached TLS certs, saved
+     * auth key) while preserving Android permissions and OAuth client state
+     * ({@code mcp-state.json}), then restarts tsfunnel for a clean sign-in.
+     *
+     * <p>The pending reset flag is persisted before terminating tsfunnel so a
+     * concurrent launch or service restart cannot skip cleanup and reconnect
+     * with stale node state.
+     */
+    public static boolean resetTailscaleNode(Context ctx) {
+        Context app = ctx.getApplicationContext();
+        boolean committed = app.getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).edit()
+                .remove(Prefs.KEY_AUTHKEY)
+                .putBoolean(Prefs.KEY_PENDING_TS_RESET, true)
+                .commit();
+        Log.i(TAG, "tailscale_node_reset committed=" + committed);
+        if (!committed) {
+            String failedStatus = app.getString(R.string.status_reset_tailscale_failed);
+            BridgeState.update(bs -> {
+                bs.funnelReady = false;
+                bs.tsOnline = false;
+                bs.authUrl = "";
+                bs.tsStartError = TsEvents.ERR_RESET_FAILED;
+                bs.lastStatus = failedStatus;
+            });
+            BridgeService svc = instance;
+            if (svc != null) svc.postStatus();
+            refreshAlertNotification(app);
+            return false;
+        }
+        String resettingStatus = app.getString(R.string.status_resetting_tailscale);
+        BridgeState.update(bs -> {
+            bs.funnelReady = false;
+            bs.mcpUrl = "";
+            bs.authUrl = "";
+            bs.lastStatus = resettingStatus;
+            bs.setupError = "";
+            bs.funnelHelpUrl = "";
+            bs.tsStartError = "";
+            bs.certProvisioning = false;
+            bs.certProvisioningSince = 0L;
+            bs.certError = "";
+            bs.tsOnline = true;
+            bs.tsBackendState = "";
+            bs.tsKeyExpired = false;
+            bs.tsKeyExpiryAt = 0L;
+            bs.tsKeyExpiringSoon = false;
+        });
+        BridgeService svc = instance;
+        if (svc != null) {
+            svc.postStatus();
+            svc.supervisor.resetTsStateAndRestart();
+            refreshAlertNotification(app);
+            return true;
+        }
+        boolean cleared = TsSupervisor.clearTailscaleState(new File(app.getFilesDir(), "tsnet-state"));
+        if (cleared && Prefs.setPendingTsReset(app, false)) {
+            ensureStarted(app);
+            refreshAlertNotification(app);
+            return true;
+        }
+        String failedStatus = app.getString(R.string.status_reset_tailscale_failed);
+        BridgeState.update(bs -> {
+            bs.tsOnline = false;
+            bs.tsStartError = TsEvents.ERR_RESET_FAILED;
+            bs.lastStatus = failedStatus;
+        });
+        refreshAlertNotification(app);
+        return false;
     }
 
     /**
@@ -346,7 +420,8 @@ public class BridgeService extends Service {
                     String action = req.optString("action", "");
                     JSONObject params = req.optJSONObject("params");
                     if (params == null) params = new JSONObject();
-                    long budget = Math.max(1000, Math.min(req.optLong("deadline_ms", MAX_BUDGET_MS), MAX_BUDGET_MS));
+                    long cap = "read_list".equals(action) ? LONG_BUDGET_MS : MAX_BUDGET_MS;
+                    long budget = Math.max(1000, Math.min(req.optLong("deadline_ms", MAX_BUDGET_MS), cap));
                     String callerName = req.optString("caller_name", "");
                     // Set here on every request, so a client cannot name another one in its arguments.
                     params.put(RpcDispatcher.PARAM_CALLER_ID, req.optString("caller_id", ""));
@@ -412,6 +487,7 @@ public class BridgeService extends Service {
                 : new Notification.Builder(this);
         return b.setContentTitle(getString(R.string.app_name))
                 .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setSmallIcon(R.drawable.ic_stat_droidpod)
                 .setContentIntent(launchMainIntent(this))
                 .setOngoing(true)

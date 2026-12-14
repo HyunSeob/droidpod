@@ -73,6 +73,26 @@ final class SensitiveApps {
         "com.wf.wellsfargomobile",
         "com.infonow.bofa",
         "com.citi.citimobile",
+        // China: payments
+        "com.eg.android.AlipayGphone",
+        "com.tencent.mm",
+        "com.unionpay",
+        "com.chinatelecom.bestpayclient",
+        "com.jd.jrapp",
+        "com.huawei.wallet",
+        // China: banks
+        "com.icbc",
+        "com.chinamworld.main",
+        "com.android.bankabc",
+        "com.chinamworld.bocmbci",
+        "com.cmbchina.ccd.pluto.cmbActivity",
+        "com.bankcomm.Bankcomm",
+        "com.yitong.mbank.psbc",
+        "cn.com.spdb.mobilebank.per",
+        "com.cib.cibmb",
+        "cn.com.cmbc.newmbank",
+        "com.cebbank.mobile.cemb",
+        "com.pingan.paces.ccms",
     };
 
     private static final Set<String> EXACT = new HashSet<>();

@@ -163,7 +163,7 @@ function updateAddress() {
   address.textContent = url;
   generated.textContent = I18n.t('install_generated_prompt', { url })
     || ('Read https://raw.githubusercontent.com/HyunSeob/droidpod/main/docs/agent-setup.md and connect my phone at ' + url
-      + ' using Streamable HTTP and OAuth. If a browser callback is unavailable, use Device Flow with phone:read when supported. Otherwise guide me through connector settings.'
+      + ' using Streamable HTTP and OAuth. If a browser callback is unavailable, use Device Flow with phone:read phone:control when supported. Otherwise guide me through connector settings.'
       + ' I will enter the pairing code only on the DroidPod consent page.'
       + ' Once authorized, call phone_status and report any setup issues.');
 }

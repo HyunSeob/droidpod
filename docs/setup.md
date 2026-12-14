@@ -94,8 +94,9 @@ Open the verification link on the same HTTPS host as the phone’s MCP URL. Matc
 (e.g. `ABCD-EFGH-JKLM`) against the one your agent shows. Review the permissions and enter the
 **six-digit phone code** only on that page. Decline unexpected requests. Return to the agent after
 approval. It checks for a token every five seconds and has ten minutes to finish. No local callback
-is needed. Device Flow defaults to read-only. To allow taps or replies, explicitly request
-`phone:control` when pairing and review the new permissions.
+is needed. If a client omits `scope` in Device Flow, the server defaults to read-only (`phone:read`).
+Clients requesting `phone:read phone:control` let you approve full access or narrow it to read-only
+on the consent page.
 
 ### 6. Verify the connection
 

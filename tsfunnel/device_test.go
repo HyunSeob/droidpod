@@ -199,3 +199,53 @@ func TestDeviceCapacityAndPruning(t *testing.T) {
 		t.Fatal("expired requests retained")
 	}
 }
+
+func TestDeviceFlowDownscoping(t *testing.T) {
+	_, clock, s := newTestApp(t)
+	c := deviceClient(t, s, "none")
+
+	// Full request shows scope choice and lets the owner narrow to read-only.
+	poll, form := deviceRequest(t, s, url.Values{"client_id": {c.ClientID}, "scope": {scopeFull}}, 200)
+	page := verifyDevice(t, s, form, false, 200)
+	if !strings.Contains(page, `name="grant_scope"`) || !strings.Contains(page, `value="`+scopeFull+`" checked`) {
+		t.Fatalf("device full consent page missing scope selector:\n%s", page)
+	}
+	form.Set("grant_scope", scopeRead)
+	form.Set("pairing_code", "111111")
+	retryPage := verifyDevice(t, s, form, true, 401)
+	if !strings.Contains(retryPage, `value="`+scopeRead+`" checked`) {
+		t.Fatalf("device retry did not preserve read-only choice:\n%s", retryPage)
+	}
+	form.Set("pairing_code", testCode)
+	if !strings.Contains(verifyDevice(t, s, form, true, 200), "Request approved") {
+		t.Fatal("device downscoped approval failed")
+	}
+	clock.t = clock.t.Add(deviceInterval)
+	status, out := exchange(t, s, poll)
+	if status != 200 || out["scope"] != scopeRead {
+		t.Fatalf("device downscoped token: status=%d out=%v, want %q", status, out, scopeRead)
+	}
+	status, refreshed := exchange(t, s, url.Values{
+		"grant_type":    {"refresh_token"},
+		"client_id":     {c.ClientID},
+		"refresh_token": {out["refresh_token"].(string)},
+	})
+	if status != 200 || refreshed["scope"] != scopeRead {
+		t.Fatalf("device downscoped refresh: status=%d out=%v, want %q", status, refreshed, scopeRead)
+	}
+
+	// A read-only device request offers no selector and cannot be widened via grant_scope.
+	poll, form = deviceRequest(t, s, url.Values{"client_id": {c.ClientID}, "scope": {scopeRead}}, 200)
+	readPage := verifyDevice(t, s, form, false, 200)
+	if strings.Contains(readPage, `name="grant_scope"`) {
+		t.Fatalf("read-only device consent page should not show scope selector:\n%s", readPage)
+	}
+	form.Set("grant_scope", scopeFull)
+	form.Set("pairing_code", testCode)
+	verifyDevice(t, s, form, true, 200)
+	clock.t = clock.t.Add(deviceInterval)
+	status, out = exchange(t, s, poll)
+	if status != 200 || out["scope"] != scopeRead {
+		t.Fatalf("read-only device request was widened: status=%d out=%v", status, out)
+	}
+}

@@ -252,7 +252,7 @@
   "install_download_fallback": "View release on GitHub",
   "install_download_version": "Download APK · {version}",
   "install_full_guide": "Full setup guide",
-  "install_generated_prompt": "Read https://raw.githubusercontent.com/HyunSeob/droidpod/main/docs/agent-setup.md and connect my phone at {url} using Streamable HTTP and OAuth. If a browser callback is unavailable, use Device Flow with phone:read when supported. Otherwise guide me through connector settings. I will enter the pairing code only on the DroidPod consent page. Once authorized, call phone_status and report any setup issues.",
+  "install_generated_prompt": "Read https://raw.githubusercontent.com/HyunSeob/droidpod/main/docs/agent-setup.md and connect my phone at {url} using Streamable HTTP and OAuth. If a browser callback is unavailable, use Device Flow with phone:read phone:control when supported. Otherwise guide me through connector settings. I will enter the pairing code only on the DroidPod consent page. Once authorized, call phone_status and report any setup issues.",
   "install_guided_prompt": "Read https://raw.githubusercontent.com/HyunSeob/droidpod/main/docs/agent-setup.md and guide me through DroidPod setup one step at a time. I’ll enter the pairing code only on the consent page. Verify the connection with phone_status.",
   "install_h1": "Give your agent a phone.",
   "install_info_fallback": "Choose the .apk file under Assets. ",

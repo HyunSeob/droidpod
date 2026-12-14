@@ -169,6 +169,9 @@ func (a *App) handleVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deny := form.Get("deny") == "1"
+	chosenScope := form.Get("grant_scope")
+	granted := effectiveScope(d.Scope, chosenScope)
+	d.ReadOnly = scopeAllowsControl(d.Scope) && granted == scopeRead
 	if !deny && !a.approvePairing(w, cat, d, form.Get("pairing_code")) {
 		return
 	}
@@ -180,6 +183,9 @@ func (a *App) handleVerify(w http.ResponseWriter, r *http.Request) {
 		a.mu.Unlock()
 		invalid()
 		return
+	}
+	if !deny {
+		g.scope = effectiveScope(g.scope, chosenScope)
 	}
 	g.approved, g.denied = !deny, deny
 	a.mu.Unlock()

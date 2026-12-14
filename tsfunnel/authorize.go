@@ -277,6 +277,7 @@ type consentData struct {
 	CodeChallenge       string
 	CodeChallengeMethod string
 	Scope               string
+	ReadOnly            bool
 	Error               string
 	Fatal               bool
 }
@@ -311,6 +312,16 @@ dt{color:#9aa4b0;font-size:12px;margin-bottom:2px}
 dd{margin:0 0 10px;color:#e6edf3;word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
 dd:last-child{margin-bottom:0}
 label{display:block;font-size:13px;font-weight:600;color:#e6edf3;margin-bottom:8px}
+fieldset.scopes{border:0;margin:0 0 18px;padding:0}
+fieldset.scopes legend{font-size:13px;font-weight:600;color:#e6edf3;margin-bottom:8px;padding:0}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border:1px solid #2a3038;border-radius:10px;background:#141619;cursor:pointer;margin-bottom:8px;font-weight:400;transition:border-color .12s ease,background-color .12s ease}
+.opt:last-child{margin-bottom:0}
+.opt:hover{border-color:#3b434f}
+.opt:has(input:checked){border-color:#3fb950;background:rgba(63,185,80,.08)}
+.opt input[type=radio]{margin:3px 0 0;width:16px;height:16px;flex:none;accent-color:#3fb950}
+.opt-t{display:block;font-size:13.5px;font-weight:600;color:#f1f3f5;line-height:1.35}
+.opt-d{display:block;font-size:12px;color:#9aa4b0;margin-top:2px;line-height:1.45}
+.opt code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#8b96a3;margin-left:6px;font-weight:400}
 input[type=text]{width:100%;padding:14px;border-radius:10px;border:1px solid #353d47;background:#141619;color:#f1f3f5;caret-color:#3fb950;font:700 26px ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;letter-spacing:.26em;text-align:center}
 input[type=text]::placeholder{color:#8b96a3}
 input[type=text]:focus{outline:2px solid #3fb950;outline-offset:1px;border-color:transparent}
@@ -383,6 +394,16 @@ func renderConsent(w http.ResponseWriter, status int, cat *catalog, d consentDat
 			} {
 				b.WriteString(`<input type="hidden" name="` + f[0] + `" value="` + esc(f[1]) + `">` + "\n")
 			}
+		}
+		if scopeAllowsControl(d.Scope) {
+			fullChecked, readChecked := " checked", ""
+			if d.ReadOnly {
+				fullChecked, readChecked = "", " checked"
+			}
+			b.WriteString(`<fieldset class="scopes"><legend>` + esc(cat.T("scope_choose_label")) + `</legend>`)
+			b.WriteString(`<label class="opt"><input type="radio" name="grant_scope" value="` + scopeFull + `"` + fullChecked + `><span><span class="opt-t">` + esc(cat.T("scope_full_title")) + `<code>` + scopeFull + `</code></span><span class="opt-d">` + esc(cat.T("scope_full_desc")) + `</span></span></label>`)
+			b.WriteString(`<label class="opt"><input type="radio" name="grant_scope" value="` + scopeRead + `"` + readChecked + `><span><span class="opt-t">` + esc(cat.T("scope_read_title")) + `<code>` + scopeRead + `</code></span><span class="opt-d">` + esc(cat.T("scope_read_desc")) + `</span></span></label>`)
+			b.WriteString(`</fieldset>` + "\n")
 		}
 		b.WriteString(`<label for="pairing_code">` + esc(cat.T("label_pairing_code")) + `</label>
 <input type="text" id="pairing_code" name="pairing_code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" placeholder="000 000" required autofocus>
@@ -552,6 +573,9 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	granted := effectiveScope(d.Scope, r.PostForm.Get("grant_scope"))
+	d.ReadOnly = scopeAllowsControl(d.Scope) && granted == scopeRead
+
 	if !a.approvePairing(w, cat, d, r.PostForm.Get("pairing_code")) {
 		return
 	}
@@ -567,7 +591,7 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		ClientID:      d.ClientID,
 		RedirectURI:   d.RedirectURI,
 		CodeChallenge: d.CodeChallenge,
-		Scope:         d.Scope,
+		Scope:         granted,
 		ExpiresAt:     a.now().Add(authCodeTTL).UnixMilli(),
 	}
 	a.mu.Unlock()

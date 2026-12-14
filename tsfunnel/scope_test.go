@@ -220,11 +220,92 @@ func TestConsentPageSaysWhatTheScopeAllows(t *testing.T) {
 		return b.String()
 	}
 	readOnly := page("phone:read")
-	if !strings.Contains(readOnly, "cannot tap") || strings.Contains(readOnly, "phone:control") {
-		t.Errorf("read-only consent page does not describe a read-only grant:\n%s", readOnly)
+	if !strings.Contains(readOnly, "cannot tap") || strings.Contains(readOnly, "phone:control") || strings.Contains(readOnly, `name="grant_scope"`) {
+		t.Errorf("read-only consent page does not describe a read-only grant or offers widening:\n%s", readOnly)
 	}
 	full := page("phone:read phone:control <script>")
-	if !strings.Contains(full, "read and control the screen") || strings.Contains(full, "script") {
+	if !strings.Contains(full, "read and control the screen") || !strings.Contains(full, `name="grant_scope"`) || strings.Contains(full, "script") {
 		t.Errorf("full consent page is wrong or shows an unknown scope:\n%s", full)
+	}
+}
+
+func TestEffectiveScope(t *testing.T) {
+	cases := [][3]string{
+		{scopeFull, "", scopeFull},
+		{scopeFull, scopeFull, scopeFull},
+		{scopeFull, scopeRead, scopeRead},
+		{scopeFull, "  " + scopeRead + "  ", scopeRead},
+		{scopeFull, "unknown", scopeFull},
+		{scopeRead, scopeFull, scopeRead},
+		{scopeRead, scopeControl, scopeRead},
+		{scopeRead, scopeRead, scopeRead},
+		{"", scopeRead, scopeRead},
+	}
+	for _, tc := range cases {
+		if got := effectiveScope(tc[0], tc[1]); got != tc[2] {
+			t.Errorf("effectiveScope(%q, %q) = %q, want %q", tc[0], tc[1], got, tc[2])
+		}
+	}
+}
+
+func TestConsentDownscopingAuthCode(t *testing.T) {
+	_, _, srv := newTestApp(t)
+	clientID := registerClient(t, srv, testRedirect)
+
+	// Narrowing a full request preserves the read-only choice across a bad code retry.
+	bad := authorizeForm(clientID, "111111")
+	bad.Set("scope", scopeFull)
+	bad.Set("grant_scope", scopeRead)
+	resp, body := postAuthorize(t, srv, bad)
+	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, `value="`+scopeRead+`" checked`) {
+		t.Fatalf("bad code retry did not keep read-only choice: status=%d\n%s", resp.StatusCode, body)
+	}
+
+	// Approving the full request as read-only issues a read-only token that stays read-only on refresh.
+	form := authorizeForm(clientID, testCode)
+	form.Set("scope", scopeFull)
+	form.Set("grant_scope", scopeRead)
+	resp, body = postAuthorize(t, srv, form)
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("downscoped approve: status %d, body %s", resp.StatusCode, body)
+	}
+	loc, _ := url.Parse(resp.Header.Get("Location"))
+	status, out := exchange(t, srv, url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {loc.Query().Get("code")},
+		"code_verifier": {testVerifier},
+		"client_id":     {clientID},
+		"redirect_uri":  {testRedirect},
+	})
+	if status != http.StatusOK || out["scope"] != scopeRead {
+		t.Fatalf("downscoped exchange: status %d %v, want %q", status, out, scopeRead)
+	}
+	status, refreshed := exchange(t, srv, url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {out["refresh_token"].(string)},
+		"client_id":     {clientID},
+	})
+	if status != http.StatusOK || refreshed["scope"] != scopeRead {
+		t.Fatalf("downscoped refresh: status %d %v, want %q", status, refreshed, scopeRead)
+	}
+
+	// A read-only request cannot be widened via grant_scope.
+	widen := authorizeForm(clientID, testCode)
+	widen.Set("scope", scopeRead)
+	widen.Set("grant_scope", scopeFull)
+	resp, body = postAuthorize(t, srv, widen)
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("read-only approve: status %d, body %s", resp.StatusCode, body)
+	}
+	loc, _ = url.Parse(resp.Header.Get("Location"))
+	status, out = exchange(t, srv, url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {loc.Query().Get("code")},
+		"code_verifier": {testVerifier},
+		"client_id":     {clientID},
+		"redirect_uri":  {testRedirect},
+	})
+	if status != http.StatusOK || out["scope"] != scopeRead {
+		t.Fatalf("widened read-only request: status %d %v, want %q", status, out, scopeRead)
 	}
 }

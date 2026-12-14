@@ -252,7 +252,7 @@
   "install_download_fallback": "GitHub에서 릴리스 보기",
   "install_download_version": "APK 다운로드 · {version}",
   "install_full_guide": "전체 설정 가이드",
-  "install_generated_prompt": "https://raw.githubusercontent.com/HyunSeob/droidpod/main/docs/agent-setup.md 를 읽고 Streamable HTTP와 OAuth로 내 폰({url})을 연결해 줘. 브라우저 콜백을 쓸 수 없고 지원된다면 phone:read 스코프로 Device Flow를 사용해 줘. 그렇지 않으면 커넥터 설정 방법을 안내해 줘. 페어링 코드는 DroidPod 승인 페이지에만 입력할게. 승인되면 phone_status를 호출해 설정 문제를 알려 줘.",
+  "install_generated_prompt": "https://raw.githubusercontent.com/HyunSeob/droidpod/main/docs/agent-setup.md 를 읽고 Streamable HTTP와 OAuth로 내 폰({url})을 연결해 줘. 브라우저 콜백을 쓸 수 없고 지원된다면 phone:read phone:control 스코프로 Device Flow를 사용해 줘. 그렇지 않으면 커넥터 설정 방법을 안내해 줘. 페어링 코드는 DroidPod 승인 페이지에만 입력할게. 승인되면 phone_status를 호출해 설정 문제를 알려 줘.",
   "install_guided_prompt": "https://raw.githubusercontent.com/HyunSeob/droidpod/main/docs/agent-setup.md 를 읽고 DroidPod 설정을 한 단계씩 안내해 줘. 페어링 코드는 승인 페이지에만 입력할게. 연결은 phone_status로 확인해 줘.",
   "install_h1": "AI 에이전트에게 폰을 쥐여 주세요.",
   "install_info_fallback": "Assets 아래의 .apk 파일을 선택하세요. ",

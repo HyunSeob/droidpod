@@ -39,3 +39,17 @@ func normalizeScope(raw string) string {
 func scopeAllowsControl(stored string) bool {
 	return normalizeScope(stored) == scopeFull
 }
+
+// effectiveScope returns the scope to grant for a request whose normalized
+// scope is requested. The owner may narrow a full request to read-only on the
+// consent page (RFC 6749 §3.3), but can never widen a read-only request.
+func effectiveScope(requested, chosen string) string {
+	req := normalizeScope(requested)
+	if !scopeAllowsControl(req) {
+		return scopeRead
+	}
+	if strings.TrimSpace(chosen) == scopeRead {
+		return scopeRead
+	}
+	return scopeFull
+}

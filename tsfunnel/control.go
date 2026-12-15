@@ -156,11 +156,11 @@ func (a *App) revokeAll() (clients, tokens int, err error) {
 	clear(a.approvals)
 	err = a.saveStateLocked()
 	a.mu.Unlock()
-	a.recordEvent(activityAllRevoked, "", "", "", "")
 	a.cancelRuns("")
 	if a.lease != nil {
 		a.lease.clear()
 	}
+	a.recordEvent(activityAllRevoked, "", "", "", "")
 	return clients, tokens, err
 }
 
@@ -198,13 +198,13 @@ func (a *App) revokeClient(clientID string) (found bool, tokens int, err error) 
 		err = a.saveStateLocked()
 	}
 	a.mu.Unlock()
-	if found {
-		a.recordEvent(activityClientRevoked, clientID, client.ClientName, "", "")
-	}
 	// Its scripts and requests in flight stop where they stand.
 	a.cancelRuns(clientID)
 	if a.lease != nil {
 		a.lease.clearOwner(clientID)
+	}
+	if found {
+		a.recordEvent(activityClientRevoked, clientID, client.ClientName, "", "")
 	}
 	return found, tokens, err
 }
@@ -430,13 +430,16 @@ func (a *App) controlScriptPolicy(w http.ResponseWriter, r *http.Request) {
 		writeControlJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "unknown_policy"})
 		return
 	}
+	prev := a.scriptPolicy()
 	pol, err := a.setScriptPolicy(body.Policy, body.ClearTemp)
 	log.Printf("[Control] script policy=%s clear_temp=%v", pol.Policy, body.ClearTemp)
 	if err != nil {
 		writeControlJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "persist_failed"})
 		return
 	}
-	a.recordEvent(activityScriptPolicy, "", "", "", pol.Policy)
+	if pol.Policy != prev.Policy || pol.EffectivePolicy != prev.EffectivePolicy {
+		a.recordEvent(activityScriptPolicy, "", "", "", pol.Policy)
+	}
 	writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "script_policy": pol.Policy,
 		"effective_script_policy": pol.EffectivePolicy, "temp_policy_until": pol.TempPolicyUntil})
 }
@@ -471,15 +474,23 @@ func (a *App) controlScriptUpdate(w http.ResponseWriter, r *http.Request) {
 		writeControlJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "code_hash_required"})
 		return
 	}
+	prev, _ := a.scripts.get(body.Name)
 	s, err := a.scripts.setFlagsIfHash(body.Name, body.CodeHash, body.Approved, body.Enabled)
 	if err != nil {
 		writeScriptStoreError(w, err)
 		return
 	}
-	if body.Approved != nil {
+	if prev != nil && s.Approved != prev.Approved {
 		kind := activityScriptWithdrawn
-		if *body.Approved {
+		if s.Approved {
 			kind = activityScriptApproved
+		}
+		a.recordEvent(kind, "", "", s.Name, "")
+	}
+	if prev != nil && s.Enabled != prev.Enabled {
+		kind := activityScriptDisabled
+		if s.Enabled {
+			kind = activityScriptEnabled
 		}
 		a.recordEvent(kind, "", "", s.Name, "")
 	}
@@ -504,6 +515,7 @@ func (a *App) controlScriptDelete(w http.ResponseWriter, r *http.Request) {
 		writeScriptStoreError(w, err)
 		return
 	}
+	a.recordEvent(activityScriptDeleted, "", "", body.Name, "")
 	log.Printf("[Control] deleted a saved script")
 	writeControlJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +35,7 @@ func click(client string) activityEntry {
 }
 
 func read(tool string) activityEntry {
-	return activityEntry{Kind: activityCall, ClientID: "c", ClientName: "c", Tool: tool, Result: activityOK, mergeable: true}
+	return activityEntry{Kind: activityCall, ClientID: "c", ClientName: "c", Tool: tool, Result: activityOK}
 }
 
 // What a client sends, what is on the phone and what a script contains must
@@ -93,15 +95,24 @@ func TestActivityRecordsHowCallsEnd(t *testing.T) {
 		case "type":
 			return map[string]any{"outcome": "unknown", "error_code": "action_timeout", "error": "x"}
 		case "get_tree":
+			if req.Params["interactive_only"] == true {
+				return map[string]any{"screen": map[string]any{"error": "no_active_window"}}
+			}
 			return map[string]any{"screen": map[string]any{"package": "a", "tree": "[1] X"}}
 		case "wait":
 			return map[string]any{"error_code": "wait_timeout", "error": "x"}
+		case "read_list":
+			return map[string]any{"outcome": "not_sent", "items": []any{}}
+		case "scroll":
+			return map[string]any{"outcome": "sent", "error_code": "blocked_app", "error": "x"}
 		}
 		return map[string]any{}
 	})
 	if _, err := app.setScriptPolicy(scriptPolicyFull, false); err != nil {
 		t.Fatal(err)
 	}
+	clock := &fakeClock{t: time.Unix(1_800_000_000, 0)}
+	app.now = clock.now
 	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Claude"})
 	readOnly := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Claude", Scope: scopeRead})
 	for _, c := range []struct {
@@ -113,15 +124,23 @@ func TestActivityRecordsHowCallsEnd(t *testing.T) {
 		{ctx, "phone_click", nil, activityEntry{Result: "sent"}},
 		{ctx, "phone_type", nil, activityEntry{Result: "unknown", ErrorCode: "action_timeout"}},
 		{ctx, "phone_get_tree", nil, activityEntry{Result: "ok"}},
+		{ctx, "phone_get_tree", map[string]any{"interactive_only": true}, activityEntry{Result: "failed", ErrorCode: "no_active_window"}},
 		{ctx, "phone_wait", nil, activityEntry{Result: "failed", ErrorCode: "wait_timeout"}},
 		{readOnly, "phone_click", nil, activityEntry{Result: "not_sent", ErrorCode: "insufficient_scope"}},
 		{ctx, "phone_scripts", map[string]any{"action": "save", "name": "job", "code": "click('a'); click('b')"},
 			activityEntry{Result: "ok", Detail: "save", Script: "job"}},
 		{ctx, "phone_run_script", map[string]any{"name": "job"}, activityEntry{Result: "sent", Script: "job", Steps: 2}},
 		{ctx, "phone_script", map[string]any{"code": "return 1"}, activityEntry{Result: "ok"}},
+		{ctx, "phone_script", map[string]any{"code": "click('a'); throw new Error('x')"},
+			activityEntry{Result: "sent_failed", ErrorCode: "script_error", Steps: 1}},
+		{ctx, "phone_script", map[string]any{"code": "wait({text: 'a'})"},
+			activityEntry{Result: "not_sent", ErrorCode: "wait_timeout", Steps: 1}},
+		{ctx, "phone_read_list", nil, activityEntry{Result: "ok"}},
+		{ctx, "phone_scroll", nil, activityEntry{Result: "sent_failed", ErrorCode: "blocked_app"}},
 		{ctx, "phone_scripts", map[string]any{"action": "delete", "name": "job"}, activityEntry{Result: "ok", Detail: "delete", Script: "job"}},
 	} {
 		text, _ := callTool(t, app, c.ctx, c.tool, c.args)
+		clock.t = clock.t.Add(time.Second)
 		got := app.activity.list()[0]
 		want := c.want
 		want.Kind, want.ClientID, want.ClientName, want.Tool = activityCall, "c1", "Claude", c.tool
@@ -136,7 +155,8 @@ func TestActivityRecordsHowCallsEnd(t *testing.T) {
 func TestActivityMergesRepeatedReads(t *testing.T) {
 	l, clock := newTestActivity(t)
 	l.add(click("c"))
-	for i := range 3 * maxActivityCalls {
+	const n = 1500
+	for i := range n {
 		clock.t = clock.t.Add(time.Second)
 		l.add(read([]string{"phone_status", "phone_get_tree", "phone_wait"}[i%3]))
 	}
@@ -144,60 +164,291 @@ func TestActivityMergesRepeatedReads(t *testing.T) {
 	if len(got) != 4 || got[3].Tool != "phone_click" {
 		t.Fatalf("%d entries: %+v", len(got), got)
 	}
-	if got[0].Count != maxActivityCalls || got[0].LastAt != clock.t.UnixMilli() || got[0].At >= got[0].LastAt {
+	if got[0].Count != n/3 || got[0].LastAt != clock.t.UnixMilli() || got[0].At >= got[0].LastAt {
 		t.Errorf("merged entry %+v", got[0])
 	}
 	if s := l.summary(); s.LastAt != clock.t.UnixMilli() || s.LastClient != "c" {
 		t.Errorf("summary %+v", s)
 	}
 
-	// An input in between, or a long pause, starts a new entry; inputs
-	// themselves are never merged.
+	// A long pause starts a new entry; inputs are never merged.
 	l.add(click("c"))
 	l.add(click("c"))
 	l.add(read("phone_status"))
 	clock.t = clock.t.Add(activityMergeWindow + time.Second)
 	l.add(read("phone_status"))
-	if got := len(l.list()); got != 8 {
-		t.Errorf("%d entries, want 8", got)
+	if got := len(l.list()); got != 7 {
+		t.Errorf("%d entries, want 7", got)
 	}
 
 	// The counts survive a restart, although the file holds many lines more.
 	re := newActivityLog(l.path, clock.now)
-	if fmt.Sprint(stripped(re.list())) != fmt.Sprint(stripped(l.list())) {
+	if fmt.Sprint(re.list()) != fmt.Sprint(l.list()) {
 		t.Errorf("after a restart:\n%+v\nwant\n%+v", re.list(), l.list())
 	}
 }
 
-func stripped(in []activityEntry) []activityEntry {
-	for i := range in {
-		in[i].mergeable = false
-	}
-	return in
-}
-
-func TestActivityIsBoundedAndCallsDoNotEvictEvents(t *testing.T) {
+// Each group has a limit of its own: whatever can be repeated at will leaves
+// the groups that matter more alone, in memory and after a restart.
+func TestActivityIsBoundedByGroup(t *testing.T) {
 	l, clock := newTestActivity(t)
-	l.add(activityEntry{Kind: activityPaired, ClientID: "c", ClientName: "Claude", Detail: "read"})
-	for range 5 * maxActivityCalls {
-		clock.t = clock.t.Add(time.Second)
-		l.add(click("c"))
+	step := func(e activityEntry) {
+		clock.t = clock.t.Add(activityMergeWindow + time.Second)
+		l.add(e)
 	}
-	for _, log := range []*activityLog{l, newActivityLog(l.path, clock.now)} {
-		got := log.list()
-		if len(got) != maxActivityCalls+1 || got[len(got)-1].Kind != activityPaired {
-			t.Errorf("%d entries, the oldest %+v", len(got), got[len(got)-1])
+	step(activityEntry{Kind: activityPaired, ClientID: "c", ClientName: "Claude", Detail: "read"})
+	step(click("first"))
+	for i := range 3 * maxActivityReads {
+		// Reads that differ are not merged: saved scripts that send nothing.
+		step(activityEntry{Kind: activityCall, ClientID: "c", Tool: "phone_run_script", Script: fmt.Sprintf("s%d", i), Result: activityOK})
+	}
+	for range 5 * maxActivityGuesses {
+		step(activityEntry{Kind: activityPairingLocked})
+	}
+	check := func(what string, inputs, reads, events, guesses int) {
+		t.Helper()
+		for _, log := range []*activityLog{l, newActivityLog(l.path, clock.now)} {
+			got := [4]int{len(log.inputs.entries), len(log.reads.entries), len(log.events.entries), len(log.guesses.entries)}
+			if want := [4]int{inputs, reads, events, guesses}; got != want {
+				t.Errorf("%s: inputs, reads, events, guesses = %v, want %v", what, got, want)
+			}
 		}
 	}
+	check("reads and wrong codes", 1, maxActivityReads, 1, maxActivityGuesses)
+	for range 5 * maxActivityInputs {
+		step(click("c"))
+	}
+	check("inputs", maxActivityInputs, maxActivityReads, 1, maxActivityGuesses)
 	for range 3 * maxActivityEvents {
-		l.add(activityEntry{Kind: activityPaused})
+		step(activityEntry{Kind: activityPaused})
 	}
-	if got := len(l.events); got != maxActivityEvents {
-		t.Errorf("%d events kept, want %d", got, maxActivityEvents)
-	}
+	check("access changes", maxActivityInputs, maxActivityReads, maxActivityEvents, maxActivityGuesses)
 	raw, _ := os.ReadFile(l.path)
-	if n := strings.Count(string(raw), "\n"); n > 2*(maxActivityCalls+maxActivityEvents)+1 {
+	if n := strings.Count(string(raw), "\n"); n > 2*maxActivity+1 {
 		t.Errorf("the file grew to %d lines", n)
+	}
+}
+
+// A file that cannot be read is not replaced: what is in it and what was
+// recorded meanwhile are both there once it can be read again.
+func TestActivityKeepsAFileItCannotRead(t *testing.T) {
+	l, clock := newTestActivity(t)
+	l.add(click("one"))
+	if err := os.Chmod(l.path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(l.path); err == nil {
+		t.Skip("running as a user that can read anything")
+	}
+	re := newActivityLog(l.path, clock.now)
+	re.add(click("two"))
+	if err := os.Chmod(l.path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	re.add(click("three"))
+	for _, log := range []*activityLog{re, newActivityLog(l.path, clock.now)} {
+		var got []string
+		for _, e := range log.list() {
+			got = append(got, e.ClientID)
+		}
+		if strings.Join(got, " ") != "three two one" {
+			t.Errorf("entries of %v, want three two one", got)
+		}
+	}
+}
+
+// An entry keeps copies of the few characters it needs, not the request they
+// came in.
+func TestActivityDoesNotHoldOnToRequests(t *testing.T) {
+	l, _ := newTestActivity(t)
+	big := strings.Repeat(" ", 1<<20)
+	heap := func() uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	before := heap()
+	for i := range 32 {
+		padded := big + fmt.Sprintf("job%d", i)
+		l.add(activityEntry{Kind: activityCall, Tool: "phone_run_script", Result: outcomeSent,
+			Script: strings.TrimSpace(padded), ClientName: strings.TrimSpace(padded)})
+	}
+	if grown := int64(heap()) - int64(before); grown > 4<<20 {
+		t.Errorf("32 entries hold %d bytes", grown)
+	}
+	runtime.KeepAlive(l)
+}
+
+func TestActivityNameKeepsNoLinks(t *testing.T) {
+	for in, want := range map[string]string{
+		"Claude":                       "Claude",
+		"mcp-remote v0.1.2 (Dr. Kim)":  "mcp-remote v0.1.2 (Dr. Kim)",
+		"https://example.com/a?b=c":    "",
+		"see www.example.com":          "",
+		"example.com/secret":           "",
+		"com.kakao.talk":               "",
+		"go to e\u200bxample.com":      "",
+		strings.Repeat("a", 50) + " x": strings.Repeat("a", maxActivityNameRunes),
+	} {
+		if got := activityName(in); got != want {
+			t.Errorf("activityName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Only the name of a script that is saved, and only a reason the phone or
+// tsfunnel gave, is recorded, whatever the call or the script says.
+func TestActivityTakesNamesAndCodesFromTheSource(t *testing.T) {
+	app, _ := newScriptApp(t, nil)
+	if _, err := app.scripts.put("job", "", "return 1", "c", true, true); err != nil {
+		t.Fatal(err)
+	}
+	last := func() activityEntry { return app.activity.list()[0] }
+	if _, err := app.setScriptPolicy(scriptPolicyFull, false); err != nil {
+		t.Fatal(err)
+	}
+	callScriptTool(t, app, fullCaller, "phone_script", map[string]any{"code": "return 1", "name": "job"})
+	if e := last(); e.Script != "" {
+		t.Errorf("an ad-hoc script was recorded as %q", e.Script)
+	}
+	callScriptTool(t, app, fullCaller, "phone_scripts", map[string]any{"action": "list", "name": "job"})
+	if e := last(); e.Script != "" {
+		t.Errorf("a list was recorded as about %q", e.Script)
+	}
+	callScriptTool(t, app, fullCaller, "phone_script", map[string]any{"code": `const e = new Error("x"); e.code = "revoked"; throw e`})
+	if e := last(); e.ErrorCode != "script_error" {
+		t.Errorf("a script's own code was recorded: %+v", e)
+	}
+
+	if _, err := app.setScriptPolicy(scriptPolicySavedOnly, false); err != nil {
+		t.Fatal(err)
+	}
+	callScriptTool(t, app, fullCaller, "phone_scripts", map[string]any{"action": "save", "name": "canary", "code": "return 2"})
+	if e := last(); e.Script != "" || e.Detail != "save" {
+		t.Errorf("a save that was not allowed: %+v", e)
+	}
+	for _, c := range []struct{ kind, name, want string }{
+		{approvalSaveScript, "canary", ""}, {approvalSaveScript, "job", "job"}, {approvalDeleteScript, "job", "job"},
+	} {
+		req := app.requestApproval(approvalRequest{Kind: c.kind, ClientID: "c1", ScriptName: c.name, Code: "return 3", CodeHash: codeHash("return 3")})
+		if _, errMsg := app.decide(defaultCatalog, req, url.Values{"action": {"deny"}}); errMsg != "" {
+			t.Fatal(errMsg)
+		}
+		if e := last(); e.Kind != activityScriptDenied || e.Script != c.want {
+			t.Errorf("declined %s of %s: %+v", c.kind, c.name, e)
+		}
+	}
+}
+
+// Changes the owner makes to saved scripts are recorded when they change
+// something.
+func TestActivityRecordsChangesToScripts(t *testing.T) {
+	app, _, _ := newTestApp(t)
+	ctl := newControlServer(t, app)
+	hash := codeHash("return 1")
+	if _, err := app.scripts.put("job", "", "return 1", "c", false, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ path, body, want string }{
+		{"script-update", `"approved":true`, "script_approved"},
+		{"script-update", `"approved":true`, ""},
+		{"script-update", `"enabled":false`, "script_disabled"},
+		{"script-update", `"enabled":true`, "script_enabled"},
+		{"script-update", `"approved":false`, "script_withdrawn"},
+		{"script-delete", `"x":0`, "script_deleted"},
+	} {
+		if err := app.activity.clear(); err != nil {
+			t.Fatal(err)
+		}
+		if status, out := control(t, ctl, "secret", "POST", "/control/"+c.path, `{"name":"job","code_hash":"`+hash+`",`+c.body+`}`); status != http.StatusOK {
+			t.Fatalf("%s %s: %d %v", c.path, c.body, status, out)
+		}
+		got := app.activity.list()
+		if strings.Join(activityKinds(got), " ") != c.want || len(got) == 1 && got[0].Script != "job" {
+			t.Errorf("%s %s: recorded %+v, want %s", c.path, c.body, got, c.want)
+		}
+	}
+
+	if _, err := app.scripts.put("job", "", "return 1", "c", true, true); err != nil {
+		t.Fatal(err)
+	}
+	req := app.requestApproval(approvalRequest{Kind: approvalDeleteScript, ClientID: "c1", ScriptName: "job", Code: "return 1", CodeHash: hash})
+	if _, errMsg := app.decide(defaultCatalog, req, url.Values{"action": {"approve_save"}}); errMsg != "" {
+		t.Fatal(errMsg)
+	}
+	if e := app.activity.list()[0]; e.Kind != activityScriptDeleted || e.Script != "job" {
+		t.Errorf("an approved delete: %+v", e)
+	}
+}
+
+// Whatever the state of the log, revoking stops what is running first.
+func TestRevokingDoesNotWaitForTheActivityLog(t *testing.T) {
+	for name, revoke := range map[string]func(*App){
+		"all":    func(a *App) { _, _, _ = a.revokeAll() },
+		"client": func(a *App) { _, _, _ = a.revokeClient("c1") },
+	} {
+		app, _, _ := newTestApp(t)
+		app.state.Clients["c1"] = OAuthClient{ClientID: "c1"}
+		ctx, untrack := app.trackRun(context.Background(), "c1")
+		app.activity.mu.Lock()
+		done := make(chan struct{})
+		go func() { defer close(done); revoke(app) }()
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+			t.Errorf("revoke %s: the run goes on while the log is busy", name)
+		}
+		app.activity.mu.Unlock()
+		<-done
+		untrack()
+	}
+}
+
+// Revoke All while an approval is on its way: nothing it would have given is
+// left, and the log does not say that a client was paired after it.
+func TestRevokeAllDuringAnApproval(t *testing.T) {
+	app, _, srv := newTestApp(t)
+	id := registerClient(t, srv, testRedirect)
+	req := app.requestApproval(approvalRequest{Kind: approvalRunScript, ClientID: id, Code: "return 1", CodeHash: codeHash("return 1")})
+	code := app.pairingCode
+	app.pairingCode = func() (string, error) {
+		_, _, _ = app.revokeAll()
+		return code()
+	}
+	form := authorizeForm(id, testCode)
+	form.Set("remember_owner", "1")
+	resp, err := noRedirect.PostForm(srv.URL+"/oauth/authorize", form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || ownerCookie(resp) != nil || len(app.authCodes) != 0 {
+		t.Errorf("consent page: %d, cookie %v, %d codes", resp.StatusCode, ownerCookie(resp), len(app.authCodes))
+	}
+	w := httptest.NewRecorder()
+	if status, _ := app.ownerLogin(w, httptest.NewRequest("POST", "/approve/"+req.ID, nil), defaultCatalog, testCode); status != http.StatusUnauthorized || ownerCookie(w.Result()) != nil {
+		t.Errorf("owner page: %d, cookie %v", status, ownerCookie(w.Result()))
+	}
+	if n := app.ownerSessionCount(); n != 0 {
+		t.Errorf("%d owner sessions left", n)
+	}
+	if got := strings.Join(activityKinds(app.activity.list()), " "); got != "all_revoked all_revoked" {
+		t.Errorf("recorded %s", got)
+	}
+}
+
+// The device page approves first and signs the browser in after that, so
+// Revoke All can come in between.
+func TestRevokeAllAfterADeviceApproval(t *testing.T) {
+	app, _, _ := newTestApp(t)
+	gen := app.authGen.Load()
+	_, _, _ = app.revokeAll()
+	if app.unlessRevoked(gen, func() { t.Error("ran after Revoke All") }) {
+		t.Error("reported as done")
+	}
+	if !app.unlessRevoked(app.authGen.Load(), func() {}) {
+		t.Error("refused without a Revoke All")
 	}
 }
 

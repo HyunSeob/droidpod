@@ -49,6 +49,7 @@ final class ActivityLog {
         /** Whether the owner may want to look twice: the call did not do what it was meant to, or nobody knows. */
         boolean isProblem() {
             return "not_sent".equals(result) || "failed".equals(result) || "unknown".equals(result)
+                    || "sent_failed".equals(result)
                     || "pairing_failed".equals(kind) || "pairing_locked".equals(kind);
         }
     }
@@ -157,6 +158,12 @@ final class ActivityLog {
                 return ctx.getString(R.string.activity_event_script_denied);
             case "script_withdrawn":
                 return ctx.getString(R.string.activity_event_script_withdrawn);
+            case "script_enabled":
+                return ctx.getString(R.string.activity_event_script_enabled);
+            case "script_disabled":
+                return ctx.getString(R.string.activity_event_script_disabled);
+            case "script_deleted":
+                return ctx.getString(R.string.activity_event_script_deleted);
             case "script_policy_changed":
                 return ctx.getString(R.string.activity_event_script_policy, policyText(ctx, e.detail));
             default:
@@ -186,6 +193,8 @@ final class ActivityLog {
                 return ctx.getString(R.string.activity_result_done);
             case "not_sent":
                 return ctx.getString(R.string.activity_result_not_sent);
+            case "sent_failed":
+                return ctx.getString(R.string.activity_result_sent_failed);
             case "failed":
                 return ctx.getString(R.string.activity_result_failed);
             case "unknown":

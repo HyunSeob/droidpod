@@ -36,7 +36,9 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
@@ -166,6 +168,8 @@ public class MainActivity extends Activity {
     private EditText hostInput;
     /** The confirmation for settings that arrived by intent, while it is showing. */
     private AlertDialog pendingSetupDialog;
+    /** The activity log, or the question before it is cleared. */
+    private AlertDialog activityDialog;
     private TextView webhookBadge;
     private EditText webhookUrlInput;
     private EditText webhookSecretInput;
@@ -194,6 +198,7 @@ public class MainActivity extends Activity {
         // The recents thumbnail would show the pairing code to anything that
         // can capture the screen while the app switcher is open.
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
+        else if (Build.VERSION.SDK_INT >= 30) secure(getWindow());
 
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -260,9 +265,19 @@ public class MainActivity extends Activity {
         updateUi();
     }
 
+    /**
+     * Keeps a window out of the recents thumbnail on Android 11 and 12, which
+     * have no setRecentsScreenshotEnabled but do let a remote client take a
+     * screenshot. It also stops the owner's own screenshots of it.
+     */
+    private static void secure(Window w) {
+        w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
     @Override
     protected void onDestroy() {
         if (pendingSetupDialog != null) pendingSetupDialog.dismiss();
+        if (activityDialog != null) activityDialog.dismiss();
         super.onDestroy();
         syncBackCallback(false);
     }
@@ -1381,7 +1396,10 @@ public class MainActivity extends Activity {
                 .setView(box)
                 .setPositiveButton(R.string.action_close, null)
                 .setNegativeButton(R.string.action_clear, (d, w) -> confirmClearActivity())
-                .show();
+                .create();
+        if (Build.VERSION.SDK_INT >= 30 && Build.VERSION.SDK_INT < 33) secure(dialog.getWindow());
+        dialog.show();
+        activityDialog = dialog;
         Button clear = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
         clear.setEnabled(false);
         new Thread(() -> {
@@ -1443,7 +1461,7 @@ public class MainActivity extends Activity {
     }
 
     private void confirmClearActivity() {
-        new AlertDialog.Builder(this)
+        activityDialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.dialog_clear_activity_title)
                 .setMessage(R.string.dialog_clear_activity_message)
                 .setNegativeButton(R.string.action_cancel, null)
@@ -1462,8 +1480,8 @@ public class MainActivity extends Activity {
             }
             final int toast = message;
             runOnUiThread(() -> {
-                Toast.makeText(this, toast, Toast.LENGTH_LONG).show();
-                updateUi();
+                Toast.makeText(getApplicationContext(), toast, Toast.LENGTH_LONG).show();
+                if (!isDestroyed()) updateUi();
             });
         }, "droidpod-activity-clear").start();
     }

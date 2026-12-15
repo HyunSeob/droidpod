@@ -8,6 +8,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -27,10 +29,16 @@ import (
 // read only over the sealed control API. There is no MCP tool for it.
 const (
 	activityFileName = "mcp-activity.jsonl"
-	// Tool calls and access changes have separate limits, so that calls,
-	// which an agent can make at will, never push out an access change.
-	maxActivityCalls  = 500
-	maxActivityEvents = 100
+	// Each group of entries has a limit of its own, so that what can be
+	// repeated at will never pushes out what matters more: calls that
+	// changed nothing cannot evict an input, no call can evict an access
+	// change, and neither can wrong pairing codes, which anyone who reaches
+	// the consent page can enter.
+	maxActivityInputs  = 400
+	maxActivityReads   = 100
+	maxActivityEvents  = 100
+	maxActivityGuesses = 20
+	maxActivity        = maxActivityInputs + maxActivityReads + maxActivityEvents + maxActivityGuesses
 	// activityMergeWindow is how long after its last repeat an entry still
 	// takes another one.
 	activityMergeWindow = 10 * time.Minute
@@ -55,6 +63,9 @@ const (
 	activityScriptApproved  = "script_approved"
 	activityScriptDenied    = "script_denied"
 	activityScriptWithdrawn = "script_withdrawn"
+	activityScriptEnabled   = "script_enabled"
+	activityScriptDisabled  = "script_disabled"
+	activityScriptDeleted   = "script_deleted"
 	activityScriptPolicy    = "script_policy_changed"
 )
 
@@ -77,19 +88,24 @@ var activityDetails = map[string][]string{
 	activityScriptApproved:  nil,
 	activityScriptDenied:    nil,
 	activityScriptWithdrawn: nil,
+	activityScriptEnabled:   nil,
+	activityScriptDisabled:  nil,
+	activityScriptDeleted:   nil,
 	activityScriptPolicy: {scriptPolicyOff, scriptPolicySavedOnly, scriptPolicyRunApproveSave,
 		scriptPolicyFull, activityTempFull},
 }
 
 // How a call ended: the outcome of an input, or ok / failed for a call where
-// delivery is not a question.
+// delivery is not a question. A call that delivered input and failed after
+// that, such as a script that threw on its second step, is sent_failed.
 const (
-	activityOK     = "ok"
-	activityFailed = "failed"
+	activityOK         = "ok"
+	activityFailed     = "failed"
+	activitySentFailed = "sent_failed"
 )
 
 var activityResults = map[string]bool{
-	activityOK: true, activityFailed: true,
+	activityOK: true, activityFailed: true, activitySentFailed: true,
 	outcomeSent: true, outcomeNotSent: true, outcomeUnknown: true,
 }
 
@@ -152,10 +168,22 @@ type activityEntry struct {
 	ErrorCode  string `json:"error_code,omitempty"`
 	DurationMS int64  `json:"duration_ms,omitempty"`
 	Detail     string `json:"detail,omitempty"`
+}
 
-	// mergeable is set on an entry of this run that changed nothing, so the
-	// next identical one only raises its count.
-	mergeable bool
+// quiet reports whether the entry stands for something that changed nothing
+// on the phone or in who has access: a read, a refused input, a wrong code.
+// The next identical one only raises its count.
+func (e activityEntry) quiet() bool {
+	if e.Kind != activityCall {
+		return e.Kind == activityPairingFailed || e.Kind == activityPairingLocked
+	}
+	switch e.Result {
+	case activityFailed, outcomeNotSent:
+		return true
+	case activityOK:
+		return !toolActions[e.Tool].mutating && e.Detail != "save" && e.Detail != "delete"
+	}
+	return false
 }
 
 // same reports whether two entries differ only in when they happened.
@@ -165,9 +193,13 @@ func (e activityEntry) same(o activityEntry) bool {
 		e.Result == o.Result && e.ErrorCode == o.ErrorCode && e.Detail == o.Detail
 }
 
+// activityLink finds what reads as a link, a host or a package name.
+var activityLink = regexp.MustCompile(`(?i)://|www\.|\pL[\pL\pN_-]*\.\pL{2,}`)
+
 // activityName makes a client's name fit to keep and show: whoever registers
 // a client chooses it, so line breaks, control and direction-changing
-// characters are dropped and the rest is clipped.
+// characters are dropped and the rest is clipped. A name that holds a link is
+// not kept at all; the entry then goes by the client's id.
 func activityName(s string) string {
 	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		switch {
@@ -178,7 +210,11 @@ func activityName(s string) string {
 		}
 		return r
 	}, s)), " ")
-	return clipRunes(s, maxActivityNameRunes)
+	s = clipRunes(s, maxActivityNameRunes)
+	if activityLink.MatchString(s) {
+		return ""
+	}
+	return s
 }
 
 // activityClientID keeps the start of a client id, enough to tell two clients
@@ -197,17 +233,23 @@ func activityClientID(id string) string {
 }
 
 // sanitizeActivity is the only way into the log, from a caller or from the
-// file. It reports false for an entry that is not one of the known kinds.
+// file. It reports false for an entry that is not one of the known kinds. The
+// strings it keeps are copies: a part of a string keeps all of it in memory,
+// and these are parts of what a client sent.
 func sanitizeActivity(e activityEntry) (activityEntry, bool) {
 	details, known := activityDetails[e.Kind]
 	if !known || e.At <= 0 {
 		return activityEntry{}, false
 	}
-	e.ClientID = activityClientID(e.ClientID)
-	e.ClientName = activityName(e.ClientName)
+	if e.ClientName == e.ClientID {
+		e.ClientName = ""
+	}
+	e.ClientID = strings.Clone(activityClientID(e.ClientID))
+	e.ClientName = strings.Clone(activityName(e.ClientName))
 	if !scriptNamePattern.MatchString(e.Script) {
 		e.Script = ""
 	}
+	e.Script = strings.Clone(e.Script)
 	detail := ""
 	for _, d := range details {
 		if e.Detail == d {
@@ -235,18 +277,28 @@ func sanitizeActivity(e activityEntry) (activityEntry, bool) {
 	return e, true
 }
 
+// activityGroup is one of the groups of entries with a limit of its own, the
+// one that happened last at the end.
+type activityGroup struct {
+	entries []activityEntry
+	limit   int
+}
+
 // activityLog holds the entries in memory and appends every change to the
 // file. A later line with the same id replaces an earlier one, so raising a
-// count is an append too; the file is rewritten once it has grown to twice
-// what it can hold. It takes no other lock, and a failure to write never
-// fails the call that is being recorded. Its methods do nothing on nil.
+// count is an append too; the file is rewritten, which also drops the entries
+// that fell out of their group, once it has grown to twice what it can hold.
+// It takes no other lock, and a failure to write never fails the call that is
+// being recorded. Its methods do nothing on nil.
 type activityLog struct {
-	mu     sync.Mutex
-	path   string
-	now    func() time.Time
-	calls  []activityEntry
-	events []activityEntry
-	nextID int64
+	mu                             sync.Mutex
+	path                           string
+	now                            func() time.Time
+	inputs, reads, events, guesses activityGroup
+	nextID                         int64
+	// loaded is false while the file is there but could not be read. It is
+	// then left as it is, and read again before the next write.
+	loaded bool
 	// lines is how many lines the file holds. rewrite asks for a clean file
 	// before anything is appended: the last one could not be read in full,
 	// or a write to it failed half way.
@@ -256,25 +308,59 @@ type activityLog struct {
 }
 
 func newActivityLog(path string, now func() time.Time) *activityLog {
-	l := &activityLog{path: path, now: now, nextID: 1}
-	l.load()
+	l := &activityLog{path: path, now: now}
+	l.resetLocked()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.loadLocked(); err != nil {
+		log.Printf("[Activity] The activity log could not be read yet; it is left as it is")
+	}
 	return l
 }
 
-// load reads the file. Lines that cannot be used, such as one cut short by a
-// power loss, are left out; the others are kept.
-func (l *activityLog) load() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+func (l *activityLog) resetLocked() {
+	l.inputs = activityGroup{limit: maxActivityInputs}
+	l.reads = activityGroup{limit: maxActivityReads}
+	l.events = activityGroup{limit: maxActivityEvents}
+	l.guesses = activityGroup{limit: maxActivityGuesses}
+	l.nextID, l.lines, l.rewrite = 1, 0, false
+}
+
+func (l *activityLog) groups() []*activityGroup {
+	return []*activityGroup{&l.inputs, &l.reads, &l.events, &l.guesses}
+}
+
+func (l *activityLog) groupOf(e activityEntry) *activityGroup {
+	switch {
+	case e.Kind == activityCall && e.quiet():
+		return &l.reads
+	case e.Kind == activityCall:
+		return &l.inputs
+	case e.quiet():
+		return &l.guesses
+	}
+	return &l.events
+}
+
+// put adds e as the latest of its group, which drops the oldest when full.
+func (g *activityGroup) put(e activityEntry) {
+	g.entries = append(g.entries, e)
+	if excess := len(g.entries) - g.limit; excess > 0 {
+		g.entries = append([]activityEntry(nil), g.entries[excess:]...)
+	}
+}
+
+// loadLocked reads the file. Lines that cannot be used, such as one cut short
+// by a power loss, are left out; the others are kept. Entries recorded while
+// the file could not be read follow the ones in it.
+func (l *activityLog) loadLocked() error {
 	raw, err := os.ReadFile(l.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	if err != nil {
-		l.rewrite = true
-		log.Printf("[Activity] The activity log could not be read and starts empty")
-		return
-	}
+	recorded := l.allLocked()
+	l.resetLocked()
+	l.loaded = true
 	byID := map[int64]activityEntry{}
 	skipped := 0
 	for line := range bytes.SplitSeq(raw, []byte("\n")) {
@@ -294,38 +380,48 @@ func (l *activityLog) load() {
 		byID[e.ID] = e
 		l.nextID = max(l.nextID, e.ID+1)
 	}
+	stored := make([]activityEntry, 0, len(byID))
 	for _, e := range byID {
-		ring, _ := l.ringLocked(e.Kind)
-		*ring = append(*ring, e)
+		stored = append(stored, e)
 	}
-	for _, kind := range []string{activityCall, activityPaired} {
-		ring, limit := l.ringLocked(kind)
-		sort.Slice(*ring, func(i, j int) bool { return (*ring)[i].ID < (*ring)[j].ID })
-		trimActivity(ring, limit)
+	sortActivity(stored)
+	for _, e := range stored {
+		l.groupOf(e).put(e)
+	}
+	for _, e := range recorded {
+		e.ID = l.nextID
+		l.nextID++
+		l.groupOf(e).put(e)
 	}
 	if skipped > 0 {
 		log.Printf("[Activity] %d unreadable line(s) were left out of the activity log", skipped)
 	}
-	l.rewrite = skipped > 0 || (len(raw) > 0 && raw[len(raw)-1] != '\n')
+	l.rewrite = skipped > 0 || len(recorded) > 0 || (len(raw) > 0 && raw[len(raw)-1] != '\n')
+	return nil
 }
 
-func (l *activityLog) ringLocked(kind string) (*[]activityEntry, int) {
-	if kind == activityCall {
-		return &l.calls, maxActivityCalls
+// sortActivity puts the latest last.
+func sortActivity(entries []activityEntry) {
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].LastAt != entries[j].LastAt {
+			return entries[i].LastAt < entries[j].LastAt
+		}
+		return entries[i].ID < entries[j].ID
+	})
+}
+
+// allLocked returns a copy of every entry, the latest last.
+func (l *activityLog) allLocked() []activityEntry {
+	out := []activityEntry{}
+	for _, g := range l.groups() {
+		out = append(out, g.entries...)
 	}
-	return &l.events, maxActivityEvents
+	sortActivity(out)
+	return out
 }
 
-func trimActivity(ring *[]activityEntry, limit int) {
-	if excess := len(*ring) - limit; excess > 0 {
-		*ring = append([]activityEntry(nil), (*ring)[excess:]...)
-	}
-}
-
-// add records e. An entry that changed nothing (mergeable) raises the count
-// of an identical recent one when only such entries lie between them, so an
-// agent cannot push its inputs out of the log by repeating reads, not even by
-// alternating a few of them.
+// add records e. A quiet entry raises the count of an identical recent one,
+// so repeating reads, one or a few in turn, takes no room.
 func (l *activityLog) add(e activityEntry) {
 	if l == nil {
 		return
@@ -341,34 +437,37 @@ func (l *activityLog) add(e activityEntry) {
 	if !ok {
 		return
 	}
-	ring, limit := l.ringLocked(e.Kind)
-	merged := false
-	if e.mergeable {
-		for i := len(*ring) - 1; i >= 0; i-- {
-			prev := &(*ring)[i]
-			if !prev.mergeable || now-prev.LastAt > activityMergeWindow.Milliseconds() {
+	g := l.groupOf(e)
+	if e.quiet() {
+		for i := len(g.entries) - 1; i >= 0; i-- {
+			prev := g.entries[i]
+			if now-prev.LastAt > activityMergeWindow.Milliseconds() {
 				break
 			}
 			if prev.same(e) {
-				prev.Count++
-				prev.LastAt = e.LastAt
-				prev.DurationMS = e.DurationMS
-				e, merged = *prev, true
+				e.ID, e.At, e.Count = prev.ID, prev.At, prev.Count+1
+				g.entries = append(g.entries[:i], g.entries[i+1:]...)
 				break
 			}
 		}
 	}
-	if !merged {
+	if e.ID == 0 {
 		e.ID = l.nextID
 		l.nextID++
-		*ring = append(*ring, e)
-		trimActivity(ring, limit)
 	}
+	g.put(e)
 	l.reportLocked(l.storeLocked(e))
 }
 
 func (l *activityLog) storeLocked(e activityEntry) error {
-	if l.rewrite || l.lines >= 2*(maxActivityCalls+maxActivityEvents) {
+	if !l.loaded {
+		// This takes in e and whatever else was recorded meanwhile.
+		if err := l.loadLocked(); err != nil {
+			return err
+		}
+		return l.rewriteLocked()
+	}
+	if l.rewrite || l.lines >= 2*maxActivity {
 		return l.rewriteLocked()
 	}
 	line, err := json.Marshal(e)
@@ -400,11 +499,10 @@ func (l *activityLog) storeLocked(e activityEntry) error {
 func (l *activityLog) rewriteLocked() error {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
-	for _, ring := range [][]activityEntry{l.calls, l.events} {
-		for _, e := range ring {
-			if err := enc.Encode(e); err != nil {
-				return err
-			}
+	entries := l.allLocked()
+	for _, e := range entries {
+		if err := enc.Encode(e); err != nil {
+			return err
 		}
 	}
 	if err := writeFileAtomic(l.path, b.Bytes()); err != nil {
@@ -412,7 +510,7 @@ func (l *activityLog) rewriteLocked() error {
 		return err
 	}
 	l.rewrite = false
-	l.lines = len(l.calls) + len(l.events)
+	l.lines = len(entries)
 	return nil
 }
 
@@ -426,19 +524,13 @@ func (l *activityLog) reportLocked(err error) {
 
 // list returns every entry, the latest first.
 func (l *activityLog) list() []activityEntry {
-	out := []activityEntry{}
 	if l == nil {
-		return out
+		return []activityEntry{}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	out = append(append(out, l.calls...), l.events...)
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].LastAt != out[j].LastAt {
-			return out[i].LastAt > out[j].LastAt
-		}
-		return out[i].ID > out[j].ID
-	})
+	out := l.allLocked()
+	slices.Reverse(out)
 	return out
 }
 
@@ -456,9 +548,11 @@ func (l *activityLog) summary() activitySummary {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	// Merging can leave the latest call some way from the end.
-	for _, e := range l.calls {
-		if e.LastAt >= s.LastAt {
+	for _, g := range []*activityGroup{&l.inputs, &l.reads} {
+		if len(g.entries) == 0 {
+			continue
+		}
+		if e := g.entries[len(g.entries)-1]; e.LastAt >= s.LastAt {
 			s = activitySummary{LastAt: e.LastAt, LastClient: e.ClientName}
 			if s.LastClient == "" {
 				s.LastClient = e.ClientID
@@ -479,17 +573,16 @@ func (l *activityLog) clear() error {
 	if err := writeFileAtomic(l.path, nil); err != nil {
 		return err
 	}
-	l.calls, l.events = nil, nil
-	l.lines, l.rewrite, l.failing = 0, false, false
+	l.resetLocked()
+	l.loaded, l.failing = true, false
 	return nil
 }
 
 // recordEvent adds an access change. clientID may be "" when no client is
-// involved.
+// involved. It writes to the disk, so it comes after whatever the change has
+// to stop or cut off.
 func (a *App) recordEvent(kind, clientID, clientName, script, detail string) {
-	a.activity.add(activityEntry{Kind: kind, ClientID: clientID, ClientName: clientName, Script: script, Detail: detail,
-		// Anyone who can reach the consent page can enter wrong codes.
-		mergeable: kind == activityPairingFailed || kind == activityPairingLocked})
+	a.activity.add(activityEntry{Kind: kind, ClientID: clientID, ClientName: clientName, Script: script, Detail: detail})
 }
 
 // recordPaired adds the approval of a client with the scope it was given.
@@ -503,65 +596,89 @@ func (a *App) recordPaired(clientID, clientName, scope string) {
 
 // recordDecision adds what the owner decided on a script request.
 func (a *App) recordDecision(req *approvalRequest, status, policy string) {
+	script := req.ScriptName
+	if _, saved := a.scripts.get(script); req.Kind == approvalSaveScript && !saved {
+		// A name nothing was saved under is just text the agent sent.
+		script = ""
+	}
+	decided := activityScriptApproved
+	if req.Kind == approvalDeleteScript {
+		decided = activityScriptDeleted
+	}
 	switch status {
 	case approvalDenied:
-		a.recordEvent(activityScriptDenied, req.ClientID, req.ClientName, req.ScriptName, "")
+		a.recordEvent(activityScriptDenied, req.ClientID, req.ClientName, script, "")
 	case approvalApprovedPolicy:
 		a.recordEvent(activityScriptPolicy, req.ClientID, req.ClientName, "", policy)
 	case approvalApprovedTemp:
 		a.recordEvent(activityScriptPolicy, req.ClientID, req.ClientName, "", activityTempFull)
-		a.recordEvent(activityScriptApproved, req.ClientID, req.ClientName, req.ScriptName, "")
+		a.recordEvent(decided, req.ClientID, req.ClientName, script, "")
 	default:
-		a.recordEvent(activityScriptApproved, req.ClientID, req.ClientName, req.ScriptName, "")
+		a.recordEvent(decided, req.ClientID, req.ClientName, script, "")
 	}
 }
 
-// startCall notes a tools/call and returns the function that records it, with
-// its answer, once it has ended. Nothing is taken from args but the name of a
-// script that is saved and the phone_scripts action.
-func (a *App) startCall(ctx context.Context, name string, args map[string]any) func(answer map[string]any) {
-	spec, known := toolActions[name]
+// callNote collects, while a tools/call runs, what its answer does not say
+// reliably. It travels in the call's context and is only used by that call.
+type callNote struct {
+	// script is the saved script the call was about, as it is saved.
+	script string
+	// code is why the call failed, where the answer's error_code may be one
+	// a script made up (an error it threw) or is missing (a screen that
+	// could not be read).
+	code string
+}
+
+type callNoteKey struct{}
+
+// noteFrom returns the note of the call ctx belongs to. Outside of one, what
+// is written to it is lost.
+func noteFrom(ctx context.Context) *callNote {
+	if n, ok := ctx.Value(callNoteKey{}).(*callNote); ok {
+		return n
+	}
+	return &callNote{}
+}
+
+// noteScreenError notes the error of a screen that could not be read: the
+// answer of get_tree carries it inside the screen, not as its error_code.
+func noteScreenError(ctx context.Context, res json.RawMessage) {
+	var m struct {
+		Screen struct {
+			Error string `json:"error"`
+		} `json:"screen"`
+	}
+	if json.Unmarshal(res, &m) == nil {
+		noteFrom(ctx).code = m.Screen.Error
+	}
+}
+
+// startCall notes a tools/call and returns the context to run it in and the
+// function that records it, with its answer, once it has ended. Nothing is
+// taken from args but the phone_scripts action.
+func (a *App) startCall(ctx context.Context, name string, args map[string]any) (context.Context, func(answer map[string]any)) {
+	note := &callNote{}
 	caller, _ := callerFromContext(ctx)
 	started := a.now()
-	script := ""
-	if spec.local {
-		script = optString(args, "name")
-	}
-	scriptWasSaved := a.scriptSaved(script)
-	return func(answer map[string]any) {
-		e := activityEntry{Kind: activityCall, At: started.UnixMilli(), Tool: name,
+	return context.WithValue(ctx, callNoteKey{}, note), func(answer map[string]any) {
+		e := activityEntry{Kind: activityCall, At: started.UnixMilli(), Tool: name, Script: note.script,
 			ClientID: caller.ClientID, ClientName: caller.ClientName,
 			DurationMS: a.now().Sub(started).Milliseconds()}
 		e.Result, e.ErrorCode, e.Steps = callOutcome(answer)
-		if !known {
+		if note.code != "" {
+			e.ErrorCode = note.code
+			if e.Result == activityOK {
+				e.Result = activityFailed
+			}
+		}
+		if _, known := toolActions[name]; !known {
 			e.ErrorCode = "unknown_tool"
 		}
-		changes := spec.mutating
-		if spec.local {
-			// A name nothing is saved under is just text the agent sent.
-			if scriptWasSaved || a.scriptSaved(script) {
-				e.Script = script
-			}
-			if e.ErrorCode != "" && !activityCodes[e.ErrorCode] {
-				e.ErrorCode = "script_error"
-			}
-			if name == "phone_scripts" {
-				e.Detail = optString(args, "action")
-				changes = e.Detail == "save" || e.Detail == "delete"
-			}
+		if name == "phone_scripts" {
+			e.Detail = optString(args, "action")
 		}
-		e.mergeable = e.Result == activityFailed || e.Result == outcomeNotSent ||
-			e.Result == activityOK && !changes
 		a.activity.add(e)
 	}
-}
-
-func (a *App) scriptSaved(name string) bool {
-	if a.scripts == nil || name == "" {
-		return false
-	}
-	_, ok := a.scripts.get(name)
-	return ok
 }
 
 // callOutcome reads how a call ended from its answer. The text of a tool
@@ -586,15 +703,21 @@ func callOutcome(resp map[string]any) (result, code string, steps int) {
 		}
 	}
 	isError, _ := res["isError"].(bool)
+	failed := isError || m.ErrorCode != "" || m.OK != nil && !*m.OK
 	switch {
-	case m.OK != nil && *m.OK && m.Outcome == outcomeNotSent:
-		// A script that finished without sending any input.
-		result = activityOK
-	case m.Outcome == outcomeSent, m.Outcome == outcomeNotSent, m.Outcome == outcomeUnknown:
-		result = m.Outcome
-	case isError || m.ErrorCode != "":
+	case m.Outcome == outcomeUnknown:
+		result = outcomeUnknown
+	case m.Outcome == outcomeSent && failed:
+		result = activitySentFailed
+	case m.Outcome == outcomeSent:
+		result = outcomeSent
+	case m.Outcome == outcomeNotSent && failed:
+		result = outcomeNotSent
+	case failed:
 		result = activityFailed
 	default:
+		// Also a call that had no input to send, such as reading a list that
+		// fits on the screen.
 		result = activityOK
 	}
 	return result, m.ErrorCode, m.Calls

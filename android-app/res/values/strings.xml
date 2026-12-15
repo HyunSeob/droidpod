@@ -396,12 +396,16 @@
     <string name="activity_event_script_approved">Script approved</string>
     <string name="activity_event_script_denied">Script request declined</string>
     <string name="activity_event_script_withdrawn">Script approval withdrawn</string>
+    <string name="activity_event_script_enabled">Script switched on</string>
+    <string name="activity_event_script_disabled">Script switched off</string>
+    <string name="activity_event_script_deleted">Script deleted</string>
     <string name="activity_event_script_policy">Script policy set to %1$s</string>
     <string name="activity_event_other">Access setting changed</string>
     <string name="activity_policy_temp_full">Full access for a limited time</string>
     <string name="activity_result_done">Done</string>
     <string name="activity_result_not_sent">Not sent</string>
     <string name="activity_result_failed">Failed</string>
+    <string name="activity_result_sent_failed">Failed after sending input</string>
     <string name="activity_result_unknown">Result unknown</string>
     <string name="dialog_clear_activity_title">Clear recent activity?</string>
     <string name="dialog_clear_activity_message">This deletes the whole record from this phone. It cannot be undone. Connected clients are not affected.</string>

@@ -172,7 +172,7 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 		name, _ := params["name"].(string)
 		args, _ := params["arguments"].(map[string]any)
 		// Every call that gets this far is in the activity log, however it ends.
-		record := a.startCall(ctx, name, args)
+		ctx, record := a.startCall(ctx, name, args)
 		defer func() { record(answer) }()
 		spec, ok := toolActions[name]
 		if !ok {
@@ -219,6 +219,9 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 		res, err := a.callPhoneRPCWithMeta(ctx, spec.action, args, caller, leaseTTLMs)
 		if err != nil {
 			return errorResult(id, spec.mutating, err)
+		}
+		if name == "phone_get_tree" {
+			noteScreenError(ctx, res)
 		}
 		if name == "phone_status" {
 			if a.lease != nil {

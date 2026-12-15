@@ -103,7 +103,7 @@ func (a *App) handleScriptTool(ctx context.Context, id any, name string, args ma
 	case "phone_run_script":
 		return a.toolRunScript(ctx, id, args, caller, hasCaller, control)
 	case "phone_scripts":
-		return a.toolScripts(id, args, caller, control)
+		return a.toolScripts(ctx, id, args, caller, control)
 	}
 	return scriptArgError(id, "unknown script tool")
 }
@@ -222,6 +222,7 @@ func (a *App) toolRunScript(ctx context.Context, id any, args map[string]any, ca
 		return scriptToolResult(id, map[string]any{"outcome": outcomeNotSent, "error_code": "script_not_found",
 			"error": "no saved script is named " + name})
 	}
+	noteFrom(ctx).script = saved.Name
 	approvalID := optString(args, "approval_id")
 	pol := a.scriptPolicy().EffectivePolicy
 	if pol == scriptPolicyOff {
@@ -304,7 +305,7 @@ func (a *App) execScript(ctx context.Context, id any, name, code string, sargs m
 	return scriptToolResult(id, res)
 }
 
-func (a *App) toolScripts(id any, args map[string]any, caller rpcCaller, control bool) map[string]any {
+func (a *App) toolScripts(ctx context.Context, id any, args map[string]any, caller rpcCaller, control bool) map[string]any {
 	action := optString(args, "action")
 	switch action {
 	case "list":
@@ -320,6 +321,7 @@ func (a *App) toolScripts(id any, args map[string]any, caller rpcCaller, control
 		if !ok {
 			return scriptToolResult(id, map[string]any{"error_code": "script_not_found", "error": "no saved script is named " + name})
 		}
+		noteFrom(ctx).script = s.Name
 		return scriptToolResult(id, map[string]any{"script": s})
 	case "save", "delete":
 	default:
@@ -338,6 +340,10 @@ func (a *App) toolScripts(id any, args map[string]any, caller rpcCaller, control
 	name := optString(args, "name")
 	if err := validateScriptName(name); err != nil {
 		return scriptArgError(id, err.Error())
+	}
+	// For the activity log: a name nothing is saved under is just text.
+	if s, ok := a.scripts.get(name); ok {
+		noteFrom(ctx).script = s.Name
 	}
 	approvalID := optString(args, "approval_id")
 	pol := a.scriptPolicy().EffectivePolicy
@@ -380,6 +386,7 @@ func (a *App) toolScripts(id any, args map[string]any, caller rpcCaller, control
 		if err != nil {
 			return scriptToolResult(id, map[string]any{"error_code": "script_save_failed", "error": err.Error()})
 		}
+		noteFrom(ctx).script = s.Name
 		log.Printf("[Script] saved %s (client=%s)", name, caller.ClientID)
 		return scriptToolResult(id, map[string]any{"saved": true, "script": s.summary()})
 	}

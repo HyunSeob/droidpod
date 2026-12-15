@@ -388,12 +388,16 @@
     <string name="activity_event_script_approved">脚本已批准</string>
     <string name="activity_event_script_denied">脚本请求已拒绝</string>
     <string name="activity_event_script_withdrawn">脚本批准已撤回</string>
+    <string name="activity_event_script_enabled">脚本已启用</string>
+    <string name="activity_event_script_disabled">脚本已停用</string>
+    <string name="activity_event_script_deleted">脚本已删除</string>
     <string name="activity_event_script_policy">脚本策略已改为：%1$s</string>
     <string name="activity_event_other">访问设置已更改</string>
     <string name="activity_policy_temp_full">限时完全允许</string>
     <string name="activity_result_done">完成</string>
     <string name="activity_result_not_sent">未发送</string>
     <string name="activity_result_failed">失败</string>
+    <string name="activity_result_sent_failed">发送操作后失败</string>
     <string name="activity_result_unknown">结果未知</string>
     <string name="dialog_clear_activity_title">清除最近活动？</string>
     <string name="dialog_clear_activity_message">这将删除此手机上的全部记录，且无法撤消。已连接的客户端不受影响。</string>

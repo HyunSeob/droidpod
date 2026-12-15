@@ -393,12 +393,16 @@
     <string name="activity_event_script_approved">Script aprobado</string>
     <string name="activity_event_script_denied">Solicitud de script rechazada</string>
     <string name="activity_event_script_withdrawn">Aprobación de script retirada</string>
+    <string name="activity_event_script_enabled">Script activado</string>
+    <string name="activity_event_script_disabled">Script desactivado</string>
+    <string name="activity_event_script_deleted">Script eliminado</string>
     <string name="activity_event_script_policy">Política de scripts cambiada a %1$s</string>
     <string name="activity_event_other">Ajuste de acceso cambiado</string>
     <string name="activity_policy_temp_full">Acceso completo por tiempo limitado</string>
     <string name="activity_result_done">Hecho</string>
     <string name="activity_result_not_sent">No enviado</string>
     <string name="activity_result_failed">Falló</string>
+    <string name="activity_result_sent_failed">Falló tras enviar una acción</string>
     <string name="activity_result_unknown">Resultado desconocido</string>
     <string name="dialog_clear_activity_title">¿Borrar la actividad reciente?</string>
     <string name="dialog_clear_activity_message">Esto elimina todo el registro de este teléfono. No se puede deshacer. Los clientes conectados no se ven afectados.</string>

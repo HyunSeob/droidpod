@@ -1,12 +1,22 @@
 package me.hyunseob.droidpod;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import android.app.AlertDialog;
 import android.os.SystemClock;
 import java.util.Arrays;
 import java.util.Collections;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.util.ReflectionHelpers;
 
 /** The Home tab once setup is done: every connection state, the warnings, the clients and the buttons. */
 @RunWith(RobolectricTestRunner.class)
@@ -285,6 +295,9 @@ public class HomeScreenTest {
     }
 
     private static final String ACTIVITY = "{\"ok\":true,\"entries\":["
+            + "{\"id\":8,\"kind\":\"script_deleted\",\"script\":\"old-job\",\"at\":1765500660000,\"last_at\":1765500660000,\"count\":1},"
+            + "{\"id\":7,\"kind\":\"call\",\"tool\":\"phone_script\",\"client_id\":\"client_0123456\",\"client_name\":\"Claude\",\"steps\":2,"
+            + "\"result\":\"sent_failed\",\"error_code\":\"script_error\",\"at\":1765500630000,\"last_at\":1765500630000,\"count\":1},"
             + "{\"id\":6,\"kind\":\"script_policy_changed\",\"detail\":\"saved_only\",\"at\":1765500600000,\"last_at\":1765500600000,\"count\":1},"
             + "{\"id\":5,\"kind\":\"call\",\"tool\":\"phone_status\",\"client_id\":\"client_0123456\",\"client_name\":\"Claude\","
             + "\"result\":\"ok\",\"at\":1765500000000,\"last_at\":1765500540000,\"count\":12},"
@@ -331,6 +344,34 @@ public class HomeScreenTest {
             s.confirmDialog().then("tsfunnel clears it").refresh().show("cleared");
             Golden.check("screen-home-activity", log.text());
         }
+    }
+
+    /** Closing the activity takes its dialogs along, and an answer that comes after that has nothing to change. */
+    @Test
+    public void recentActivityEndsWithTheScreen() throws Exception {
+        live();
+        try (FakeTsfunnel tsfunnel = new FakeTsfunnel().answer("/control/activity", 200, ACTIVITY)
+                .answer("/control/activity-clear", 200, "{\"ok\":true}")) {
+            ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).create();
+            ReflectionHelpers.callInstanceMethod(c.get(), "showActivity");
+            AlertDialog open = ShadowAlertDialog.getLatestAlertDialog();
+            ReflectionHelpers.callInstanceMethod(c.get(), "clearActivity");
+            assertTrue(open.isShowing());
+            c.destroy();
+            assertFalse(open.isShowing());
+            TestApp.settle();
+            assertFalse(open.isShowing());
+        }
+    }
+
+    /** Android 11 and 12 can capture the screen for a client but cannot keep one activity out of recents. */
+    @Test
+    @Config(sdk = {30, 32, 33})
+    public void theRecentsScreenShowsNoPictureOfTheApp() throws Exception {
+        live();
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).create().get();
+        int flags = a.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_SECURE;
+        assertEquals(android.os.Build.VERSION.SDK_INT < 33, flags != 0);
     }
 
     /** Writes the rows of the open activity dialog, and checks that all of it is under the id remote readers skip. */

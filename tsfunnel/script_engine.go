@@ -137,6 +137,7 @@ type scriptAbort struct {
 // cannot change it.
 type scriptFailure struct {
 	err     *goja.Object
+	code    string
 	summary string
 	hint    string
 }
@@ -451,6 +452,12 @@ func (s *scriptRun) finish(val goja.Value, ab *scriptAbort) map[string]any {
 		// easier to fix with the screen it failed on. A stop (pause,
 		// revoke, a protection, the time limit) gets none.
 		if ab.Thrown {
+			// The script can put any code on an error it throws, so the
+			// activity log gets the one the failing step itself gave.
+			noteFrom(s.parent).code = "script_error"
+			if ab.failure != nil {
+				noteFrom(s.parent).code = ab.failure.code
+			}
 			if sum := s.failureScreen(ab); sum != "" {
 				out["screen_summary"] = sum
 			}
@@ -1178,7 +1185,7 @@ func (s *scriptRun) throw(call, code, outcome, msg string, result map[string]any
 	if outcome != "" {
 		_ = obj.Set("outcome", outcome)
 	}
-	f := &scriptFailure{err: obj}
+	f := &scriptFailure{err: obj, code: code}
 	if code == "no_focused_field" {
 		f.hint, _ = result["hint"].(string)
 	}

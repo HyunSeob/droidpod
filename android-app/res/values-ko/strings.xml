@@ -385,12 +385,16 @@
     <string name="activity_event_script_approved">스크립트 승인</string>
     <string name="activity_event_script_denied">스크립트 요청 거절</string>
     <string name="activity_event_script_withdrawn">스크립트 승인 취소</string>
+    <string name="activity_event_script_enabled">스크립트 켜짐</string>
+    <string name="activity_event_script_disabled">스크립트 꺼짐</string>
+    <string name="activity_event_script_deleted">스크립트 삭제</string>
     <string name="activity_event_script_policy">스크립트 정책 변경: %1$s</string>
     <string name="activity_event_other">접근 설정 변경</string>
     <string name="activity_policy_temp_full">일정 시간 전체 허용</string>
     <string name="activity_result_done">완료</string>
     <string name="activity_result_not_sent">전송 안 됨</string>
     <string name="activity_result_failed">실패</string>
+    <string name="activity_result_sent_failed">입력 전송 후 실패</string>
     <string name="activity_result_unknown">결과 불명</string>
     <string name="dialog_clear_activity_title">최근 활동을 지울까요?</string>
     <string name="dialog_clear_activity_message">이 폰에 저장된 기록을 모두 삭제합니다. 되돌릴 수 없습니다. 연결된 클라이언트에는 영향이 없습니다.</string>

@@ -78,6 +78,16 @@ func (a *App) fetchPairingCode() (string, error) {
 // cannot all slip through before the first one is counted. When the result
 // is pairingLocked, the duration is how long the caller has to wait.
 func (a *App) checkPairingCode(input string) (pairingResult, time.Duration) {
+	result, wait, counted := a.tryPairingCode(input)
+	if counted != "" {
+		a.recordEvent(counted, "", "", "", "")
+	}
+	return result, wait
+}
+
+// tryPairingCode does the work of checkPairingCode. counted is the kind of
+// entry the activity log gets for a guess that was counted, or "".
+func (a *App) tryPairingCode(input string) (result pairingResult, wait time.Duration, counted string) {
 	want, err := a.pairingCode()
 	available := err == nil && isSixDigits(want)
 	got := normalizePairingCode(input)
@@ -87,11 +97,11 @@ func (a *App) checkPairingCode(input string) (pairingResult, time.Duration) {
 	defer a.mu.Unlock()
 
 	if now.Before(a.pairLockedUntil) {
-		return pairingLocked, a.pairLockedUntil.Sub(now)
+		return pairingLocked, a.pairLockedUntil.Sub(now), ""
 	}
 	if !available {
 		// Fail closed: without the phone's code nothing can be approved.
-		return pairingUnavailable, 0
+		return pairingUnavailable, 0, ""
 	}
 	if a.pairFailures > 0 && now.Sub(a.pairLastFailure) > pairingFailureDecay {
 		a.pairFailures = 0
@@ -101,15 +111,14 @@ func (a *App) checkPairingCode(input string) (pairingResult, time.Duration) {
 			a.pairFailures = 0
 			a.savePairingLocked()
 		}
-		return pairingOK, 0
+		return pairingOK, 0, ""
 	}
 
 	a.pairFailures++
 	a.pairLastFailure = now
 	if a.pairFailures < pairingFreeAttempts {
 		a.savePairingLocked()
-		a.recordEvent(activityPairingFailed, "", "", "", "")
-		return pairingMismatch, 0
+		return pairingMismatch, 0, activityPairingFailed
 	}
 	lock := pairingMaxLockout
 	if shift := a.pairFailures - pairingFreeAttempts; shift < 5 {
@@ -117,8 +126,7 @@ func (a *App) checkPairingCode(input string) (pairingResult, time.Duration) {
 	}
 	a.pairLockedUntil = now.Add(lock)
 	a.savePairingLocked()
-	a.recordEvent(activityPairingLocked, "", "", "", "")
-	return pairingLocked, lock
+	return pairingLocked, lock, activityPairingLocked
 }
 
 // pairingStatusLocked reports the limiter for the app. The count is shown as
@@ -551,6 +559,7 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 
 	// The client and its redirect target are checked before anything else:
 	// until they are known-good, errors must not be sent to redirect_uri.
+	gen := a.authGen.Load()
 	a.mu.Lock()
 	client, known := a.state.Clients[d.ClientID]
 	registeredCount := len(a.state.Clients)
@@ -599,29 +608,35 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	if !a.approvePairing(w, cat, d, r.PostForm.Get("pairing_code")) {
 		return
 	}
-	// Only when the owner asked for it does this browser stay signed in as
-	// the owner (/approve). The box is unticked by default: a
-	// browser on the phone itself must never hold the cookie, since an agent
-	// driving the phone could then approve its own requests.
-	if r.PostForm.Get("remember_owner") == "1" {
-		a.issueOwnerSession(w, r, "oauth")
-	}
-
 	u, err := url.Parse(d.RedirectURI)
 	if err != nil {
 		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: cat.T("err_redirect_invalid")})
 		return
 	}
 	code := randomB64(24)
-	a.mu.Lock()
-	a.authCodes[code] = AuthCodeRecord{
-		ClientID:      d.ClientID,
-		RedirectURI:   d.RedirectURI,
-		CodeChallenge: d.CodeChallenge,
-		Scope:         granted,
-		ExpiresAt:     a.now().Add(authCodeTTL).UnixMilli(),
+	if !a.unlessRevoked(gen, func() {
+		// Only when the owner asked for it does this browser stay signed in
+		// as the owner (/approve). The box is unticked by default: a browser
+		// on the phone itself must never hold the cookie, since an agent
+		// driving the phone could then approve its own requests.
+		if r.PostForm.Get("remember_owner") == "1" {
+			a.issueOwnerSession(w, r, "oauth")
+		}
+		a.mu.Lock()
+		a.authCodes[code] = AuthCodeRecord{
+			ClientID:      d.ClientID,
+			RedirectURI:   d.RedirectURI,
+			CodeChallenge: d.CodeChallenge,
+			Scope:         granted,
+			ExpiresAt:     a.now().Add(authCodeTTL).UnixMilli(),
+		}
+		a.mu.Unlock()
+		a.recordPaired(d.ClientID, client.ClientName, granted)
+	}) {
+		log.Printf("[OAuth] Rejected authorization: access was revoked meanwhile (client=%s)", d.ClientID)
+		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: cat.T("err_client_unregistered")})
+		return
 	}
-	a.mu.Unlock()
 	q := u.Query()
 	q.Set("code", code)
 	if d.State != "" {
@@ -629,7 +644,6 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	u.RawQuery = q.Encode()
 	log.Printf("[OAuth] Approved client=%s", d.ClientID)
-	a.recordPaired(d.ClientID, client.ClientName, granted)
 	http.Redirect(w, r, u.String(), http.StatusFound)
 }
 

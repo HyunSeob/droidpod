@@ -92,6 +92,10 @@ ScrollView
 > the log arrives
 == the log
   "Kept on this phone only. Screen content, typed text, notifications, app names and links are never recorded."
+  "Script deleted: old-job"
+    "Dec 12, 00:51" color=#FF9AA4B0
+  "Ran a script"
+    "Claude · client_0123456… · Dec 12, 00:50 · Failed after sending input · 2 steps (script_error)" color=#FFF0B072
   "Script policy set to Saved scripts only"
     "Dec 12, 00:50" color=#FF9AA4B0
   "Checked phone status ×12"

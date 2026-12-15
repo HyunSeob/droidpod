@@ -45,11 +45,16 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   when and how it ended, plus pairing, wrong codes, revokes, pauses and script decisions. It never holds an
   argument, screen content, typed text, a notification, an app name, a URL or script code: only a client's
   name and the start of its id, the tool, the outcome, an error code from a fixed list, the duration, and for
-  scripts the saved script's name and the number of steps. The last 500 calls and 100 access changes are kept
-  in the app's private storage, separately, and repeated calls that change nothing share one line, so reads
-  cannot push inputs out. A client that keeps sending inputs can still push out its older ones. Revoking,
+  scripts the saved script's name and the number of steps. A client picks its own name; one that holds a link
+  or a package name is left out, and the entry goes by the client's id. The list shows the last 400 calls
+  that sent input or changed something, 100 other calls, 100 access changes and 20 wrong codes. Each has its
+  own limit, so reads cannot push inputs out and wrong codes cannot push access changes out; a client that
+  keeps sending inputs can still push out older ones. The file is in the app's private storage, and entries
+  that left the list can stay in it until it is next compacted, at 1,240 lines at the latest. Revoking,
   restarting and resetting the Tailscale node keep the log; **Clear** deletes it. It can be read and cleared
   only on the phone: there is no tool for it, and screen trees leave the list out.
+- **Recents screen.** DroidPod's window is kept out of the app switcher's thumbnails, which a screenshot could
+  otherwise capture. On Android 11 and 12 this also blocks your own screenshots of the DroidPod app.
 - **Loopback control plane.** The app and the embedded server talk over `127.0.0.1` with a random secret
   generated at every app start. None of it is reachable through the Funnel or the tailnet, and the webhook
   sender refuses to connect to loopback addresses.

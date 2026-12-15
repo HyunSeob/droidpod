@@ -680,3 +680,17 @@ func TestScreenshotZoom(t *testing.T) {
 		t.Errorf("incorrect zoom metadata: %v", meta)
 	}
 }
+
+func TestUnknownOutcomeHintPreservesReplyLookup(t *testing.T) {
+	for _, code := range []string{"in_flight", "paused", "ime_text_unavailable"} {
+		result := map[string]any{"outcome": outcomeUnknown}
+		addHint(result, code)
+		want := unknownHint
+		if code == "in_flight" {
+			want = errorHints[code]
+		}
+		if result["hint"] != want {
+			t.Errorf("%s: got %v, want %s", code, result["hint"], want)
+		}
+	}
+}

@@ -112,6 +112,16 @@ public class ScreenshotTest {
                 () -> Screenshot.create(1080, 2400, options, narrow)).code);
     }
 
+    @Test public void optionalNullValuesBehaveLikeOmittedFields() throws Exception {
+        JSONObject options = new JSONObject().put("grid", JSONObject.NULL)
+                .put("crop", JSONObject.NULL).put("grid_step", JSONObject.NULL);
+        Screenshot plain = Screenshot.create(1080, 2400, options, null);
+        assertEquals(0, plain.step);
+        assertEquals(540, plain.width);
+        assertEquals(1200, plain.height);
+        assertEquals(20, Screenshot.create(1080, 2400, options.put("grid_step", 20), null).step);
+    }
+
     @Test public void rejectsMalformedRequestsBeforeCapture() throws Exception {
         for (JSONObject bad : new JSONObject[] {
                 new JSONObject().put("grid_step", 9), new JSONObject().put("grid_step", 201),

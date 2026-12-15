@@ -232,7 +232,9 @@ return {total: total, count: items.length};
 - **Type:** by default, use a focused field, `node_id` or `target`. Otherwise expect `no_focused_field`
   with candidates. See [editors missing from the tree](#editors-missing-from-the-tree) for the optional
   fallback. Node edits replace text and report previous nonblank text as `value_before` except for passwords.
-  Password edits omit both values, report `value_matches: null` and skip automatic submission. `submit` runs only a real IME action; a
+  Password nodes omit both values. Their `value_matches` checks only the displayed character count.
+  A matching count permits an explicitly requested `submit` but cannot verify the password.
+  `submit` runs only a real IME action. A
   multiline chat box answers `submit_sent: false`, `submit_reason: "no_ime_action"` rather than inserting a
   newline, so the agent clicks the app's send button instead.
 - **Notification reply:** the `reply_key` is bound to the conversation and re-checked against the live

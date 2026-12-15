@@ -159,7 +159,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_type",
-		"description": "Set the text of the focused input field, of node_id, or of the field the target selector names (any Unicode text). Replaces text by default; append:true adds to it. Node edits report value and any prior value_before except passwords. Check value_matches (null if unverified). submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted to submit only. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no focused field the default is not_sent / no_focused_field with candidates.",
+		"description": "Set the text of the focused input field, of node_id, or of the field the target selector names (any Unicode text). Replaces text by default; append:true adds to it. Node edits report value and any prior value_before except passwords. Check value_matches (null if unverified, length only for password nodes). submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted to submit only. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no focused field the default is not_sent / no_focused_field with candidates.",
 		"inputSchema": schema(nil, map[string]any{
 			"text":         prop("string", "Text to enter. Optional when submit is true."),
 			"node_id":      prop("integer", "Input field from the latest tree. Default: the focused field."),

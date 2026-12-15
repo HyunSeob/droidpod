@@ -7,6 +7,7 @@ import android.graphics.Rect;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.accessibility.AccessibilityWindowInfo;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.SurroundingText;
 import org.json.JSONObject;
@@ -33,7 +34,7 @@ public class DirectInputTest {
         int reads, writes, submits, start = 2, end = 2, offset;
         boolean ignoreSelection, ignoreCommit;
         int nullAt;
-        Runnable onRead;
+        Runnable onRead, onCommit;
 
         public SurroundingText read(int limit) {
             reads++;
@@ -48,6 +49,7 @@ public class DirectInputTest {
             if (ignoreCommit) return;
             value = value.substring(0, Math.min(start, end)) + text + value.substring(Math.max(start, end));
             start = end = value.length();
+            if (onCommit != null) onCommit.run();
         }
         public void submit(int action) {
             assertEquals(SEARCH, action);
@@ -163,6 +165,103 @@ public class DirectInputTest {
         assertEquals("before", result.getString("value_before"));
         assertTrue(result.getBoolean("value_matches"));
         assertEquals(0, connection.reads);
+    }
+
+    // Let the service finish its bounded waits for a delayed editor or a mismatching field.
+    private JSONObject typeWithClock() throws Exception {
+        Thread clock = new Thread(() -> {
+            try {
+                while (!Thread.currentThread().isInterrupted()) {
+                    Thread.sleep(5);
+                    org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(25));
+                }
+            } catch (InterruptedException done) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        clock.start();
+        try {
+            return type();
+        } finally {
+            clock.interrupt();
+            clock.join(1000);
+        }
+    }
+
+    @Test public void passwordSubmitRequiresMatchingDisplayedLength() throws Exception {
+        Node field = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus().password();
+        field.info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER);
+        a.clear().app("Login", field);
+        a.service.captureScreen(new JSONObject());
+        bind(APP, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, EditorInfo.IME_ACTION_DONE);
+        request.remove("ime_fallback");
+        request.put("node_id", 1001).put("text", "a👋b");
+        int[] enters = {0};
+        shadowOf(field.info).setOnPerformActionListener((action, args) -> {
+            if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
+                field.text("•••");
+                return true;
+            }
+            if (action != AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId()) return false;
+            enters[0]++;
+            return true;
+        });
+        JSONObject ok = typeWithClock();
+        assertTrue(ok.toString(), ok.getBoolean("value_matches"));
+        assertTrue(ok.getBoolean("submit_sent"));
+        assertTrue(ok.getBoolean("value_masked"));
+        assertFalse(ok.has("value") || ok.has("value_before"));
+        assertEquals(1, enters[0]);
+        request.put("text", "longer");
+        JSONObject mismatch = typeWithClock();
+        assertFalse(mismatch.getBoolean("value_matches"));
+        assertFalse(mismatch.getBoolean("submit_sent"));
+        assertEquals(1, enters[0]);
+        assertEquals(0, connection.reads);
+    }
+
+    @Test public void oldPasswordSessionDoesNotFollowFocusIntoUsername() throws Exception {
+        Node field = Node.of(APP, "EditText", 0, 0, 320, 100).edit().text("user");
+        a.clear().app("Login", field);
+        a.service.captureScreen(new JSONObject());
+        bind(APP, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, SEARCH);
+        shadowOf(field.info).setOnPerformActionListener((action, args) -> {
+            if (action == AccessibilityNodeInfo.ACTION_FOCUS) field.focus();
+            else if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
+                field.text(args.getCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE).toString());
+            } else return false;
+            return true;
+        });
+        request.put("node_id", 1001).put("submit", false).put("append", true).put("text", "123");
+        JSONObject result = typeWithClock();
+        assertEquals(result.toString(), "user123", result.optString("value"));
+        assertFalse(result.has("value_masked"));
+        assertEquals(0, connection.reads);
+    }
+
+    @Test public void nodeConnectionUsesNodeVerificationForNumbersLongAndFormattedValues() throws Exception {
+        Node field = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus().text(connection.value);
+        a.clear().app("Editor", field);
+        a.service.captureScreen(new JSONObject());
+        request.remove("ime_fallback");
+        request.put("node_id", 1001).put("submit", false);
+        shadowOf(field.info).setOnPerformActionListener((action, args) -> false);
+        connection.onCommit = () -> field.text(connection.value);
+        for (int inputType : new int[] {InputType.TYPE_CLASS_NUMBER, InputType.TYPE_CLASS_PHONE,
+                InputType.TYPE_NULL, InputType.TYPE_CLASS_TEXT}) {
+            bind(APP, inputType, SEARCH);
+            request.put("text", inputType == InputType.TYPE_CLASS_TEXT ? "x".repeat(5000) : "12345");
+            JSONObject result = typeWithClock();
+            assertEquals(result.toString(), "ime_commit", result.optString("method"));
+            assertTrue(result.getBoolean("value_matches"));
+        }
+        connection.onCommit = () -> field.text("FORMATTED");
+        request.put("submit", true).put("text", "formatted");
+        JSONObject result = typeWithClock();
+        assertEquals("sent", result.getString("outcome"));
+        assertEquals("FORMATTED", result.getString("value"));
+        assertFalse(result.getBoolean("value_matches"));
+        assertFalse(result.getBoolean("submit_sent"));
     }
 
     @Test public void verifyWindowAndPackage() throws Exception {

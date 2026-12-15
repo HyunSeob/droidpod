@@ -46,16 +46,16 @@ final class Screenshot {
     }
 
     static Screenshot create(int w, int h, JSONObject p, Screenshot last) throws BridgeException {
-        if (p.has("grid") && !(p.opt("grid") instanceof Boolean)) {
+        if (!p.isNull("grid") && !(p.opt("grid") instanceof Boolean)) {
             throw BridgeException.failed("invalid_args", "grid must be a boolean.");
         }
-        boolean grid = p.optBoolean("grid", p.has("grid_step"));
-        if (!grid && p.has("grid_step")) {
+        boolean grid = p.optBoolean("grid", !p.isNull("grid_step"));
+        if (!grid && !p.isNull("grid_step")) {
             throw BridgeException.failed("invalid_args", "grid_step conflicts with grid:false.");
         }
-        int step = p.has("grid_step") ? integer(p, "grid_step", 10, 200) : grid ? -1 : 0;
+        int step = !p.isNull("grid_step") ? integer(p, "grid_step", 10, 200) : grid ? -1 : 0;
         Rect region = null;
-        if (p.has("crop")) {
+        if (!p.isNull("crop")) {
             JSONObject c = p.optJSONObject("crop");
             if (c == null) throw BridgeException.failed("invalid_args", "crop needs x, y, width and height.");
             String space = c.optString("coord_space", "screen");

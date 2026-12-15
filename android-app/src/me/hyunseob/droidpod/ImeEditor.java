@@ -8,7 +8,8 @@ import android.view.inputmethod.SurroundingText;
 /** One startInput, including restarts. Never reacquire a connection halfway through a write. */
 final class ImeEditor {
     // Reject capped replies, including a long selection (not bounded by the before/after counts).
-    private static final int LIMIT = 4096;
+    private static final int DIRECT_LIMIT = 4096;
+    private static final int NODE_LIMIT = 100000;
 
     interface Connection {
         SurroundingText read(int limit);
@@ -55,15 +56,15 @@ final class ImeEditor {
                 || action == EditorInfo.IME_ACTION_DONE);
     }
 
-    private SurroundingText read(Check check) throws BridgeException {
+    private SurroundingText read(Check check, int limit) throws BridgeException {
         check.check();
-        SurroundingText st = connection.read(LIMIT);
+        SurroundingText st = connection.read(limit);
         check.check();
         if (st == null || st.getText() == null) {
             throw BridgeException.notSent("ime_text_unavailable", "The editor did not supply surrounding text.");
         }
         int n = st.getText().length();
-        if (st.getOffset() != 0 || n >= LIMIT || Math.min(st.getSelectionStart(), st.getSelectionEnd()) < 0
+        if (st.getOffset() != 0 || n >= limit || Math.min(st.getSelectionStart(), st.getSelectionEnd()) < 0
                 || Math.max(st.getSelectionStart(), st.getSelectionEnd()) > n) {
             throw BridgeException.notSent("ime_text_incomplete", "Cannot establish the editor's text range.");
         }
@@ -79,9 +80,11 @@ final class ImeEditor {
         if (password) throw BridgeException.notSent("ime_password", "Cannot edit a password through the input connection.");
         boolean touched = false;
         try {
-            String before = read(check).getText().toString();
-            if ((nodeValue != null && !before.equals(nodeValue)) || text.length() >= LIMIT
-                    || (append && before.length() + text.length() >= LIMIT)) {
+            boolean direct = nodeValue == null;
+            int limit = direct ? DIRECT_LIMIT : Math.min(NODE_LIMIT, nodeValue.length() + 1);
+            String before = read(check, limit).getText().toString();
+            if (direct ? text.length() >= DIRECT_LIMIT - (append ? before.length() : 0)
+                    : !before.equals(nodeValue)) {
                 throw BridgeException.notSent("ime_text_incomplete", "Cannot verify the complete edit.");
             }
             // A short prefix at offset zero does not establish the end. Ask the app to
@@ -89,21 +92,24 @@ final class ImeEditor {
             check.check();
             touched = true;
             connection.selectAll();
-            SurroundingText all = read(check);
+            SurroundingText all = read(check, limit);
             int n = before.length();
             if (!before.contentEquals(all.getText()) || Math.min(all.getSelectionStart(), all.getSelectionEnd()) != 0
                     || Math.max(all.getSelectionStart(), all.getSelectionEnd()) != n) throw uncertain();
             if (append && n > 0) {
                 check.check();
                 connection.select(n, n);
-                SurroundingText end = read(check);
+                SurroundingText end = read(check, limit);
                 if (end.getSelectionStart() != n || end.getSelectionEnd() != n
                         || !before.contentEquals(end.getText())) throw uncertain();
             }
             check.check();
             connection.commit(text);
+            // Node edits have their own asynchronous verification. A formatter may
+            // change the result, which is a delivered edit with value_matches=false.
+            if (!direct) return true;
             String expected = append ? before + text : text;
-            SurroundingText after = read(check);
+            SurroundingText after = read(check, limit);
             if (!expected.contentEquals(after.getText())) return false;
             if (after.getSelectionStart() != expected.length() || after.getSelectionEnd() != expected.length()) {
                 throw uncertain();

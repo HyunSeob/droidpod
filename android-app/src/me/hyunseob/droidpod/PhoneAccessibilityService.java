@@ -1755,12 +1755,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         };
     }
 
-    private ImeEditor editorFor(AccessibilityNodeInfo target, long waitMs) {
+    private ImeEditor editorFor(AccessibilityNodeInfo target, ImeEditor previous, long waitMs) {
         if (Build.VERSION.SDK_INT < 33 || target.getPackageName() == null) return null;
         long end = now() + waitMs;
         while (true) {
             ImeEditor e = currentEditor;
-            if (e != null && e.pkg != null && !e.pkg.isEmpty() && e.pkg.contentEquals(target.getPackageName())) return e;
+            if (e != null && e != previous && e.pkg != null && !e.pkg.isEmpty()
+                    && e.pkg.contentEquals(target.getPackageName())) return e;
             if (now() >= end) return null;
             sleep(50);
         }
@@ -1796,13 +1797,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return found;
     }
 
-    private void checkEditor(ImeEditor e, int windowId, AccessibilityNodeInfo target, long deadline)
+    private void checkEditor(ImeEditor e, int windowId, AccessibilityNodeInfo target, long deadline, boolean submitting)
             throws BridgeException {
         guardInput(false);
         recheckScreen();
         if (!editorWindow(e, windowId, target == null) || (target != null
                 && (!target.refresh() || !target.isFocused() || !target.isEnabled() || !target.isVisibleToUser()
-                || isProtectedNode(target) || isPasswordNode(target) || !e.pkg.equals(str(target.getPackageName()))))
+                || isProtectedNode(target) || (!submitting && isPasswordNode(target))
+                || !e.pkg.equals(str(target.getPackageName()))))
                 || currentEditor != e || now() >= deadline) {
             throw BridgeException.notSent("ime_changed", "The editor is no longer available.");
         }
@@ -1816,7 +1818,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
         Snapshot before = snapshot();
         long at = now();
-        ImeEditor.Check check = () -> checkEditor(e, windowId, null, deadline);
+        ImeEditor.Check check = () -> checkEditor(e, windowId, null, deadline, false);
         boolean matches;
         try {
             matches = e.write(text, append, null, check);
@@ -1998,6 +2000,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         JSONObject out = new JSONObject();
         long at = now();
 
+        // A focus action can finish before onStartInput arrives for the new field.
+        // Never use the previous field's session, even within the same package.
+        ImeEditor previous = target.isFocused() ? null : currentEditor;
         if (!target.isFocused()) {
             target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
             if (!waitFocused(target, 300)) {
@@ -2006,8 +2011,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
         }
 
+        ImeEditor fieldEditor = target.isFocused() ? editorFor(target, previous, previous == null ? 0 : 200) : null;
         recheckScreen();
-        ImeEditor fieldEditor = target.isFocused() ? editorFor(target, 0) : null;
         boolean password = isPasswordNode(target) || (fieldEditor != null && fieldEditor.password);
         String valueBefore = password ? "" : realText(target);
         boolean matches = true;
@@ -2030,12 +2035,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             .withScreen();
                 }
                 at = now();
-                ImeEditor editor = password ? null : editorFor(target, 400);
-                if (editor != null && !editor.password && editor.textEditor && target.isFocused()) {
+                ImeEditor editor = password ? null : editorFor(target, previous, 400);
+                if (editor != null && !editor.password && target.isFocused()) {
                     int windowId = target.getWindowId();
-                    if (!editor.write(text, append, valueBefore, () -> checkEditor(editor, windowId, target, deadline))) {
-                        throw BridgeException.unknown("ime_unverified", "Could not verify the text.");
-                    }
+                    editor.write(text, append, valueBefore,
+                            () -> checkEditor(editor, windowId, target, deadline, false));
                     ok = true;
                     method = "ime_commit";
                 }
@@ -2057,14 +2061,19 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     gone = true;
                     break;
                 }
-                ImeEditor active = editorFor(target, 0);
+                ImeEditor active = editorFor(target, previous, 0);
                 if (password || isPasswordNode(target) || (active != null && active.password)) {
                     password = true;
-                    matches = false;
-                    break;
+                    // Preserve the node contract: compare only displayed length. Never
+                    // copy, return or query surrounding text for a password.
+                    CharSequence shown = target.getText();
+                    matches = shown != null && !target.isShowingHintText()
+                            && Character.codePointCount(shown, 0, shown.length())
+                            == finalText.codePointCount(0, finalText.length());
+                } else {
+                    value = realText(target);
+                    matches = normalize(value).equals(expected);
                 }
-                value = realText(target);
-                matches = normalize(value).equals(expected);
                 if (matches || now() >= end) break;
                 sleep(50);
             }
@@ -2073,7 +2082,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 out.put("value_matches", JSONObject.NULL);
                 out.put("field_gone", true);
             } else {
-                if (password) out.put("value_masked", true).put("value_matches", JSONObject.NULL);
+                if (password) out.put("value_masked", true).put("value_matches", matches);
                 else out.put("value", clip(value, 500)).put("value_matches", matches);
             }
             if (!password && !valueBefore.trim().isEmpty()) {
@@ -2090,7 +2099,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 reason = password ? "value_unverified" : "value_mismatch";
             } else {
                 target.refresh();
-                ime = editorFor(target, 500);
+                ime = editorFor(target, previous, 500);
                 boolean imeEnter = Build.VERSION.SDK_INT >= 30
                         && hasAction(target, AccessibilityAction.ACTION_IME_ENTER.getId());
                 // A multiline field (a chat box) turns "enter" into a newline;
@@ -2124,7 +2133,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     ok = target.performAction(AccessibilityAction.ACTION_IME_ENTER.getId());
                 } else {
                     try {
-                        checkEditor(ime, target.getWindowId(), target, deadline);
+                        checkEditor(ime, target.getWindowId(), target, deadline, true);
                     } catch (BridgeException ex) {
                         if (text == null) throw ex;
                         return out.put("error_code", ex.code).put("error", ex.getMessage())

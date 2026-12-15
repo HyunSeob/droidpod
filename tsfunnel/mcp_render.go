@@ -59,7 +59,7 @@ func addHint(m map[string]any, code string) {
 	if _, has := m["hint"]; has {
 		return
 	}
-	if m["outcome"] == outcomeUnknown {
+	if m["outcome"] == outcomeUnknown && code != "in_flight" {
 		m["hint"] = unknownHint
 	} else if h, ok := errorHints[code]; ok {
 		m["hint"] = h

@@ -37,12 +37,22 @@ const (
 	minScriptTimeout      = time.Second
 	defaultScriptMutating = 30
 	maxScriptMutating     = 60
-	maxScriptSleep        = 5 * time.Second
-	maxScriptLogLines     = 200
-	maxScriptLogBytes     = 16 << 10
-	maxScriptOutputs      = 100
-	maxScriptResultBytes  = 256 << 10
-	maxScriptCallStack    = 256
+	// maxScriptInputAttempts caps every input a script tries, sent or
+	// not. An input answered not_sent reached nothing and does not count
+	// against MaxMutating, so this is what ends a loop of refused inputs.
+	maxScriptInputAttempts = 120
+	// failureReadBudget bounds the one screen read taken after a script
+	// fails, when the failing step brought no screen of its own.
+	failureReadBudget    = 3 * time.Second
+	minFailureReadBudget = time.Second
+	failureReadMaxNodes  = 60
+	maxScreenSummary     = 8 << 10
+	maxScriptSleep       = 5 * time.Second
+	maxScriptLogLines    = 200
+	maxScriptLogBytes    = 16 << 10
+	maxScriptOutputs     = 100
+	maxScriptResultBytes = 256 << 10
+	maxScriptCallStack   = 256
 	// scriptHeapGrowth is how far the heap may grow while a script runs
 	// before it is stopped. The check samples, so a single huge allocation
 	// can still get through; it is there for the loop that builds up.
@@ -112,6 +122,22 @@ type scriptAbort struct {
 	Code    string
 	Message string
 	Call    string
+	// Thrown marks an end by an uncaught JS error (a failing step, or the
+	// script's own throw), as opposed to a stop a try/catch cannot catch.
+	Thrown bool
+	// failure is the phone step whose Error ended the script, when the
+	// uncaught value is that very Error instance (see classify).
+	failure *scriptFailure
+}
+
+// scriptFailure is the last error a phone function threw: the Error object
+// itself, so an end can be matched to it by identity, and the screen its
+// result carried, rendered at throw time. The summary is a Go string the
+// script never sees, so what the script does to e.result afterwards
+// cannot change it.
+type scriptFailure struct {
+	err     *goja.Object
+	summary string
 }
 
 type scriptRun struct {
@@ -126,8 +152,10 @@ type scriptRun struct {
 
 	calls     int
 	mutating  int
+	attempts  int
 	delivered int
 	uncertain bool
+	failure   *scriptFailure
 
 	logs        []string
 	logBytes    int
@@ -298,7 +326,17 @@ func (s *scriptRun) classify(err error) *scriptAbort {
 	}
 	var ex *goja.Exception
 	if errors.As(err, &ex) {
-		return s.safeExceptionAbort(ex)
+		ab := s.safeExceptionAbort(ex)
+		ab.Thrown = true
+		// Only the exact Error a phone step threw carries that step's
+		// screen: a caught one is not reused for a later error, even one
+		// with the same code.
+		if f := s.failure; f != nil {
+			if obj, ok := ex.Value().(*goja.Object); ok && obj == f.err {
+				ab.failure = f
+			}
+		}
+		return ab
 	}
 	return &scriptAbort{Code: "script_error", Message: clipRunes(err.Error(), 1000)}
 }
@@ -381,7 +419,6 @@ func (s *scriptRun) finish(val goja.Value, ab *scriptAbort) map[string]any {
 		"ok":             ab == nil,
 		"calls":          s.calls,
 		"mutating_calls": s.mutating,
-		"duration_ms":    time.Since(s.start).Milliseconds(),
 		"outputs":        s.outputs,
 		"logs":           s.logs,
 	}
@@ -400,16 +437,105 @@ func (s *scriptRun) finish(val goja.Value, ab *scriptAbort) map[string]any {
 		if ab.Call != "" {
 			out["failed_call"] = ab.Call
 		}
+		// A step that failed (no_match, wait_timeout, a script error) is
+		// easier to fix with the screen it failed on. A stop (pause,
+		// revoke, a protection, the time limit) gets none.
+		if ab.Thrown {
+			if sum := s.failureScreen(ab); sum != "" {
+				out["screen_summary"] = sum
+			}
+		}
 	}
+	// Measured after the failure read, which is part of the run.
+	out["duration_ms"] = time.Since(s.start).Milliseconds()
 	// A result too big for a tool answer is dropped, not cut into
-	// something that no longer parses.
-	if b, err := json.Marshal(out); err != nil || len(b) > maxScriptResultBytes {
+	// something that no longer parses. The screen summary goes first, so
+	// the outputs and logs stay whenever they fit without it.
+	if !fitsScriptResult(out) {
+		delete(out, "screen_summary")
+	}
+	if !fitsScriptResult(out) {
 		out["result"] = nil
 		out["outputs"] = map[string]any{}
 		out["logs"] = []string{}
 		out["result_truncated"] = true
 	}
 	return out
+}
+
+func fitsScriptResult(out map[string]any) bool {
+	b, err := json.Marshal(out)
+	return err == nil && len(b) <= maxScriptResultBytes
+}
+
+// canExposeScreen reports whether the script is still allowed to return a
+// failure screen summary (neither stopped, cancelled, paused, off, nor revoked).
+func (s *scriptRun) canExposeScreen() bool {
+	return s.aborted() == nil && s.ctx.Err() == nil && !s.a.isPaused() &&
+		s.a.scriptPolicy().Policy != scriptPolicyOff &&
+		!revokedContext(s.ctx) && !s.a.callerRevoked(s.opts.Caller)
+}
+
+// failureScreen is the screen a failed script ended on, as compact text:
+// the screen the failing step's own result carried, or else one read taken
+// now, while the script still holds the screen lease. It is "" when the
+// script was stopped, the phone is paused, access was revoked, scripting
+// was switched off, no time is left, or the read itself was refused (a
+// protected app, DroidPod's own screen, a locked phone).
+func (s *scriptRun) failureScreen(ab *scriptAbort) string {
+	// The checks come before any screen is shown, the one the failing step
+	// already brought included: a pause or revoke after it hides it too.
+	if !s.canExposeScreen() {
+		return ""
+	}
+	if f := ab.failure; f != nil && f.summary != "" {
+		return f.summary
+	}
+	if s.vm == nil {
+		return ""
+	}
+	left := time.Until(s.end) - scriptStepReserve
+	if left < minFailureReadBudget {
+		return ""
+	}
+	if left > failureReadBudget {
+		left = failureReadBudget
+	}
+	res, err := s.a.callPhoneRPCBudget(s.ctx, "get_tree", map[string]any{"max_nodes": failureReadMaxNodes},
+		s.opts.Caller, s.opts.LeaseTTLMs, left.Milliseconds())
+	if err != nil || !s.canExposeScreen() {
+		return ""
+	}
+	var m map[string]any
+	if json.Unmarshal(res, &m) != nil || m == nil {
+		return ""
+	}
+	if code, _ := m["error_code"].(string); code != "" || nestedFatalCode(m) != "" {
+		return ""
+	}
+	sc, _ := m["screen"].(map[string]any)
+	if sc == nil {
+		return ""
+	}
+	return summarizeScreen(sc)
+}
+
+// summarizeScreen renders a screen the way tool results show it, cut at a
+// line boundary to maxScreenSummary bytes. A screen a guard blanked
+// (screen.error) carries no tree and is rendered with its note only.
+func summarizeScreen(sc map[string]any) string {
+	if code, _ := sc["error"].(string); scriptFatalCodes[code] && code != "blocked_app" {
+		return ""
+	}
+	text := renderScreen(sc)
+	if len(text) <= maxScreenSummary {
+		return text
+	}
+	cut := strings.LastIndexByte(text[:maxScreenSummary], '\n')
+	if cut <= 0 {
+		cut = maxScreenSummary
+	}
+	return strings.ToValidUTF8(text[:cut], "") + "\n…"
 }
 
 // ---------------------------------------------------------------- export
@@ -703,7 +829,16 @@ func (s *scriptRun) install() error {
 		}, nil),
 		"wait": phone("wait", "wait", false, func(call goja.FunctionCall) map[string]any {
 			p := map[string]any{"return_tree": false}
-			mergeInto(p, s.objArg(call.Argument(0)))
+			// wait("Done") is wait({text: "Done"}); an object is a condition
+			// or a selector, and a second object adds options (timeout_ms).
+			if arg := call.Argument(0); arg != nil && !goja.IsUndefined(arg) && !goja.IsNull(arg) {
+				if _, isObj := arg.(*goja.Object); isObj {
+					mergeInto(p, s.objArg(arg))
+				} else {
+					p["text"] = arg.String()
+				}
+			}
+			mergeInto(p, s.objArg(call.Argument(1)))
 			return p
 		}, func(res map[string]any) goja.Value {
 			if m, _ := res["matched"].(bool); !m {
@@ -767,6 +902,13 @@ const scriptPrelude = `
   g.console = Object.freeze({ log: log, info: log, warn: log, error: log, debug: log });
   g.readField = function (selector, opts) {
     opts = opts || {};
+    var take = opts.take;
+    if (take !== undefined && take !== null &&
+        ['text', 'desc', 'hint', 'res_id', 'class'].indexOf(take) < 0) {
+      var bad = new Error('readField: take must be one of text, desc, hint, res_id, class');
+      bad.code = 'invalid_args'; bad.outcome = 'not_sent'; bad.call = 'readField';
+      throw bad;
+    }
     var r = g.find(selector);
     var i = opts.index || 0;
     if (!r || !r.matches || r.matches.length <= i) {
@@ -775,7 +917,7 @@ const scriptPrelude = `
       throw e;
     }
     var m = r.matches[i];
-    var v = opts.take ? (m[opts.take] || '') : (m.text || m.desc || '');
+    var v = take ? (m[take] || '') : (m.text || m.desc || '');
     if (opts.regex) {
       var mm = new RegExp(opts.regex, opts.flags || '').exec(v);
       if (!mm) return null;
@@ -867,6 +1009,10 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		s.stop("script_action_limit", fmt.Sprintf("the script reached its limit of %d inputs", s.opts.MaxMutating), name)
 		return nil
 	}
+	if mutating && s.attempts >= maxScriptInputAttempts {
+		s.stop("script_action_limit", fmt.Sprintf("the script tried %d inputs, the most it may try", maxScriptInputAttempts), name)
+		return nil
+	}
 	left := time.Until(s.end) - scriptStepReserve
 	if left < 200*time.Millisecond {
 		s.stop("script_timeout", fmt.Sprintf("the script ran longer than %s", s.opts.Timeout), name)
@@ -875,6 +1021,14 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 	s.calls++
 	if mutating {
 		s.mutating++
+		s.attempts++
+	}
+	// An input the phone answered not_sent reached nothing: it gives back
+	// its place under MaxMutating (attempts still counts it).
+	notSent := func(outcome string) {
+		if mutating && outcome == outcomeNotSent && s.mutating > 0 {
+			s.mutating--
+		}
 	}
 	s.lastCall = name
 	res, err := s.a.callPhoneRPCBudget(s.ctx, action, params, s.opts.Caller, s.opts.LeaseTTLMs, left.Milliseconds())
@@ -891,6 +1045,7 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		if !errors.As(err, &pe) {
 			pe = &phoneError{outcomeUnknown, "bridge_error", err.Error()}
 		}
+		notSent(pe.Outcome)
 		if pe.Outcome == outcomeUnknown {
 			if mutating {
 				s.uncertain = true
@@ -918,6 +1073,7 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		return nil
 	}
 	outcome, _ := m["outcome"].(string)
+	notSent(outcome)
 	if mutating {
 		switch outcome {
 		case outcomeSent:
@@ -1000,12 +1156,17 @@ func (s *scriptRun) throw(call, code, outcome, msg string, result map[string]any
 	if outcome != "" {
 		_ = obj.Set("outcome", outcome)
 	}
-	if h, ok := errorHints[code]; ok {
+	if h := hintFor(code, result); h != "" {
 		_ = obj.Set("hint", h)
+	}
+	f := &scriptFailure{err: obj}
+	if sc, ok := result["screen"].(map[string]any); ok {
+		f.summary = summarizeScreen(sc)
 	}
 	if result != nil {
 		_ = obj.Set("result", result)
 	}
+	s.failure = f
 	panic(obj)
 }
 

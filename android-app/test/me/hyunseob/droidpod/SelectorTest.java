@@ -17,6 +17,8 @@ final class SelectorTest {
         regexInputIsCapped();
         runawayRegexIsCut();
         withinString();
+        unicodeSpacesCompareAsSpaces();
+        blankKeysAreLeftOut();
         readingOrder();
         readingOrderIsTransitive();
         describeNamesKeys();
@@ -66,6 +68,13 @@ final class SelectorTest {
         Check.that(sel(null, null, null, null, null, "edittext").classMatches("android.widget.EditText"), "short class, any case");
         Check.that(sel(null, null, null, null, null, "android.widget.EditText").classMatches("android.widget.EditText"), "full class");
         Check.that(sel(null, null, null, null, null, "Inner").classMatches("com.app.Outer$Inner"), "nested class");
+        Check.that(sel(null, null, null, null, null, "RadialTimePickerView$RadialPickerTouchHelper")
+                .classMatches("android.widget.RadialTimePickerView$RadialPickerTouchHelper"),
+                "nested class as the tree shows it (Outer$Inner)");
+        Check.that(sel(null, null, null, null, null, "radialtimepickerview$radialpickertouchhelper")
+                .classMatches("android.widget.RadialTimePickerView$RadialPickerTouchHelper"), "Outer$Inner, any case");
+        Check.that(!sel(null, null, null, null, null, "RadialTimePickerView")
+                .classMatches("android.widget.RadialTimePickerView$RadialPickerTouchHelper"), "the outer class alone does not match");
         Check.that(!sel(null, null, null, null, null, "Edit").classMatches("android.widget.EditText"), "class is not a substring match");
     }
 
@@ -169,6 +178,45 @@ final class SelectorTest {
         long ms = (System.nanoTime() - t0) / 1_000_000;
         Check.that(timedOut, "catastrophic backtracking runs into the clock");
         Check.that(ms < 2000, "and stops quickly (" + ms + "ms)");
+    }
+
+    private static void unicodeSpacesCompareAsSpaces() {
+        Selector s = sel("\uc624\uc804 7:45", null, null, null, null, null);
+        Check.eq(Selector.EXACT, s.match("\uc624\uc804\u200a7:45", "", "", "", ""), "hair space");
+        Check.eq(Selector.EXACT, s.match("\uc624\uc804\u202f7:45", "", "", "", ""), "narrow no-break space");
+        Check.eq(Selector.EXACT, s.match("\uc624\uc804\u00a0 7:45", "", "", "", ""), "a run of spaces is one");
+        Check.eq(Selector.PARTIAL, s.match("\uc54c\ub78c \uc624\uc804\u20097:45", "", "", "", ""), "thin space, substring");
+        Check.eq(Selector.EXACT, sel("7:45\u3000AM", null, null, null, null, null).match("7:45 am", "", "", "", ""),
+                "ideographic space in the selector");
+        Check.eq(Selector.EXACT, sel(null, "Wi-Fi on", null, null, null, null).match("", "Wi-Fi\u00a0on", "", "", ""), "desc");
+        Check.eq(Selector.EXACT, sel(null, null, "Search apps", null, null, null).match("", "", "Search\u2007apps", "", ""), "hint");
+        Check.eq(Selector.NONE, s.match("\uc624\uc8047:45", "", "", "", ""), "a missing space is not a space");
+        // text_regex sees the text as it is.
+        Check.eq(Selector.NONE, sel(null, null, null, "\uc804 7", null, null).match("\uc624\uc804\u200a7:45", "", "", "", ""),
+                "regex is not normalized");
+        Check.eq("a b", Selector.norm(" A\u00a0\u2009 b "), "norm trims and collapses");
+    }
+
+    private static void blankKeysAreLeftOut() {
+        String[] blanks = {"\u00a0", " \u200a ", "\u200b", "\u200c\u200d", "\u2060\ufeff", "\u3000\u2009", "\t\n"};
+        for (String b : blanks) {
+            Check.that(Selector.blank(b), "blank: " + escape(b));
+            Check.that(sel(b, b, b, null, null, null).isEmpty(), "a selector of blanks is empty: " + escape(b));
+            Check.that(Selector.ofString(b).isEmpty(), "within of blanks is empty: " + escape(b));
+            Selector withId = sel(b, null, null, null, "send", null);
+            Check.that(withId.text == null && !withId.isEmpty(), "a blank text beside a res_id is left out: " + escape(b));
+        }
+        Check.that(Selector.blank(null) && Selector.blank(""), "null and empty are blank");
+        Check.that(!Selector.blank("\u00a0a\u200b"), "a visible character is not blank");
+        Check.that(!Selector.blank("\ud83d\udc4d"), "an emoji is not blank");
+        Check.eq(Selector.EXACT, sel("\u00a0OK\u200b", null, null, null, null, null).match("OK", "", "", "", ""),
+                "a key with a visible character keeps it");
+    }
+
+    private static String escape(String s) {
+        StringBuilder sb = new StringBuilder();
+        for (char c : s.toCharArray()) sb.append(String.format("\\u%04x", (int) c));
+        return sb.toString();
     }
 
     private static void withinString() {

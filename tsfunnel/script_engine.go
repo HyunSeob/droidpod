@@ -138,6 +138,7 @@ type scriptAbort struct {
 type scriptFailure struct {
 	err     *goja.Object
 	summary string
+	hint    string
 }
 
 type scriptRun struct {
@@ -150,12 +151,13 @@ type scriptRun struct {
 	start  time.Time
 	end    time.Time
 
-	calls     int
-	mutating  int
-	attempts  int
-	delivered int
-	uncertain bool
-	failure   *scriptFailure
+	calls      int
+	mutating   int
+	attempts   int
+	delivered  int
+	uncertain  bool
+	failure    *scriptFailure
+	editStatus map[string]any
 
 	logs        []string
 	logBytes    int
@@ -433,6 +435,14 @@ func (s *scriptRun) finish(val goja.Value, ab *scriptAbort) map[string]any {
 		}
 	} else {
 		out["error_code"] = ab.Code
+		if ab.failure != nil && ab.failure.hint != "" && ab.Code == "no_focused_field" {
+			out["hint"] = ab.failure.hint
+		}
+		if ab.Call == "type" && s.uncertain {
+			for k, v := range s.editStatus {
+				out[k] = v
+			}
+		}
 		out["error"] = ab.Message
 		if ab.Call != "" {
 			out["failed_call"] = ab.Call
@@ -1102,6 +1112,15 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		return nil
 	}
 	if outcome == outcomeUnknown {
+		// Keep only verification flags from the terminal step, never the draft or its screen.
+		if name == "type" && m["method"] == "ime_direct" {
+			s.editStatus = map[string]any{}
+			for _, k := range []string{"value_matches", "submit_sent"} {
+				if v, ok := m[k]; ok && (v == nil || v == false || v == true) {
+					s.editStatus[k] = v
+				}
+			}
+		}
 		if code == "" {
 			code = "outcome_unknown"
 		}
@@ -1156,10 +1175,15 @@ func (s *scriptRun) throw(call, code, outcome, msg string, result map[string]any
 	if outcome != "" {
 		_ = obj.Set("outcome", outcome)
 	}
-	if h := hintFor(code, result); h != "" {
+	f := &scriptFailure{err: obj}
+	if code == "no_focused_field" {
+		f.hint, _ = result["hint"].(string)
+	}
+	if f.hint != "" {
+		_ = obj.Set("hint", f.hint)
+	} else if h := hintFor(code, result); h != "" {
 		_ = obj.Set("hint", h)
 	}
-	f := &scriptFailure{err: obj}
 	if sc, ok := result["screen"].(map[string]any); ok {
 		f.summary = summarizeScreen(sc)
 	}

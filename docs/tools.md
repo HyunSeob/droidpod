@@ -13,7 +13,7 @@ line per node.
 | `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`), `package` and/or a node matching [selector](#selectors) keys (`desc`, `hint`, `text_regex`, `res_id`, `class`, `within`), then return the screen. Use instead of polling |
 | `phone_click` | Click by `node_id`, a [selector](#selectors), or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click`. Never delivered twice |
 | `phone_type` | Set the text of the focused field, of `node_id`, or of the field a `target` [selector](#selectors) names (any Unicode); `append`, `submit` (the field's IME action) |
-| `phone_scroll` | Scroll by `direction`, keep going `until_text` is visible (optional `exact: true`), or swipe between coordinates |
+| `phone_scroll` | Scroll by `direction`, keep going `until_text` is visible (optional `exact: true`), or swipe between screen or [image coordinates](#image-coordinates) |
 | `phone_global_action` | `back`, `home`, `recents`, `notifications`, `wake` |
 | `phone_list_apps` | Installed launchable apps, optionally filtered by `query` |
 | `phone_open_app` | Launch by package or display name; `launched` reports whether it reached the foreground |
@@ -72,13 +72,19 @@ includes `grid_step` in image pixels. For example, a target at (150, 400) in the
 `phone_click` with `{"x":150,"y":400,"coord_space":"screenshot"}`. Use the labels even if your viewer
 resizes the image. A plain screenshot (the default) also accepts image coordinates.
 
-For a smaller target, zoom in before clicking. For example, after a 540 × 1200 screenshot:
+Each image has a new `screenshot_id`. Pass it alongside `coord_space:"screenshot"` in `phone_click`,
+in `phone_scroll` for both swipe endpoints, or inside the next `crop`. This rejects an older image
+with `stale_screenshot` even if the new image has the same dimensions. Omitting the ID uses the
+latest mapping. Omitting both fields uses physical screen pixels.
+
+For a smaller target, zoom in before clicking. In this example, replace `full-id` with the ID of a
+540 × 1200 screenshot and `zoom-id` with the ID returned by step 1.
 
 1. Call `phone_screenshot` with
-   `{"crop":{"x":300,"y":520,"width":80,"height":80,"coord_space":"screenshot"},"max_width":600,"grid_step":10}`.
+   `{"crop":{"x":300,"y":520,"width":80,"height":80,"coord_space":"screenshot","screenshot_id":"full-id"},"max_width":600,"grid_step":10}`.
    On a 1080 × 2400 phone this captures a fresh 160 × 160 region starting at screen (600, 1040).
 2. Inspect the new 600 × 600 image. If the target is at its center, call
-   `phone_click` with `{"x":300,"y":300,"coord_space":"screenshot"}`. The phone taps (680, 1120).
+   `phone_click` with `{"x":300,"y":300,"coord_space":"screenshot","screenshot_id":"zoom-id"}`. The phone taps (680, 1120).
    Do not add the crop offset yourself.
 
 `grid_step` accepts integers from 10 to 200 in returned image pixels and enables the grid.
@@ -104,13 +110,18 @@ candidate, an ambiguous window or a missing session keeps the usual `no_focused_
 
 - `method: "ime_direct"` requires one active, input-focused app window matching the keyboard's editor.
   It accepts ordinary text editors only. It rejects passwords and requires a text argument.
+  To submit an existing draft without editing, inspect the draft and tap the app's action button.
 - The editor must report its text and confirm the selection. The original and resulting text must
   each be shorter than 4096 UTF-16 code units. `append:true` moves to the verified end. The result
-  reports `value_matches` and omits `value` and `value_before`. The usual screen tree is still
-  returned unless `return_tree:false`.
+  reports `value_matches` and omits `value` and `value_before`. Successful edits return the tree
+  unless `return_tree:false`. An unverified edit can return without a tree.
 - `submit:true` requires an exact match and an enabled single-line Search, Go, Send or Done action.
-  `submit_sent` reports dispatch only. Check the effect before acting again. On `unknown`, selection
-  or text may have changed. Inspect the screen before retrying.
+  `submit_sent` reports dispatch only. Even with `submit_effect:"none_observed"`, a dispatched
+  action may have succeeded. On `unknown`, inspect the field with `phone_screenshot` before any
+  retry. Repeating an append can duplicate text.
+- Scripts support `ime_fallback` on `type` and image coordinates on `click` and `scroll`.
+  Take screenshots outside the script. An unverified direct edit stops the script and preserves
+  `value_matches` and `submit_sent` when supplied by the editor bridge.
 
 ## Selectors
 

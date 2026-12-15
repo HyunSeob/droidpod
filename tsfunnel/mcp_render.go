@@ -10,6 +10,8 @@ import (
 
 // errorHints tell the agent what to do next for each error_code.
 var errorHints = map[string]string{
+	"ime_password":                   "Direct input is disabled for passwords. Ask the user to enter it locally.",
+	"ime_unsupported":                "Use a matching editable node or ask the user to edit locally.",
 	"stale_screenshot":               "Take a fresh phone_screenshot and use its image coordinates.",
 	"ime_text_incomplete":            "The full text range is unavailable. Use a visible editable node or ask the user to edit locally.",
 	"ime_text_unavailable":           "The editor cannot provide text for verification. Use a visible editable node or ask the user to edit locally.",
@@ -22,7 +24,7 @@ var errorHints = map[string]string{
 	"device_locked":                  "DroidPod cannot unlock the phone. Ask the user to unlock it.",
 	"screen_off":                     "Call phone_global_action with action \"wake\" first.",
 	"wake_failed":                    "Ask the user to turn the screen on.",
-	"no_focused_field":               "Pass one of candidates[].node_id as node_id, or click the field first.",
+	"no_focused_field":               "Tap the intended field. Use a candidate node_id only if it identifies that field.",
 	"no_ime_action":                  "Click the app's send or search button instead of submit.",
 	"node_disabled":                  "The control is disabled; something else on screen must be completed first.",
 	"notification_changed":           "Call phone_notifications again and use the new reply_key.",
@@ -82,7 +84,9 @@ func addHint(m map[string]any, code string) {
 	if _, has := m["hint"]; has {
 		return
 	}
-	if m["outcome"] == outcomeUnknown && code != "in_flight" {
+	if code == "ime_unverified" && m["outcome"] == outcomeUnknown {
+		m["hint"] = "Text or selection may have changed. Inspect the field with phone_screenshot before any retry. Repeating append can duplicate text."
+	} else if m["outcome"] == outcomeUnknown && code != "in_flight" {
 		m["hint"] = unknownHint
 	} else if h := hintFor(code, m); h != "" {
 		m["hint"] = h

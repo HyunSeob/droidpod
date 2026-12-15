@@ -7,11 +7,13 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.util.Base64;
 import java.io.ByteArrayOutputStream;
+import java.util.UUID;
 import org.json.JSONObject;
 
 /** One delivered JPEG. Store only its mapping to the display, never its pixels. */
 final class Screenshot {
     private static final int MAX_CROP_HEIGHT = 2400;
+    final String id = UUID.randomUUID().toString();
     final int screenWidth, screenHeight, width, height, step;
     private final int left, top, regionWidth, regionHeight;
     private final boolean cropped;
@@ -54,16 +56,14 @@ final class Screenshot {
             throw BridgeException.failed("invalid_args", "grid_step conflicts with grid:false.");
         }
         int step = !p.isNull("grid_step") ? integer(p, "grid_step", 10, 200) : grid ? -1 : 0;
+        if (!p.isNull("coord_space") || !p.isNull("screenshot_id")) {
+            throw BridgeException.failed("invalid_args", "Put coord_space and screenshot_id inside crop.");
+        }
         Rect region = null;
         if (!p.isNull("crop")) {
             JSONObject c = p.optJSONObject("crop");
             if (c == null) throw BridgeException.failed("invalid_args", "crop needs x, y, width and height.");
-            String space = c.optString("coord_space", "screen");
-            boolean image = "screenshot".equals(space);
-            if (!image && !"screen".equals(space)) {
-                throw BridgeException.failed("invalid_args", "crop.coord_space must be screen or screenshot.");
-            }
-            if (image) requireLast(last, p, w, h);
+            boolean image = forCoordinates(last, p, c, w, h) != null;
             int maxX = image ? last.width : w;
             int maxY = image ? last.height : h;
             int x = integer(c, "x", 0, maxX - 1), y = integer(c, "y", 0, maxY - 1);
@@ -82,11 +82,24 @@ final class Screenshot {
                 p.optString(RpcDispatcher.PARAM_CALLER_ID, ""));
     }
 
-    static void requireLast(Screenshot last, JSONObject p, int w, int h) throws BridgeException {
+    // The caller is always taken from the sealed request, never from the nested crop.
+    // A null mapping denotes physical screen coordinates.
+    static Screenshot forCoordinates(Screenshot last, JSONObject p, JSONObject coords, int w, int h)
+            throws BridgeException {
+        String space = coords.isNull("coord_space") ? "screen" : coords.optString("coord_space");
+        if ("screen".equals(space) && coords.isNull("screenshot_id")) return null;
+        if (!"screenshot".equals(space)) {
+            throw BridgeException.notSent("invalid_args",
+                    "Use coord_space screen or screenshot. A screenshot_id requires coord_space screenshot.");
+        }
         if (last == null || !last.caller.equals(p.optString(RpcDispatcher.PARAM_CALLER_ID, ""))) {
             throw BridgeException.notSent("no_screenshot", "Take a screenshot with this client first.");
         }
         last.checkSize(w, h);
+        if (!coords.isNull("screenshot_id") && !last.id.equals(coords.opt("screenshot_id"))) {
+            throw BridgeException.notSent("stale_screenshot", "A newer screenshot replaced this image.");
+        }
+        return last;
     }
 
     void checkSize(int w, int h) throws BridgeException {
@@ -97,7 +110,7 @@ final class Screenshot {
 
     int[] map(int x, int y) throws BridgeException {
         if (x < 0 || y < 0 || x >= width || y >= height) {
-            throw BridgeException.notSent("out_of_bounds", "Point outside the screenshot.");
+            throw BridgeException.notSent("out_of_bounds", "Point outside the " + width + "x" + height + " screenshot.");
         }
         // Map crop pixels by their centers, including the final pixel of an enlargement.
         // Keep the original full-screen rounding for existing clients.
@@ -137,6 +150,7 @@ final class Screenshot {
             if (image != source) image.recycle();
         }
         JSONObject result = new JSONObject();
+        result.put("screenshot_id", id);
         result.put("mime_type", "image/jpeg");
         result.put("base64", Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP));
         result.put("screen_width", screenWidth);

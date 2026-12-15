@@ -74,6 +74,7 @@ func enumProp(desc string, values ...string) map[string]any {
 	return p
 }
 
+var screenshotIDProp = prop("string", "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.")
 var returnTreeProp = prop("boolean", "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.")
 
 // withinProp limits a selector to the inside of a container.
@@ -118,7 +119,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_screenshot",
-		"description": "Visual fallback: a JPEG of the screen, for when the tree is empty or not enough (canvas, WebView, images). To click a point seen in the image, pass its image pixel to phone_click with coord_space:\"screenshot\".",
+		"description": "Visual fallback: a JPEG of the screen, for when the tree is empty or not enough (canvas, WebView, images). Each capture replaces the previous image. For phone_click or phone_scroll, pass image pixels with coord_space:\"screenshot\" and the returned screenshot_id.",
 		"inputSchema": schema(nil, map[string]any{
 			"max_width": prop("integer", "Max width in pixels (default 540, clamped to 240-1080)."),
 			"quality":   prop("integer", "JPEG quality 30-95 (default 75)."),
@@ -128,11 +129,12 @@ var mcpTools = []map[string]any{
 				"description": "Zoom into a rectangle, scaled to max_width with height capped at 2400. Use coord_space:screenshot inside crop for the last JPEG. Click using coordinates local to the new image.",
 				"required":    []string{"x", "y", "width", "height"},
 				"properties": map[string]any{
-					"x":           map[string]any{"type": "integer", "minimum": 0, "description": "Left edge."},
-					"y":           map[string]any{"type": "integer", "minimum": 0, "description": "Top edge."},
-					"width":       map[string]any{"type": "integer", "minimum": 1},
-					"height":      map[string]any{"type": "integer", "minimum": 1},
-					"coord_space": enumProp("Rectangle in screen pixels (default) or pixels of this client's last screenshot.", "screen", "screenshot"),
+					"x":             map[string]any{"type": "integer", "minimum": 0, "description": "Left edge."},
+					"y":             map[string]any{"type": "integer", "minimum": 0, "description": "Top edge."},
+					"width":         map[string]any{"type": "integer", "minimum": 1},
+					"height":        map[string]any{"type": "integer", "minimum": 1},
+					"screenshot_id": screenshotIDProp,
+					"coord_space":   enumProp("Rectangle in screen pixels (default) or pixels of this client's last screenshot.", "screen", "screenshot"),
 				},
 			},
 			"grid": prop("boolean", "Label the returned JPEG in image pixels. Default false, or true when grid_step is supplied."),
@@ -142,26 +144,27 @@ var mcpTools = []map[string]any{
 		"name":        "phone_click",
 		"description": "Click one target, delivered exactly once. Select by node_id (preferred), x/y, or a selector: text, desc, text_regex, res_id, class, within, index (all given keys must match). When several distinct targets match and no index is given nothing is clicked: the result is not_sent / ambiguous_selector with candidates[].node_id to choose from. Returns the settled screen with window_changed and app_changed, which describe what the click led to and are not errors.",
 		"inputSchema": schema(nil, map[string]any{
-			"node_id":     prop("integer", "node_id from the latest tree."),
-			"text":        prop("string", "Visible text or content description; an exact (case-insensitive) match wins over a substring match."),
-			"desc":        prop("string", "Content description; exact match wins over substring."),
-			"text_regex":  prop("string", "Java regular expression searched in the text or description."),
-			"res_id":      prop("string", "Resource id, short (\"send\") or full (\"pkg:id/send\")."),
-			"class":       prop("string", "Class name, short (\"EditText\") or full."),
-			"within":      withinProp,
-			"index":       prop("integer", "0-based index among the matches in reading order (top to bottom, then left to right)."),
-			"x":           prop("integer", ""),
-			"y":           prop("integer", ""),
-			"coord_space": enumProp("What x/y are measured in: screen pixels (default) or pixels of this client's latest image, relative to its top-left even for a crop.", "screen", "screenshot"),
-			"long_click":  prop("boolean", ""),
-			"return_tree": returnTreeProp,
+			"node_id":       prop("integer", "node_id from the latest tree."),
+			"text":          prop("string", "Visible text or content description; an exact (case-insensitive) match wins over a substring match."),
+			"desc":          prop("string", "Content description; exact match wins over substring."),
+			"text_regex":    prop("string", "Java regular expression searched in the text or description."),
+			"res_id":        prop("string", "Resource id, short (\"send\") or full (\"pkg:id/send\")."),
+			"class":         prop("string", "Class name, short (\"EditText\") or full."),
+			"within":        withinProp,
+			"index":         prop("integer", "0-based index among the matches in reading order (top to bottom, then left to right)."),
+			"x":             prop("integer", ""),
+			"y":             prop("integer", ""),
+			"screenshot_id": screenshotIDProp,
+			"coord_space":   enumProp("What x/y are measured in: screen pixels (default) or pixels of this client's latest image, relative to its top-left even for a crop.", "screen", "screenshot"),
+			"long_click":    prop("boolean", ""),
+			"return_tree":   returnTreeProp,
 		}),
 	},
 	{
 		"name":        "phone_type",
-		"description": "Set the text of the focused input field, of node_id, or of the field the target selector names (any Unicode text). Replaces text by default; append:true adds to it. Node edits report value and any prior value_before except passwords. Check value_matches (null if unverified, length only for password nodes). submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted to submit only. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no focused field the default is not_sent / no_focused_field with candidates.",
+		"description": "Set the text of the focused input field, of node_id, or of the field the target selector names (any Unicode text). Replaces text by default; append:true adds to it. Node edits report value and any prior value_before except passwords. Check value_matches (null if unverified, length only for password nodes). submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted for node-based submission only. If submit_sent is true, do not repeat just because submit_effect is none_observed. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no focused field the default is not_sent / no_focused_field with candidates.",
 		"inputSchema": schema(nil, map[string]any{
-			"text":         prop("string", "Text to enter. Optional when submit is true."),
+			"text":         prop("string", "Text to enter. Required for direct IME input. Optional for submit on an editable node."),
 			"node_id":      prop("integer", "Input field from the latest tree. Default: the focused field."),
 			"target":       selectorProp("Selector for the input field instead of node_id: {text, desc, hint, text_regex, res_id, class, within, index}."),
 			"append":       prop("boolean", "Add to the existing text instead of replacing it."),
@@ -172,19 +175,21 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_scroll",
-		"description": "Scroll by direction (\"down\" reveals content further down), optionally inside the scrollable node_id. With until_text it keeps scrolling until that text is visible (found:true, match.node_id), the list ends (reached_end) or max_scrolls / the 12s budget runs out (budget_exhausted); text inside input fields does not count. Or swipe between screen coordinates with x1,y1,x2,y2.",
+		"description": "Scroll by direction (\"down\" reveals content further down), optionally inside the scrollable node_id. With until_text it keeps scrolling until that text is visible (found:true, match.node_id), the list ends (reached_end) or max_scrolls / the 12s budget runs out (budget_exhausted); text inside input fields does not count. Or swipe with x1,y1,x2,y2 in screen pixels or the latest JPEG.",
 		"inputSchema": schema(nil, map[string]any{
-			"direction":   enumProp("Default down.", "down", "up", "left", "right"),
-			"node_id":     prop("integer", "Scrollable node from the latest tree. Default: the largest one."),
-			"until_text":  prop("string", "Stop as soon as this text (or description) is visible."),
-			"exact":       prop("boolean", "With until_text: require an exact match (case-insensitive) instead of a substring match. Default false."),
-			"max_scrolls": prop("integer", "With until_text: default 8, max 25."),
-			"x1":          prop("integer", "Coordinate swipe start x; use with y1, x2, y2 instead of direction."),
-			"y1":          prop("integer", ""),
-			"x2":          prop("integer", ""),
-			"y2":          prop("integer", ""),
-			"duration_ms": prop("integer", "Coordinate swipe duration (default 300, max 3000)."),
-			"return_tree": returnTreeProp,
+			"direction":     enumProp("Default down.", "down", "up", "left", "right"),
+			"node_id":       prop("integer", "Scrollable node from the latest tree. Default: the largest one."),
+			"until_text":    prop("string", "Stop as soon as this text (or description) is visible."),
+			"exact":         prop("boolean", "With until_text: require an exact match (case-insensitive) instead of a substring match. Default false."),
+			"max_scrolls":   prop("integer", "With until_text: default 8, max 25."),
+			"screenshot_id": screenshotIDProp,
+			"coord_space":   enumProp("Swipe endpoints in screen pixels (default) or pixels local to the latest JPEG, including crops.", "screen", "screenshot"),
+			"x1":            prop("integer", "Coordinate swipe start x; use with y1, x2, y2 instead of direction."),
+			"y1":            prop("integer", ""),
+			"x2":            prop("integer", ""),
+			"y2":            prop("integer", ""),
+			"duration_ms":   prop("integer", "Coordinate swipe duration (default 300, max 3000)."),
+			"return_tree":   returnTreeProp,
 		}),
 	},
 	{
@@ -274,7 +279,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_script",
-		"description": "Run a synchronous JavaScript (ES5.1+, no async) on the phone in one call; `return` gives result. Use it once the path is known, for multi-step flows, loops and branching; under the default run_approve_save policy it runs at once. Globals: status(), read(opts) (screen json, nodes[]), find(selector) -> {count, matches[]} (each node's own text/desc; read() folds a row's labels into 'a | b'), click(target, opts), type(text, opts), scroll(direction|opts, opts), wait(text|selector, opts), globalAction(name), openApp(app), openUrl(url, opts), apps(query), notifications(opts), replyNotification(opts), readList(opts), readField(selector, {take, regex, index}), sleep(ms <= 5000), log()/console.log(), output(key, value), args. A selector is a text string or {text, desc, hint, text_regex, res_id, class, within, index}. Inputs wait for the settled tree; pass {return_tree:false} only for taps that change no screen. Return the final state (return read(), or the last click()). A failing step throws an Error with code/outcome/hint/result you may catch (e.g. optional popups). The script stops for good on timeout, pause, an unknown outcome, the input cap, or blocked_app / protected_ui / device_locked / insufficient_scope. Returns {ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?, failed_call?, screen_summary?}; outcome covers inputs only (not_sent: none was delivered, also after a successful read-only script). With phone:read only, input functions fail with insufficient_scope. The owner's script policy may answer script_policy_blocked with an approval_url for the user; retry with approval_id once they approve.",
+		"description": "Run a synchronous JavaScript (ES5.1+, no async) on the phone in one call; `return` gives result. Use it once the path is known, for multi-step flows, loops and branching; under the default run_approve_save policy it runs at once. Globals: status(), read(opts) (screen json, nodes[]), find(selector) -> {count, matches[]} (each node's own text/desc; read() folds a row's labels into 'a | b'), click(target, opts), type(text, opts), scroll(direction|opts, opts), wait(text|selector, opts), globalAction(name), openApp(app), openUrl(url, opts), apps(query), notifications(opts), replyNotification(opts), readList(opts), readField(selector, {take, regex, index}), sleep(ms <= 5000), log()/console.log(), output(key, value), args. Take screenshots outside the script with phone_screenshot. click and scroll accept coord_space and screenshot_id. type accepts ime_fallback. A selector is a text string or {text, desc, hint, text_regex, res_id, class, within, index}. Inputs wait for the settled tree; pass {return_tree:false} only for taps that change no screen. Return the final state (return read(), or the last click()). A failing step throws an Error with code/outcome/hint/result you may catch (e.g. optional popups). The script stops for good on timeout, pause, an unknown outcome, the input cap, or blocked_app / protected_ui / device_locked / insufficient_scope. Returns {ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?, failed_call?, screen_summary?}; outcome covers inputs only (not_sent: none was delivered, also after a successful read-only script). With phone:read only, input functions fail with insufficient_scope. The owner's script policy may answer script_policy_blocked with an approval_url for the user; retry with approval_id once they approve.",
 		"inputSchema": schema([]string{"code"}, map[string]any{
 			"code":        prop("string", "Script body (max 32 KiB). Top-level return is allowed."),
 			"args":        scriptArgsProp,

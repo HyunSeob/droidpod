@@ -696,10 +696,35 @@ func TestScriptImeFallbackStopsOnUnverifiedEdit(t *testing.T) {
 		if req.Action != "type" || req.Params["ime_fallback"] != true {
 			t.Errorf("unexpected call: %v", req)
 		}
-		return map[string]any{"outcome": outcomeUnknown, "error_code": "ime_unverified", "value_matches": nil}
+		return map[string]any{"outcome": outcomeUnknown, "error_code": "ime_unverified", "method": "ime_direct", "value_matches": nil, "submit_sent": false, "value": "secret"}
 	})
-	out := runTestScript(t, app, fullCaller, `try { type("你好",{ime_fallback:true}); } catch(e) {} click("Send");`, nil)
+	out := runTestScript(t, app, fullCaller, `try { type("你好",{ime_fallback:true,submit:true}); } catch(e) {} click("Send");`, nil)
 	if out["outcome"] != outcomeUnknown || b.count("click") != 0 || b.count("type") != 1 {
+		t.Fatal(out)
+	}
+	if v, ok := out["value_matches"]; !ok || v != nil || out["submit_sent"] != false || out["value"] != nil {
+		t.Fatal(out)
+	}
+	addHint(out, "ime_unverified")
+	if !strings.Contains(out["hint"].(string), "phone_screenshot") {
+		t.Fatal(out)
+	}
+}
+
+func TestScriptFocusHintSurvivesCaughtAndUncaughtFailure(t *testing.T) {
+	const hint = "Confirm the field before trying ime_fallback:true."
+	app, _ := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "type" {
+			return map[string]any{"outcome": outcomeNotSent, "error_code": "no_focused_field", "hint": hint}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `try { type("hi"); } catch(e) { return e.hint; }`, nil)
+	if out["result"] != hint {
+		t.Fatal(out)
+	}
+	out = runTestScript(t, app, fullCaller, `try { type("hi"); } catch(e) { e.result.hint="tampered"; throw e; }`, nil)
+	if out["hint"] != hint {
 		t.Fatal(out)
 	}
 }

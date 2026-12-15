@@ -1798,6 +1798,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         Integer x = optInt(p, "x");
         Integer y = optInt(p, "y");
         boolean byNode = nodeId != null || sel != null;
+        if (byNode && !p.isNull("screenshot_id")) {
+            throw BridgeException.notSent("invalid_args", "Use screenshot_id with x and y only.");
+        }
         if (!byNode && (x == null || y == null)) {
             throw BridgeException.notSent("invalid_args",
                     "Provide node_id, a selector (text, desc, text_regex, res_id, class), or x and y.");
@@ -1811,9 +1814,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             int tx = x;
             int ty = y;
             int[] size = screenSize();
-            if ("screenshot".equals(p.optString("coord_space", "screen"))) {
-                Screenshot shot = lastScreenshot;
-                Screenshot.requireLast(shot, p, size[0], size[1]);
+            Screenshot shot = Screenshot.forCoordinates(lastScreenshot, p, p, size[0], size[1]);
+            if (shot != null) {
                 int[] mapped = shot.map(x, y);
                 tx = mapped[0];
                 ty = mapped[1];
@@ -2027,7 +2029,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             boolean submit, long deadline) throws Exception {
         if (e.password || !e.textEditor) {
             throw BridgeException.notSent(e.password ? "ime_password" : "ime_unsupported",
-                    "Direct input needs a non-password text editor.");
+                    e.password ? "Direct input cannot edit passwords." : "Direct input requires a text editor.");
         }
         Snapshot before = snapshot();
         long at = now();
@@ -2192,8 +2194,21 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 }
                 JSONObject screen = captureScreen(p);
                 for (AccessibilityNodeInfo e : editables) candidates.put(candidateJson(e, null));
+                String hint = "Tap the intended field and check the keyboard and app before typing.";
+                if (!editables.isEmpty()) {
+                    hint = "Use a candidate's node_id only if it is the intended field. Otherwise tap the intended field.";
+                } else if (Build.VERSION.SDK_INT >= 33 && complete && !passwordVisible[0]
+                        && screen.optBoolean("ime_visible")) {
+                    if (text == null) {
+                        hint = "Direct input requires text. To submit an existing draft, check it and tap the app's action button.";
+                    } else if (!Boolean.TRUE.equals(p.opt("ime_fallback"))) {
+                        hint = "Confirm the intended non-password field and keyboard are active, then try ime_fallback:true with text and no node_id or target.";
+                    } else {
+                        hint = "No unambiguous editor session. Check the app, dismiss overlapping windows and tap the intended field.";
+                    }
+                }
                 throw BridgeException.notSent("no_focused_field", "No input field is focused.")
-                        .put("candidates", candidates)
+                        .put("hint", hint).put("candidates", candidates)
                         .put("screen", screen);
             }
         }
@@ -2637,6 +2652,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     public JSONObject scroll(JSONObject p, long deadline) throws Exception {
         if (p.has("x1") || p.has("y1") || p.has("x2") || p.has("y2")) return coordinateSwipe(p);
+        if (!p.isNull("coord_space") || !p.isNull("screenshot_id")) {
+            throw BridgeException.notSent("invalid_args", "Coordinate swipes need x1, y1, x2 and y2.");
+        }
 
         String dir = p.optString("direction", "down").toLowerCase(Locale.ROOT);
         if (!dir.equals("down") && !dir.equals("up") && !dir.equals("left") && !dir.equals("right")) {
@@ -3398,6 +3416,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
         int duration = Math.max(50, Math.min(p.optInt("duration_ms", 300), 3000));
         guardInput(true);
         int[] size = screenSize();
+        Screenshot shot = Screenshot.forCoordinates(lastScreenshot, p, p, size[0], size[1]);
+        if (shot != null) {
+            int[] start = shot.map(x1, y1);
+            int[] end = shot.map(x2, y2);
+            x1 = start[0];
+            y1 = start[1];
+            x2 = end[0];
+            y2 = end[1];
+        }
         for (int[] pt : new int[][] {{x1, y1}, {x2, y2}}) {
             if (pt[0] < 0 || pt[1] < 0 || pt[0] >= size[0] || pt[1] >= size[1]) {
                 throw BridgeException.notSent("out_of_bounds", "(" + pt[0] + "," + pt[1]

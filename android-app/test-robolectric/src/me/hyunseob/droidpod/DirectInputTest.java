@@ -138,6 +138,19 @@ public class DirectInputTest {
         assertEquals(0, connection.reads);
     }
 
+    @Test public void focusHintsDistinguishCandidatesAndSubmitOnlyWithoutReadingText() throws Exception {
+        request.remove("ime_fallback");
+        assertTrue(type().getString("hint").contains("ime_fallback:true"));
+        windows(false, false);
+        assertFalse(type().getString("hint").contains("ime_fallback"));
+        windows(true, true);
+        assertTrue(type().getString("hint").contains("only if"));
+        windows(true, false);
+        request.put("ime_fallback", true).remove("text");
+        assertTrue(type().getString("hint").contains("requires text"));
+        assertEquals(0, connection.reads + connection.writes + connection.submits);
+    }
+
     @Test public void explicitPasswordFieldNeverReadsTheConnection() throws Exception {
         Node field = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus().password().text("hidden");
         a.clear().app("Login", field);

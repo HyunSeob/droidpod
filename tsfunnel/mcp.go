@@ -226,6 +226,7 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) map[string]any 
 				Base64       string          `json:"base64"`
 				ScreenWidth  int             `json:"screen_width"`
 				ScreenHeight int             `json:"screen_height"`
+				ScreenshotID string          `json:"screenshot_id"`
 				ImageWidth   int             `json:"image_width"`
 				ImageHeight  int             `json:"image_height"`
 				Grid         bool            `json:"grid"`
@@ -236,22 +237,25 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) map[string]any 
 				if shot.MimeType == "" {
 					shot.MimeType = "image/jpeg"
 				}
+				note := "Use this JPEG's top-left as origin. Earlier image coordinates are invalid."
 				fields := map[string]any{
 					"screen_width":  shot.ScreenWidth,
 					"screen_height": shot.ScreenHeight,
 					"image_width":   shot.ImageWidth,
 					"image_height":  shot.ImageHeight,
-					"note":          "phone_click x/y are screen pixels; pass coord_space:\"screenshot\" to use image pixels.",
+				}
+				if shot.ScreenshotID != "" {
+					fields["screenshot_id"] = shot.ScreenshotID
 				}
 				if shot.Grid && shot.GridStep > 0 {
 					fields["grid"] = true
 					fields["grid_step"] = shot.GridStep
-					fields["note"] = "Grid labels use image pixels. Pass coord_space:\"screenshot\" to phone_click."
 				}
 				if len(shot.Crop) > 0 {
 					fields["crop"] = shot.Crop
-					fields["note"] = "crop uses screen pixels. For phone_click use x/y relative to this JPEG's top-left and coord_space:\"screenshot\"."
+					note = "Crop bounds are screen pixels. " + note
 				}
+				fields["note"] = note + ` For clicks, swipes or another crop, pass coord_space:"screenshot" and this screenshot_id with the image coordinates.`
 				meta := compactJSON(fields)
 				return map[string]any{
 					"jsonrpc": "2.0",

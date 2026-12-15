@@ -112,6 +112,52 @@ public class ScreenshotTest {
                 () -> Screenshot.create(1080, 2400, options, narrow)).code);
     }
 
+    @Test public void olderImageIsRejectedEvenWhenTheCoordinatesStillFit() throws Exception {
+        JSONObject args = new JSONObject().put(RpcDispatcher.PARAM_CALLER_ID, "owner");
+        Screenshot full = Screenshot.create(1080, 2400, args, null);
+        JSONObject rect = crop(140, 660, 140, 140).put("coord_space", "screenshot")
+                .put("screenshot_id", full.id);
+        Screenshot zoom = Screenshot.create(1080, 2400, args.put("crop", rect), full);
+        assertNotEquals(full.id, zoom.id);
+        assertEquals(full.width, zoom.width);
+        assertEquals("stale_screenshot", assertThrows(BridgeException.class,
+                () -> Screenshot.create(1080, 2400, args, zoom)).code);
+        JSONObject point = new JSONObject().put("x", 450).put("y", 170)
+                .put(RpcDispatcher.PARAM_CALLER_ID, "owner").put("screenshot_id", full.id);
+        assertEquals("invalid_args", assertThrows(BridgeException.class,
+                () -> Screenshot.forCoordinates(zoom, point, point, 1080, 2400)).code);
+        point.put("coord_space", "screenshot");
+        assertEquals("stale_screenshot", assertThrows(BridgeException.class,
+                () -> Screenshot.forCoordinates(zoom, point, point, 1080, 2400)).code);
+        point.put("screenshot_id", zoom.id);
+        assertSame(zoom, Screenshot.forCoordinates(zoom, point, point, 1080, 2400));
+        point.put(RpcDispatcher.PARAM_CALLER_ID, "other");
+        assertEquals("no_screenshot", assertThrows(BridgeException.class,
+                () -> Screenshot.forCoordinates(zoom, point, point, 1080, 2400)).code);
+    }
+
+    @Test public void swipeAndClickRejectMissingOrInvalidImageReferences() throws Exception {
+        TestApp.reset();
+        A11y.reset();
+        A11y a = new A11y();
+        PhoneAccessibilityService.instance = a.service;
+        a.app("Canvas", Node.of("example.canvas", "View", 0, 0, 320, 470));
+        RpcDispatcher rpc = new RpcDispatcher(a.service);
+        JSONObject args = new JSONObject().put("coord_space", "screenshot").put("return_tree", false);
+        JSONObject swipe = new JSONObject(args.toString()).put("x1", 5).put("y1", 6).put("x2", 50).put("y2", 60);
+        JSONObject click = new JSONObject(args.toString()).put("x", 5).put("y", 6);
+        for (String action : new String[]{"click", "scroll"}) {
+            JSONObject request = action.equals("click") ? click : swipe;
+            for (String space : new String[]{"screenshot", "typo", "screen"}) {
+                request.put("coord_space", space).put("screenshot_id", "missing");
+                JSONObject out = rpc.dispatch(action, request, SystemClock.uptimeMillis() + 5000, "test", 0);
+                assertEquals(out.toString(), "not_sent", out.optString("outcome"));
+                assertEquals("screenshot".equals(space) ? "no_screenshot" : "invalid_args", out.getString("error_code"));
+            }
+        }
+        assertTrue(org.robolectric.Shadows.shadowOf(a.service).getGesturesDispatched().isEmpty());
+    }
+
     @Test public void optionalNullValuesBehaveLikeOmittedFields() throws Exception {
         JSONObject options = new JSONObject().put("grid", JSONObject.NULL)
                 .put("crop", JSONObject.NULL).put("grid_step", JSONObject.NULL);
@@ -150,6 +196,7 @@ public class ScreenshotTest {
             if (step > 0) args.put("grid_step", step);
             Screenshot zoom = Screenshot.create(320, 480, args, null);
             JSONObject result = zoom.encode(source, 95);
+            assertEquals(zoom.id, result.getString("screenshot_id"));
             assertEquals(120, result.getJSONObject("crop").getInt("x"));
             assertEquals("screen", result.getJSONObject("crop").getString("coord_space"));
             assertEquals(step, result.optInt("grid_step", 0));

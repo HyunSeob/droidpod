@@ -245,7 +245,8 @@ final class RpcDispatcher {
                 else if (p.has("desc")) how = "desc=\"" + shorten(p.optString("desc")) + "\"";
                 else if (p.has("text_regex")) how = "text_regex";
                 else if (p.has("class")) how = "class=" + shorten(p.optString("class"));
-                else how = "(" + p.optInt("x") + "," + p.optInt("y") + ")";
+                else how = "(" + p.optInt("x") + "," + p.optInt("y") + ")"
+                        + ("screenshot".equals(p.optString("coord_space")) ? " screenshot px" : " screen px");
                 if (p.has("text") && p.has("res_id")) how += " res_id=" + p.optString("res_id");
                 if (p.has("within")) how += " within";
                 if (p.has("index")) how += " index=" + p.optInt("index");
@@ -263,7 +264,8 @@ final class RpcDispatcher {
             case "scroll":
                 if (p.has("x1")) {
                     return "swipe (" + p.optInt("x1") + "," + p.optInt("y1") + ")->("
-                            + p.optInt("x2") + "," + p.optInt("y2") + ")";
+                            + p.optInt("x2") + "," + p.optInt("y2") + ")"
+                            + ("screenshot".equals(p.optString("coord_space")) ? " screenshot px" : " screen px");
                 }
                 return p.optString("direction", "down")
                         + (p.has("until_text") ? " until \"" + shorten(p.optString("until_text")) + "\"" : "");

@@ -70,4 +70,4 @@
   busy_with: (absent)
 > click {}
   answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The DroidPod accessibility service is not enabled on the phone."}
-  journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"click (0,0)","error_code":"accessibility_disabled","took_ms":<took_ms>}
+  journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"click (0,0) screen px","error_code":"accessibility_disabled","took_ms":<took_ms>}

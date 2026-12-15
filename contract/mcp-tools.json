@@ -37,7 +37,7 @@
         "name": "phone_get_tree"
       },
       {
-        "description": "Visual fallback: a JPEG of the screen, for when the tree is empty or not enough (canvas, WebView, images). To click a point seen in the image, pass its image pixel to phone_click with coord_space:\"screenshot\".",
+        "description": "Visual fallback: a JPEG of the screen, for when the tree is empty or not enough (canvas, WebView, images). Each capture replaces the previous image. For phone_click or phone_scroll, pass image pixels with coord_space:\"screenshot\" and the returned screenshot_id.",
         "inputSchema": {
           "properties": {
             "crop": {
@@ -54,6 +54,10 @@
                 "height": {
                   "minimum": 1,
                   "type": "integer"
+                },
+                "screenshot_id": {
+                  "description": "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.",
+                  "type": "string"
                 },
                 "width": {
                   "minimum": 1,
@@ -140,6 +144,10 @@
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
               "type": "boolean"
             },
+            "screenshot_id": {
+              "description": "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.",
+              "type": "string"
+            },
             "text": {
               "description": "Visible text or content description; an exact (case-insensitive) match wins over a substring match.",
               "type": "string"
@@ -167,7 +175,7 @@
         "name": "phone_click"
       },
       {
-        "description": "Set the text of the focused input field, of node_id, or of the field the target selector names (any Unicode text). Replaces text by default; append:true adds to it. Node edits report value and any prior value_before except passwords. Check value_matches (null if unverified, length only for password nodes). submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted to submit only. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no focused field the default is not_sent / no_focused_field with candidates.",
+        "description": "Set the text of the focused input field, of node_id, or of the field the target selector names (any Unicode text). Replaces text by default; append:true adds to it. Node edits report value and any prior value_before except passwords. Check value_matches (null if unverified, length only for password nodes). submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted for node-based submission only. If submit_sent is true, do not repeat just because submit_effect is none_observed. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no focused field the default is not_sent / no_focused_field with candidates.",
         "inputSchema": {
           "properties": {
             "append": {
@@ -225,7 +233,7 @@
               "type": "object"
             },
             "text": {
-              "description": "Text to enter. Optional when submit is true.",
+              "description": "Text to enter. Required for direct IME input. Optional for submit on an editable node.",
               "type": "string"
             }
           },
@@ -234,9 +242,17 @@
         "name": "phone_type"
       },
       {
-        "description": "Scroll by direction (\"down\" reveals content further down), optionally inside the scrollable node_id. With until_text it keeps scrolling until that text is visible (found:true, match.node_id), the list ends (reached_end) or max_scrolls / the 12s budget runs out (budget_exhausted); text inside input fields does not count. Or swipe between screen coordinates with x1,y1,x2,y2.",
+        "description": "Scroll by direction (\"down\" reveals content further down), optionally inside the scrollable node_id. With until_text it keeps scrolling until that text is visible (found:true, match.node_id), the list ends (reached_end) or max_scrolls / the 12s budget runs out (budget_exhausted); text inside input fields does not count. Or swipe with x1,y1,x2,y2 in screen pixels or the latest JPEG.",
         "inputSchema": {
           "properties": {
+            "coord_space": {
+              "description": "Swipe endpoints in screen pixels (default) or pixels local to the latest JPEG, including crops.",
+              "enum": [
+                "screen",
+                "screenshot"
+              ],
+              "type": "string"
+            },
             "direction": {
               "description": "Default down.",
               "enum": [
@@ -266,6 +282,10 @@
             "return_tree": {
               "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
               "type": "boolean"
+            },
+            "screenshot_id": {
+              "description": "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.",
+              "type": "string"
             },
             "until_text": {
               "description": "Stop as soon as this text (or description) is visible.",
@@ -531,7 +551,7 @@
         "name": "phone_read_list"
       },
       {
-        "description": "Run a synchronous JavaScript (ES5.1+, no async) on the phone in one call; `return` gives result. Use it once the path is known, for multi-step flows, loops and branching; under the default run_approve_save policy it runs at once. Globals: status(), read(opts) (screen json, nodes[]), find(selector) -> {count, matches[]} (each node's own text/desc; read() folds a row's labels into 'a | b'), click(target, opts), type(text, opts), scroll(direction|opts, opts), wait(text|selector, opts), globalAction(name), openApp(app), openUrl(url, opts), apps(query), notifications(opts), replyNotification(opts), readList(opts), readField(selector, {take, regex, index}), sleep(ms <= 5000), log()/console.log(), output(key, value), args. A selector is a text string or {text, desc, hint, text_regex, res_id, class, within, index}. Inputs wait for the settled tree; pass {return_tree:false} only for taps that change no screen. Return the final state (return read(), or the last click()). A failing step throws an Error with code/outcome/hint/result you may catch (e.g. optional popups). The script stops for good on timeout, pause, an unknown outcome, the input cap, or blocked_app / protected_ui / device_locked / insufficient_scope. Returns {ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?, failed_call?, screen_summary?}; outcome covers inputs only (not_sent: none was delivered, also after a successful read-only script). With phone:read only, input functions fail with insufficient_scope. The owner's script policy may answer script_policy_blocked with an approval_url for the user; retry with approval_id once they approve.",
+        "description": "Run a synchronous JavaScript (ES5.1+, no async) on the phone in one call; `return` gives result. Use it once the path is known, for multi-step flows, loops and branching; under the default run_approve_save policy it runs at once. Globals: status(), read(opts) (screen json, nodes[]), find(selector) -> {count, matches[]} (each node's own text/desc; read() folds a row's labels into 'a | b'), click(target, opts), type(text, opts), scroll(direction|opts, opts), wait(text|selector, opts), globalAction(name), openApp(app), openUrl(url, opts), apps(query), notifications(opts), replyNotification(opts), readList(opts), readField(selector, {take, regex, index}), sleep(ms <= 5000), log()/console.log(), output(key, value), args. Take screenshots outside the script with phone_screenshot. click and scroll accept coord_space and screenshot_id. type accepts ime_fallback. A selector is a text string or {text, desc, hint, text_regex, res_id, class, within, index}. Inputs wait for the settled tree; pass {return_tree:false} only for taps that change no screen. Return the final state (return read(), or the last click()). A failing step throws an Error with code/outcome/hint/result you may catch (e.g. optional popups). The script stops for good on timeout, pause, an unknown outcome, the input cap, or blocked_app / protected_ui / device_locked / insufficient_scope. Returns {ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?, failed_call?, screen_summary?}; outcome covers inputs only (not_sent: none was delivered, also after a successful read-only script). With phone:read only, input functions fail with insufficient_scope. The owner's script policy may answer script_policy_blocked with an approval_url for the user; retry with approval_id once they approve.",
         "inputSchema": {
           "properties": {
             "approval_id": {

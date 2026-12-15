@@ -303,7 +303,9 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 			// The token is checked again before every item: one checked
 			// before the loop would let a long batch outlive Revoke.
 			if ctx.Err() != nil || a.callerRevoked(caller) {
-				resps = append(resps, revokedRPCError(item["id"]))
+				if !isNotification(item) {
+					resps = append(resps, revokedRPCError(item["id"]))
+				}
 				continue
 			}
 			if resp := a.handleRPC(ctx, item); resp != nil {

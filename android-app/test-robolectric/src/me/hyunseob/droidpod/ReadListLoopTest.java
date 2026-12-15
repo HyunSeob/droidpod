@@ -216,4 +216,149 @@ public class ReadListLoopTest {
         assertEquals("end", plain.getString("stopped_by"));
         assertNull(plain.optString("error_code", null));
     }
+
+    /** Item texts of a read_list result, in order. */
+    private static java.util.List<String> texts(JSONObject r) throws Exception {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        JSONArray items = r.getJSONArray("items");
+        for (int i = 0; i < items.length(); i++) out.add(items.getJSONObject(i).getString("text"));
+        return out;
+    }
+
+    /**
+     * A list still loading (older messages) shows nothing new right after
+     * the scroll: read_list looks again and scrolls once more before calling
+     * it the end, and keeps the rows that came in.
+     */
+    @Test
+    public void readListLooksAgainAtAListStillLoading() throws Exception {
+        A11y a = new A11y();
+        Node[] kettle = new Node[1];
+        Node list = list(kettle);
+        a.app("Shop", screen(list));
+        AtomicInteger calls = new AtomicInteger();
+        onScroll(list, (action, args) -> {
+            // The first scroll only starts loading; the rows are there by the next one.
+            if (calls.incrementAndGet() == 2) kettle[0].text("Kettle (older)");
+            return true;
+        });
+        JSONObject r = a.service.readList(new JSONObject("{\"max_scrolls\":2}"), deadline());
+        assertTrue(r.toString(), texts(r).contains("Kettle (older)"));
+        assertEquals("max_scrolls", r.getString("stopped_by"));
+        assertFalse(r.getBoolean("reached_end"));
+        assertTrue(r.getBoolean("truncated"));
+        assertEquals(2, r.getInt("scrolls"));
+    }
+
+    /** Rows that load during the wait are read without another scroll. */
+    @Test
+    public void readListKeepsRowsThatLoadDuringTheWait() throws Exception {
+        A11y a = new A11y();
+        Node[] kettle = new Node[1];
+        Node list = list(kettle);
+        a.app("Shop", screen(list));
+        final Thread reader = Thread.currentThread();
+        Thread loader = new Thread(() -> {
+            // readList calls sleep itself only while it waits for more rows;
+            // the settle after a scroll sleeps one frame further down.
+            while (ticking) {
+                StackTraceElement[] st = reader.getStackTrace();
+                for (int i = 1; i < st.length; i++) {
+                    if (st[i].getMethodName().equals("readList") && st[i - 1].getMethodName().equals("sleep")) {
+                        kettle[0].text("Kettle (older)");
+                        return;
+                    }
+                }
+                Thread.yield();
+            }
+        });
+        loader.setDaemon(true);
+        onScroll(list, (action, args) -> {
+            loader.start();
+            return true;
+        });
+        JSONObject r = a.service.readList(new JSONObject("{\"max_scrolls\":1}"), deadline());
+        assertTrue(r.toString(), texts(r).contains("Kettle (older)"));
+        assertEquals("max_scrolls", r.getString("stopped_by"));
+        assertFalse(r.getBoolean("reached_end"));
+        assertEquals(1, r.getInt("scrolls"));
+    }
+
+    /** A list that stays the same after a second look and one more scroll has ended. */
+    @Test
+    public void readListEndsOnAListThatStaysTheSame() throws Exception {
+        A11y a = new A11y();
+        Node list = list(new Node[1]);
+        a.app("Shop", screen(list));
+        AtomicInteger calls = new AtomicInteger();
+        onScroll(list, (action, args) -> {
+            calls.incrementAndGet();
+            return true;
+        });
+        JSONObject r = a.service.readList(new JSONObject("{\"max_scrolls\":5}"), deadline());
+        assertEquals(r.toString(), "end", r.getString("stopped_by"));
+        assertTrue(r.getBoolean("reached_end"));
+        assertFalse(r.getBoolean("truncated"));
+        assertEquals("one retry scroll, no more", 2, r.getInt("scrolls"));
+        assertEquals(2, calls.get());
+        assertEquals(5, r.getInt("count"));
+
+        // A list that refuses the scroll ends there, without a retry.
+        calls.set(0);
+        onScroll(list, (action, args) -> {
+            calls.incrementAndGet();
+            return false;
+        });
+        JSONObject refused = a.service.readList(new JSONObject("{\"max_scrolls\":5}"), deadline());
+        assertEquals("end", refused.getString("stopped_by"));
+        assertTrue(refused.getBoolean("reached_end"));
+        assertEquals(1, calls.get());
+    }
+
+    /** Running out of time is budget, never the end of the list. */
+    @Test
+    public void readListOutOfTimeIsNotTheEnd() throws Exception {
+        A11y a = new A11y();
+        Node list = list(new Node[1]);
+        a.app("Shop", screen(list));
+        final long deadline = deadline();
+        // loopEnd is deadline - TREE_RESERVE_MS (1500): the scroll leaves too
+        // little time to look at the list again.
+        onScroll(list, (action, args) -> {
+            long left = deadline - 1500 - android.os.SystemClock.uptimeMillis();
+            ShadowSystemClock.advanceBy(Duration.ofMillis(Math.max(0, left - 2000)));
+            return true;
+        });
+        JSONObject r = a.service.readList(new JSONObject("{\"max_scrolls\":5}"), deadline);
+        assertEquals(r.toString(), "budget", r.getString("stopped_by"));
+        assertFalse(r.getBoolean("reached_end"));
+        assertEquals(5, r.getInt("count"));
+    }
+
+    /** Nested scrolling containers: the list whose rows are read is the one scrolled. */
+    @Test
+    public void readListScrollsTheListItReads() throws Exception {
+        Node[] kettle = new Node[1];
+        Node inner = list(kettle);
+        Node outer = view("ScrollView", 0, 0, 320, 470).scroll().add(
+                view("TextView", 0, 0, 320, 40).text("Cart"), inner);
+        outer.info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        AtomicInteger innerCalls = new AtomicInteger();
+        AtomicInteger outerCalls = new AtomicInteger();
+        onScroll(inner, (action, args) -> {
+            if (innerCalls.incrementAndGet() == 1) kettle[0].text("Kettle (2)");
+            return true;
+        });
+        onScroll(outer, (action, args) -> {
+            outerCalls.incrementAndGet();
+            return true;
+        });
+        A11y a = new A11y();
+        a.app("Shop", view("FrameLayout", 0, 0, 320, 470).add(outer));
+        JSONObject r = a.service.readList(new JSONObject("{\"max_scrolls\":1}"), deadline());
+        assertEquals(r.toString(), 1, innerCalls.get());
+        assertEquals("the outer container is never scrolled", 0, outerCalls.get());
+        assertTrue(texts(r).contains("Kettle (2)"));
+        assertFalse(r.toString(), texts(r).contains("Cart"));
+    }
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"strings"
 )
 
 const serverVersion = "0.7.7"
@@ -74,7 +75,55 @@ func injectField(raw json.RawMessage, key string, value any) json.RawMessage {
 	return out
 }
 
+// invalidRPC answers a message that is no JSON-RPC 2.0 request or
+// notification at all (no method, or an id of the wrong type) with -32600,
+// or returns nil for a well-formed one. {} is not a notification.
+func invalidRPC(msg map[string]any) map[string]any {
+	method, _ := msg["method"].(string)
+	id, hasID := msg["id"]
+	switch id.(type) {
+	case nil, string, float64, int, int64, json.Number:
+	default:
+		return map[string]any{"jsonrpc": "2.0", "id": nil,
+			"error": map[string]any{"code": -32600, "message": "Invalid Request: id must be a string or a number"}}
+	}
+	if method == "" {
+		if !hasID {
+			id = nil
+		}
+		return map[string]any{"jsonrpc": "2.0", "id": id,
+			"error": map[string]any{"code": -32600, "message": "Invalid Request: method must be a non-empty string"}}
+	}
+	return nil
+}
+
+// isNotification reports a JSON-RPC 2.0 notification (§4.1): a well-formed
+// message with a method and no "id" member. An MCP "notifications/..."
+// message sent with "id": null counts as one too, since an answer with
+// "id": null breaks strict MCP clients. The server never answers one; the
+// HTTP layer replies 202 with no body.
+func isNotification(msg map[string]any) bool {
+	if invalidRPC(msg) != nil {
+		return false
+	}
+	id, hasID := msg["id"]
+	if !hasID {
+		return true
+	}
+	method, _ := msg["method"].(string)
+	return id == nil && strings.HasPrefix(method, "notifications/")
+}
+
 func (a *App) handleRPC(ctx context.Context, msg map[string]any) map[string]any {
+	if resp := invalidRPC(msg); resp != nil {
+		return resp
+	}
+	// A notification gets no answer, whatever its method. Nothing is run
+	// for it either, so a tools/call sent without an id never reaches the
+	// phone.
+	if isNotification(msg) {
+		return nil
+	}
 	id := msg["id"]
 	method, _ := msg["method"].(string)
 	params, _ := msg["params"].(map[string]any)
@@ -83,8 +132,6 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) map[string]any 
 	}
 
 	switch method {
-	case "notifications/initialized", "notifications/cancelled":
-		return nil
 	case "ping":
 		return map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}}
 	case "initialize":
@@ -199,6 +246,11 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) map[string]any 
 		text, isError := renderToolResult(res)
 		return textResult(id, text, isError)
 	default:
+		// An MCP notification sent with an id is a request: it is
+		// acknowledged with an empty result, and nothing is run.
+		if strings.HasPrefix(method, "notifications/") {
+			return map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}}
+		}
 		return map[string]any{
 			"jsonrpc": "2.0",
 			"id":      id,

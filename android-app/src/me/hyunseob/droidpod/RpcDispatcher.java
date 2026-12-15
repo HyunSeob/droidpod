@@ -117,6 +117,9 @@ final class RpcDispatcher {
         boolean provisional = false;
         try {
             busyWith = action;
+            // Node ids from before this input are no longer added to by a find.
+            PhoneAccessibilityService service = PhoneAccessibilityService.instance;
+            if (service != null) service.noteInput();
             overlayStarted = startOverlay(ax, callerName, action);
             if (hold != null && overlayStarted) provisional = hold.begin(ticket, leaseTtlMs);
             try {

@@ -78,7 +78,7 @@ var returnTreeProp = prop("boolean", "Default true: wait for the screen to settl
 
 // withinProp limits a selector to the inside of a container.
 var withinProp = map[string]any{
-	"description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}.",
+	"description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}. A list row's label works too: the row holding it is searched.",
 	"type":        []string{"string", "object"},
 }
 
@@ -104,7 +104,7 @@ var scriptArgsProp = map[string]any{"type": "object", "description": "Values the
 var mcpTools = []map[string]any{
 	{
 		"name":        "phone_status",
-		"description": "Phone state: screen_on, is_locked, ime_visible, screen_size, foreground_package, top windows, service health (accessibility_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when a permission or setup check needs user attention), sensitive_app_active (the foreground app is protected by Sensitive App Guard and cannot be read or touched), screen_lease (present while a client holds the screen lease, with owner, mine, in_flight and expires_in_ms), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
+		"description": "Phone state: screen_on, is_locked, ime_visible, screen_size, foreground_package, top windows, service health (accessibility_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when a permission or setup check needs user attention), sensitive_app_active (the foreground app is protected by Sensitive App Guard and cannot be read or touched), screen_lease (present while a client holds the screen lease, with owner, mine, in_flight and expires_in_ms), scripts (policy, effective_policy, saved_count), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
@@ -174,12 +174,18 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_wait",
-		"description": "Wait up to timeout_ms until every given condition holds, then return the screen: text is visible, text_gone is no longer visible, package is the foreground app. Set exact:true to require exact (case-insensitive) text matching instead of substring matching. matched:false with budget_exhausted:true means it timed out. Use this instead of polling phone_get_tree. Text inside input fields does not count.",
+		"description": "Wait up to timeout_ms until every given condition holds, then return the screen: text is visible, text_gone is no longer visible, package is the foreground app, a node matching the selector keys (desc, hint, text_regex, res_id, class, within; with text too when one is given) is visible. Set exact:true to require exact (case-insensitive) text matching instead of substring matching. matched:false with budget_exhausted:true means it timed out. Use this instead of polling phone_get_tree. Plain text inside input fields does not count; a selector key such as hint or res_id can name a field.",
 		"inputSchema": schema(nil, map[string]any{
 			"text":        prop("string", "Text or description that must be visible."),
 			"text_gone":   prop("string", "Text or description that must have disappeared."),
 			"exact":       prop("boolean", "Require an exact match (case-insensitive) for text / text_gone instead of a substring match. Default false."),
 			"package":     prop("string", "Package that must be in the foreground."),
+			"desc":        prop("string", ""),
+			"hint":        prop("string", ""),
+			"text_regex":  prop("string", ""),
+			"res_id":      prop("string", ""),
+			"class":       prop("string", ""),
+			"within":      withinProp,
 			"timeout_ms":  prop("integer", "Default 5000, max 10000."),
 			"return_tree": prop("boolean", "Default true. false returns only matched / waited_ms."),
 		}),
@@ -253,7 +259,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_script",
-		"description": "Run a synchronous JavaScript (ES5.1+, no async) on the phone in one call; `return` gives result. Globals: status(), read(opts) (screen json), find(selector) -> {count, matches[]}, click(target, opts), type(text, opts), scroll(direction|opts, opts), wait(opts), globalAction(name), openApp(app), openUrl(url, opts), apps(query), notifications(opts), replyNotification(opts), readList(opts), readField(selector, {take, regex, index}), sleep(ms <= 5000), log()/console.log(), output(key, value), args. A selector is a text string or {text, desc, hint, text_regex, res_id, class, within, index}. A failing step throws an Error with code/outcome/hint/result you may catch (e.g. optional popups). The script stops for good on timeout, pause, an unknown outcome, the input cap, or blocked_app / protected_ui / device_locked / insufficient_scope. Returns {ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?, failed_call?}. With phone:read only, input functions fail with insufficient_scope. The owner's script policy may answer script_policy_blocked with an approval_url for the user; retry with approval_id once they approve.",
+		"description": "Run a synchronous JavaScript (ES5.1+, no async) on the phone in one call; `return` gives result. Use it once the path is known, for multi-step flows, loops and branching; under the default run_approve_save policy it runs at once. Globals: status(), read(opts) (screen json, nodes[]), find(selector) -> {count, matches[]} (each node's own text/desc; read() folds a row's labels into 'a | b'), click(target, opts), type(text, opts), scroll(direction|opts, opts), wait(text|selector, opts), globalAction(name), openApp(app), openUrl(url, opts), apps(query), notifications(opts), replyNotification(opts), readList(opts), readField(selector, {take, regex, index}), sleep(ms <= 5000), log()/console.log(), output(key, value), args. A selector is a text string or {text, desc, hint, text_regex, res_id, class, within, index}. Inputs wait for the settled tree; pass {return_tree:false} only for taps that change no screen. Return the final state (return read(), or the last click()). A failing step throws an Error with code/outcome/hint/result you may catch (e.g. optional popups). The script stops for good on timeout, pause, an unknown outcome, the input cap, or blocked_app / protected_ui / device_locked / insufficient_scope. Returns {ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?, failed_call?, screen_summary?}; outcome covers inputs only (not_sent: none was delivered, also after a successful read-only script). With phone:read only, input functions fail with insufficient_scope. The owner's script policy may answer script_policy_blocked with an approval_url for the user; retry with approval_id once they approve.",
 		"inputSchema": schema([]string{"code"}, map[string]any{
 			"code":        prop("string", "Script body (max 32 KiB). Top-level return is allowed."),
 			"args":        scriptArgsProp,

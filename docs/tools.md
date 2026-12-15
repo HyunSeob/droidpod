@@ -10,7 +10,7 @@ line per node.
 | `phone_status` | Screen / lock / keyboard state, `screen_size`, `foreground_package`, top windows, service health (`battery_optimization_ignored`, `post_notifications_granted`, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `last_actions` (the 5 most recent inputs with their outcome) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
 | `phone_get_tree` | The current screen as a compact tree (`format: "json"` for one object per node). `only_interactive`, `max_nodes` |
 | `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG plus the real screen dimensions. Android 11+ |
-| `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`) and/or `package`, then return the screen. Use instead of polling |
+| `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`), `package` and/or a node matching [selector](#selectors) keys (`desc`, `hint`, `text_regex`, `res_id`, `class`, `within`), then return the screen. Use instead of polling |
 | `phone_click` | Click by `node_id`, a [selector](#selectors), or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click`. Never delivered twice |
 | `phone_type` | Set the text of the focused field, of `node_id`, or of the field a `target` [selector](#selectors) names (any Unicode); `append`, `submit` (the field's IME action) |
 | `phone_scroll` | Scroll by `direction`, keep going `until_text` is visible (optional `exact: true`), or swipe between coordinates |
@@ -54,15 +54,20 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
   (`return_tree: false` skips both), so there is no need to call `phone_get_tree` after them.
 - A `node_id` embeds the generation of the tree it came from and is valid only for the latest tree. An older
   id, a node that left the active window, or a recycled list row fails with `not_sent` / `stale_node` plus a
-  fresh tree.
+  fresh tree. A script's read-only `find()` on an unchanged screen (same window, no input since) adds to the
+  latest tree instead of replacing it, so ids from an earlier `read()` or `find()` stay valid.
+- `format: "json"` gives one object per node: `{id, class, text, desc, hint, res_id, flags…, bounds}`; `class`
+  is the same short class name `find()` and `phone_read_list` report. The tree's (and `read()`'s) `text` of a
+  row is its folded labels (`a | b`); `find()` reports each node's own `text` and `desc`, unfolded, so compare
+  a `find()` match against a single label, not the whole row.
 - Hint text is reported as `hint`, never as content.
 - If an allowed input lands in a protected app (a tap on its launcher icon, a link), the input is still
   `sent`, but the screen comes back empty with `error=blocked_app`.
 
 ## Selectors
 
-`phone_click`, the `target` of `phone_type`, `within` and `group_selector` of `phone_read_list`, and
-`find()` / `click()` in scripts name a node by what it shows. Every key given must match:
+`phone_click`, the `target` of `phone_type`, `phone_wait`, `within` and `group_selector` of `phone_read_list`,
+and `find()` / `click()` / `wait()` in scripts name a node by what it shows. Every key given must match:
 
 | Key | Matches |
 | --- | --- |
@@ -71,18 +76,29 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
 | `hint` | An input field's hint, exact or substring |
 | `text_regex` | A Java regular expression searched in the text, then the description. A bad pattern is `not_sent` / `invalid_regex`; a pattern that runs too long is cut off the same way |
 | `res_id` | The resource id, short (`send`) or full (`com.app:id/send`) |
-| `class` | The class name, short (`EditText`) or full |
-| `within` | Only inside a container: a string matched against the container's text or description (`"#id"` for a resource id), or an object with the keys above |
+| `class` | The class name, full, short as the tree shows it (`EditText`, `Outer$Inner`), or the inner class alone (`Inner`) |
+| `within` | Only inside a container: a string matched against the container's text or description (`"#id"` for a resource id), or an object with the keys above. When the node it names holds no match (a list row's label is usually a sibling of the row's buttons), the row or card around that node is searched instead, never a neighbouring row of the same section; when no single row is clear, the result is `no_match` |
 | `index` | 0-based position among the matches in reading order (top to bottom, then left to right) |
 
+`text`, `desc` and `hint` compare Unicode spaces (no-break, thin, hair, narrow, ideographic) as one plain
+space, so `"7:45 AM"` matches a clock that writes a narrow no-break space; `text_regex` sees the text as it is.
+A key that shows nothing (only spaces or zero-width characters) is left out; with no other key, the call is
+`invalid_args`. The same goes for `phone_wait`'s `text` / `text_gone`, `phone_scroll`'s `until_text`,
+`phone_read_list`'s `stop_on_text`, and a string `within`.
 Several distinct targets and no `index` give `not_sent` / `ambiguous_selector` with `candidates[]`; nothing
 is clicked. A label inside a clickable row resolves to the row; for `phone_type` only input fields count.
+In `phone_wait`, plain `text` never matches inside an input field; with `hint`, `res_id` or `class` given,
+fields count too.
 Text of a protected app's notification never matches.
 
 ## Reading a list
 
 `phone_read_list` reads the visible rows of the list (the largest scrollable container, the one `within`
 names, or every node with `item_res_id`), scrolls, and merges the new screen with the previous one. The
+rows come from the list itself: when the container holds a vertical scrolling list that covers most of it
+(an app bar and a frame around a `RecyclerView`), its rows are read, and wrappers on the way down are
+opened (an only child holding the rest, such as a WebView document or a `ScrollView`'s `LinearLayout`, or a
+child much taller than the visible list). The
 rows still visible after a scroll are lined up by position, so a row is returned once while a short text
 that repeats further down (`OK`, a date, an amount) is kept. A row's `text` is its labels joined with
 ` | `.
@@ -91,8 +107,14 @@ that repeats further down (`OK`, a date, an amount) is kept. A row's `text` is i
   1–500), `within`, `item_res_id`, `stop_on_text` + `exact`, `stop_regex`, `group_selector`, `return_tree`
   (default `false`).
 - It stops when the list ends (`reached_end: true`), at `max_scrolls` or `max_items` (`truncated: true`),
-  after the screen where a row matches `stop_on_text` / `stop_regex`, when its 45 s budget runs low, or when
-  the foreground app changes (`stopped_by: "app_changed"`): it never reads or scrolls another app.
+  after the screen where a row matches `stop_on_text` / `stop_regex`, when its 45 s budget runs low
+  (`stopped_by: "budget"`), or when the foreground app changes (`stopped_by: "app_changed"`): it never
+  reads or scrolls another app.
+- The end of the list (`stopped_by: "end"`, `reached_end: true`) is either a list that refuses to scroll
+  further, or one that shows nothing new after a scroll, after a short wait and a second look (a chat still
+  loading older messages), and after one more scroll when `max_scrolls` and the budget leave room for it.
+  Rows that arrive meanwhile are kept and the list goes on. A list that shows no readable rows after the
+  second look stops with `stopped_by: "no_progress"`; neither that nor `budget` sets `reached_end`.
 - Before every scroll it checks again that DroidPod is not paused, the same app is in front, and no
   protected app or DroidPod's own screen is showing; whatever it finds stops the list there.
 - Rows matching `group_selector` are section headers such as dates: they are not returned, and the rows
@@ -126,10 +148,10 @@ return {total: total, count: items.length};
 | Function | Does |
 | --- | --- |
 | `status()`, `read(opts)` | `phone_status`; the screen as JSON (`phone_get_tree` with `format: "json"`) |
-| `find(selector)` | Read-only: `{package, count, matches: [{node_id, text, desc, hint, res_id, class, bounds, clickable, editable, enabled}]}` |
-| `readField(selector, {take, regex, index})` | One match's text (or the `take` field); with `regex`, its first group |
-| `click(target, opts)`, `type(text, opts)`, `scroll(direction or opts, opts)` | The input tools; a string target is a `text`, a number a `node_id` |
-| `wait(opts)` | `phone_wait`; throws `wait_timeout` when the condition did not hold |
+| `find(selector)` | Read-only: `{package, count, matches: [{node_id, text, desc, hint, res_id, class, bounds, clickable, editable, enabled}]}`; on an unchanged screen earlier ids stay valid |
+| `readField(selector, {take, regex, index})` | One match's text (or the `take` field: `text`, `desc`, `hint`, `res_id` or `class`; anything else throws `invalid_args`); with `regex`, its first group |
+| `click(target, opts)`, `type(text, opts)`, `scroll(direction or opts, opts)` | The input tools; a string target is a `text`, a number a `node_id`. Each waits for and returns the settled tree; pass `{return_tree: false}` only for a tap that changes no screen |
+| `wait(text or selector, opts)` | `phone_wait`; `wait("Done")` is `wait({text: "Done"})`, an object may hold selector keys, and `opts` adds `timeout_ms`. Throws `wait_timeout` when the condition did not hold |
 | `globalAction(name)`, `openApp(app)`, `openUrl(url, opts)`, `apps(query)` | As the tools of the same name |
 | `notifications(opts)`, `replyNotification(opts)`, `readList(opts)` | As the tools of the same name |
 | `sleep(ms)` | At most 5000 ms at a time |
@@ -139,11 +161,17 @@ return {total: total, count: items.length};
 - **Errors.** A step that fails without touching anything (`no_match`, `ambiguous_selector`, `wait_timeout`,
   `not_editable`…) throws an `Error` with `code`, `outcome`, `hint` and `result`; `try` / `catch` handles
   optional dialogs. The script stops for good, whatever it catches, on its timeout (default 30 s, max 60 s),
-  on pause, at the input cap (30 inputs), on an `unknown` outcome, and on `blocked_app`, `protected_ui`,
+  on pause, at the input cap (30 inputs; an input answered `not_sent` reached nothing and does not count,
+  but at most 120 inputs may be tried in all), on an `unknown` outcome, and on `blocked_app`, `protected_ui`,
   `paused`, `server_paused`, `device_locked` or `insufficient_scope`.
 - **Result.** `{ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?,
-  failed_call?}`. `outcome` is `sent` if any input went out, `unknown` if one may have, `not_sent`
-  otherwise. After `unknown`, inspect the screen before running anything again.
+  failed_call?, screen_summary?}`. `outcome` keeps the three values of the [outcome contract](#the-outcome-contract)
+  and speaks of inputs only: `sent` if any input went out, `unknown` if one may have, `not_sent` otherwise,
+  which is also what a successful read-only script answers (read `ok` for success). After `unknown`, inspect
+  the screen before running anything again. `outputs` written before a failure are kept. A script that ends
+  on a failing step or its own error carries `screen_summary`, the screen it ended on as compact text (the
+  failing step's own screen, or one read taken right after); a stop by pause, revoke, a protection or the
+  time limit has none.
 - **Scope and the screen.** With `phone:read` only, input functions fail with `insufficient_scope` and
   nothing reaches the phone. A running script holds the screen lease, so no other client's input lands in
   the middle of it.

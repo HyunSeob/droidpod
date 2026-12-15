@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -359,5 +360,291 @@ func TestScriptResultIsBounded(t *testing.T) {
 	out = runTestScript(t, app, fullCaller, `for (var i = 0; i < 1000; i++) log("line " + i); return 1;`, nil)
 	if n := len(out["logs"].([]any)); n > maxScriptLogLines+1 {
 		t.Errorf("%d log lines kept", n)
+	}
+}
+
+func compactScreen(tree string) map[string]any {
+	return map[string]any{"format": "compact", "package": "com.example", "screen_on": true, "is_locked": false,
+		"ime_visible": false, "truncated": false, "node_count": 1, "tree": tree}
+}
+
+// An input the phone refused (not_sent) reached nothing: it does not use up
+// the input cap, but a loop of refused inputs still ends.
+func TestScriptNotSentInputsDoNotCountAsInputs(t *testing.T) {
+	app, b := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "click" {
+			if req.Params["text"] == "missing" {
+				return map[string]any{"outcome": outcomeNotSent, "error_code": "no_match", "error": "nothing matches"}
+			}
+			if req.Params["text"] == "busy" {
+				return map[string]any{"outcome": outcomeNotSent, "error_code": "node_disabled", "error": "disabled"}
+			}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `
+		for (var i = 0; i < 40; i++) { try { click("missing"); } catch (e) {} }
+		click("OK");
+		return 1;
+	`, nil)
+	if out["ok"] != true || out["mutating_calls"] != float64(1) || out["outcome"] != outcomeSent {
+		t.Fatalf("script = %v", out)
+	}
+	if out["calls"] != float64(41) {
+		t.Errorf("calls = %v, want 41", out["calls"])
+	}
+
+	b.mu.Lock()
+	b.actions = nil
+	b.mu.Unlock()
+	out = runTestScript(t, app, fullCaller, `for (;;) { try { click("busy"); } catch (e) {} }`, nil)
+	if out["error_code"] != "script_action_limit" || out["mutating_calls"] != float64(0) {
+		t.Fatalf("loop of refused inputs = %v", out)
+	}
+	if n := b.count("click"); n != maxScriptInputAttempts {
+		t.Errorf("%d refused clicks reached the phone, want %d", n, maxScriptInputAttempts)
+	}
+}
+
+// A script that fails on a step keeps what it output and shows the screen
+// it failed on: the failing step's own screen when it brought one.
+func TestScriptFailureKeepsOutputsAndScreen(t *testing.T) {
+	app, b := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "click" {
+			return map[string]any{"outcome": outcomeNotSent, "error_code": "no_match", "error": "nothing matches",
+				"screen": compactScreen(`[7001] Button "Later" click [0,0,10,10]`)}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `output("step", 1); click("Install"); return 2;`, nil)
+	if out["ok"] != false || out["error_code"] != "no_match" || out["failed_call"] != "click" {
+		t.Fatalf("script = %v", out)
+	}
+	if o, _ := out["outputs"].(map[string]any); o["step"] != float64(1) {
+		t.Errorf("outputs = %v, want the output made before the failure", out["outputs"])
+	}
+	sum, _ := out["screen_summary"].(string)
+	if !strings.Contains(sum, `[7001] Button "Later"`) || !strings.HasPrefix(sum, "screen: package=com.example") {
+		t.Errorf("screen_summary = %q", sum)
+	}
+	if h, _ := out["hint"].(string); !strings.Contains(h, "attached screen") {
+		t.Errorf("hint = %q", h)
+	}
+	if b.count("get_tree") != 0 {
+		t.Error("the step's own screen was there; no extra read is needed")
+	}
+}
+
+// With no screen in the failing step (a wait, a script error), one read is
+// taken after the failure. A stop (pause, timeout) gets none.
+func TestScriptFailureReadsTheScreenOnce(t *testing.T) {
+	var paused bool
+	var app *App
+	app, b := newScriptApp(t, func(req bridgeRequest) any {
+		switch req.Action {
+		case "wait":
+			if paused {
+				app.setPaused(true)
+			}
+			return map[string]any{"matched": false, "budget_exhausted": true}
+		case "get_tree":
+			return map[string]any{"screen": compactScreen(`[7002] TextView "Loading"`)}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `wait("Done", {timeout_ms: 10}); return 1;`, nil)
+	if out["error_code"] != "wait_timeout" || !strings.Contains(out["screen_summary"].(string), `"Loading"`) {
+		t.Fatalf("script = %v", out)
+	}
+	if b.count("get_tree") != 1 {
+		t.Errorf("get_tree reads = %d, want 1", b.count("get_tree"))
+	}
+	b.mu.Lock()
+	waitParams := b.params[0]
+	b.mu.Unlock()
+	if waitParams["text"] != "Done" || waitParams["timeout_ms"] != float64(10) || waitParams["return_tree"] != false {
+		t.Errorf("wait(\"Done\", opts) sent %v", waitParams)
+	}
+
+	out = runTestScript(t, app, fullCaller, `null.x; return 1;`, nil)
+	if out["error_code"] != "script_error" || !strings.Contains(out["screen_summary"].(string), `"Loading"`) {
+		t.Errorf("script error = %v", out)
+	}
+	if h, _ := out["hint"].(string); strings.Contains(h, "attached screen") {
+		t.Errorf("hint = %q", h)
+	}
+
+	// Paused during the step: nothing is read after the failure.
+	paused = true
+	before := b.count("get_tree")
+	out = runTestScript(t, app, fullCaller, `wait("Done", {timeout_ms: 10}); return 1;`, nil)
+	if (out["error_code"] != "paused" && out["error_code"] != "wait_timeout") || out["screen_summary"] != nil {
+		t.Errorf("paused script = %v", out)
+	}
+	if b.count("get_tree") != before {
+		t.Error("a paused phone was read after the script stopped")
+	}
+}
+
+// A guard refusing the read after a failure leaves the summary out.
+func TestScriptFailureScreenRespectsGuards(t *testing.T) {
+	app, _ := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "get_tree" {
+			sc := compactScreen("")
+			sc["error"] = "blocked_app"
+			return map[string]any{"screen": sc}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `throw new Error("stop here");`, nil)
+	if out["error_code"] != "script_error" || out["screen_summary"] != nil {
+		t.Errorf("script = %v", out)
+	}
+	// The hint for a failure without a screen does not point at one.
+	m := map[string]any{"error_code": "no_match"}
+	addHint(m, "no_match")
+	if strings.Contains(m["hint"].(string), "attached screen") {
+		t.Errorf("no_match hint without a screen = %q", m["hint"])
+	}
+}
+
+func TestReadFieldRejectsUnknownTake(t *testing.T) {
+	app, b := newScriptApp(t, nil)
+	out := runTestScript(t, app, fullCaller, `return readField({text: "Total"}, {take: "content"});`, nil)
+	if out["ok"] != false || out["error_code"] != "invalid_args" || !strings.Contains(out["error"].(string), "text, desc, hint, res_id, class") {
+		t.Fatalf("script = %v", out)
+	}
+	if b.count("find") != 0 {
+		t.Error("readField looked at the phone with a take it cannot use")
+	}
+	out = runTestScript(t, app, fullCaller, `return readField({text: "Total"}, {take: "class"});`, nil)
+	if out["ok"] != true || out["result"] != "TextView" {
+		t.Errorf("take class = %v", out)
+	}
+}
+
+// A pause after the failing step hides the screen that step brought too:
+// the checks come before any cached screen is shown.
+func TestScriptFailureScreenHiddenOncePaused(t *testing.T) {
+	var app *App
+	app, b := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "click" {
+			app.setPaused(true)
+			return map[string]any{"outcome": outcomeNotSent, "error_code": "no_match", "error": "nothing matches",
+				"screen": compactScreen(`[7101] Button "Secret" click [0,0,10,10]`)}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `click("Install"); return 1;`, nil)
+	if out["ok"] != false || out["screen_summary"] != nil {
+		t.Errorf("paused script = %v, want no screen_summary", out)
+	}
+	if b.count("get_tree") != 0 {
+		t.Error("a paused phone was read after the script failed")
+	}
+}
+
+// A caught step error's screen belongs to that Error only: a later error
+// with the same code gets a fresh read, and changing e.result in the
+// script does not change what is shown for the Error it came with.
+func TestScriptFailureScreenBoundToItsError(t *testing.T) {
+	app, b := newScriptApp(t, func(req bridgeRequest) any {
+		switch req.Action {
+		case "click":
+			return map[string]any{"outcome": outcomeNotSent, "error_code": "no_match", "error": "nothing matches",
+				"screen": compactScreen(`[7201] Button "Old" click [0,0,10,10]`)}
+		case "get_tree":
+			time.Sleep(60 * time.Millisecond)
+			return map[string]any{"screen": compactScreen(`[7202] TextView "Fresh"`)}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `
+		try { click("Install"); } catch (e) {}
+		var e2 = new Error("later"); e2.code = "no_match"; e2.call = "click";
+		throw e2;
+	`, nil)
+	sum, _ := out["screen_summary"].(string)
+	if out["error_code"] != "no_match" || strings.Contains(sum, `"Old"`) || !strings.Contains(sum, `"Fresh"`) {
+		t.Fatalf("later error = %v, want the fresh screen, not the caught one", out)
+	}
+	if b.count("get_tree") != 1 {
+		t.Errorf("get_tree reads = %d, want 1", b.count("get_tree"))
+	}
+	// duration_ms covers the read taken after the failure.
+	if d, _ := out["duration_ms"].(float64); d < 60 {
+		t.Errorf("duration_ms = %v, want the failure read counted", out["duration_ms"])
+	}
+
+	out = runTestScript(t, app, fullCaller, `
+		try { click("Install"); } catch (e) {
+			e.result.screen.tree = '[1] TextView "Forged"';
+			throw e;
+		}
+	`, nil)
+	sum, _ = out["screen_summary"].(string)
+	if !strings.Contains(sum, `"Old"`) || strings.Contains(sum, "Forged") {
+		t.Errorf("rethrown error summary = %q, want the screen the step brought", sum)
+	}
+	if b.count("get_tree") != 1 {
+		t.Error("a rethrown step error read the screen again")
+	}
+}
+
+// A result over the size limit loses its screen summary first; the outputs
+// and logs stay when they fit without it.
+func TestScriptOversizedFailureDropsSummaryFirst(t *testing.T) {
+	var lines []string
+	for i := 0; i < 400; i++ {
+		lines = append(lines, fmt.Sprintf(`[%d] TextView "row %03d with some padding text"`, 8000+i, i))
+	}
+	app, _ := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "click" {
+			return map[string]any{"outcome": outcomeNotSent, "error_code": "no_match", "error": "nothing matches",
+				"screen": compactScreen(strings.Join(lines, "\n"))}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `
+		for (var i = 0; i < 4; i++) output("big" + i, new Array(62001).join("x"));
+		console.log(new Array(12001).join("y"));
+		click("Install");
+	`, nil)
+	if out["error_code"] != "no_match" || out["screen_summary"] != nil || out["result_truncated"] != nil {
+		t.Fatalf("script = error_code %v, screen_summary set %v, result_truncated %v",
+			out["error_code"], out["screen_summary"] != nil, out["result_truncated"])
+	}
+	if o, _ := out["outputs"].(map[string]any); len(o) != 4 || len(o["big3"].(string)) != 62000 {
+		t.Error("the outputs were dropped although they fit without the screen summary")
+	}
+	if logs, _ := out["logs"].([]any); len(logs) != 1 || len(logs[0].(string)) != 12000 {
+		t.Errorf("%d log lines kept, want 1", len(logs))
+	}
+}
+
+// Every stop hides a screen the failing step already brought, not only the
+// pause: the cached summary is shown only when nothing ended the access.
+func TestScriptCachedFailureScreenObeysEveryStop(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop func(app *App, s *scriptRun)
+		want string
+	}{
+		{"nothing stopped it", func(*App, *scriptRun) {}, "cached"},
+		{"paused", func(app *App, _ *scriptRun) { app.setPaused(true) }, ""},
+		{"token revoked", func(_ *App, s *scriptRun) { s.opts.Caller = rpcCaller{ClientID: "gone", TokenHash: "gone"} }, ""},
+		{"request revoked", func(_ *App, s *scriptRun) {
+			ctx, cancel := context.WithCancelCause(context.Background())
+			cancel(errAccessRevoked)
+			s.ctx = ctx
+		}, ""},
+		{"script stopped", func(_ *App, s *scriptRun) { s.abort = &scriptAbort{Code: "revoked"} }, ""},
+	} {
+		app, _ := newScriptApp(t, nil)
+		s := &scriptRun{a: app, ctx: context.Background(), opts: scriptOptions{Caller: fullCaller}}
+		tc.stop(app, s)
+		if got := s.failureScreen(&scriptAbort{Thrown: true, failure: &scriptFailure{summary: "cached"}}); got != tc.want {
+			t.Errorf("%s: failureScreen = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

@@ -52,11 +52,34 @@ const blockedScreenNote = "this screen belongs to an app protected by Sensitive 
 
 const unknownHint = "The input may have been delivered. Check the screen and phone_status.last_actions before retrying."
 
+// noScreenHints replace the errorHints that point at an attached screen,
+// for a result that carries none (return_tree:false, a script step).
+var noScreenHints = map[string]string{
+	"no_match":   "Read the screen (phone_get_tree, or read() in a script) for the exact text, or scroll with until_text.",
+	"stale_node": "Read the screen again (phone_get_tree, or read() / find() in a script) and use a node_id from it.",
+}
+
+// hintFor is the hint for code in a result m (which may be nil).
+func hintFor(code string, m map[string]any) string {
+	if h, ok := noScreenHints[code]; ok && !hasScreen(m) {
+		return h
+	}
+	return errorHints[code]
+}
+
+func hasScreen(m map[string]any) bool {
+	if _, ok := m["screen"]; ok {
+		return true
+	}
+	_, ok := m["screen_summary"]
+	return ok
+}
+
 func addHint(m map[string]any, code string) {
 	if _, has := m["hint"]; has {
 		return
 	}
-	if h, ok := errorHints[code]; ok {
+	if h := hintFor(code, m); h != "" {
 		m["hint"] = h
 	} else if m["outcome"] == outcomeUnknown {
 		m["hint"] = unknownHint
@@ -77,7 +100,7 @@ func compactJSON(v any) []byte {
 
 var (
 	leadKeys = []string{"outcome", "error_code", "error", "hint"}
-	tailKeys = []string{"candidates", "screen"}
+	tailKeys = []string{"candidates", "screen", "screen_summary"}
 )
 
 // marshalResult writes the verdict first and the bulky parts last.

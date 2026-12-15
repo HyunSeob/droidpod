@@ -645,3 +645,90 @@ func TestServerVersion(t *testing.T) {
 		t.Errorf("server.json version = %q, want %s", registry.Version, serverVersion)
 	}
 }
+
+// A JSON-RPC notification (no "id", or any "notifications/..." method) gets
+// no answer at all, so the HTTP layer replies 202 with an empty body. An
+// error with "id": null breaks strict MCP clients.
+func TestNotificationsGetNoAnswer(t *testing.T) {
+	called := false
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		called = true
+		return map[string]any{"ok": true}
+	})
+	for _, msg := range []map[string]any{
+		{"jsonrpc": "2.0", "method": "notifications/roots/list_changed"},
+		{"jsonrpc": "2.0", "method": "notifications/initialized"},
+		{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": map[string]any{"requestId": 3}},
+		{"jsonrpc": "2.0", "method": "notifications/progress", "id": nil},
+		{"jsonrpc": "2.0", "method": "something/unknown"},
+		{"jsonrpc": "2.0", "method": "tools/call", "params": map[string]any{"name": "phone_status"}},
+	} {
+		if resp := app.handleRPC(context.Background(), msg); resp != nil {
+			t.Errorf("%v: answered %v, want no answer", msg["method"], resp)
+		}
+	}
+	if called {
+		t.Error("a tools/call sent as a notification reached the phone")
+	}
+	// A request with an id still gets its error.
+	resp := app.handleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 7, "method": "something/unknown"})
+	if resp == nil || resp["error"] == nil || resp["id"] != 7 {
+		t.Errorf("unknown method with an id: %v, want a -32601 error", resp)
+	}
+}
+
+// A message with no method is no notification: it is answered -32600. An
+// MCP notification sent with an id is a request and gets an empty result.
+func TestRPCValidationIsSeparateFromNotifications(t *testing.T) {
+	called := false
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		called = true
+		return map[string]any{"ok": true}
+	})
+	rpcCode := func(resp map[string]any) any {
+		e, _ := resp["error"].(map[string]any)
+		return e["code"]
+	}
+	for _, msg := range []map[string]any{
+		{},
+		{"jsonrpc": "2.0"},
+		{"jsonrpc": "2.0", "id": 3},
+		{"jsonrpc": "2.0", "id": 4, "method": ""},
+		{"jsonrpc": "2.0", "id": 5, "method": 12},
+		{"jsonrpc": "2.0", "id": map[string]any{"x": 1}, "method": "ping"},
+	} {
+		if isNotification(msg) {
+			t.Errorf("%v counted as a notification", msg)
+		}
+		resp := app.handleRPC(context.Background(), msg)
+		if resp == nil || rpcCode(resp) != -32600 {
+			t.Errorf("%v: answered %v, want -32600", msg, resp)
+		}
+	}
+	if resp := app.handleRPC(context.Background(), map[string]any{}); resp["id"] != nil {
+		t.Errorf("{} answered with id %v, want null", resp["id"])
+	}
+	if resp := app.handleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 3}); resp["id"] != 3 {
+		t.Errorf("request without a method answered with id %v, want 3", resp["id"])
+	}
+
+	withID := map[string]any{"jsonrpc": "2.0", "id": 9, "method": "notifications/roots/list_changed"}
+	if isNotification(withID) {
+		t.Error("a notifications/* method with an id counted as a notification")
+	}
+	resp := app.handleRPC(context.Background(), withID)
+	if resp == nil || resp["id"] != 9 || resp["error"] != nil {
+		t.Errorf("notifications/* with an id: %v, want an empty result", resp)
+	}
+	if r, ok := resp["result"].(map[string]any); !ok || len(r) != 0 {
+		t.Errorf("result = %v, want {}", resp["result"])
+	}
+
+	plain := map[string]any{"jsonrpc": "2.0", "method": "notifications/roots/list_changed"}
+	if !isNotification(plain) || app.handleRPC(context.Background(), plain) != nil {
+		t.Error("a notification without an id was answered")
+	}
+	if called {
+		t.Error("an invalid request or a notification reached the phone")
+	}
+}

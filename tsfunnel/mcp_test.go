@@ -645,3 +645,38 @@ func TestServerVersion(t *testing.T) {
 		t.Errorf("server.json version = %q, want %s", registry.Version, serverVersion)
 	}
 }
+
+func TestScreenshotGrid(t *testing.T) {
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		if req.Action != "screenshot" || req.Params["grid"] != true {
+			t.Errorf("missing grid: %v", req)
+		}
+		return map[string]any{"base64": "QUJD", "image_width": 540, "grid": true, "grid_step": 50}
+	})
+	resp := app.handleRPC(context.Background(), map[string]any{"id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "phone_screenshot", "arguments": map[string]any{"grid": true}}})
+	content := resp["result"].(map[string]any)["content"].([]map[string]any)
+	meta := decode(t, content[1]["text"].(string))
+	if content[0]["data"] != "QUJD" || meta["grid"] != true || meta["grid_step"] != float64(50) {
+		t.Fatalf("grid result: %v", content)
+	}
+}
+
+func TestScreenshotZoom(t *testing.T) {
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		crop, ok := req.Params["crop"].(map[string]any)
+		if req.Action != "screenshot" || !ok || crop["coord_space"] != "screenshot" || crop["x"] != float64(12) || req.Params["grid_step"] != float64(10) {
+			t.Errorf("unexpected crop request: %v", req)
+		}
+		return map[string]any{"base64": "QUJD", "image_width": 600, "image_height": 300, "screen_width": 1080, "screen_height": 2400,
+			"grid": true, "grid_step": 10, "crop": map[string]any{"x": 24, "y": 64, "width": 200, "height": 100, "coord_space": "screen"}}
+	})
+	args := map[string]any{"grid_step": 10, "max_width": 600, "crop": map[string]any{"x": 12, "y": 32, "width": 100, "height": 50, "coord_space": "screenshot"}}
+	resp := app.handleRPC(context.Background(), map[string]any{"id": 1, "method": "tools/call", "params": map[string]any{"name": "phone_screenshot", "arguments": args}})
+	content := resp["result"].(map[string]any)["content"].([]map[string]any)
+	meta := decode(t, content[1]["text"].(string))
+	crop, ok := meta["crop"].(map[string]any)
+	if !ok || crop["x"] != float64(24) || crop["coord_space"] != "screen" || meta["grid_step"] != float64(10) || meta["image_height"] != float64(300) || meta["screen_width"] != float64(1080) || !strings.Contains(meta["note"].(string), "top-left") {
+		t.Errorf("incorrect zoom metadata: %v", meta)
+	}
+}

@@ -60,8 +60,10 @@ final class ScreenTree {
     // ---------------------------------------------------------------- node model
 
     static boolean isPasswordNode(AccessibilityNodeInfo n) {
-        if (n.isPassword()) return true;
-        int t = n.getInputType();
+        return n.isPassword() || isPasswordInputType(n.getInputType());
+    }
+
+    static boolean isPasswordInputType(int t) {
         int cls = t & InputType.TYPE_MASK_CLASS;
         int var = t & InputType.TYPE_MASK_VARIATION;
         if (cls == InputType.TYPE_CLASS_TEXT) {

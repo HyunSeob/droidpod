@@ -361,3 +361,16 @@ func TestScriptResultIsBounded(t *testing.T) {
 		t.Errorf("%d log lines kept", n)
 	}
 }
+
+func TestScriptImeFallbackStopsOnUnverifiedEdit(t *testing.T) {
+	app, b := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action != "type" || req.Params["ime_fallback"] != true {
+			t.Errorf("unexpected call: %v", req)
+		}
+		return map[string]any{"outcome": outcomeUnknown, "error_code": "ime_unverified", "value_matches": nil}
+	})
+	out := runTestScript(t, app, fullCaller, `try { type("你好",{ime_fallback:true}); } catch(e) {} click("Send");`, nil)
+	if out["outcome"] != outcomeUnknown || b.count("click") != 0 || b.count("type") != 1 {
+		t.Fatal(out)
+	}
+}

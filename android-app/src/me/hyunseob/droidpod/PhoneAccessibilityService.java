@@ -19,7 +19,6 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
-import android.graphics.ColorSpace;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.Region;
@@ -29,7 +28,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
@@ -37,8 +35,6 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
 import android.view.accessibility.AccessibilityWindowInfo;
 import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.SurroundingText;
-import java.io.ByteArrayOutputStream;
 import java.text.Normalizer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -133,6 +129,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        currentEditor = null;
         if (instance == this) instance = null;
         screenHold.cancel();
         super.onDestroy();
@@ -186,7 +183,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private void aimCursor(int x, int y) throws BridgeException {
         AgentOverlay ov = overlay;
         if (ov == null || !Prefs.showOverlayEnabled(this)) return;
-        if (ov.glideTo(x, y) > 0) recheckAfterGlide();
+        if (ov.glideTo(x, y) > 0) recheckScreen();
     }
 
     /** aimCursor for a whole node: its centre, or wherever in it the cursor already rests. */
@@ -196,10 +193,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         Rect r = visibleBounds(node);
         if (r == null) return;
         long waited = keepIfInside ? ov.glideInto(r) : ov.glideTo(r.centerX(), r.centerY());
-        if (waited > 0) recheckAfterGlide();
+        if (waited > 0) recheckScreen();
     }
 
-    private void recheckAfterGlide() throws BridgeException {
+    private void recheckScreen() throws BridgeException {
         if (Prefs.isPaused(this)) {
             throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
         }
@@ -1135,10 +1132,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /**
      * The same walk, ending by limit (an uptime) when that comes before its
      * own {@link #CAPTURE_BUDGET_MS}: a loop of reads (read_list) passes its
-     * RPC deadline, so no read starts a fresh budget past it.
+     * RPC deadline, so no read starts a fresh budget past it. The return value
+     * distinguishes a complete search from a stopped or partially hidden one.
      */
-    private static void walk(AccessibilityNodeInfo root, Visitor v, long limit) {
-        if (root == null) return;
+    private static boolean walk(AccessibilityNodeInfo root, Visitor v, long limit) {
+        if (root == null || isProtectedNode(root)) return false;
+        boolean complete = true;
         ArrayDeque<AccessibilityNodeInfo> stack = new ArrayDeque<>();
         stack.push(root);
         int visited = 0;
@@ -1146,12 +1145,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
         while (!stack.isEmpty() && visited < MAX_VISIT && now() < deadline) {
             AccessibilityNodeInfo n = stack.pop();
             visited++;
-            if (!v.visit(n)) return;
+            if (!v.visit(n)) return false;
             for (int i = n.getChildCount() - 1; i >= 0; i--) {
                 AccessibilityNodeInfo c = n.getChild(i);
-                if (c != null && c.isVisibleToUser() && !isProtectedNode(c)) stack.push(c);
+                if (c == null || isProtectedNode(c)) complete = false;
+                else if (c.isVisibleToUser()) stack.push(c);
             }
         }
+        return complete && stack.isEmpty();
     }
 
     /** Text and description a node shows, minus placeholders and passwords. */
@@ -1500,7 +1501,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     // ---------------------------------------------------------------- screenshot
 
-    private volatile int shotScreenW, shotScreenH, shotImageW, shotImageH;
+    private volatile Screenshot lastScreenshot;
 
     /** One screenshot is encoded at a time, off the main thread. */
     private static final Executor SHOT_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
@@ -1509,16 +1510,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return t;
     });
 
-    public JSONObject takeScreenshotBase64(int maxWidth, int quality) throws Exception {
+    public JSONObject takeScreenshotBase64(JSONObject p) throws Exception {
         if (Build.VERSION.SDK_INT < 30) {
             throw BridgeException.failed("unsupported", "takeScreenshot requires Android 11+ (API 30)");
         }
-        int targetMaxW = Math.max(240, Math.min(maxWidth, 1080));
-        int jpegQuality = Math.max(30, Math.min(quality, 95));
-
+        int[] size = screenSize();
+        Screenshot shot = Screenshot.create(size[0], size[1], p, lastScreenshot);
+        int quality = p.optInt("quality", 75);
         CountDownLatch latch = new CountDownLatch(1);
         AtomicReference<JSONObject> outRef = new AtomicReference<>();
-        AtomicReference<String> errRef = new AtomicReference<>();
+        AtomicReference<BridgeException> errRef = new AtomicReference<>();
 
         AgentOverlay ov = overlay;
         if (ov != null) ov.suppressForScreenshot(true);
@@ -1530,49 +1531,23 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 @Override
                 public void onSuccess(ScreenshotResult screenshot) {
                     HardwareBuffer hb = screenshot.getHardwareBuffer();
+                    Bitmap hw = null, soft = null;
                     try {
-                        ColorSpace cs = screenshot.getColorSpace();
-                        Bitmap hw = Bitmap.wrapHardwareBuffer(hb, cs);
-                        if (hw == null) {
-                            errRef.set("Failed to wrap HardwareBuffer into Bitmap");
-                            return;
-                        }
-                        Bitmap soft = hw.copy(Bitmap.Config.ARGB_8888, false);
+                        hw = Bitmap.wrapHardwareBuffer(hb, screenshot.getColorSpace());
+                        if (hw == null) throw new IllegalStateException("Cannot wrap screenshot");
+                        shot.checkSize(hw.getWidth(), hw.getHeight());
+                        soft = hw.copy(Bitmap.Config.ARGB_8888, shot.drawOnSource());
+                        if (soft == null) throw new IllegalStateException("Cannot copy screenshot");
                         hw.recycle();
-                        if (soft == null) {
-                            errRef.set("Failed to copy hardware bitmap");
-                            return;
-                        }
-                        int origW = soft.getWidth();
-                        int origH = soft.getHeight();
-                        Bitmap finalBmp = soft;
-                        if (origW > targetMaxW) {
-                            int scaledH = Math.max(1, (int) Math.round((double) origH * targetMaxW / origW));
-                            finalBmp = Bitmap.createScaledBitmap(soft, targetMaxW, scaledH, true);
-                            soft.recycle();
-                        }
-                        int imgW = finalBmp.getWidth();
-                        int imgH = finalBmp.getHeight();
-                        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                        finalBmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos);
-                        finalBmp.recycle();
-
-                        String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
-                        JSONObject obj = new JSONObject();
-                        obj.put("mime_type", "image/jpeg");
-                        obj.put("base64", b64);
-                        obj.put("screen_width", origW);
-                        obj.put("screen_height", origH);
-                        obj.put("image_width", imgW);
-                        obj.put("image_height", imgH);
-                        shotScreenW = origW;
-                        shotScreenH = origH;
-                        shotImageW = imgW;
-                        shotImageH = imgH;
-                        outRef.set(obj);
+                        hw = null;
+                        outRef.set(shot.encode(soft, quality));
+                    } catch (BridgeException e) {
+                        errRef.set(e);
                     } catch (Exception e) {
-                        errRef.set(e.getMessage() != null ? e.getMessage() : e.toString());
+                        errRef.set(BridgeException.failed("screenshot_failed", "Could not encode the screenshot."));
                     } finally {
+                        if (hw != null) hw.recycle();
+                        if (soft != null) soft.recycle();
                         hb.close();
                         latch.countDown();
                     }
@@ -1580,7 +1555,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
                 @Override
                 public void onFailure(int errorCode) {
-                    errRef.set("takeScreenshot failed with errorCode=" + errorCode);
+                    errRef.set(BridgeException.failed("screenshot_failed", "takeScreenshot failed with errorCode=" + errorCode));
                     latch.countDown();
                 }
             });
@@ -1592,8 +1567,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (ov != null) ov.suppressForScreenshot(false);
         }
         if (errRef.get() != null) {
-            throw BridgeException.failed("screenshot_failed", errRef.get());
+            throw errRef.get();
         }
+        // A callback that arrives after the timeout must not replace the last delivered geometry.
+        recheckScreen();
+        guardPixels();
+        lastScreenshot = shot;
         return outRef.get();
     }
 
@@ -1618,15 +1597,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (!byNode) {
             int tx = x;
             int ty = y;
-            if ("screenshot".equals(p.optString("coord_space", "screen"))) {
-                if (shotImageW <= 0 || shotImageH <= 0) {
-                    throw BridgeException.notSent("no_screenshot",
-                            "coord_space \"screenshot\" needs a phone_screenshot taken first.");
-                }
-                tx = (int) Math.round((double) x * shotScreenW / shotImageW);
-                ty = (int) Math.round((double) y * shotScreenH / shotImageH);
-            }
             int[] size = screenSize();
+            if ("screenshot".equals(p.optString("coord_space", "screen"))) {
+                Screenshot shot = lastScreenshot;
+                Screenshot.requireLast(shot, p, size[0], size[1]);
+                int[] mapped = shot.map(x, y);
+                tx = mapped[0];
+                ty = mapped[1];
+            }
             if (tx < 0 || ty < 0 || tx >= size[0] || ty >= size[1]) {
                 throw BridgeException.notSent("out_of_bounds",
                         "(" + tx + "," + ty + ") is outside the " + size[0] + "x" + size[1] + " screen.");
@@ -1760,38 +1738,134 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return n.replace("\r\n", "\n").replace('\u00a0', ' ').trim();
     }
 
-    private static final class ImeState {
-        /** True when the editor's own IME options were readable for the target field. */
-        boolean known;
-        int action;
-        boolean noEnter;
-        InputMethod.AccessibilityInputConnection connection;
+    // A new identity for every start/restart. Android can return a new wrapper on
+    // each getCurrentInputConnection(), even within the same session.
+    private volatile ImeEditor currentEditor;
+
+    @Override
+    public InputMethod onCreateInputMethod() {
+        return new InputMethod(this) {
+            @Override public void onStartInput(EditorInfo info, boolean restarting) {
+                currentEditor = getCurrentInputStarted() ? ImeEditor.start(info, getCurrentInputConnection()) : null;
+            }
+
+            @Override public void onFinishInput() {
+                currentEditor = null;
+            }
+        };
     }
 
-    /** Reads the editor's IME options through the accessibility input method (API 33+). */
-    private ImeState imeState(AccessibilityNodeInfo target, long waitMs) {
-        ImeState s = new ImeState();
-        if (Build.VERSION.SDK_INT < 33) return s;
+    private ImeEditor editorFor(AccessibilityNodeInfo target, long waitMs) {
+        if (Build.VERSION.SDK_INT < 33 || target.getPackageName() == null) return null;
         long end = now() + waitMs;
         while (true) {
-            try {
-                InputMethod im = getInputMethod();
-                if (im != null && im.getCurrentInputStarted()) {
-                    EditorInfo ei = im.getCurrentInputEditorInfo();
-                    CharSequence pkg = target.getPackageName();
-                    if (ei != null && (ei.packageName == null || pkg == null || ei.packageName.contentEquals(pkg))) {
-                        s.known = true;
-                        s.action = ei.imeOptions & EditorInfo.IME_MASK_ACTION;
-                        s.noEnter = (ei.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0;
-                        s.connection = im.getCurrentInputConnection();
-                        return s;
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-            if (now() >= end) return s;
+            ImeEditor e = currentEditor;
+            if (e != null && e.pkg != null && !e.pkg.isEmpty() && e.pkg.contentEquals(target.getPackageName())) return e;
+            if (now() >= end) return null;
             sleep(50);
         }
+    }
+
+    private void guardEditor(ImeEditor e) throws BridgeException {
+        if (BridgeService.PACKAGE.equals(e.pkg)) {
+            throw BridgeException.guarded("protected_ui", "DroidPod cannot be operated remotely.");
+        }
+        if (Prefs.sensitiveGuardEnabled(this) && SensitiveApps.isSensitive(e.pkg)) {
+            throw BridgeException.blockedApp(e.pkg);
+        }
+    }
+
+    /** Never use the remembered foreground package as evidence of an input target. */
+    private boolean editorWindow(ImeEditor e, int windowId, boolean direct) throws BridgeException {
+        guardEditor(e);
+        if (e.pkg == null || e.pkg.isEmpty() || windowId < 0 || currentEditor != e) return false;
+        if (direct && SYSTEM_UI.equals(e.pkg)) return false;
+        List<AccessibilityWindowInfo> windows = windowsSafe();
+        if (direct && imeBounds(windows) == null) return false;
+        boolean found = false;
+        for (AccessibilityWindowInfo w : windows) {
+            if (w.getId() == windowId) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION || !w.isFocused()
+                        || !e.pkg.equals(windowPackage(w)) || (direct && !w.isActive())) return false;
+                found = true;
+            } else if (w.isFocused() || (direct && (w.isActive()
+                    || w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION))) {
+                return false;
+            }
+        }
+        return found;
+    }
+
+    private void checkEditor(ImeEditor e, int windowId, AccessibilityNodeInfo target, long deadline)
+            throws BridgeException {
+        guardInput(false);
+        recheckScreen();
+        if (!editorWindow(e, windowId, target == null) || (target != null
+                && (!target.refresh() || !target.isFocused() || !target.isEnabled() || !target.isVisibleToUser()
+                || isProtectedNode(target) || isPasswordNode(target) || !e.pkg.equals(str(target.getPackageName()))))
+                || currentEditor != e || now() >= deadline) {
+            throw BridgeException.notSent("ime_changed", "The editor is no longer available.");
+        }
+    }
+
+    private JSONObject typeDirect(JSONObject p, ImeEditor e, int windowId, String text, boolean append,
+            boolean submit, long deadline) throws Exception {
+        if (e.password || !e.textEditor) {
+            throw BridgeException.notSent(e.password ? "ime_password" : "ime_unsupported",
+                    "Direct input needs a non-password text editor.");
+        }
+        Snapshot before = snapshot();
+        long at = now();
+        ImeEditor.Check check = () -> checkEditor(e, windowId, null, deadline);
+        boolean matches;
+        try {
+            matches = e.write(text, append, null, check);
+        } catch (BridgeException ex) {
+            if (BridgeException.UNKNOWN.equals(ex.outcome)) {
+                ex.put("method", "ime_direct").put("value_matches", JSONObject.NULL);
+                if (submit) ex.put("submit_sent", false);
+            }
+            throw ex;
+        }
+        if (!matches) {
+            BridgeException ex = BridgeException.unknown("ime_unverified", "The editor did not show the requested text.")
+                    .put("method", "ime_direct").put("value_matches", false);
+            if (submit) ex.put("submit_sent", false).put("submit_reason", "value_mismatch");
+            throw ex;
+        }
+        JSONObject out = new JSONObject().put("outcome", BridgeException.SENT)
+                .put("method", "ime_direct").put("value_matches", true);
+        if (submit) {
+            out.put("ime_action", imeActionName(e.action));
+            if (e.noEnter) out.put("ime_no_enter_action", true);
+            if (!e.canSubmitDirect()) {
+                out.put("submit_sent", false).put("submit_reason", "no_ime_action");
+            } else {
+                try {
+                    check.check();
+                } catch (BridgeException ex) {
+                    // The text was already delivered. Never invite a retry of the whole input.
+                    return out.put("error_code", ex.code).put("error", ex.getMessage())
+                            .put("submit_sent", false).put("submit_reason", ex.code);
+                }
+                at = now();
+                try {
+                    e.submit();
+                } catch (BridgeException ex) {
+                    throw ex.put("method", "ime_direct").put("value_matches", true)
+                            .put("submit_sent", JSONObject.NULL);
+                }
+                out.put("submit_sent", true).put("submit_method", "editor_action");
+                settle(at, SETTLE_QUIET_MS, SETTLE_MAX_MS);
+                refreshCache();
+                Snapshot after = snapshot();
+                out.put("submit_effect", !eq(before.fgPkg, after.fgPkg) ? "app_changed"
+                        : !before.sameWindow(after) ? "window_changed"
+                        : imeBounds(windowsSafe()) == null ? "ime_hidden" : "none_observed");
+            }
+        }
+        finishAction(out, before, at, p);
+        return out;
     }
 
     private static String imeActionName(int action) {
@@ -1828,22 +1902,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return false;
     }
 
-    /** Fallback for fields that reject ACTION_SET_TEXT: write through the input connection. */
-    private boolean commitViaIme(AccessibilityNodeInfo target, String text, boolean append) {
-        ImeState ime = imeState(target, 400);
-        if (!ime.known || ime.connection == null) return false;
-        try {
-            SurroundingText st = ime.connection.getSurroundingText(100000, 100000, 0);
-            int len = st == null || st.getText() == null ? 0 : st.getOffset() + st.getText().length();
-            if (append) ime.connection.setSelection(len, len);
-            else ime.connection.setSelection(0, len);
-            ime.connection.commitText(text, 1, null);
-            return true;
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
     private AccessibilityNodeInfo focusedInput() {
         AccessibilityNodeInfo f = null;
         try {
@@ -1866,7 +1924,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
-    public JSONObject typeText(JSONObject p) throws Exception {
+    public JSONObject typeText(JSONObject p, long deadline) throws Exception {
         String text = p.has("text") && !p.isNull("text") ? p.getString("text") : null;
         boolean submit = p.optBoolean("submit", false);
         boolean append = p.optBoolean("append", false);
@@ -1901,13 +1959,23 @@ public class PhoneAccessibilityService extends AccessibilityService {
             // in the wrong place without anyone noticing.
             target = focusedInput();
             if (target == null) {
-                JSONObject screen = captureScreen(p);
                 JSONArray candidates = new JSONArray();
                 List<AccessibilityNodeInfo> editables = new ArrayList<>();
-                walk(getActiveRoot(), n -> {
+                AccessibilityNodeInfo root = getActiveRoot();
+                ImeEditor editor = currentEditor;
+                boolean[] passwordVisible = {false};
+                boolean complete = walk(root, n -> {
+                    if (isPasswordNode(n)) passwordVisible[0] = true;
                     if (n.isEditable()) editables.add(n);
                     return editables.size() < 8;
-                });
+                }, deadline);
+                if (Build.VERSION.SDK_INT >= 33 && Boolean.TRUE.equals(p.opt("ime_fallback"))
+                        && !p.has("node_id") && !p.has("target") && text != null && complete && editables.isEmpty()
+                        && !passwordVisible[0] && editor != null && editorWindow(editor, root.getWindowId(), true)
+                        && editor.pkg.equals(str(root.getPackageName()))) {
+                    return typeDirect(p, editor, root.getWindowId(), text, append, submit, deadline);
+                }
+                JSONObject screen = captureScreen(p);
                 for (AccessibilityNodeInfo e : editables) candidates.put(candidateJson(e, null));
                 throw BridgeException.notSent("no_focused_field", "No input field is focused.")
                         .put("candidates", candidates)
@@ -1923,8 +1991,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
         Snapshot before = snapshot();
         boolean imeBefore = imeBounds(windowsSafe()) != null;
-        boolean password = isPasswordNode(target);
-        String valueBefore = password ? "" : realText(target);
+        if (isProtectedNode(target)) throw BridgeException.blockedApp(str(target.getPackageName()));
+        if (BridgeService.PACKAGE.equals(str(target.getPackageName()))) {
+            throw BridgeException.guarded("protected_ui", "DroidPod cannot be operated remotely.");
+        }
         JSONObject out = new JSONObject();
         long at = now();
 
@@ -1936,6 +2006,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
         }
 
+        recheckScreen();
+        ImeEditor fieldEditor = target.isFocused() ? editorFor(target, 0) : null;
+        boolean password = isPasswordNode(target) || (fieldEditor != null && fieldEditor.password);
+        String valueBefore = password ? "" : realText(target);
         boolean matches = true;
         if (text != null) {
             if (append && password) {
@@ -1956,8 +2030,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             .withScreen();
                 }
                 at = now();
-                ok = commitViaIme(target, text, append);
-                method = "ime_commit";
+                ImeEditor editor = password ? null : editorFor(target, 400);
+                if (editor != null && !editor.password && editor.textEditor && target.isFocused()) {
+                    int windowId = target.getWindowId();
+                    if (!editor.write(text, append, valueBefore, () -> checkEditor(editor, windowId, target, deadline))) {
+                        throw BridgeException.unknown("ime_unverified", "Could not verify the text.");
+                    }
+                    ok = true;
+                    method = "ime_commit";
+                }
             }
             if (!ok) {
                 throw BridgeException.notSent("set_text_failed",
@@ -1976,10 +2057,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     gone = true;
                     break;
                 }
+                ImeEditor active = editorFor(target, 0);
+                if (password || isPasswordNode(target) || (active != null && active.password)) {
+                    password = true;
+                    matches = false;
+                    break;
+                }
                 value = realText(target);
-                matches = password
-                        ? value.codePointCount(0, value.length()) == finalText.codePointCount(0, finalText.length())
-                        : normalize(value).equals(expected);
+                matches = normalize(value).equals(expected);
                 if (matches || now() >= end) break;
                 sleep(50);
             }
@@ -1988,9 +2073,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 out.put("value_matches", JSONObject.NULL);
                 out.put("field_gone", true);
             } else {
-                if (password) out.put("value_masked", true);
-                else out.put("value", clip(value, 500));
-                out.put("value_matches", matches);
+                if (password) out.put("value_masked", true).put("value_matches", JSONObject.NULL);
+                else out.put("value", clip(value, 500)).put("value_matches", matches);
             }
             if (!password && !valueBefore.trim().isEmpty()) {
                 out.put("value_before", clip(valueBefore, 2000));
@@ -2001,25 +2085,25 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (submit) {
             String reason = null;
             String method = null;
-            ImeState ime = null;
+            ImeEditor ime = null;
             if (text != null && !matches) {
-                reason = "value_mismatch";
+                reason = password ? "value_unverified" : "value_mismatch";
             } else {
                 target.refresh();
-                ime = imeState(target, 500);
+                ime = editorFor(target, 500);
                 boolean imeEnter = Build.VERSION.SDK_INT >= 30
                         && hasAction(target, AccessibilityAction.ACTION_IME_ENTER.getId());
                 // A multiline field (a chat box) turns "enter" into a newline;
                 // only a real editor action counts as submit.
-                boolean real = ime.known
+                boolean real = ime != null
                         ? isRealImeAction(ime.action) && !ime.noEnter
                         : imeEnter && !target.isMultiLine();
                 if (!real) reason = "no_ime_action";
                 else if (imeEnter) method = "ime_enter";
-                else if (ime.known && ime.connection != null) method = "editor_action";
+                else if (ime != null) method = "editor_action";
                 else reason = "no_ime_action";
             }
-            if (ime != null && ime.known) {
+            if (ime != null) {
                 out.put("ime_action", imeActionName(ime.action));
                 if (ime.noEnter) out.put("ime_no_enter_action", true);
             }
@@ -2032,13 +2116,21 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             "This field has no IME submit action.").withScreen();
                 }
             } else {
-                String valueAtSubmit = password ? "" : realText(target);
+                String valueAtSubmit = password || isPasswordNode(target) || (ime != null && ime.password)
+                        ? "" : realText(target);
                 at = now();
                 boolean ok;
                 if ("ime_enter".equals(method)) {
                     ok = target.performAction(AccessibilityAction.ACTION_IME_ENTER.getId());
                 } else {
-                    ime.connection.performEditorAction(ime.action);
+                    try {
+                        checkEditor(ime, target.getWindowId(), target, deadline);
+                    } catch (BridgeException ex) {
+                        if (text == null) throw ex;
+                        return out.put("error_code", ex.code).put("error", ex.getMessage())
+                                .put("submit_sent", false).put("submit_reason", ex.code);
+                    }
+                    ime.submit();
                     ok = true;
                 }
                 long took = now() - at;
@@ -2064,7 +2156,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     if (!eq(before.fgPkg, after.fgPkg)) effect = "app_changed";
                     else if (!before.sameWindow(after)) effect = "window_changed";
                     else if (!target.refresh() || !target.isVisibleToUser()) effect = "field_gone";
-                    else if (!password && !valueAtSubmit.trim().isEmpty() && realText(target).trim().isEmpty()) {
+                    else if (!password && !isPasswordNode(target) && !valueAtSubmit.trim().isEmpty()
+                            && realText(target).trim().isEmpty()) {
                         effect = "field_cleared";
                     } else if (!target.isFocused()) effect = "focus_moved";
                     else if (imeBefore && imeBounds(windowsSafe()) == null) effect = "ime_hidden";

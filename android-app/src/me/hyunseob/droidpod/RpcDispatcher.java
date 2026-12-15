@@ -390,7 +390,7 @@ final class RpcDispatcher {
         }
         if ("screenshot".equals(action)) {
             ax.guardPixels();
-            return ax.takeScreenshotBase64(p.optInt("max_width", 540), p.optInt("quality", 75));
+            return ax.takeScreenshotBase64(p);
         }
         if ("wait".equals(action)) {
             return ax.waitFor(p, deadline);
@@ -399,7 +399,7 @@ final class RpcDispatcher {
             return ax.click(p);
         }
         if ("type".equals(action)) {
-            return ax.typeText(p);
+            return ax.typeText(p, deadline);
         }
         if ("scroll".equals(action)) {
             return ax.scroll(p, deadline);

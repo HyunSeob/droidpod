@@ -40,8 +40,56 @@
         "description": "Visual fallback: a JPEG of the screen, for when the tree is empty or not enough (canvas, WebView, images). To click a point seen in the image, pass its image pixel to phone_click with coord_space:\"screenshot\".",
         "inputSchema": {
           "properties": {
+            "crop": {
+              "description": "Zoom into a rectangle, scaled to max_width with height capped at 2400. Use coord_space:screenshot inside crop for the last JPEG. Click using coordinates local to the new image.",
+              "properties": {
+                "coord_space": {
+                  "description": "Rectangle in screen pixels (default) or pixels of this client's last screenshot.",
+                  "enum": [
+                    "screen",
+                    "screenshot"
+                  ],
+                  "type": "string"
+                },
+                "height": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "width": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "x": {
+                  "description": "Left edge.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "y": {
+                  "description": "Top edge.",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "width",
+                "height"
+              ],
+              "type": "object"
+            },
+            "grid": {
+              "description": "Label the returned JPEG in image pixels. Default false, or true when grid_step is supplied.",
+              "type": "boolean"
+            },
+            "grid_step": {
+              "description": "Grid spacing in returned image pixels (10-200). Enables the grid. Omit for automatic spacing with grid:true.",
+              "maximum": 200,
+              "minimum": 10,
+              "type": "integer"
+            },
             "max_width": {
-              "description": "Max width in pixels (default 540, max 1080).",
+              "description": "Max width in pixels (default 540, clamped to 240-1080).",
               "type": "integer"
             },
             "quality": {
@@ -62,7 +110,7 @@
               "type": "string"
             },
             "coord_space": {
-              "description": "What x/y are measured in: screen pixels (default) or pixels of the last phone_screenshot image.",
+              "description": "What x/y are measured in: screen pixels (default) or pixels of this client's latest image, relative to its top-left even for a crop.",
               "enum": [
                 "screen",
                 "screenshot"
@@ -119,11 +167,15 @@
         "name": "phone_click"
       },
       {
-        "description": "Set the text of the focused input field, of node_id, or of the field the target selector names (any Unicode text). Existing text is replaced and reported as value_before; append:true adds to it instead. Reports value and value_matches; password fields are typed into but never read back. submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted to submit only. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no field focused the result is not_sent / no_focused_field with candidates.",
+        "description": "Set the text of the focused input field, of node_id, or of the field the target selector names (any Unicode text). Replaces text by default; append:true adds to it. Node edits report value and any prior value_before except passwords. Check value_matches (null if unverified). submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted to submit only. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no focused field the default is not_sent / no_focused_field with candidates.",
         "inputSchema": {
           "properties": {
             "append": {
               "description": "Add to the existing text instead of replacing it.",
+              "type": "boolean"
+            },
+            "ime_fallback": {
+              "description": "Opt in on Android 13+ when the keyboard is visible but there is no editable node. Omit node_id and target. Requires text and a verifiable non-password text editor. ime_direct omits values and submits only verified edits. Default false.",
               "type": "boolean"
             },
             "node_id": {

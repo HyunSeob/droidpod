@@ -10,6 +10,9 @@ import (
 
 // errorHints tell the agent what to do next for each error_code.
 var errorHints = map[string]string{
+	"stale_screenshot":               "Take a fresh phone_screenshot and use its image coordinates.",
+	"ime_text_incomplete":            "The full text range is unavailable. Use a visible editable node or ask the user to edit locally.",
+	"ime_text_unavailable":           "The editor cannot provide text for verification. Use a visible editable node or ask the user to edit locally.",
 	"busy":                           "Another client or input is using the phone. Wait briefly (see retry_after_ms or phone_status), then retry.",
 	"stale_node":                     "Use a node_id from the screen attached to this result.",
 	"ambiguous_selector":             "Pick one of candidates[].node_id and call again with node_id.",
@@ -56,10 +59,10 @@ func addHint(m map[string]any, code string) {
 	if _, has := m["hint"]; has {
 		return
 	}
-	if h, ok := errorHints[code]; ok {
-		m["hint"] = h
-	} else if m["outcome"] == outcomeUnknown {
+	if m["outcome"] == outcomeUnknown {
 		m["hint"] = unknownHint
+	} else if h, ok := errorHints[code]; ok {
+		m["hint"] = h
 	}
 }
 

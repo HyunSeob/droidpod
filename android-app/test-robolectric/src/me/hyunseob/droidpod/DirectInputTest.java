@@ -1,0 +1,273 @@
+package me.hyunseob.droidpod;
+
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.graphics.Rect;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.view.accessibility.AccessibilityWindowInfo;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.SurroundingText;
+import org.json.JSONObject;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
+
+@RunWith(RobolectricTestRunner.class)
+public class DirectInputTest {
+    private static final String APP = "example.editor";
+    private static final String TEXT = " 한글 你好 日本語 👋 ";
+    private static final int SEARCH = EditorInfo.IME_ACTION_SEARCH;
+    private A11y a;
+    private RpcDispatcher rpc;
+    private FakeConnection connection;
+    private JSONObject request;
+    private AccessibilityWindowInfo app;
+
+    private static final class FakeConnection implements ImeEditor.Connection {
+        String value = "original";
+        int reads, writes, submits, start = 2, end = 2, offset;
+        boolean ignoreSelection, ignoreCommit;
+        int nullAt;
+        Runnable onRead;
+
+        public SurroundingText read(int limit) {
+            reads++;
+            if (onRead != null) onRead.run();
+            if (reads == nullAt) return null;
+            return new SurroundingText(value, start, end, offset);
+        }
+        public void selectAll() { if (!ignoreSelection) select(value.length(), 0); }
+        public void select(int s, int e) { start = s; end = e; }
+        public void commit(String text) {
+            writes++;
+            if (ignoreCommit) return;
+            value = value.substring(0, Math.min(start, end)) + text + value.substring(Math.max(start, end));
+            start = end = value.length();
+        }
+        public void submit(int action) {
+            assertEquals(SEARCH, action);
+            submits++;
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1));
+        }
+    }
+
+    private void bind(String pkg, int type, int options) {
+        EditorInfo info = new EditorInfo();
+        info.packageName = pkg;
+        info.inputType = type;
+        info.imeOptions = options;
+        ReflectionHelpers.setField(a.service, "currentEditor", new ImeEditor(info, connection));
+    }
+
+    private void windows(boolean keyboard, boolean candidate) {
+        a.clear();
+        if (keyboard) a.window(AccessibilityWindowInfo.TYPE_INPUT_METHOD, "Keyboard",
+                new Rect(0, 300, 320, 480), Node.of("ime", "Keyboard", 0, 300, 320, 480));
+        Node root = Node.of(APP, "Canvas", 0, 0, 320, 300);
+        if (candidate) root.add(Node.of(APP, "EditText", 0, 10, 120, 40).edit());
+        app = a.app("Editor", root);
+        // Framework findFocus requires a sealed node, as returned by Android.
+        ReflectionHelpers.callInstanceMethod(root.info, "setSealed",
+                ReflectionHelpers.ClassParameter.from(boolean.class, true));
+    }
+
+    @Before public void setup() throws Exception {
+        TestApp.reset();
+        A11y.reset();
+        a = new A11y();
+        PhoneAccessibilityService.instance = a.service;
+        rpc = new RpcDispatcher(a.service);
+        connection = new FakeConnection();
+        windows(true, false);
+        bind(APP, InputType.TYPE_CLASS_TEXT, SEARCH);
+        request = new JSONObject().put("text", TEXT).put("ime_fallback", true)
+                .put("submit", true).put("return_tree", false);
+    }
+
+    private JSONObject type() {
+        return rpc.dispatch("type", request, SystemClock.uptimeMillis() + 5000, "test", 0);
+    }
+
+    private void refused(String code) throws Exception {
+        JSONObject result = type();
+        assertEquals(result.toString(), code, result.optString("error_code"));
+        assertEquals("not_sent", result.getString("outcome"));
+        assertFalse(result.has("screen"));
+        assertEquals(0, connection.writes + connection.submits);
+    }
+
+    @Test @Config(sdk = {33, 35}) public void replaceAndAppend() throws Exception {
+        JSONObject edit = type();
+        assertEquals(edit.toString(), "ime_direct", edit.optString("method"));
+        assertTrue(edit.getBoolean("value_matches"));
+        assertEquals("editor_action", edit.getString("submit_method"));
+        assertEquals(TEXT, connection.value);
+        assertFalse(edit.has("screen") || edit.has("value_before") || edit.has("value"));
+        request.put("append", true).put("submit", false).put("text", "!");
+        assertEquals("sent", type().getString("outcome"));
+        assertEquals(TEXT + "!", connection.value);
+        assertEquals(1, connection.submits);
+    }
+
+    @Test public void defaultExplicitAndCandidateRequestsNeverFallThrough() throws Exception {
+        request.remove("ime_fallback");
+        refused("no_focused_field");
+        request.put("ime_fallback", "true");
+        refused("no_focused_field");
+        request.put("ime_fallback", true).put("node_id", 1234);
+        refused("stale_node");
+        request.remove("node_id");
+        request.put("target", new JSONObject());
+        refused("invalid_args");
+        request.remove("target");
+        request.remove("text");
+        refused("no_focused_field");
+        windows(true, true);
+        request.put("text", TEXT).put("return_tree", true);
+        JSONObject result = type();
+        assertEquals("no_focused_field", result.getString("error_code"));
+        assertEquals(1, result.getJSONArray("candidates").length());
+        assertTrue(result.has("screen"));
+        assertEquals(0, connection.reads);
+    }
+
+    @Test public void explicitPasswordFieldNeverReadsTheConnection() throws Exception {
+        Node field = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus().password().text("hidden");
+        a.clear().app("Login", field);
+        a.service.captureScreen(new JSONObject());
+        request.put("node_id", 1001).put("submit", false);
+        shadowOf(field.info).setOnPerformActionListener((action, args) -> false);
+        refused("set_text_failed");
+        request.put("append", true);
+        refused("append_unsupported");
+        assertEquals(0, connection.reads);
+    }
+
+    @Test public void explicitNodeStillPrefersSetText() throws Exception {
+        Node field = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus().text("before");
+        a.clear().app("Editor", field);
+        a.service.captureScreen(new JSONObject());
+        request.put("node_id", 1001).put("submit", false);
+        shadowOf(field.info).setOnPerformActionListener((action, args) -> {
+            if (action != android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT) return false;
+            field.text(TEXT);
+            return true;
+        });
+        JSONObject result = type();
+        assertEquals(result.toString(), "set_text", result.optString("method"));
+        assertEquals("before", result.getString("value_before"));
+        assertTrue(result.getBoolean("value_matches"));
+        assertEquals(0, connection.reads);
+    }
+
+    @Test public void verifyWindowAndPackage() throws Exception {
+        for (String pkg : new String[] {null, "", "other"}) {
+            bind(pkg, 1, SEARCH);
+            refused("no_focused_field");
+        }
+        bind(APP, 1, SEARCH);
+        windows(false, false);
+        refused("no_focused_field");
+        windows(true, false);
+        shadowOf(app).setFocused(false);
+        refused("no_focused_field");
+        windows(true, false);
+        a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Popup", new Rect(0, 0, 80, 40),
+                Node.of(APP, "Popup", 0, 0, 80, 40));
+        refused("no_focused_field");
+        assertEquals(0, connection.reads);
+    }
+
+    @Test public void guardsPrecedeAnyRead() throws Exception {
+        bind(BridgeService.PACKAGE, 1, SEARCH);
+        refused("protected_ui");
+        bind("com.x8bit.bitwarden", 1, SEARCH);
+        refused("blocked_app");
+        bind(APP, InputType.TYPE_NULL, SEARCH);
+        refused("ime_unsupported");
+        for (int type : new int[] {
+                1 | InputType.TYPE_TEXT_VARIATION_PASSWORD, 1 | InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+                1 | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD}) {
+            bind(APP, type, SEARCH);
+            refused("ime_password");
+            request.put("append", true);
+            refused("ime_password");
+        }
+        assertEquals(0, connection.reads);
+    }
+
+    @Test public void incompleteTextAndLostSelection() throws Exception {
+        connection.nullAt = 1;
+        refused("ime_text_unavailable");
+        connection.offset = -1;
+        refused("ime_text_incomplete");
+        connection.offset = 10;
+        refused("ime_text_incomplete");
+        connection.offset = 0;
+        connection.ignoreSelection = true;
+        assertEquals("unknown", type().getString("outcome"));
+        assertEquals(0, connection.writes + connection.submits);
+    }
+
+    @Test public void samePackageRestartAndPauseStopTheEdit() throws Exception {
+        connection.onRead = () -> bind(APP, 1, SEARCH);
+        refused("ime_changed");
+        connection.onRead = () -> TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, true).commit();
+        refused("paused");
+    }
+
+    @Test public void noSubmitAfterMismatchOrLossOfConnection() throws Exception {
+        connection.ignoreCommit = true;
+        JSONObject mismatch = type();
+        assertEquals("unknown", mismatch.getString("outcome"));
+        assertFalse(mismatch.getBoolean("value_matches"));
+        connection.ignoreCommit = false;
+        connection.nullAt = connection.reads + 3;
+        JSONObject lost = type();
+        assertTrue(lost.isNull("value_matches"));
+        assertEquals("unknown", lost.getString("outcome"));
+        assertFalse(lost.getBoolean("submit_sent"));
+        assertEquals(0, connection.submits);
+    }
+
+    @Test public void noSyntheticEnter() throws Exception {
+        for (int options : new int[] {SEARCH | EditorInfo.IME_FLAG_NO_ENTER_ACTION,
+                EditorInfo.IME_ACTION_NONE, EditorInfo.IME_ACTION_NEXT, EditorInfo.IME_ACTION_UNSPECIFIED}) {
+            bind(APP, 1, options);
+            assertEquals("no_ime_action", type().getString("submit_reason"));
+        }
+        bind(APP, 1 | InputType.TYPE_TEXT_FLAG_MULTI_LINE, SEARCH);
+        assertFalse(type().getBoolean("submit_sent"));
+        assertEquals(0, connection.submits);
+    }
+
+    @Test public void pauseAfterCommitStopsSubmitAndReportsUncertainty() throws Exception {
+        connection.onRead = () -> {
+            if (connection.writes > 0) TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, true).commit();
+        };
+        JSONObject result = type();
+        assertEquals("paused", result.getString("error_code"));
+        assertEquals("unknown", result.getString("outcome"));
+        assertFalse(result.getBoolean("submit_sent"));
+        assertEquals(1, connection.writes);
+        assertEquals(0, connection.submits);
+    }
+
+    @Test public void missingSessionAndCappedText() throws Exception {
+        connection.value = "X".repeat(4096);
+        refused("ime_text_incomplete");
+        ReflectionHelpers.setField(a.service, "currentEditor", null);
+        refused("no_focused_field");
+    }
+
+    @Test @Config(sdk = {28, 32}) public void legacyAndroidNeverUsesTheConnection() throws Exception {
+        refused("no_focused_field");
+        assertEquals(0, connection.reads);
+    }
+}

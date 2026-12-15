@@ -9,7 +9,7 @@ line per node.
 | --- | --- |
 | `phone_status` | Screen / lock / keyboard state, `screen_size`, `foreground_package`, top windows, service health (`battery_optimization_ignored`, `post_notifications_granted`, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `last_actions` (the 5 most recent inputs with their outcome) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
 | `phone_get_tree` | The current screen as a compact tree (`format: "json"` for one object per node). `only_interactive`, `max_nodes` |
-| `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG plus the real screen dimensions. Android 11+ |
+| `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG with optional `grid`, `grid_step` and `crop`. See [image coordinates](#image-coordinates). Android 11+ |
 | `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`) and/or `package`, then return the screen. Use instead of polling |
 | `phone_click` | Click by `node_id`, a [selector](#selectors), or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click`. Never delivered twice |
 | `phone_type` | Set the text of the focused field, of `node_id`, or of the field a `target` [selector](#selectors) names (any Unicode); `append`, `submit` (the field's IME action) |
@@ -58,6 +58,54 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
 - Hint text is reported as `hint`, never as content.
 - If an allowed input lands in a protected app (a tap on its launcher icon, a link), the input is still
   `sent`, but the screen comes back empty with `error=blocked_app`.
+
+## Image coordinates
+
+For a target missing from the tree, call `phone_screenshot` with `{"grid":true}`. The lines are drawn
+only on the returned JPEG. Read X along the top and Y along the left, starting at zero. The response
+includes `grid_step` in image pixels. For example, a target at (150, 400) in the JPEG takes
+`phone_click` with `{"x":150,"y":400,"coord_space":"screenshot"}`. Use the labels even if your viewer
+resizes the image. A plain screenshot (the default) also accepts image coordinates.
+
+For a smaller target, zoom in before clicking. For example, after a 540 × 1200 screenshot:
+
+1. Call `phone_screenshot` with
+   `{"crop":{"x":300,"y":520,"width":80,"height":80,"coord_space":"screenshot"},"max_width":600,"grid_step":10}`.
+   On a 1080 × 2400 phone this captures a fresh 160 × 160 region starting at screen (600, 1040).
+2. Inspect the new 600 × 600 image. If the target is at its center, call
+   `phone_click` with `{"x":300,"y":300,"coord_space":"screenshot"}`. The phone taps (680, 1120).
+   Do not add the crop offset yourself.
+
+`grid_step` accepts integers from 10 to 200 in returned image pixels and enables the grid.
+Combining it with `grid:false` is invalid. With `grid:true` alone the spacing is automatic.
+Dense grids label only major lines.
+
+`crop` takes a top-left corner and positive dimensions inside the screen. Its `coord_space` defaults
+to `screen`. Use `screenshot` to select part of the previous JPEG, including a previous crop.
+The response always describes the actual crop in screen pixels. Each crop scales proportionally to
+`max_width` (default 540, clamped to 240–1080), with a height limit of 2400 pixels. Omit `crop`
+to return to the full screen.
+
+Only the last successful screenshot sets the scale, and only its client can reuse it. Retake it
+after a screen change. A different screen size causes `stale_screenshot`, but the phone cannot
+detect every change of content at the same size.
+
+## Editors missing from the tree
+
+On Android 13+, tap the intended field and check the visible keyboard and app. If the tree exposes
+no editable field, try `phone_type` with `{"text":"你好","ime_fallback":true}`. This also works as
+`type("你好", {ime_fallback:true})` in scripts. Explicit targets never fall through. A visible editable
+candidate, an ambiguous window or a missing session keeps the usual `no_focused_field` result.
+
+- `method: "ime_direct"` requires one active, input-focused app window matching the keyboard's editor.
+  It accepts ordinary text editors only. It rejects passwords and requires a text argument.
+- The editor must report its text and confirm the selection. The original and resulting text must
+  each be shorter than 4096 UTF-16 code units. `append:true` moves to the verified end. The result
+  reports `value_matches` and omits `value` and `value_before`. The usual screen tree is still
+  returned unless `return_tree:false`.
+- `submit:true` requires an exact match and an enabled single-line Search, Go, Send or Done action.
+  `submit_sent` reports dispatch only. Check the effect before acting again. On `unknown`, selection
+  or text may have changed. Inspect the screen before retrying.
 
 ## Selectors
 
@@ -181,8 +229,10 @@ return {total: total, count: items.length};
 - **Click:** several distinct targets for one `text` → `ambiguous_selector` with `candidates[]` instead of
   a guess. A coordinate tap under a heads-up notification, the status bar or another overlay → `obscured`.
   Locked phone → `device_locked`.
-- **Type:** only the focused field or an explicit `node_id`; otherwise `no_focused_field` with candidates.
-  Existing text is replaced and returned as `value_before`. `submit` runs only a real IME action; a
+- **Type:** by default, use a focused field, `node_id` or `target`. Otherwise expect `no_focused_field`
+  with candidates. See [editors missing from the tree](#editors-missing-from-the-tree) for the optional
+  fallback. Node edits replace text and report previous nonblank text as `value_before` except for passwords.
+  Password edits omit both values, report `value_matches: null` and skip automatic submission. `submit` runs only a real IME action; a
   multiline chat box answers `submit_sent: false`, `submit_reason: "no_ime_action"` rather than inserting a
   newline, so the agent clicks the app's send button instead.
 - **Notification reply:** the `reply_key` is bound to the conversation and re-checked against the live

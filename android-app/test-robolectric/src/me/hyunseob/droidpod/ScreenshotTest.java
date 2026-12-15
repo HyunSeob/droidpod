@@ -1,0 +1,171 @@
+package me.hyunseob.droidpod;
+
+import static org.junit.Assert.*;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.os.SystemClock;
+import android.util.Base64;
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.GraphicsMode;
+
+@RunWith(RobolectricTestRunner.class)
+public class ScreenshotTest {
+    @Test public void geometryUsesFinalImagePixels() throws Exception {
+        int[] size = {1080, 2401};
+        for (int[] spec : new int[][] {{1,240,40}, {360,360,50}, {540,540,50},
+                {720,720,80}, {1080,1080,100}, {1400,1080,100}}) {
+            Screenshot shot = Screenshot.create(size[0], size[1], new JSONObject().put("grid", true).put("max_width", spec[0]), null);
+            assertEquals(spec[1], shot.width);
+            assertEquals(spec[2], shot.step);
+            assertArrayEquals(new int[] {0, 0}, shot.map(0, 0));
+            int[] last = shot.map(shot.width - 1, shot.height - 1);
+            assertTrue(last[0] < size[0] && last[1] < size[1]);
+            assertEquals("out_of_bounds", assertThrows(BridgeException.class,
+                    () -> shot.map(shot.width, 0)).code);
+            assertEquals("out_of_bounds", assertThrows(BridgeException.class,
+                    () -> shot.map(0, -1)).code);
+            assertEquals("stale_screenshot", assertThrows(BridgeException.class,
+                    () -> shot.checkSize(2401, 1080)).code);
+        }
+        Screenshot landscape = Screenshot.create(2401, 1080, new JSONObject(), null);
+        assertEquals(243, landscape.height);
+        assertArrayEquals(new int[] {667, 444}, landscape.map(150, 100));
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void actualJpegHasContrastOnLightAndDarkBackgrounds() throws Exception {
+        for (int color : new int[] {Color.BLACK, Color.WHITE}) {
+            for (int width : new int[] {240, 540, 1080}) {
+                Bitmap source = Bitmap.createBitmap(540, 960, Bitmap.Config.ARGB_8888);
+                source.eraseColor(color);
+                JSONObject args = new JSONObject().put("max_width", width);
+                int quality = width == 240 ? 30 : width == 540 ? 75 : 95;
+                JSONObject plain = Screenshot.create(540, 960, args, null).encode(source, quality);
+                assertFalse(plain.has("grid") || plain.has("grid_step"));
+                Screenshot shot = Screenshot.create(540, 960, args.put("grid", true), null);
+                JSONObject marked = shot.encode(source, quality);
+                assertTrue(marked.getBoolean("grid"));
+                assertEquals(shot.step, marked.getInt("grid_step"));
+                assertFalse(source.isRecycled());
+                byte[] jpeg = Base64.decode(marked.getString("base64"), Base64.DEFAULT);
+                Bitmap image = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+                assertEquals(shot.width, image.getWidth());
+                assertEquals(shot.height, image.getHeight());
+                int x = shot.step, y = shot.step * 2 + 20;
+                int bg = Color.red(image.getPixel(x + 15, y));
+                int contrast = 0;
+                for (int dx = -1; dx <= 1; dx++) {
+                    contrast = Math.max(contrast, Math.abs(Color.red(image.getPixel(x + dx, y)) - bg));
+                }
+                assertTrue("edge contrast " + contrast, contrast > 20);
+                source.recycle();
+                image.recycle();
+            }
+        }
+    }
+
+    private static JSONObject crop(int x, int y, int width, int height) throws Exception {
+        return new JSONObject().put("x", x).put("y", y).put("width", width).put("height", height);
+    }
+
+    @Test public void zoomMapsNestedRegionsAndLastPixel() throws Exception {
+        Screenshot full = Screenshot.create(1080, 2400, new JSONObject(), null);
+        JSONObject args = new JSONObject().put("grid_step", 10).put("max_width", 600)
+                .put("crop", crop(440, 1100, 100, 100).put("coord_space", "screenshot"));
+        Screenshot zoom = Screenshot.create(1080, 2400, args, full);
+        assertEquals(10, zoom.step);
+        assertEquals(600, zoom.width);
+        assertEquals(600, zoom.height);
+        assertArrayEquals(new int[] {880, 2200}, zoom.map(0, 0));
+        assertArrayEquals(new int[] {980, 2300}, zoom.map(300, 300));
+        assertArrayEquals(new int[] {1079, 2399}, zoom.map(599, 599));
+        assertEquals("out_of_bounds", assertThrows(BridgeException.class, () -> zoom.map(600, 0)).code);
+        args.put("crop", crop(2, 2, 2, 2).put("coord_space", "screenshot"));
+        Screenshot nested = Screenshot.create(1080, 2400, args, zoom);
+        assertArrayEquals(new int[] {880, 2200}, nested.map(0, 0));
+        assertArrayEquals(new int[] {881, 2201}, nested.map(599, 599));
+        args.put("crop", crop(250, 235, 10, 20));
+        Screenshot absolute = Screenshot.create(1080, 2400, args, nested);
+        assertArrayEquals(new int[] {255, 245}, absolute.map(300, 600));
+        assertEquals(1200, absolute.height);
+        assertEquals(0, Screenshot.create(1080, 2400, new JSONObject(), absolute).step);
+    }
+
+    @Test public void boundsAndClientOwnership() throws Exception {
+        JSONObject options = new JSONObject().put("crop", crop(1079, 0, 1, 2400)).put("max_width", 1080);
+        Screenshot narrow = Screenshot.create(1080, 2400, options, null);
+        assertEquals(2400, narrow.height);
+        assertEquals(1, narrow.width);
+        assertArrayEquals(new int[] {1079, 2399}, narrow.map(0, 2399));
+        options.put("crop", crop(0, 0, 1, 1).put("coord_space", "screenshot"));
+        assertEquals("no_screenshot", assertThrows(BridgeException.class,
+                () -> Screenshot.create(1080, 2400, options, null)).code);
+        assertEquals("stale_screenshot", assertThrows(BridgeException.class,
+                () -> Screenshot.create(2400, 1080, options, narrow)).code);
+        options.put(RpcDispatcher.PARAM_CALLER_ID, "other");
+        assertEquals("no_screenshot", assertThrows(BridgeException.class,
+                () -> Screenshot.create(1080, 2400, options, narrow)).code);
+    }
+
+    @Test public void rejectsMalformedRequestsBeforeCapture() throws Exception {
+        for (JSONObject bad : new JSONObject[] {
+                new JSONObject().put("grid_step", 9), new JSONObject().put("grid_step", 201),
+                new JSONObject().put("grid_step", 10.5), new JSONObject().put("grid_step", "20"),
+                new JSONObject().put("grid_step", 20).put("grid", false),
+                new JSONObject().put("crop", "bad"), new JSONObject().put("crop", new JSONObject()),
+                new JSONObject().put("crop", crop(-1, 0, 1, 1)),
+                new JSONObject().put("crop", crop(0, 0, 0, 1)),
+                new JSONObject().put("crop", crop(900, 0, Integer.MAX_VALUE, 55)),
+                new JSONObject().put("crop", crop(0, 2399, 10, 2)),
+                new JSONObject().put("crop", crop(0, 0, 1, 1).put("coord_space", "bogus"))}) {
+            assertEquals("invalid_args", assertThrows(BridgeException.class,
+                    () -> Screenshot.create(1080, 2400, bad, null)).code);
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void croppedJpegContainsOnlyTheRegionAndLabelsUseImagePixels() throws Exception {
+        Bitmap source = Bitmap.createBitmap(320, 480, Bitmap.Config.ARGB_8888);
+        source.eraseColor(Color.RED);
+        android.graphics.Paint paint = new android.graphics.Paint();
+        paint.setColor(Color.BLUE);
+        new android.graphics.Canvas(source).drawRect(120, 300, 200, 340, paint);
+        JSONObject args = new JSONObject().put("crop", crop(120, 300, 80, 40)).put("max_width", 480);
+        for (int step : new int[] {0, 10, 20, 50, 100}) {
+            if (step > 0) args.put("grid_step", step);
+            Screenshot zoom = Screenshot.create(320, 480, args, null);
+            JSONObject result = zoom.encode(source, 95);
+            assertEquals(120, result.getJSONObject("crop").getInt("x"));
+            assertEquals("screen", result.getJSONObject("crop").getString("coord_space"));
+            assertEquals(step, result.optInt("grid_step", 0));
+            byte[] data = Base64.decode(result.getString("base64"), Base64.DEFAULT);
+            Bitmap image = BitmapFactory.decodeByteArray(data, 0, data.length);
+            assertEquals(480, image.getWidth());
+            assertEquals(240, image.getHeight());
+            assertTrue(Color.blue(image.getPixel(235, 115)) > 200);
+            if (step > 0) assertTrue(Color.red(image.getPixel(step, 115)) > 40);
+            assertEquals(Color.BLUE, source.getPixel(125, 310));
+            image.recycle();
+        }
+        source.recycle();
+    }
+
+    @Test public void gridCannotBypassScreenGuards() throws Exception {
+        TestApp.reset();
+        A11y.reset();
+        A11y a = new A11y();
+        PhoneAccessibilityService.instance = a.service;
+        for (String pkg : new String[] {BridgeService.PACKAGE, "com.x8bit.bitwarden"}) {
+            a.clear().app("Protected", Node.of(pkg, "View", 0, 0, 320, 400));
+            JSONObject result = new RpcDispatcher(a.service).dispatch("screenshot", new JSONObject().put("grid_step", 10)
+                    .put("crop", crop(15, 30, 40, 40)), SystemClock.uptimeMillis() + 5000, "test", 0);
+            assertEquals(pkg.equals(BridgeService.PACKAGE) ? "protected_ui" : "blocked_app", result.getString("error_code"));
+            assertFalse(result.has("base64"));
+        }
+    }
+}

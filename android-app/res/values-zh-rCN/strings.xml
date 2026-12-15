@@ -169,7 +169,7 @@
     <string name="settings_hostname_label">Tailscale 主机名</string>
     <string name="action_save_and_restart">保存并重启</string>
     <string name="settings_reset_tailscale_title">Tailscale 节点</string>
-    <string name="settings_reset_tailscale_desc">清除本地 Tailscale 登录状态和缓存证书以从登录错误中恢复。应用权限和已配对客户端将保留。</string>
+    <string name="settings_reset_tailscale_desc">清除本地 Tailscale 登录状态和缓存证书以从登录错误中恢复。应用权限、已配对客户端、已保存的脚本和最近活动将保留。</string>
 
     <!-- Settings: Notification Webhook -->
     <string name="settings_webhook_title">通知 Webhook</string>
@@ -257,7 +257,7 @@
     <string name="dialog_revoke_all_title">撤销所有访问权限？</string>
     <string name="dialog_revoke_all_message">所有已连接的客户端将立即失去访问权限，登录脚本批准页面的所有浏览器都会被登出，正在运行的脚本会停止。如需再次连接，客户端必须使用配对码重新批准。</string>
     <string name="dialog_reset_tailscale_title">重置 Tailscale 节点？</string>
-    <string name="dialog_reset_tailscale_message">这将清除本地 Tailscale 登录状态、已保存的授权密钥和缓存证书，并重启 Tailscale 以重新登录。\n\nAndroid 权限和已配对客户端将保留（如需断开现有客户端，请使用「全部撤销」）。如果此设备已出现在 Tailscale 管理控制台中，请先将其移除，否则主机名可能会变更（例如 droidpod-1）。</string>
+    <string name="dialog_reset_tailscale_message">这将清除本地 Tailscale 登录状态、已保存的授权密钥和缓存证书，并重启 Tailscale 以重新登录。\n\nAndroid 权限、已配对客户端、已保存的脚本和最近活动将保留（如需断开现有客户端，请使用「全部撤销」）。如果此设备已出现在 Tailscale 管理控制台中，请先将其移除，否则主机名可能会变更（例如 droidpod-1）。</string>
     <string name="dialog_incoming_title">应用 Tailscale 设置？</string>
     <string name="dialog_incoming_intro">应用外部的来源（adb 或这台手机上的其他应用）请求更改 DroidPod 的 Tailscale 设置：</string>
     <string name="dialog_incoming_hostname">• 主机名：%1$s</string>
@@ -343,4 +343,63 @@
     <string name="alert_bg_kill_title">DroidPod 已被 Android 停止</string>
     <string name="keep_screen_on_title">操控时保持屏幕常亮</string>
     <string name="keep_screen_on_detail">每次操控操作后保持已解锁的屏幕常亮最长 30 秒。读取操作不会延长。暂停会立即释放。</string>
+
+    <!-- Recent Activity -->
+    <string name="activity_title">最近活动</string>
+    <string name="activity_desc">查看代理在此手机上做了什么</string>
+    <string name="activity_last">上次：%1$s · %2$s</string>
+    <string name="action_view">查看</string>
+    <string name="action_clear">清除</string>
+    <string name="action_close">关闭</string>
+    <string name="activity_empty">暂无活动。</string>
+    <string name="activity_loading">正在加载…</string>
+    <string name="activity_note">仅保存在此手机上。绝不记录屏幕内容、输入的文字、通知、应用名称或链接。</string>
+    <string name="activity_with_script">%1$s：%2$s</string>
+    <string name="activity_repeated">%1$s ×%2$d</string>
+    <string name="activity_tool_status">查看手机状态</string>
+    <string name="activity_tool_get_tree">读取屏幕</string>
+    <string name="activity_tool_screenshot">截取屏幕</string>
+    <string name="activity_tool_wait">等待屏幕变化</string>
+    <string name="activity_tool_list_apps">查看已安装的应用</string>
+    <string name="activity_tool_notifications">读取通知</string>
+    <string name="activity_tool_click">点击屏幕</string>
+    <string name="activity_tool_type">输入文字</string>
+    <string name="activity_tool_scroll">滚动屏幕</string>
+    <string name="activity_tool_global_action">按下系统按键</string>
+    <string name="activity_tool_open_app">打开应用</string>
+    <string name="activity_tool_open_url">打开链接</string>
+    <string name="activity_tool_reply_notification">回复通知</string>
+    <string name="activity_tool_read_list">读取列表</string>
+    <string name="activity_tool_run_script">运行脚本</string>
+    <string name="activity_tool_save_script">保存脚本</string>
+    <string name="activity_tool_delete_script">删除脚本</string>
+    <string name="activity_tool_read_scripts">查看已保存的脚本</string>
+    <string name="activity_tool_unknown">调用未知工具</string>
+    <string name="activity_event_paired">客户端已配对（完全控制）</string>
+    <string name="activity_event_paired_read">客户端已配对（只读）</string>
+    <string name="activity_event_pairing_failed">配对码错误</string>
+    <string name="activity_event_pairing_locked">因配对码多次错误，配对已锁定</string>
+    <string name="activity_event_pairing_unlocked">配对已解锁</string>
+    <string name="activity_event_owner_signed_in">浏览器已登录以批准脚本</string>
+    <string name="activity_event_client_revoked">已撤销客户端访问权限</string>
+    <string name="activity_event_all_revoked">已撤销全部访问权限</string>
+    <string name="activity_event_paused">DroidPod 已暂停</string>
+    <string name="activity_event_resumed">DroidPod 已恢复</string>
+    <string name="activity_event_script_approved">脚本已批准</string>
+    <string name="activity_event_script_denied">脚本请求已拒绝</string>
+    <string name="activity_event_script_withdrawn">脚本批准已撤回</string>
+    <string name="activity_event_script_policy">脚本策略已改为：%1$s</string>
+    <string name="activity_event_other">访问设置已更改</string>
+    <string name="activity_policy_temp_full">限时完全允许</string>
+    <string name="activity_result_done">完成</string>
+    <string name="activity_result_not_sent">未发送</string>
+    <string name="activity_result_failed">失败</string>
+    <string name="activity_result_unknown">结果未知</string>
+    <string name="dialog_clear_activity_title">清除最近活动？</string>
+    <string name="dialog_clear_activity_message">这将删除此手机上的全部记录，且无法撤消。已连接的客户端不受影响。</string>
+    <string name="toast_activity_cleared">最近活动已清除。</string>
+    <string name="toast_activity_clear_failed">无法清除活动记录，请重试。</string>
+    <plurals name="activity_steps">
+        <item quantity="other">%1$d 步</item>
+    </plurals>
 </resources>

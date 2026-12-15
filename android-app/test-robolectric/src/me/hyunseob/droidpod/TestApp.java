@@ -110,7 +110,8 @@ final class TestApp {
     /** The threads MainActivity starts for a call that blocks; it names each of them. */
     private static final String[] ACTIVITY_THREADS = {
         "droidpod-revoke-one", "droidpod-revoke", "droidpod-pairing-unlock", "droidpod-webhook-test",
-        "droidpod-script-policy", "droidpod-script-code", "droidpod-script-update", "droidpod-script-delete"
+        "droidpod-script-policy", "droidpod-script-code", "droidpod-script-update", "droidpod-script-delete",
+        "droidpod-activity", "droidpod-activity-clear"
     };
 
     /**

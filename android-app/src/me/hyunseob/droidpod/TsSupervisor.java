@@ -189,14 +189,21 @@ final class TsSupervisor {
         if (children == null) return false;
         boolean ok = true;
         for (File child : children) {
-            if (isMcpStateFile(child.getName())) continue;
+            if (isOwnStateFile(child.getName())) continue;
             if (!deleteRecursively(child)) ok = false;
         }
         return ok;
     }
 
-    static boolean isMcpStateFile(String name) {
-        return "mcp-state.json".equals(name) || name.startsWith("mcp-state.json.");
+    /** What tsfunnel itself keeps next to the Tailscale node's files: a node reset is not meant for these. */
+    private static final String[] OWN_STATE_FILES = {"mcp-state.json", "scripts.json", "mcp-activity.jsonl"};
+
+    /** Whether name is one of them, or a copy tsfunnel put aside or was writing. */
+    static boolean isOwnStateFile(String name) {
+        for (String own : OWN_STATE_FILES) {
+            if (name.equals(own) || name.startsWith(own + ".")) return true;
+        }
+        return false;
     }
 
     private static boolean deleteRecursively(File f) {

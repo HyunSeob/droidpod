@@ -173,7 +173,7 @@
     <string name="settings_hostname_label">Nombre de host de Tailscale</string>
     <string name="action_save_and_restart">Guardar y reiniciar</string>
     <string name="settings_reset_tailscale_title">Nodo de Tailscale</string>
-    <string name="settings_reset_tailscale_desc">Borra el estado local de inicio de sesión de Tailscale y los certificados en caché para recuperarse de errores de acceso. Los permisos y clientes emparejados se mantienen.</string>
+    <string name="settings_reset_tailscale_desc">Borra el estado local de inicio de sesión de Tailscale y los certificados en caché para recuperarse de errores de acceso. Se mantienen los permisos, los clientes emparejados, los scripts guardados y la actividad reciente.</string>
 
     <!-- Settings: Notification Webhook -->
     <string name="settings_webhook_title">Webhook de notificaciones</string>
@@ -222,7 +222,7 @@
     <string name="dialog_revoke_all_title">¿Revocar todos los accesos?</string>
     <string name="dialog_revoke_all_message">Todos los clientes conectados pierden el acceso de inmediato y se cierra la sesión en cualquier navegador recordado para aprobar scripts. Para volver a conectarse, cada cliente debe aprobarse con el código de emparejamiento.</string>
     <string name="dialog_reset_tailscale_title">¿Restablecer el nodo de Tailscale?</string>
-    <string name="dialog_reset_tailscale_message">Esto borra el estado local de inicio de sesión de Tailscale, cualquier clave de autenticación guardada y los certificados en caché, y luego reinicia Tailscale para iniciar sesión de nuevo.\n\nLos permisos de Android y los clientes emparejados se mantienen (usa Revocar todos para desconectarlos). Si este dispositivo ya aparece en la consola de administración de Tailscale, elimínalo allí primero o su nombre de host podría cambiar (por ejemplo, droidpod-1).</string>
+    <string name="dialog_reset_tailscale_message">Esto borra el estado local de inicio de sesión de Tailscale, cualquier clave de autenticación guardada y los certificados en caché, y luego reinicia Tailscale para iniciar sesión de nuevo.\n\nSe mantienen los permisos de Android, los clientes emparejados, los scripts guardados y la actividad reciente (usa Revocar todos para desconectar los clientes). Si este dispositivo ya aparece en la consola de administración de Tailscale, elimínalo allí primero o su nombre de host podría cambiar (por ejemplo, droidpod-1).</string>
     <string name="dialog_incoming_title">¿Aplicar la configuración de Tailscale?</string>
     <string name="dialog_incoming_intro">Algo externo a la app (adb u otra app de este teléfono) pidió cambiar la configuración de Tailscale de DroidPod:</string>
     <string name="dialog_incoming_hostname">• Nombre de host: %1$s</string>
@@ -348,4 +348,64 @@
     <string name="toast_script_deleted">Se eliminó %1$s.</string>
     <string name="toast_script_unreachable">No se pudo contactar con el servidor de DroidPod. Inténtalo de nuevo.</string>
     <string name="toast_script_changed">El script cambió desde que se mostró. Ábrelo de nuevo y lee el código nuevo primero.</string>
+
+    <!-- Recent Activity -->
+    <string name="activity_title">Actividad reciente</string>
+    <string name="activity_desc">Consulta qué hizo cada agente en este teléfono</string>
+    <string name="activity_last">Última: %1$s · %2$s</string>
+    <string name="action_view">Ver</string>
+    <string name="action_clear">Borrar</string>
+    <string name="action_close">Cerrar</string>
+    <string name="activity_empty">Aún no hay actividad.</string>
+    <string name="activity_loading">Cargando…</string>
+    <string name="activity_note">Se guarda solo en este teléfono. Nunca se registran el contenido de la pantalla, el texto escrito, las notificaciones, los nombres de apps ni los enlaces.</string>
+    <string name="activity_with_script">%1$s: %2$s</string>
+    <string name="activity_repeated">%1$s ×%2$d</string>
+    <string name="activity_tool_status">Consultó el estado del teléfono</string>
+    <string name="activity_tool_get_tree">Leyó la pantalla</string>
+    <string name="activity_tool_screenshot">Hizo una captura de pantalla</string>
+    <string name="activity_tool_wait">Esperó a la pantalla</string>
+    <string name="activity_tool_list_apps">Consultó las apps instaladas</string>
+    <string name="activity_tool_notifications">Leyó las notificaciones</string>
+    <string name="activity_tool_click">Tocó la pantalla</string>
+    <string name="activity_tool_type">Escribió texto</string>
+    <string name="activity_tool_scroll">Desplazó la pantalla</string>
+    <string name="activity_tool_global_action">Pulsó un botón del sistema</string>
+    <string name="activity_tool_open_app">Abrió una app</string>
+    <string name="activity_tool_open_url">Abrió un enlace</string>
+    <string name="activity_tool_reply_notification">Respondió a una notificación</string>
+    <string name="activity_tool_read_list">Leyó una lista</string>
+    <string name="activity_tool_run_script">Ejecutó un script</string>
+    <string name="activity_tool_save_script">Guardó un script</string>
+    <string name="activity_tool_delete_script">Eliminó un script</string>
+    <string name="activity_tool_read_scripts">Consultó los scripts guardados</string>
+    <string name="activity_tool_unknown">Llamó a una herramienta desconocida</string>
+    <string name="activity_event_paired">Cliente emparejado con control total</string>
+    <string name="activity_event_paired_read">Cliente emparejado solo para lectura</string>
+    <string name="activity_event_pairing_failed">Código de emparejamiento incorrecto</string>
+    <string name="activity_event_pairing_locked">Emparejamiento bloqueado por códigos incorrectos</string>
+    <string name="activity_event_pairing_unlocked">Emparejamiento desbloqueado</string>
+    <string name="activity_event_owner_signed_in">Navegador autorizado para aprobar scripts</string>
+    <string name="activity_event_client_revoked">Acceso de un cliente revocado</string>
+    <string name="activity_event_all_revoked">Todos los accesos revocados</string>
+    <string name="activity_event_paused">DroidPod en pausa</string>
+    <string name="activity_event_resumed">DroidPod reanudado</string>
+    <string name="activity_event_script_approved">Script aprobado</string>
+    <string name="activity_event_script_denied">Solicitud de script rechazada</string>
+    <string name="activity_event_script_withdrawn">Aprobación de script retirada</string>
+    <string name="activity_event_script_policy">Política de scripts cambiada a %1$s</string>
+    <string name="activity_event_other">Ajuste de acceso cambiado</string>
+    <string name="activity_policy_temp_full">Acceso completo por tiempo limitado</string>
+    <string name="activity_result_done">Hecho</string>
+    <string name="activity_result_not_sent">No enviado</string>
+    <string name="activity_result_failed">Falló</string>
+    <string name="activity_result_unknown">Resultado desconocido</string>
+    <string name="dialog_clear_activity_title">¿Borrar la actividad reciente?</string>
+    <string name="dialog_clear_activity_message">Esto elimina todo el registro de este teléfono. No se puede deshacer. Los clientes conectados no se ven afectados.</string>
+    <string name="toast_activity_cleared">Actividad reciente borrada.</string>
+    <string name="toast_activity_clear_failed">No se pudo borrar la actividad. Inténtalo de nuevo.</string>
+    <plurals name="activity_steps">
+        <item quantity="one">%1$d paso</item>
+        <item quantity="other">%1$d pasos</item>
+    </plurals>
 </resources>

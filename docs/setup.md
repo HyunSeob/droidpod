@@ -118,7 +118,8 @@ Once everything works, consider starring [DroidPod on GitHub](https://github.com
 - **“Could not pick an IPv6 address: no IP available.”** Check whether the phone appeared in the
   Tailscale admin console. If not, retry sign-in before changing any Funnel settings. If the error
   persists, open **Settings → Network → Reset** in DroidPod to clear local Tailscale sign-in state
-  and cached certificates without clearing Android permissions or paired clients (if the device
+  and cached certificates without clearing Android permissions, paired clients, saved scripts or
+  recent activity (if the device
   already appears in the Tailscale admin console, remove it there first to avoid a `-1` hostname
   suffix). Avoid Android’s **Clear storage**, which also revokes Accessibility and Notification
   access.
@@ -182,6 +183,8 @@ Reports from other devices, good or bad, are very welcome.
 
 - A field whose input type is `VISIBLE_PASSWORD` is masked too, which also hides a few non-secret fields
   that use it to disable autocorrect.
+- Recent activity records calls that reached the MCP handler. Requests refused before that (while paused, or
+  with an invalid token) are not listed.
 - `last_actions`, `operation_id` results and the 60 s duplicate guard live in memory and reset when the app
   process restarts.
 - Client registration is open (as dynamic registration requires). At most 50 registrations that never

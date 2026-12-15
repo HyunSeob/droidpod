@@ -146,6 +146,8 @@ and can request a screenshot when it needs visual context.
   or change the system timeout.
 - **Stop access from the phone.** **Pause** blocks requests across restarts.
   **Revoke All** removes paired clients and invalidates their tokens.
+- **See what agents did.** **Recent activity** on the Home tab lists tool calls, results and access
+  changes, without screen content, typed text, app names or links. The record stays on the phone.
 - **Know the guard’s limits.** Sensitive App Guard blocks known banking, authentication
   and password manager apps by default. It cannot identify a banking website in a browser.
 - **Webhooks are optional.** Enabling one sends notification content to the destination you configure.

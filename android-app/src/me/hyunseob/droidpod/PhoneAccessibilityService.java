@@ -682,8 +682,21 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /** What protected apps' notifications say, as of the last {@link #sensitiveOnScreen}; empty while the guard is off. */
     private static volatile Set<String> hiddenTexts = Collections.emptySet();
 
-    /** A node a protected app put into somebody else's window. It is left out of every tree and search. */
+    private static final String ACTIVITY_LOG_ID = BridgeService.PACKAGE + ":id/activity_log";
+
+    /** A view of DroidPod's own that shows the activity log: what one client did is not for another to read. */
+    static boolean isActivityLogNode(AccessibilityNodeInfo n) {
+        CharSequence pkg = n.getPackageName();
+        return pkg != null && BridgeService.PACKAGE.contentEquals(pkg)
+                && ACTIVITY_LOG_ID.equals(n.getViewIdResourceName());
+    }
+
+    /**
+     * A node that is left out of every tree and search with everything in it:
+     * one a protected app put into somebody else's window, or the activity log.
+     */
     static boolean isProtectedNode(AccessibilityNodeInfo n) {
+        if (isActivityLogNode(n)) return true;
         if (!guardOn) return false;
         CharSequence pkg = n.getPackageName();
         return pkg != null && SensitiveApps.isSensitive(pkg.toString());

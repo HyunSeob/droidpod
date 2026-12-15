@@ -55,6 +55,12 @@ ScrollView
               Text "Control indicator" color=#FFF1F3F5 size=14
               Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
             Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"
+          View bg=#FF2A3038 top=14
+          LinearLayout top=14
+            LinearLayout
+              Text "Recent activity" color=#FFF1F3F5 size=14
+              Text "See which agent did what on this phone" color=#FF9AA4B0 size=12 top=2
+            Text "View" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
 > android: notifications allowed, accessibility service on, notification access on, battery optimized
 == battery optimization is back on (changes)
             Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable

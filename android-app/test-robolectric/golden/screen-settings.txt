@@ -27,7 +27,7 @@ ScrollView
           LinearLayout top=14
             LinearLayout
               Text "Tailscale node" color=#FFF1F3F5 size=14
-              Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions and paired clients stay saved." color=#FF9AA4B0 size=12 top=2
+              Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions, paired clients, saved scripts and recent activity stay saved." color=#FF9AA4B0 size=12 top=2
             Button "Reset" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout
@@ -262,10 +262,10 @@ ScrollView
 > preference: a saved Tailscale auth key
 > tap "Reset"
   pref ts_authkey: null -> tskey-auth-stale
-  dialog: "Reset Tailscale node?" / "This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions and paired clients stay saved (use Revoke All to disconnect them). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1)." [Cancel | Reset]
+  dialog: "Reset Tailscale node?" / "This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions, paired clients, saved scripts and recent activity stay saved (use Revoke All to disconnect clients). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1)." [Cancel | Reset]
 > dismiss the dialog ("Cancel")
 > tap "Reset"
-  dialog: "Reset Tailscale node?" / "This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions and paired clients stay saved (use Revoke All to disconnect them). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1)." [Cancel | Reset]
+  dialog: "Reset Tailscale node?" / "This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions, paired clients, saved scripts and recent activity stay saved (use Revoke All to disconnect clients). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1)." [Cancel | Reset]
 > confirm the dialog ("Reset")
   state mcpUrl: "https://droidpod.tail1234.ts.net/mcp" -> ""
   state lastStatus: "Serving MCP over Tailscale Funnel." -> "Resetting Tailscale node…"
@@ -305,7 +305,7 @@ ScrollView
 -           LinearLayout top=14
 -             LinearLayout
 -               Text "Tailscale node" color=#FFF1F3F5 size=14
--               Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions and paired clients stay saved." color=#FF9AA4B0 size=12 top=2
+-               Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions, paired clients, saved scripts and recent activity stay saved." color=#FF9AA4B0 size=12 top=2
 -             Button "Reset" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 -         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
 +         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,16,18,16
@@ -405,5 +405,11 @@ ScrollView
 +               Text "Control indicator" color=#FFF1F3F5 size=14
 +               Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
 +             Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"
++           View bg=#FF2A3038 top=14
++           LinearLayout top=14
++             LinearLayout
++               Text "Recent activity" color=#FFF1F3F5 size=14
++               Text "See which agent did what on this phone" color=#FF9AA4B0 size=12 top=2
++             Text "View" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
 > go back
   the app closes

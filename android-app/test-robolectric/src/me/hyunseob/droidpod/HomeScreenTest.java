@@ -283,4 +283,77 @@ public class HomeScreenTest {
 
         Golden.check("screen-home-unreachable", log.text());
     }
+
+    private static final String ACTIVITY = "{\"ok\":true,\"entries\":["
+            + "{\"id\":6,\"kind\":\"script_policy_changed\",\"detail\":\"saved_only\",\"at\":1765500600000,\"last_at\":1765500600000,\"count\":1},"
+            + "{\"id\":5,\"kind\":\"call\",\"tool\":\"phone_status\",\"client_id\":\"client_0123456\",\"client_name\":\"Claude\","
+            + "\"result\":\"ok\",\"at\":1765500000000,\"last_at\":1765500540000,\"count\":12},"
+            + "{\"id\":4,\"kind\":\"call\",\"tool\":\"phone_run_script\",\"script\":\"daily-total\",\"steps\":3,"
+            + "\"client_id\":\"client_0123456\",\"client_name\":\"Claude\",\"result\":\"sent\",\"at\":1765499940000,\"last_at\":1765499940000,\"count\":1},"
+            + "{\"id\":3,\"kind\":\"call\",\"tool\":\"phone_click\",\"client_id\":\"client_9999999\","
+            + "\"result\":\"not_sent\",\"error_code\":\"blocked_app\",\"at\":1765499880000,\"last_at\":1765499880000,\"count\":1},"
+            + "{\"id\":2,\"kind\":\"pairing_failed\",\"at\":1765499820000,\"last_at\":1765499820000,\"count\":2},"
+            + "{\"id\":1,\"kind\":\"paired\",\"detail\":\"read\",\"client_id\":\"client_0123456\",\"client_name\":\"Claude\","
+            + "\"at\":1765499760000,\"last_at\":1765499760000,\"count\":1}]}";
+
+    @Test
+    public void recentActivity() throws Exception {
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
+        live();
+        try (FakeTsfunnel tsfunnel = new FakeTsfunnel().answer("/control/pause", 200, "{\"ok\":true}")) {
+            Transcript log = new Transcript(tsfunnel);
+            Screen s = Screen.launch(log);
+            s.refresh();
+            tsfunnel.status("{\"paused\":false,\"client_count\":0,\"clients\":[],"
+                    + "\"activity\":{\"last_at\":1765500540000,\"last_client\":\"Claude\"}}");
+            s.showAll("live");
+            ControlClient.pollControl(TestApp.app());
+            s.then("tsfunnel reports a call").refresh().show("the latest call");
+
+            s.tap("View").then("tsfunnel cannot be asked");
+            writeActivity(log, "it says so, and there is nothing to clear");
+            log.dialog().dismiss();
+
+            tsfunnel.answer("/control/activity", 200, "{\"ok\":true,\"entries\":[]}");
+            s.tap("View").then("the log is empty");
+            writeActivity(log, "an empty log");
+            log.dialog().dismiss();
+
+            tsfunnel.answer("/control/activity", 200, ACTIVITY);
+            s.tap("View").then("the log arrives");
+            writeActivity(log, "the log");
+            s.dismissDialog().show("clearing asks first");
+            tsfunnel.answer("/control/activity-clear", 500, "{\"ok\":false,\"error\":\"persist_failed\"}");
+            s.confirmDialog().then("tsfunnel cannot clear it").refresh().show("nothing changed");
+
+            tsfunnel.answer("/control/activity-clear", 200, "{\"ok\":true}");
+            s.tap("View").then("the log arrives").dismissDialog();
+            s.confirmDialog().then("tsfunnel clears it").refresh().show("cleared");
+            Golden.check("screen-home-activity", log.text());
+        }
+    }
+
+    /** Writes the rows of the open activity dialog, and checks that all of it is under the id remote readers skip. */
+    private static void writeActivity(Transcript log, String title) {
+        android.app.AlertDialog d = log.dialog();
+        android.view.ViewGroup box = d.findViewById(R.id.activity_log);
+        log.title(title);
+        for (int i = 0; i < box.getChildCount(); i++) {
+            android.view.View v = box.getChildAt(i);
+            if (v.getVisibility() != android.view.View.VISIBLE) continue;
+            if (v instanceof android.widget.TextView) {
+                log.text("  " + ScreenDump.quote(((android.widget.TextView) v).getText()) + "\n");
+                continue;
+            }
+            android.widget.ListAdapter rows = ((android.widget.ListView) v).getAdapter();
+            for (int r = 0; r < rows.getCount(); r++) {
+                android.view.ViewGroup row = (android.view.ViewGroup) rows.getView(r, null, box);
+                android.widget.TextView what = (android.widget.TextView) row.getChildAt(0);
+                android.widget.TextView meta = (android.widget.TextView) row.getChildAt(1);
+                log.text("  " + ScreenDump.quote(what.getText()) + "\n    " + ScreenDump.quote(meta.getText())
+                        + String.format(" color=#%08X", meta.getCurrentTextColor()) + "\n");
+            }
+        }
+        log.text("  Clear is " + (d.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).isEnabled() ? "on" : "off") + "\n");
+    }
 }

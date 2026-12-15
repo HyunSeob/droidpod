@@ -123,7 +123,7 @@ func isNotification(msg map[string]any) bool {
 	return id == nil && strings.HasPrefix(method, "notifications/")
 }
 
-func (a *App) handleRPC(ctx context.Context, msg map[string]any) map[string]any {
+func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[string]any) {
 	if resp := invalidRPC(msg); resp != nil {
 		return resp
 	}
@@ -171,6 +171,9 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) map[string]any 
 	case "tools/call":
 		name, _ := params["name"].(string)
 		args, _ := params["arguments"].(map[string]any)
+		// Every call that gets this far is in the activity log, however it ends.
+		record := a.startCall(ctx, name, args)
+		defer func() { record(answer) }()
 		spec, ok := toolActions[name]
 		if !ok {
 			return map[string]any{

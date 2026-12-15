@@ -117,6 +117,10 @@ final class BridgeState {
     final long tempPolicyUntil;
     /** Saved scripts as last reported by tsfunnel. Never modified once it is here. */
     final List<SavedScript> savedScripts;
+    /** Unix milliseconds of the latest tool call in the activity log, or 0 when there is none. */
+    final long activityLastAt;
+    /** The name of the client that made it. */
+    final String activityLastClient;
 
     private BridgeState(Editor e) {
         funnelReady = e.funnelReady;
@@ -150,6 +154,8 @@ final class BridgeState {
         effectiveScriptPolicy = e.effectiveScriptPolicy;
         tempPolicyUntil = e.tempPolicyUntil;
         savedScripts = e.savedScripts;
+        activityLastAt = e.activityLastAt;
+        activityLastClient = e.activityLastClient;
     }
 
     /** A working copy that an {@link #update} changes before it becomes the next state. */
@@ -185,6 +191,8 @@ final class BridgeState {
         String effectiveScriptPolicy = "";
         long tempPolicyUntil = 0L;
         List<SavedScript> savedScripts = Collections.<SavedScript>emptyList();
+        long activityLastAt = 0L;
+        String activityLastClient = "";
 
         private Editor() {
         }
@@ -221,6 +229,8 @@ final class BridgeState {
             effectiveScriptPolicy = s.effectiveScriptPolicy;
             tempPolicyUntil = s.tempPolicyUntil;
             savedScripts = s.savedScripts;
+            activityLastAt = s.activityLastAt;
+            activityLastClient = s.activityLastClient;
         }
     }
 

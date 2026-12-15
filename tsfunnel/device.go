@@ -200,7 +200,11 @@ func (a *App) handleVerify(w http.ResponseWriter, r *http.Request) {
 		g.scope = granted
 	}
 	g.approved, g.denied = !deny, deny
+	granted := g.scope
 	a.mu.Unlock()
+	if !deny {
+		a.recordPaired(d.ClientID, d.ClientName, granted)
+	}
 	if !deny && form.Get("remember_owner") == "1" {
 		// See handleAuthorize: only on the owner's explicit opt-in.
 		a.issueOwnerSession(w, r, "device")

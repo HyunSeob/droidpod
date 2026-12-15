@@ -108,6 +108,7 @@ func (a *App) checkPairingCode(input string) (pairingResult, time.Duration) {
 	a.pairLastFailure = now
 	if a.pairFailures < pairingFreeAttempts {
 		a.savePairingLocked()
+		a.recordEvent(activityPairingFailed, "", "", "", "")
 		return pairingMismatch, 0
 	}
 	lock := pairingMaxLockout
@@ -116,6 +117,7 @@ func (a *App) checkPairingCode(input string) (pairingResult, time.Duration) {
 	}
 	a.pairLockedUntil = now.Add(lock)
 	a.savePairingLocked()
+	a.recordEvent(activityPairingLocked, "", "", "", "")
 	return pairingLocked, lock
 }
 
@@ -627,6 +629,7 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	u.RawQuery = q.Encode()
 	log.Printf("[OAuth] Approved client=%s", d.ClientID)
+	a.recordPaired(d.ClientID, client.ClientName, granted)
 	http.Redirect(w, r, u.String(), http.StatusFound)
 }
 

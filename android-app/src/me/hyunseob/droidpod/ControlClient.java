@@ -90,6 +90,7 @@ final class ControlClient {
                 hookLine = Webhooks.describeDelivery(ctx, "notification", hookOk, last.optInt("status", 0),
                         last.optString("error", ""), webhookLastAt);
             }
+            JSONObject activity = st.optJSONObject("activity");
             JSONObject ts = st.optJSONObject("tailscale");
             String runtimeAuthUrl = ts == null ? "" : SafeUrls.tailscaleOrEmpty(ts.optString("auth_url", "").trim());
             final String line = hookLine;
@@ -107,6 +108,8 @@ final class ControlClient {
                 bs.effectiveScriptPolicy = st.optString("effective_script_policy", bs.scriptPolicy);
                 bs.tempPolicyUntil = st.optLong("temp_policy_until", 0L);
                 bs.savedScripts = Collections.unmodifiableList(scripts);
+                bs.activityLastAt = activity == null ? 0L : activity.optLong("last_at", 0L);
+                bs.activityLastClient = activity == null ? "" : activity.optString("last_client", "");
                 if (line != null) {
                     bs.webhookLastOk = ok;
                     bs.webhookLast = line;
@@ -328,6 +331,20 @@ final class ControlClient {
         String hash = res.optString("code_hash", "");
         if (hash.isEmpty()) hash = s.optString("code_hash", "");
         return new ScriptCode(s.optString("code", ""), hash);
+    }
+
+    /** The activity log, latest first. Blocking; call it off the main thread. */
+    public static List<ActivityLog.Entry> activity() throws Exception {
+        return ActivityLog.parse(control("GET", "/control/activity", null));
+    }
+
+    /** Deletes the activity log. Blocking; call it off the main thread. */
+    public static void clearActivity() throws Exception {
+        control("POST", "/control/activity-clear", new JSONObject());
+        BridgeState.update(bs -> {
+            bs.activityLastAt = 0L;
+            bs.activityLastClient = "";
+        });
     }
 
     /** A control call that must answer 200. */

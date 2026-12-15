@@ -487,6 +487,7 @@ func (a *App) issueOwnerSession(w http.ResponseWriter, r *http.Request, label st
 	a.purgeOwnerSessionsLocked(now)
 	_ = a.saveStateLocked()
 	a.mu.Unlock()
+	a.recordEvent(activityOwnerSignedIn, "", "", "", "")
 	http.SetCookie(w, &http.Cookie{
 		Name:     ownerCookieName,
 		Value:    raw,

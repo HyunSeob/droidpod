@@ -424,6 +424,7 @@ func (a *App) decide(cat *catalog, req *approvalRequest, form url.Values) (flash
 		}
 	}
 	log.Printf("[Owner] script request %s decided: %s (client=%s)", req.Kind, status, req.ClientID)
+	a.recordDecision(req, status, form.Get("policy"))
 	return cat.T("approve_status_" + status), ""
 }
 

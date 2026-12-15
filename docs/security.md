@@ -41,6 +41,15 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
 - **Pause.** A kill switch in the top card: while paused, `/mcp` answers `503 server_paused`, no new client
   can be approved, no token is issued or refreshed, and the app refuses local commands as a second layer.
   It stays paused across restarts and reboots until you tap **Resume**.
+- **Recent activity.** **Home → Access & Protection → Recent activity** lists which client called which tool
+  when and how it ended, plus pairing, wrong codes, revokes, pauses and script decisions. It never holds an
+  argument, screen content, typed text, a notification, an app name, a URL or script code: only a client's
+  name and the start of its id, the tool, the outcome, an error code from a fixed list, the duration, and for
+  scripts the saved script's name and the number of steps. The last 500 calls and 100 access changes are kept
+  in the app's private storage, separately, and repeated calls that change nothing share one line, so reads
+  cannot push inputs out. A client that keeps sending inputs can still push out its older ones. Revoking,
+  restarting and resetting the Tailscale node keep the log; **Clear** deletes it. It can be read and cleared
+  only on the phone: there is no tool for it, and screen trees leave the list out.
 - **Loopback control plane.** The app and the embedded server talk over `127.0.0.1` with a random secret
   generated at every app start. None of it is reachable through the Funnel or the tailnet, and the webhook
   sender refuses to connect to loopback addresses.

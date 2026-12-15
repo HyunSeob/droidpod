@@ -355,7 +355,7 @@ jobs:
 
   mcp_registry:
     needs: [plan, release]
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.mcp_registry == 'true' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.mcp_registry == 'true' && (needs.release.result == 'success' || (needs.plan.outputs.release == 'false' && needs.release.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

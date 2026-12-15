@@ -5,11 +5,11 @@
 - **No PC / No Cloud Relay / No Root / No Shizuku:** Everything runs inside one Android APK (`android-app/` + `tsfunnel/`).
 
 ## Key Android 17 / `tsnet` Implementation Notes (Already Verified on POCO X3 Pro, API 37)
-1. **Android `netlink_route_socket` SELinux denial:** Always build `tsfunnel` with `CGO_ENABLED=0 GOOS=android GOARCH=arm64` and keep `netmon.RegisterInterfaceGetter(...)` in `tsfunnel/main.go`.
+1. **Android `netlink_route_socket` SELinux denial:** Build `tsfunnel` with `CGO_ENABLED=0 GOOS=android GOARCH=arm64` for `arm64-v8a`, or `CGO_ENABLED=1 GOOS=android GOARCH=arm GOARM=7` with the Android NDK `armv7a-linux-androideabi28-clang` for `armeabi-v7a` (Go `android/arm` requires CGO external linking), and keep `netmon.RegisterInterfaceGetter(...)` in `tsfunnel/main.go`.
 2. **Android ACME TLS certs (`ListenFunnel` / `ListenTLS`):** Tailscale's `ipn/localapi/cert.go` is disabled on `GOOS=android`. `tsfunnel/main.go` explicitly calls `localapi.Register("cert/", ...)` backed by `h.LocalBackend().GetCertPEMWithValidity(...)` so Let's Encrypt certs provision automatically on-device. Both network modes depend on it.
 3. **DNS & CA Certs on Android:** `setupAndroidNetworkEnv()` sets pure-Go DNS (`1.1.1.1` / `8.8.8.8`) and `SSL_CERT_DIR` (`/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts`).
 4. **Network mode (`TS_MODE`):** `KEY_NETWORK_MODE` in `SharedPreferences` is passed to `tsfunnel` as `TS_MODE=funnel` (default, `srv.ListenFunnel`) or `TS_MODE=tailnet` (`srv.ListenTLS`, after `disableFunnel` clears any stored Funnel permission). An unknown value is fatal rather than guessed. The UI reads the `READY Funnel listening` / `READY Tailnet-only listening` and `FUNNEL_ERROR=` / `TAILNET_ERROR=` events in `BridgeService.handleTsEvent`; keep them in sync. Events are sent with `emit` (`tsfunnel/events.go`), never `log.Printf`: the app acts only on lines that start with the per-launch event tag.
-5. **APK Packaging:** Keep `android:extractNativeLibs="true"` in `AndroidManifest.xml`, bundle `lib/arm64-v8a/libtsfunnel.so` uncompressed (`zip -0`), and keep `android:canTakeScreenshot="true"` in `res/xml/accessibility_service_config.xml`.
+5. **APK Packaging:** Keep `android:extractNativeLibs="true"` in `AndroidManifest.xml`, bundle `lib/<ABI>/libtsfunnel.so` (`arm64-v8a` or `armeabi-v7a`, matching `TARGET_ABI`) uncompressed (`zip -0`), and keep `android:canTakeScreenshot="true"` in `res/xml/accessibility_service_config.xml`.
 
 ## Security Invariants (keep these true)
 1. **No static credentials:** `/mcp` and authenticated `/health` accept only OAuth tokens issued through the pairing-code flow. Never add an admin token or bypass; `Revoke All` must revoke 100% of remote access. PKCE is S256 only: `/oauth/authorize` rejects a missing challenge or any other method with 400, and `/oauth/token` always requires the verifier. Unpaired client registrations are capped (`maxUnlinkedClients`, oldest pruned); a client holding a token or a pending code is never pruned.
@@ -31,8 +31,10 @@
 ## Build Commands
 - Tests: `cd tsfunnel && go vet ./... && go test -race ./...`, then `./android-app/test.sh` (app code that needs no Android SDK, on a plain JVM, plus the Go ↔ Java local link check; needs a JDK only).
 - Screen and service tests: `./android-app/test-robolectric.sh` runs the code that needs the Android framework (the activity, the services) on a plain JVM under Robolectric, with no emulator or device. It needs what `build.sh` needs plus Maven, which only downloads the test libraries listed in `android-app/test-robolectric/pom.xml`; none of them goes into the APK.
-- Go binary: `cd tsfunnel && CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -ldflags="-s -w" -o libtsfunnel.so .`
-- APK: `./android-app/build.sh` (finds the SDK via `ANDROID_HOME` / `ANDROID_SDK_ROOT` and the JDK via `JAVA_HOME`, with macOS and Linux defaults; signs with `KEYSTORE_PATH` / `KEYSTORE_PASS` / `KEY_ALIAS` / `KEY_PASS`, or a local debug key).
+- Go binary:
+  - `arm64-v8a`: `cd tsfunnel && CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -ldflags="-s -w" -o libtsfunnel.so .`
+  - `armeabi-v7a`: `cd tsfunnel && CGO_ENABLED=1 GOOS=android GOARCH=arm GOARM=7 CC=<ndk>/toolchains/llvm/prebuilt/<host>/bin/armv7a-linux-androideabi28-clang go build -ldflags="-s -w" -o libtsfunnel.so .`
+- APK: `./android-app/build.sh` (`TARGET_ABI=arm64-v8a` by default, or `TARGET_ABI=armeabi-v7a`; finds the SDK via `ANDROID_HOME` / `ANDROID_SDK_ROOT` and the JDK via `JAVA_HOME`, with macOS and Linux defaults; signs with `KEYSTORE_PATH` / `KEYSTORE_PASS` / `KEY_ALIAS` / `KEY_PASS`, or a local debug key).
 - Versions live in three places that the release workflow checks against the tag: `versionName` / `versionCode` in `AndroidManifest.xml` and `serverVersion` in `tsfunnel/mcp.go`.
 - Note: Do NOT commit `android-app/build/`, `android-app/debug.keystore`, or `tsfunnel/libtsfunnel.so`.
 

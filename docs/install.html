@@ -161,6 +161,30 @@ function renderArm32() {
     }
     return;
   }
+  if (releaseInfo) {
+    const sourceText = I18n.t('install_arm32_source_link') || 'build it from source';
+    const makeSourceLink = () => {
+      const a = makeEl('a', sourceText);
+      a.href = 'https://github.com/HyunSeob/droidpod/blob/main/docs/development.md#build-from-source';
+      return a;
+    };
+    if (I18n.t('install_arm32_unavailable')) {
+      I18n.formatNodes(arm32Body, 'install_arm32_unavailable', {
+        version: releaseInfo.tag,
+        abi: () => makeEl('code', 'armeabi-v7a'),
+        link: makeSourceLink
+      });
+    } else {
+      arm32Body.replaceChildren(
+        document.createTextNode(releaseInfo.tag + ' does not include an '),
+        makeEl('code', 'armeabi-v7a'),
+        document.createTextNode(' APK yet. You can '),
+        makeSourceLink(),
+        document.createTextNode('.')
+      );
+    }
+    return;
+  }
   if (!I18n.t('install_arm32_fallback')) return;
   I18n.formatNodes(arm32Body, 'install_arm32_fallback', {
     abi: () => makeEl('code', 'armeabi-v7a'),
@@ -234,7 +258,9 @@ I18n.init({
     install_info_size: '{size} MB · ',
     install_arm32_fallback: 'Older 32-bit ARM phones need the {abi} APK from {link}.',
     install_arm32_direct: 'Older 32-bit ARM phones need the {abi} build: {link}.',
-    install_arm32_link: 'Download armeabi-v7a ({size} MB)'
+    install_arm32_link: 'Download armeabi-v7a ({size} MB)',
+    install_arm32_unavailable: '{version} does not include an {abi} APK yet. You can {link}.',
+    install_arm32_source_link: 'build it from source'
   },
   onChange: () => {
     renderConnectIntro();

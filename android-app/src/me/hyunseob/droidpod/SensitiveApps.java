@@ -75,7 +75,6 @@ final class SensitiveApps {
         "com.citi.citimobile",
         // China: payments
         "com.eg.android.AlipayGphone",
-        "com.tencent.mm",
         "com.unionpay",
         "com.chinatelecom.bestpayclient",
         "com.jd.jrapp",
@@ -86,6 +85,7 @@ final class SensitiveApps {
         "com.android.bankabc",
         "com.chinamworld.bocmbci",
         "com.cmbchina.ccd.pluto.cmbActivity",
+        "cmb.pb",
         "com.bankcomm.Bankcomm",
         "com.yitong.mbank.psbc",
         "cn.com.spdb.mobilebank.per",

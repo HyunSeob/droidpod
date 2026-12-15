@@ -26,7 +26,7 @@ line per node.
 | `phone_scripts` | `list`, `get`, `save` or `delete` saved scripts |
 
 On Android 10 and older, `phone_screenshot` uses a MediaProjection fallback the user enables in the
-app (see `screenshot_consent` in `phone_status`); Android 11+ uses the accessibility screenshot.
+DroidPod app (see `screenshot_consent` in `phone_status`); Android 11+ uses the accessibility screenshot.
 
 ## The outcome contract
 

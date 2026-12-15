@@ -181,7 +181,8 @@ func (e activityEntry) quiet() bool {
 	case activityFailed, outcomeNotSent:
 		return true
 	case activityOK:
-		return !toolActions[e.Tool].mutating && e.Detail != "save" && e.Detail != "delete"
+		// A call that sent input ends as one of the outcomes below.
+		return e.Detail != "save" && e.Detail != "delete"
 	}
 	return false
 }

@@ -89,6 +89,8 @@ func (a *App) connectedLocked() map[string]bool {
 }
 
 func (a *App) controlStatus() controlStatus {
+	// Before a.mu: the log may be busy writing, and Revoke needs a.mu.
+	activity := a.activity.summary()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	st := controlStatus{
@@ -97,7 +99,7 @@ func (a *App) controlStatus() controlStatus {
 		Clients:         []controlClient{},
 		Paused:          a.isPaused(),
 		Webhook:         a.webhooks.snapshot(),
-		Activity:        a.activity.summary(),
+		Activity:        activity,
 	}
 	if wd := a.watchdog.Load(); wd != nil {
 		st.Tailscale = wd.snapshot()

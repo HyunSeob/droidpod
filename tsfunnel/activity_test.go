@@ -202,6 +202,10 @@ func TestActivityIsBoundedByGroup(t *testing.T) {
 		// Reads that differ are not merged: saved scripts that send nothing.
 		step(activityEntry{Kind: activityCall, ClientID: "c", Tool: "phone_run_script", Script: fmt.Sprintf("s%d", i), Result: activityOK})
 	}
+	// A list that fits on the screen is read without any input.
+	for range 5 * maxActivityReads {
+		step(activityEntry{Kind: activityCall, ClientID: "c", Tool: "phone_read_list", Result: activityOK})
+	}
 	for range 5 * maxActivityGuesses {
 		step(activityEntry{Kind: activityPairingLocked})
 	}
@@ -392,6 +396,10 @@ func TestRevokingDoesNotWaitForTheActivityLog(t *testing.T) {
 		app.state.Clients["c1"] = OAuthClient{ClientID: "c1"}
 		ctx, untrack := app.trackRun(context.Background(), "c1")
 		app.activity.mu.Lock()
+		// The app asks for the status every second.
+		polled := make(chan struct{})
+		go func() { defer close(polled); app.controlStatus() }()
+		time.Sleep(20 * time.Millisecond)
 		done := make(chan struct{})
 		go func() { defer close(done); revoke(app) }()
 		select {
@@ -401,6 +409,7 @@ func TestRevokingDoesNotWaitForTheActivityLog(t *testing.T) {
 		}
 		app.activity.mu.Unlock()
 		<-done
+		<-polled
 		untrack()
 	}
 }

@@ -149,7 +149,8 @@ and can request a screenshot when it needs visual context.
 - **See what agents did.** **Recent activity** on the Home tab lists tool calls, results and access
   changes, without screen content, typed text, app names or links. The record stays on the phone.
 - **Know the guard’s limits.** Sensitive App Guard blocks known banking, authentication
-  and password manager apps by default. It cannot identify a banking website in a browser.
+  and password manager apps by default. Add your own bank, messenger or work apps under
+  **Protected apps** on the Home tab. It cannot identify a banking website in a browser.
 - **Webhooks are optional.** Enabling one sends notification content to the destination you configure.
 
 ## Documentation

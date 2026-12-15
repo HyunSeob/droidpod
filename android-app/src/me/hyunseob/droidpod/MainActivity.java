@@ -6,6 +6,7 @@ import static me.hyunseob.droidpod.MainUi.TAB_SETTINGS;
 import static me.hyunseob.droidpod.MainUi.TODO;
 
 import android.Manifest;
+import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
@@ -16,11 +17,15 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -31,8 +36,10 @@ import android.os.PersistableBundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -44,6 +51,7 @@ import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -54,11 +62,18 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends Activity {
     // Palette tokens shared with tsfunnel/authorize.go (Canon utility standard).
@@ -160,6 +175,7 @@ public class MainActivity extends Activity {
     private String lastClientsSignature = "";
     private final Set<String> revokingClientIds = new HashSet<>();
     private Switch guardSwitch;
+    private TextView guardAppsText;
     private Switch overlaySwitch;
 
     // Settings views
@@ -170,6 +186,10 @@ public class MainActivity extends Activity {
     private AlertDialog pendingSetupDialog;
     /** The activity log, or the question before it is cleared. */
     private AlertDialog activityDialog;
+    /** The list of protected apps, while it is showing. */
+    private AlertDialog guardAppsDialog;
+    /** The question before a built-in app is taken off that list. */
+    private AlertDialog unprotectDialog;
     private TextView webhookBadge;
     private EditText webhookUrlInput;
     private EditText webhookSecretInput;
@@ -278,6 +298,8 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (pendingSetupDialog != null) pendingSetupDialog.dismiss();
         if (activityDialog != null) activityDialog.dismiss();
+        if (unprotectDialog != null) unprotectDialog.dismiss();
+        if (guardAppsDialog != null) guardAppsDialog.dismiss();
         super.onDestroy();
         syncBackCallback(false);
     }
@@ -647,6 +669,11 @@ public class MainActivity extends Activity {
         });
         guardSwitch.setContentDescription(getString(R.string.guard_title));
         accessCard.addView(settingRow(getString(R.string.guard_title), guardDesc, guardSwitch), topMargin(14));
+        guardAppsText = text("", 12, TEXT_DIM, false);
+        TextView changeGuardApps = inlineAction(getString(R.string.action_change), BLUE, true);
+        changeGuardApps.setOnClickListener(v -> showGuardApps());
+        accessCard.addView(settingRow(getString(R.string.guard_apps_title), guardAppsText, changeGuardApps),
+                topMargin(10));
 
         addDivider(accessCard, 14);
 
@@ -1004,6 +1031,7 @@ public class MainActivity extends Activity {
         if (guardSwitch.isChecked() != ui.guardOn) {
             guardSwitch.setChecked(ui.guardOn);
         }
+        setText(guardAppsText, guardAppsSummary());
         if (overlaySwitch.isChecked() != ui.overlayOn) {
             overlaySwitch.setChecked(ui.overlayOn);
         }
@@ -1240,7 +1268,7 @@ public class MainActivity extends Activity {
     }
 
     private void confirmResetTailscale() {
-        new AlertDialog.Builder(this)
+        askDanger(new AlertDialog.Builder(this)
                 .setTitle(R.string.dialog_reset_tailscale_title)
                 .setMessage(R.string.dialog_reset_tailscale_message)
                 .setNegativeButton(R.string.action_cancel, null)
@@ -1250,8 +1278,7 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, started
                             ? R.string.toast_tailscale_resetting
                             : R.string.toast_tailscale_reset_failed, Toast.LENGTH_LONG).show();
-                })
-                .show();
+                }));
     }
 
     private void renderClientsList(List<BridgeState.ConnectedClient> clients) {
@@ -1339,12 +1366,11 @@ public class MainActivity extends Activity {
     }
 
     private void confirmRevokeClient(BridgeState.ConnectedClient c) {
-        new AlertDialog.Builder(this)
+        askDanger(new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.dialog_revoke_client_title, c.clientName))
                 .setMessage(R.string.dialog_revoke_client_message)
                 .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.action_revoke, (dialog, which) -> revokeClient(c))
-                .show();
+                .setPositiveButton(R.string.action_revoke, (dialog, which) -> revokeClient(c)));
     }
 
     private void revokeClient(BridgeState.ConnectedClient c) {
@@ -1367,6 +1393,272 @@ public class MainActivity extends Activity {
                 updateUi();
             });
         }, "droidpod-revoke-one").start();
+    }
+
+    // ---- Protected apps -----------------------------------------------------
+
+    private String guardAppsSummary() {
+        SensitiveApps list = Prefs.sensitiveApps(this);
+        StringBuilder s = new StringBuilder(getString(R.string.guard_apps_built_in));
+        int added = list.added().size();
+        int removed = list.allowed().size();
+        if (added > 0) s.append(" · ").append(getString(R.string.guard_apps_added, added));
+        if (removed > 0) s.append(" · ").append(getString(R.string.guard_apps_removed, removed));
+        return s.toString();
+    }
+
+    /** Opens the list of apps to protect. A tap on a row counts at once; there is nothing to save. */
+    private void showGuardApps() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(8), 0, 0);
+        // As tall as the screen allows from the start: neither the loading nor a short result makes it jump.
+        box.setMinimumHeight(getResources().getDisplayMetrics().heightPixels);
+        EditText search = field("", getString(R.string.guard_apps_search_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        search.setTypeface(Typeface.DEFAULT);
+        search.setEnabled(false);
+        LinearLayout.LayoutParams slp = fieldParams();
+        slp.leftMargin = dp(24);
+        slp.rightMargin = dp(24);
+        slp.bottomMargin = dp(6);
+        box.addView(search, slp);
+        TextView message = text(getString(R.string.activity_loading), 14, TEXT_DIM, false);
+        message.setPadding(dp(24), dp(10), dp(24), dp(16));
+        box.addView(message);
+        ListView list = new ListView(this);
+        list.setDivider(null);
+        // A hairline where rows go on under the search field or the button.
+        list.setScrollIndicators(View.SCROLL_INDICATOR_TOP | View.SCROLL_INDICATOR_BOTTOM);
+        list.setVisibility(View.GONE);
+        box.addView(list);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.guard_apps_title)
+                .setView(box)
+                .setPositiveButton(R.string.action_close, null)
+                .create();
+        // The keyboard comes up for a search, not before one is wanted.
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                | (Build.VERSION.SDK_INT >= 30 ? WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+                        : WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE));
+        dialog.show();
+        if (Build.VERSION.SDK_INT >= 30) endAboveKeyboard(dialog.getWindow());
+        guardAppsDialog = dialog;
+        new Thread(() -> {
+            GuardAppList apps = GuardAppList.load(this);
+            runOnUiThread(() -> {
+                if (!dialog.isShowing()) return;
+                GuardAppAdapter rows = new GuardAppAdapter(apps, list);
+                dialog.setOnDismissListener(d -> rows.close());
+                list.setAdapter(rows);
+                list.setOnItemClickListener((parent, v, position, id) -> {
+                    GuardAppList.Row row = rows.getItem(position);
+                    apps.refresh(this);
+                    rows.notifyDataSetChanged();
+                    if (!rows.isEnabled(position)) return;
+                    switchGuardApp(row, () -> {
+                        apps.keep(row);
+                        rows.notifyDataSetChanged();
+                    });
+                });
+                message.setText(R.string.guard_apps_none_found);
+                Runnable find = () -> {
+                    rows.show(apps.find(search.getText().toString()));
+                    message.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
+                    list.setVisibility(rows.isEmpty() ? View.GONE : View.VISIBLE);
+                };
+                search.addTextChangedListener(new TextWatcher() {
+                    @Override
+                    public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+                    @Override
+                    public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+                    @Override
+                    public void afterTextChanged(Editable s) {
+                        find.run();
+                    }
+                });
+                search.setEnabled(true);
+                find.run();
+            });
+        }, "droidpod-guard-apps").start();
+    }
+
+    /**
+     * Lets a tall dialog end where the keyboard starts. Not left to SOFT_INPUT_ADJUST_RESIZE: that makes
+     * the window shorter but leaves what is in it as tall as before, with the buttons under the keyboard
+     * (seen on Android 17).
+     */
+    @TargetApi(30)
+    private static void endAboveKeyboard(Window window) {
+        View decor = window.getDecorView();
+        Drawable card = decor.getBackground();
+        int[] shown = {0};
+        decor.setOnApplyWindowInsetsListener((v, insets) -> {
+            int keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
+            if (keyboard != shown[0]) {
+                shown[0] = keyboard;
+                window.setBackgroundDrawable(new InsetDrawable(card, 0, 0, 0, keyboard));
+            }
+            return v.onApplyWindowInsets(insets);
+        });
+    }
+
+    /** Protects the app of a row, or stops protecting it; for an app on the built-in list only after a question. */
+    private void switchGuardApp(GuardAppList.Row row, Runnable changed) {
+        SensitiveApps list = Prefs.sensitiveApps(this);
+        boolean on = list.has(row.entry);
+        if (on && SensitiveApps.isBuiltIn(row.entry)) {
+            unprotectDialog = askDanger(new AlertDialog.Builder(this)
+                    .setTitle(getString(R.string.dialog_unprotect_app_title, row.title()))
+                    .setMessage(R.string.dialog_unprotect_app_message)
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .setPositiveButton(R.string.action_unprotect, (d, w) -> saveGuardApps(
+                            Prefs.sensitiveApps(this).unprotect(row.entry), changed)));
+            return;
+        }
+        saveGuardApps(on ? list.unprotect(row.entry) : list.protect(row.entry), changed);
+    }
+
+    private void saveGuardApps(SensitiveApps list, Runnable changed) {
+        Prefs.saveSensitiveApps(this, list);
+        changed.run();
+        updateUi();
+    }
+
+    private final class GuardAppAdapter extends ArrayAdapter<GuardAppList.Row> {
+        private final GuardAppList apps;
+        private final ListView list;
+        /** Package -> icon, null while it is being read. Only the rows that come into view are asked for. */
+        private final Map<String, Bitmap> icons = new HashMap<>();
+        private final ExecutorService iconReader = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<>(), r -> new Thread(r, "droidpod-guard-icons"),
+                new ThreadPoolExecutor.DiscardPolicy());
+
+        GuardAppAdapter(GuardAppList apps, ListView list) {
+            super(MainActivity.this, 0, new ArrayList<>());
+            this.apps = apps;
+            this.list = list;
+        }
+
+        /** The dialog is gone; icons that were not read yet are not needed. */
+        void close() {
+            iconReader.shutdownNow();
+        }
+
+        /** Puts the icon of entry into its place, or a plain tile: with a star for a prefix, empty until the icon is read. */
+        private void showIcon(TextView place, String entry) {
+            boolean prefix = SensitiveApps.isPrefix(entry);
+            Bitmap icon = icons.get(entry);
+            place.setTag(entry);
+            place.setText(prefix ? "*" : "");
+            if (icon != null) {
+                place.setBackground(new BitmapDrawable(getResources(), icon));
+                return;
+            }
+            GradientDrawable tile = new GradientDrawable();
+            tile.setCornerRadius(dp(8));
+            tile.setColor(BUTTON);
+            place.setBackground(tile);
+            if (prefix || icons.containsKey(entry)) return;
+            icons.put(entry, null);
+            iconReader.execute(() -> {
+                Bitmap read = GuardAppList.icon(MainActivity.this, entry, dp(36));
+                runOnUiThread(() -> {
+                    icons.put(entry, read);
+                    // Not notifyDataSetChanged: it would swallow a tap that is under way.
+                    for (int i = 0; i < list.getChildCount(); i++) {
+                        TextView shown = (TextView) ((ViewGroup) list.getChildAt(i)).getChildAt(0);
+                        if (entry.equals(shown.getTag())) showIcon(shown, entry);
+                    }
+                });
+            });
+        }
+
+        void show(List<GuardAppList.Row> rows) {
+            setNotifyOnChange(false);
+            clear();
+            addAll(rows);
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public boolean areAllItemsEnabled() {
+            return false;
+        }
+
+        /** What is on already can always be switched off, so nobody is stuck with an entry. */
+        @Override
+        public boolean isEnabled(int position) {
+            String entry = getItem(position).entry;
+            return Prefs.sensitiveApps(MainActivity.this).has(entry) || apps.refusedFor(entry) == null;
+        }
+
+        @Override
+        public View getView(int position, View reuse, ViewGroup parent) {
+            LinearLayout row = (LinearLayout) reuse;
+            if (row == null) {
+                row = new LinearLayout(MainActivity.this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(24), dp(10), dp(20), dp(10));
+                row.setMinimumHeight(dp(56));
+                TextView icon = text("", 18, TEXT_DIM, true);
+                icon.setGravity(Gravity.CENTER);
+                icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(36), dp(36));
+                ilp.rightMargin = dp(14);
+                row.addView(icon, ilp);
+                LinearLayout col = new LinearLayout(MainActivity.this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                col.addView(text("", 14, TEXT, true));
+                col.addView(text("", 12, TEXT_DIM, false), topMargin(2));
+                row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                CheckBox box = new CheckBox(MainActivity.this);
+                box.setButtonTintList(new ColorStateList(
+                        new int[][] {{android.R.attr.state_checked}, {}}, new int[] {GREEN, GRAY}));
+                // The row takes the tap.
+                box.setClickable(false);
+                box.setFocusable(false);
+                LinearLayout.LayoutParams blp = wrap();
+                blp.leftMargin = dp(12);
+                row.addView(box, blp);
+            }
+            GuardAppList.Row item = getItem(position);
+            boolean on = Prefs.sensitiveApps(MainActivity.this).has(item.entry);
+            TextView icon = (TextView) row.getChildAt(0);
+            showIcon(icon, item.entry);
+            LinearLayout col = (LinearLayout) row.getChildAt(1);
+            ((TextView) col.getChildAt(0)).setText(item.title());
+            String refusedFor = on ? null : apps.refusedFor(item.entry);
+            TextView detail = (TextView) col.getChildAt(1);
+            detail.setText(refusedFor != null ? getString(R.string.guard_apps_refused, refusedFor) : detail(item));
+            // A long package name loses its middle; the reason a row is off is never cut.
+            detail.setMaxLines(refusedFor != null ? Integer.MAX_VALUE : 1);
+            detail.setEllipsize(refusedFor != null ? null : TextUtils.TruncateAt.MIDDLE);
+            CheckBox check = (CheckBox) row.getChildAt(2);
+            check.setChecked(on);
+            // A row taken over from another app must not play that app's change.
+            if (!item.entry.equals(row.getTag())) check.jumpDrawablesToCurrentState();
+            row.setTag(item.entry);
+            // The line that says why a row is off has to stay readable.
+            boolean enabled = isEnabled(position);
+            row.setEnabled(enabled);
+            icon.setAlpha(enabled ? 1f : 0.4f);
+            col.getChildAt(0).setAlpha(enabled ? 1f : 0.4f);
+            check.setAlpha(enabled ? 1f : 0.4f);
+            return row;
+        }
+
+        private String detail(GuardAppList.Row item) {
+            String builtIn = SensitiveApps.isBuiltIn(item.entry) ? getString(R.string.guard_apps_built_in) : null;
+            if (item.label != null) return builtIn != null ? builtIn : item.entry;
+            int n = apps.installedUnder(item.entry);
+            String what = n == 0 ? getString(R.string.guard_apps_not_installed)
+                    : getResources().getQuantityString(R.plurals.guard_apps_covers, n, n);
+            return builtIn != null ? builtIn + " · " + what : what;
+        }
     }
 
     // ---- Recent activity ----------------------------------------------------
@@ -1461,12 +1753,11 @@ public class MainActivity extends Activity {
     }
 
     private void confirmClearActivity() {
-        activityDialog = new AlertDialog.Builder(this)
+        activityDialog = askDanger(new AlertDialog.Builder(this)
                 .setTitle(R.string.dialog_clear_activity_title)
                 .setMessage(R.string.dialog_clear_activity_message)
                 .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.action_clear, (dialog, which) -> clearActivity())
-                .show();
+                .setPositiveButton(R.string.action_clear, (dialog, which) -> clearActivity()));
     }
 
     private void clearActivity() {
@@ -1766,12 +2057,11 @@ public class MainActivity extends Activity {
     }
 
     private void confirmDeleteScript(BridgeState.SavedScript sc, String codeHash) {
-        new AlertDialog.Builder(this)
+        askDanger(new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.dialog_delete_script_title, sc.name))
                 .setMessage(R.string.dialog_delete_script_message)
                 .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.action_delete, (d, w) -> deleteScript(sc, codeHash))
-                .show();
+                .setPositiveButton(R.string.action_delete, (d, w) -> deleteScript(sc, codeHash)));
     }
 
     private void deleteScript(BridgeState.SavedScript sc, String codeHash) {
@@ -1815,12 +2105,11 @@ public class MainActivity extends Activity {
     }
 
     private void confirmRevokeAll() {
-        new AlertDialog.Builder(this)
+        askDanger(new AlertDialog.Builder(this)
                 .setTitle(R.string.dialog_revoke_all_title)
                 .setMessage(R.string.dialog_revoke_all_message)
                 .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.action_revoke_all, (dialog, which) -> revokeAll())
-                .show();
+                .setPositiveButton(R.string.action_revoke_all, (dialog, which) -> revokeAll()));
     }
 
     private void revokeAll() {
@@ -2382,6 +2671,13 @@ public class MainActivity extends Activity {
         b.setStateListAnimator(null);
         styleButton(b, primary);
         return b;
+    }
+
+    /** Shows a question whose yes takes something away; that button is red. */
+    private static AlertDialog askDanger(AlertDialog.Builder question) {
+        AlertDialog dialog = question.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(RED);
+        return dialog;
     }
 
     private Button dangerButton(String label) {

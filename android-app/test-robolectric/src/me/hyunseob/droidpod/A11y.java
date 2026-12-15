@@ -28,6 +28,7 @@ final class A11y {
         ReflectionHelpers.setStaticField(PhoneAccessibilityService.class, "instance", null);
         ReflectionHelpers.setStaticField(PhoneAccessibilityService.class, "lastPackage", "");
         ReflectionHelpers.setStaticField(PhoneAccessibilityService.class, "guardOn", false);
+        ReflectionHelpers.setStaticField(PhoneAccessibilityService.class, "guardedApps", SensitiveApps.of(""));
         ReflectionHelpers.setStaticField(PhoneAccessibilityService.class, "hiddenTexts", Collections.<String>emptySet());
         ReflectionHelpers.setStaticField(NotificationBridgeService.class, "protectedTexts", Collections.<String>emptySet());
     }

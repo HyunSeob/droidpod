@@ -192,4 +192,7 @@ Reports from other devices, good or bad, are very welcome.
   without pairing may have to register again. Paired clients are never dropped, and only they count as
   connected.
 - Webhook deliveries are not retried, and the last-delivery status line is not kept across app restarts.
-- Sensitive App Guard works by package name. It does not recognize a bank's website in a browser.
+- Sensitive App Guard works by package name. It does not recognize a bank's website in a browser. Apps of a
+  work profile are not in the **Protected apps** list; type their package name there instead.
+- Changes to the **Protected apps** list stay on the phone and, like the rest of DroidPod's data, are not
+  backed up. Make them again after moving to another phone or clearing the app's storage.

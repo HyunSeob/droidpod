@@ -25,6 +25,8 @@ final class Prefs {
     public static final String KEY_PAUSED = "paused";
     /** Sensitive App Guard, on unless the user turns it off. */
     public static final String KEY_SENSITIVE_GUARD = "sensitive_guard";
+    /** The owner's changes to the built-in list of protected apps, as {@link SensitiveApps#of} reads them. */
+    static final String KEY_GUARD_APPS = "guard_apps";
     /** On-screen edge glow, status label and agent cursor while an agent controls the phone, on by default. */
     public static final String KEY_SHOW_OVERLAY = "show_overlay";
     private static final String KEY_KEEP_SCREEN_ON = "keep_screen_on";
@@ -142,6 +144,24 @@ final class Prefs {
     public static void setSensitiveGuard(Context ctx, boolean enabled) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_SENSITIVE_GUARD, enabled).apply();
         Log.i(TAG, "sensitive_guard=" + enabled);
+    }
+
+    /**
+     * The protected apps: the built-in list with the owner's changes. Read for
+     * every check and never kept by a caller for longer than one pass, so a
+     * change counts at once and a fresh process cannot check without it.
+     */
+    static SensitiveApps sensitiveApps(Context ctx) {
+        return SensitiveApps.of(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_GUARD_APPS, ""));
+    }
+
+    /** Saves the list and brings what was worked out from the old one up to date. Only the app's own screen calls this. */
+    static void saveSensitiveApps(Context ctx, SensitiveApps list) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_GUARD_APPS, list.saved).commit();
+        NotificationBridgeService.protectedAppsChanged(ctx);
+        PhoneAccessibilityService.clearScreenshotsNow();
+        // Numbers only: which apps someone protects says a lot about them.
+        Log.i(TAG, "guard_apps added=" + list.added().size() + " allowed=" + list.allowed().size());
     }
 
     public static boolean showOverlayEnabled(Context ctx) {

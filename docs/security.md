@@ -94,17 +94,24 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
 
 **What protects your data on the phone**
 
-- **Sensitive App Guard (on by default).** Common banking, wallet, payment, crypto, 2FA and
-  password-manager apps are off limits: an agent cannot launch them, read or screenshot their screens, tap
-  or type in them, or see or answer their notifications. Calls fail with `blocked_app`. The package list is
-  in [`SensitiveApps.java`](../android-app/src/me/hyunseob/droidpod/SensitiveApps.java); it is a safety net,
+- **Sensitive App Guard (on by default).** Common banking, wallet, payment, crypto, 2FA and password-manager
+  apps are off limits: an agent cannot launch them, read or screenshot their screens, tap or type in them,
+  or see or answer their notifications. Calls fail with `blocked_app`. The built-in list is in
+  [`SensitiveApps.java`](../android-app/src/me/hyunseob/droidpod/SensitiveApps.java); it is a safety net,
   not a guarantee. **An app that is not on the list is not protected.** Pull requests that extend it are
-  welcome. A protected app also shows up outside its own windows, and the guard follows it there as far
-  as it can tell: text of its notifications is left out of the tree of the notification shade, the lock
-  screen and heads-up banners (`hidden_protected` counts the rows), and a screenshot is refused while such
-  a notification is visible (`blocked_notification`) or while a large preview named after the app is on
-  screen, such as its card on the recents screen (`blocked_app`). Notifications are recognized by their
-  text, which needs notification access, so a notification with a fully custom layout can slip through.
+  welcome, and you can change it for your phone under **Protected apps** on the Home tab: check an installed
+  app, type a package name or a prefix such as `com.example.*`, or uncheck a built-in app to let agents use
+  it. A change counts at once, also for notifications that are already showing. Agents cannot make one: the
+  list is edited only on the phone, where DroidPod's own screen refuses remote input. The system UI, the
+  home screen and the current keyboard cannot be protected, because they are part of every screen and
+  protecting one would block the whole phone. A protected app also shows up outside its own windows, and the
+  guard follows it there as far as it can tell: text of its notifications is left out of the tree of the
+  notification shade, the lock screen and heads-up banners (`hidden_protected` counts the rows), and a
+  screenshot is refused while such a notification is visible (`blocked_notification`), and while a widget or
+  another view of the app, or a large preview named after it such as its card on the recents screen, is
+  showing (`blocked_app`).
+  Notifications are recognized by their text, which needs notification access, so a notification with a
+  fully custom layout can slip through.
 - **No backups.** DroidPod's data (the Tailscale node key, the paired clients' token hashes, the pairing
   code, the webhook secret) is kept out of cloud backups and device-to-device transfers. On a new or
   restored phone DroidPod starts empty: set it up and pair your clients again.

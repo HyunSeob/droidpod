@@ -365,7 +365,7 @@ final class RpcDispatcher {
             // Says only that a protected app is up, never what it shows.
             out.put("sensitive_app_active", ax != null
                     ? ax.sensitiveOnScreen() != null
-                    : guard && SensitiveApps.isSensitive(PhoneAccessibilityService.lastPackage));
+                    : guard && Prefs.sensitiveApps(ctx).covers(PhoneAccessibilityService.lastPackage));
             if (inputLock.isLocked()) out.put("busy_with", "phone_" + busyWith);
 
             JSONArray issues = collectStatusIssues(
@@ -541,11 +541,11 @@ final class RpcDispatcher {
         boolean guard = Prefs.sensitiveGuardEnabled(ctx);
         // Checked on the request as well, so a protected package is refused
         // the same way whether or not it is installed.
-        if (guard && SensitiveApps.isSensitive(appQuery.trim())) {
+        if (guard && Prefs.sensitiveApps(ctx).covers(appQuery.trim())) {
             throw BridgeException.blockedApp(appQuery.trim());
         }
         String targetPkg = resolveApp(appQuery);
-        if (guard && SensitiveApps.isSensitive(targetPkg)) {
+        if (guard && Prefs.sensitiveApps(ctx).covers(targetPkg)) {
             throw BridgeException.blockedApp(targetPkg);
         }
         Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(targetPkg);
@@ -612,7 +612,7 @@ final class RpcDispatcher {
             // A link can be a side door into a protected app.
             ResolveInfo handler = ctx.getPackageManager().resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY);
             if (handler != null && handler.activityInfo != null
-                    && SensitiveApps.isSensitive(handler.activityInfo.packageName)) {
+                    && Prefs.sensitiveApps(ctx).covers(handler.activityInfo.packageName)) {
                 throw BridgeException.blockedApp(handler.activityInfo.packageName);
             }
         }

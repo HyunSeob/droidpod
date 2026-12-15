@@ -808,13 +808,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     /** @param guard leave out the title of a protected app's window, which the app chooses freely */
-    private static JSONObject windowJson(AccessibilityWindowInfo w, boolean guard) throws Exception {
+    private JSONObject windowJson(AccessibilityWindowInfo w, boolean guard) throws Exception {
         JSONObject o = new JSONObject();
         o.put("type", windowTypeName(w.getType()));
         String pkg = windowPackage(w);
         if (pkg != null) o.put("package", pkg);
         String title = str(w.getTitle());
-        if (!title.isEmpty() && !(guard && SensitiveApps.isSensitive(pkg))) o.put("title", clip(title, 60));
+        if (!title.isEmpty() && !(guard && Prefs.sensitiveApps(this).covers(pkg))) o.put("title", clip(title, 60));
         Rect b = new Rect();
         w.getBoundsInScreen(b);
         o.put("bounds", boundsJson(b));
@@ -907,17 +907,19 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean on = Prefs.sensitiveGuardEnabled(this);
         // Every path that reads the screen comes through here first, so this
         // is where the per-node checks below learn the current setting.
+        SensitiveApps apps = Prefs.sensitiveApps(this);
         guardOn = on;
+        guardedApps = apps;
         hiddenTexts = on ? NotificationBridgeService.protectedTexts() : Collections.<String>emptySet();
         if (!on) return null;
         String fg = foregroundPackage(ws);
-        if (SensitiveApps.isSensitive(fg)) {
+        if (apps.covers(fg)) {
             clearScreenshots();
             return fg;
         }
         for (AccessibilityWindowInfo w : ws) {
             String pkg = windowPackage(w);
-            if (SensitiveApps.isSensitive(pkg)) {
+            if (apps.covers(pkg)) {
                 clearScreenshots();
                 return pkg;
             }
@@ -960,10 +962,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
     // app can embed one of its views, and the recents screen shows a picture
     // of it. The three checks below cover those.
 
-    private static final String SYSTEM_UI = "com.android.systemui";
+    static final String SYSTEM_UI = "com.android.systemui";
 
     /** Sensitive App Guard as of the last {@link #sensitiveOnScreen}. */
     private static volatile boolean guardOn;
+    /** The protected apps as of the last {@link #sensitiveOnScreen}. */
+    private static volatile SensitiveApps guardedApps = SensitiveApps.of("");
     /** What protected apps' notifications say, as of the last {@link #sensitiveOnScreen}; empty while the guard is off. */
     private static volatile Set<String> hiddenTexts = Collections.emptySet();
 
@@ -984,7 +988,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (isActivityLogNode(n)) return true;
         if (!guardOn) return false;
         CharSequence pkg = n.getPackageName();
-        return pkg != null && SensitiveApps.isSensitive(pkg.toString());
+        return pkg != null && guardedApps.covers(pkg.toString());
     }
 
     /** Whether s, shown by the system UI, is text of a protected app's notification. */
@@ -996,18 +1000,34 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private static final long APP_NAMES_TTL_MS = 60_000;
-    private volatile Map<String, String> protectedAppNames = Collections.emptyMap();
-    private volatile long protectedAppNamesAt;
+
+    /** The names of the installed apps that one list covers, and when they were read. */
+    private static final class AppNames {
+        final SensitiveApps apps;
+        final Map<String, String> names;
+        final long at;
+
+        AppNames(SensitiveApps apps, Map<String, String> names, long at) {
+            this.apps = apps;
+            this.names = names;
+            this.at = at;
+        }
+    }
+
+    private volatile AppNames protectedAppNames;
 
     /** Normalized display name -> package, for the installed apps the guard covers. */
     private Map<String, String> protectedAppNames() {
         long t = now();
-        if (protectedAppNamesAt != 0 && t - protectedAppNamesAt < APP_NAMES_TTL_MS) return protectedAppNames;
+        SensitiveApps apps = guardedApps;
+        AppNames known = protectedAppNames;
+        // Names read for another list say nothing about an app added since.
+        if (known != null && known.apps == apps && t - known.at < APP_NAMES_TTL_MS) return known.names;
         Map<String, String> names = new HashMap<>();
         try {
             PackageManager pm = getPackageManager();
             for (ApplicationInfo app : pm.getInstalledApplications(0)) {
-                if (!SensitiveApps.isSensitive(app.packageName)) continue;
+                if (!apps.covers(app.packageName)) continue;
                 putName(names, app.loadLabel(pm), app.packageName);
                 // A task is named after its activity, which may carry a label of its own.
                 Intent launch = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -1019,8 +1039,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         } catch (Exception ignored) {
             // Without the list of apps there are no names to look for.
         }
-        protectedAppNames = names;
-        protectedAppNamesAt = t;
+        protectedAppNames = new AppNames(apps, names, t);
         return names;
     }
 
@@ -1041,13 +1060,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (!guardOn) return;
         final long screenArea = (long) screenSize()[0] * screenSize()[1];
         final Map<String, String> names = protectedAppNames();
-        final boolean texts = !hiddenTexts.isEmpty();
-        if (!texts && names.isEmpty()) return;
         final Rect r = new Rect();
         for (AccessibilityWindowInfo w : ws) {
             final boolean systemUi = SYSTEM_UI.equals(windowPackage(w));
             final boolean app = w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION;
-            if (!(systemUi && texts) && !(app && !names.isEmpty())) continue;
             AccessibilityNodeInfo root;
             try {
                 root = w.getRoot();
@@ -1077,6 +1093,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     }
                 }
                 return true;
+            }, Long.MAX_VALUE, n -> {
+                // A view the protected app itself put there, whatever it is
+                // called and however small: a widget, an autofill suggestion.
+                if (isActivityLogNode(n)) return true;
+                found[0] = "blocked_app";
+                found[1] = str(n.getPackageName());
+                return false;
             });
             if ("blocked_notification".equals(found[0])) {
                 throw BridgeException.guarded("blocked_notification",
@@ -1540,6 +1563,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * distinguishes a complete search from a stopped or partially hidden one.
      */
     private static boolean walk(AccessibilityNodeInfo root, Visitor v, long limit) {
+        return walk(root, v, limit, null);
+    }
+
+    /** @param leftOut is shown each visible node the walk leaves out (see {@link #isProtectedNode}), or null */
+    private static boolean walk(AccessibilityNodeInfo root, Visitor v, long limit, Visitor leftOut) {
         if (root == null || isProtectedNode(root)) return false;
         boolean complete = true;
         ArrayDeque<AccessibilityNodeInfo> stack = new ArrayDeque<>();
@@ -1552,8 +1580,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (!v.visit(n)) return false;
             for (int i = n.getChildCount() - 1; i >= 0; i--) {
                 AccessibilityNodeInfo c = n.getChild(i);
-                if (c == null || isProtectedNode(c)) complete = false;
-                else if (c.isVisibleToUser()) stack.push(c);
+                if (c == null) {
+                    complete = false;
+                } else if (isProtectedNode(c)) {
+                    complete = false;
+                    if (leftOut != null && c.isVisibleToUser() && !leftOut.visit(c)) return false;
+                } else if (c.isVisibleToUser()) {
+                    stack.push(c);
+                }
             }
         }
         return complete && stack.isEmpty();
@@ -2549,7 +2583,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (BridgeService.PACKAGE.equals(e.pkg)) {
             throw BridgeException.guarded("protected_ui", "DroidPod cannot be operated remotely.");
         }
-        if (Prefs.sensitiveGuardEnabled(this) && SensitiveApps.isSensitive(e.pkg)) {
+        if (Prefs.sensitiveGuardEnabled(this) && Prefs.sensitiveApps(this).covers(e.pkg)) {
             throw BridgeException.blockedApp(e.pkg);
         }
     }

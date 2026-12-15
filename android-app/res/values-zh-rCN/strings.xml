@@ -158,6 +158,17 @@
 
     <string name="guard_title">保护敏感应用</string>
     <string name="guard_desc">阻止访问银行、双重验证器、密码管理器和钱包应用</string>
+    <string name="guard_apps_title">受保护的应用</string>
+    <string name="guard_apps_built_in">内置列表</string>
+    <string name="guard_apps_added">已添加 %1$d 个</string>
+    <string name="guard_apps_removed">已移除 %1$d 个</string>
+    <string name="guard_apps_search_hint">搜索，或输入 com.example.*</string>
+    <string name="guard_apps_none_found">未找到应用</string>
+    <string name="guard_apps_not_installed">此手机上未找到</string>
+    <plurals name="guard_apps_covers">
+        <item quantity="other">涵盖 %1$d 个已安装的应用</item>
+    </plurals>
+    <string name="guard_apps_refused">无法保护：%1$s 会出现在所有屏幕上</string>
     <string name="overlay_title">操控指示器</string>
     <string name="overlay_desc">智能体操控期间显示发光的屏幕边框、状态标签，以及滑向每次点按和滑动位置的光标。输入会等待光标最多 0.3 秒。</string>
     <string name="overlay_controlling">%1$s 正在操控</string>
@@ -256,6 +267,9 @@
     <string name="dialog_revoke_client_message">该客户端将立即失去访问权限。如需再次连接，必须使用配对码重新批准。</string>
     <string name="dialog_revoke_all_title">撤销所有访问权限？</string>
     <string name="dialog_revoke_all_message">所有已连接的客户端将立即失去访问权限，登录脚本批准页面的所有浏览器都会被登出，正在运行的脚本会停止。如需再次连接，客户端必须使用配对码重新批准。</string>
+    <string name="dialog_unprotect_app_title">停止保护 %1$s？</string>
+    <string name="dialog_unprotect_app_message">已连接的智能体将能够打开、读取和操控此应用，并读取其通知。</string>
+    <string name="action_unprotect">停止保护</string>
     <string name="dialog_reset_tailscale_title">重置 Tailscale 节点？</string>
     <string name="dialog_reset_tailscale_message">这将清除本地 Tailscale 登录状态、已保存的授权密钥和缓存证书，并重启 Tailscale 以重新登录。\n\nAndroid 权限、已配对客户端、已保存的脚本和最近活动将保留（如需断开现有客户端，请使用「全部撤销」）。如果此设备已出现在 Tailscale 管理控制台中，请先将其移除，否则主机名可能会变更（例如 droidpod-1）。</string>
     <string name="dialog_incoming_title">应用 Tailscale 设置？</string>

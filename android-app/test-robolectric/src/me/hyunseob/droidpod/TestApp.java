@@ -81,6 +81,8 @@ final class TestApp {
         ReflectionHelpers.setStaticField(RpcDispatcher.class, "busyWith", "");
         ReflectionHelpers.setStaticField(Prefs.class, "pairingCodePattern", null);
         ReflectionHelpers.setStaticField(Prefs.class, "webhookRedactions", new String[0]);
+        ReflectionHelpers.<java.util.Map<?, ?>>getStaticField(NotificationBridgeService.class, "shownByKey").clear();
+        ReflectionHelpers.setStaticField(NotificationBridgeService.class, "protectedTexts", Collections.<String>emptySet());
         Collection<?> journal = ReflectionHelpers.getStaticField(RpcDispatcher.class, "journal");
         synchronized (journal) {
             journal.clear();
@@ -111,7 +113,7 @@ final class TestApp {
     private static final String[] ACTIVITY_THREADS = {
         "droidpod-revoke-one", "droidpod-revoke", "droidpod-pairing-unlock", "droidpod-webhook-test",
         "droidpod-script-policy", "droidpod-script-code", "droidpod-script-update", "droidpod-script-delete",
-        "droidpod-activity", "droidpod-activity-clear"
+        "droidpod-activity", "droidpod-activity-clear", "droidpod-guard-apps"
     };
 
     /**

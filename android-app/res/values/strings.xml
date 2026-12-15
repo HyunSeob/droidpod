@@ -162,6 +162,18 @@
 
     <string name="guard_title">Protect sensitive apps</string>
     <string name="guard_desc">Blocks banking, 2FA authenticators, password managers, and wallets</string>
+    <string name="guard_apps_title">Protected apps</string>
+    <string name="guard_apps_built_in">Built-in list</string>
+    <string name="guard_apps_added">%1$d added</string>
+    <string name="guard_apps_removed">%1$d removed</string>
+    <string name="guard_apps_search_hint">Search, or type com.example.*</string>
+    <string name="guard_apps_none_found">No apps found</string>
+    <string name="guard_apps_not_installed">Not found on this phone</string>
+    <plurals name="guard_apps_covers">
+        <item quantity="one">Covers %1$d installed app</item>
+        <item quantity="other">Covers %1$d installed apps</item>
+    </plurals>
+    <string name="guard_apps_refused">Can\'t be protected: %1$s is on every screen</string>
     <string name="keep_screen_on_title">Keep screen on while controlling</string>
     <string name="keep_screen_on_detail">Keeps an unlocked screen on for up to 30 seconds after each control action. Reading does not extend it. Pause releases it immediately.</string>
     <string name="overlay_title">Control indicator</string>
@@ -264,6 +276,9 @@
     <string name="dialog_revoke_client_message">This client loses access right away. To connect again, it has to be approved with the pairing code.</string>
     <string name="dialog_revoke_all_title">Revoke all access?</string>
     <string name="dialog_revoke_all_message">Every connected client loses access right away, every browser signed in to the script approval pages is signed out, and running scripts stop. To connect again, a client has to be approved with the pairing code.</string>
+    <string name="dialog_unprotect_app_title">Stop protecting %1$s?</string>
+    <string name="dialog_unprotect_app_message">Connected agents will be able to open, read and control this app, and to read its notifications.</string>
+    <string name="action_unprotect">Stop protecting</string>
     <string name="dialog_reset_tailscale_title">Reset Tailscale node?</string>
     <string name="dialog_reset_tailscale_message">This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions, paired clients, saved scripts and recent activity stay saved (use Revoke All to disconnect clients). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1).</string>
     <string name="dialog_incoming_title">Apply Tailscale settings?</string>

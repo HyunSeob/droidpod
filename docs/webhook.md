@@ -65,7 +65,8 @@ outside your tailnet: the body is the content of your notifications.
   Notifications that arrive during a pause are not sent later. (**Send Test** still works: it carries no
   phone content and only you can press it.)
 - **Nothing from protected apps.** With Sensitive App Guard on, notifications from the guarded banking,
-  wallet, 2FA and password-manager apps never leave the phone.
+  wallet, 2FA and password-manager apps, and from the apps you added to **Protected apps**, never leave
+  the phone.
 - **Nothing from DroidPod itself**, and nothing outside the **Apps** list when one is set.
 - **No repeats.** A notification that is re-posted with the same content is sent once, and progress
   notifications (downloads, uploads) are skipped.

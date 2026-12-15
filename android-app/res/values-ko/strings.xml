@@ -157,6 +157,17 @@
 
     <string name="guard_title">민감한 앱 보호</string>
     <string name="guard_desc">금융, 2단계 인증기, 비밀번호 관리자, 지갑 앱을 차단합니다</string>
+    <string name="guard_apps_title">보호하는 앱</string>
+    <string name="guard_apps_built_in">기본 목록</string>
+    <string name="guard_apps_added">%1$d개 추가</string>
+    <string name="guard_apps_removed">%1$d개 제외</string>
+    <string name="guard_apps_search_hint">검색 또는 com.example.* 입력</string>
+    <string name="guard_apps_none_found">찾은 앱 없음</string>
+    <string name="guard_apps_not_installed">이 휴대전화에 없는 앱</string>
+    <plurals name="guard_apps_covers">
+        <item quantity="other">설치된 앱 %1$d개 포함</item>
+    </plurals>
+    <string name="guard_apps_refused">보호할 수 없음: 모든 화면에 나오는 앱(%1$s)</string>
     <string name="overlay_title">제어 표시기</string>
     <string name="overlay_desc">에이전트가 제어하는 동안 화면 테두리 빛, 상태 라벨, 탭과 스와이프를 따라 이동하는 커서를 표시합니다. 입력은 커서를 위해 최대 0.3초 대기합니다.</string>
     <string name="overlay_controlling">%1$s 제어 중</string>
@@ -255,6 +266,9 @@
     <string name="dialog_revoke_client_message">이 클라이언트의 접근 권한이 즉시 사라집니다. 다시 연결하려면 페어링 코드로 승인해야 합니다.</string>
     <string name="dialog_revoke_all_title">모든 접근 권한을 해제할까요?</string>
     <string name="dialog_revoke_all_message">연결된 모든 클라이언트의 접근 권한이 즉시 사라지고, 스크립트 승인 페이지에 로그인한 모든 브라우저가 로그아웃되며, 실행 중인 스크립트가 멈춥니다. 다시 연결하려면 페어링 코드로 승인해야 합니다.</string>
+    <string name="dialog_unprotect_app_title">%1$s 보호를 해제할까요?</string>
+    <string name="dialog_unprotect_app_message">연결된 에이전트가 이 앱을 열고, 화면을 읽고, 조작하고, 알림도 읽을 수 있게 됩니다.</string>
+    <string name="action_unprotect">보호 해제</string>
     <string name="dialog_reset_tailscale_title">Tailscale 노드를 초기화할까요?</string>
     <string name="dialog_reset_tailscale_message">로컬 Tailscale 로그인 상태, 저장된 인증 키, 인증서 캐시를 지운 뒤 새로 로그인할 수 있도록 Tailscale을 재시작합니다.\n\nAndroid 권한, 페어링된 클라이언트, 저장된 스크립트, 최근 활동은 유지됩니다(기존 연결을 끊으려면 모두 해제를 사용하세요). Tailscale 관리 콘솔에 이 기기가 이미 남아 있다면 먼저 삭제하지 않으면 호스트명이 바뀔 수 있습니다(예: droidpod-1).</string>
     <string name="dialog_incoming_title">Tailscale 설정을 적용할까요?</string>

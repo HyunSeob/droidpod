@@ -9,9 +9,9 @@ line per node.
 | --- | --- |
 | `phone_status` | Screen / lock / keyboard state, `screen_size`, `foreground_package`, top windows, service health (`battery_optimization_ignored`, `post_notifications_granted`, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `screenshot_consent` (`granted`/`not_granted`, Android 10 and older only), `last_actions` (the 5 most recent inputs with their outcome) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
 | `phone_get_tree` | The current screen as a compact tree (`format: "json"` for one object per node). `only_interactive`, `max_nodes` |
-| `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG plus the real screen dimensions. Android 11+ |
+| `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG with optional `grid`, `grid_step`, `zoom` and `crop`. See [image coordinates](#image-coordinates). Android 11+ |
 | `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`), `package` and/or a node matching [selector](#selectors) keys (`desc`, `hint`, `text_regex`, `res_id`, `class`, `within`), then return the screen. Use instead of polling |
-| `phone_click` | Click by `node_id`, a [selector](#selectors), or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click`. Never delivered twice |
+| `phone_click` | Click by `node_id`, a [selector](#selectors), or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click` and `return_screenshot`. Never delivered twice |
 | `phone_type` | Set the text of the focused field, of `node_id`, or of the field a `target` [selector](#selectors) names (any Unicode); `append`, `submit` (the field's IME action) |
 | `phone_scroll` | Scroll by `direction`, keep going `until_text` is visible (optional `exact: true`), or swipe between coordinates |
 | `phone_global_action` | `back`, `home`, `recents`, `notifications`, `wake` |

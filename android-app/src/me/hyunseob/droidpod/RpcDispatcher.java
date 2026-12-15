@@ -355,6 +355,19 @@ final class RpcDispatcher {
                     "DroidPod is asking for screenshot permission on the phone.");
         }
 
+        // Android 10 and older has no accessibility screenshot; the
+        // MediaProjection fallback lives in its own method so the modern
+        // path stays untouched. Same guards as the screenshot case below.
+        if ("screenshot".equals(action) && LegacyScreenCapture.isLegacy()) {
+            if (ax == null) {
+                throw BridgeException.notSent("accessibility_disabled",
+                        "The DroidPod accessibility service is not enabled on the phone.");
+            }
+            ax.guardScreen(true);
+            ax.guardPixels();
+            return ax.takeLegacyScreenshotBase64(p);
+        }
+
         if ("list_apps".equals(action)) {
             return listApps(p.optString("query", ""));
         }

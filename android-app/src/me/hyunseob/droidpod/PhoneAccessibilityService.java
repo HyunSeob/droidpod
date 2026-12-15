@@ -792,6 +792,58 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
+    /**
+     * Legacy (Android 10 and older) screenshot: no accessibility
+     * takeScreenshot before API 30, so the frame comes from the
+     * MediaProjection facade. Consent comes only from MainActivity;
+     * guards run before and after the frame, the overlay is suppressed
+     * only around the capture itself, and encoding happens after it
+     * returns. The frame goes through the same {@link Screenshot} as
+     * the modern path, so grid/zoom/crop and screenshot_id coordinates
+     * work the same on legacy devices.
+     */
+    public JSONObject takeLegacyScreenshotBase64(JSONObject p) throws Exception {
+        int[] size = screenSize();
+        Screenshot shot = Screenshot.create(size[0], size[1], p, lastScreenshot);
+        int quality = p.optInt("quality", 75);
+        AgentOverlay ov = overlay;
+        Bitmap soft;
+        if (ov != null) ov.suppressForScreenshot(true);
+        try {
+            soft = LegacyScreenCapture.capture(this, () -> {
+                if (Prefs.isPaused(this)) {
+                    throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
+                }
+                guardScreen(true);
+                guardPixels();
+            });
+        } finally {
+            if (ov != null) ov.suppressForScreenshot(false);
+        }
+        JSONObject out;
+        try {
+            shot.checkSize(soft.getWidth(), soft.getHeight());
+            // A grid drawn on the source needs a mutable bitmap; a
+            // cropped legacy frame can be an immutable subset.
+            Bitmap enc = soft;
+            if (shot.drawOnSource() && !soft.isMutable()) {
+                enc = soft.copy(Bitmap.Config.ARGB_8888, true);
+                if (enc == null) throw new IllegalStateException("Cannot copy screenshot");
+            }
+            try {
+                out = shot.encode(enc, quality);
+            } finally {
+                if (enc != soft) enc.recycle();
+            }
+        } finally {
+            soft.recycle();
+        }
+        recheckScreen();
+        guardPixels();
+        lastScreenshot = shot;
+        return out;
+    }
+
     /** What the user is looking at, reduced to what tells two screens apart. */
     public static final class Snapshot {
         String fgPkg;
@@ -1516,7 +1568,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     // ---------------------------------------------------------------- screenshot
 
-    private volatile int shotScreenW, shotScreenH, shotImageW, shotImageH;
+    private volatile Screenshot lastScreenshot;
 
     /** One screenshot is encoded at a time, off the main thread. */
     private static final Executor SHOT_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
@@ -1525,69 +1577,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return t;
     });
 
-    /** Scales, JPEG-encodes and packages a captured frame. Consumes soft. */
-    private JSONObject encodeScreenshot(Bitmap soft, int targetMaxW, int jpegQuality)
-            throws Exception {
-        int origW = soft.getWidth();
-        int origH = soft.getHeight();
-        Bitmap finalBmp = soft;
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        int imgW;
-        int imgH;
-        try {
-            if (origW > targetMaxW) {
-                int scaledH = Math.max(1, (int) Math.round((double) origH * targetMaxW / origW));
-                finalBmp = Bitmap.createScaledBitmap(soft, targetMaxW, scaledH, true);
-            }
-            imgW = finalBmp.getWidth();
-            imgH = finalBmp.getHeight();
-            finalBmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos);
-        } finally {
-            if (finalBmp != soft) finalBmp.recycle();
-            soft.recycle();
+    public JSONObject takeScreenshotBase64(JSONObject p) throws Exception {
+        if (Build.VERSION.SDK_INT < 30) {
+            throw BridgeException.failed("unsupported", "takeScreenshot requires Android 11+ (API 30)");
         }
-        JSONObject obj = new JSONObject();
-        obj.put("mime_type", "image/jpeg");
-        obj.put("base64", Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP));
-        obj.put("screen_width", origW);
-        obj.put("screen_height", origH);
-        obj.put("image_width", imgW);
-        obj.put("image_height", imgH);
-        shotScreenW = origW;
-        shotScreenH = origH;
-        shotImageW = imgW;
-        shotImageH = imgH;
-        return obj;
-    }
-
-    public JSONObject takeScreenshotBase64(int maxWidth, int quality) throws Exception {
-        int targetMaxW = Math.max(240, Math.min(maxWidth, 1080));
-        int jpegQuality = Math.max(30, Math.min(quality, 95));
-        if (LegacyScreenCapture.isLegacy()) {
-            // No accessibility takeScreenshot before API 30: legacy
-            // MediaProjection facade. Consent comes only from MainActivity;
-            // guards run before and after the frame, overlay suppressed
-            // only around the capture itself, encoding after it returns.
-            AgentOverlay ov = overlay;
-            Bitmap soft;
-            if (ov != null) ov.suppressForScreenshot(true);
-            try {
-                soft = LegacyScreenCapture.capture(this, () -> {
-                    if (Prefs.isPaused(this)) {
-                        throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
-                    }
-                    guardScreen(true);
-                    guardPixels();
-                });
-            } finally {
-                if (ov != null) ov.suppressForScreenshot(false);
-            }
-            return encodeScreenshot(soft, targetMaxW, jpegQuality);
-        }
-
+        int[] size = screenSize();
+        Screenshot shot = Screenshot.create(size[0], size[1], p, lastScreenshot);
+        int quality = p.optInt("quality", 75);
         CountDownLatch latch = new CountDownLatch(1);
         AtomicReference<JSONObject> outRef = new AtomicReference<>();
-        AtomicReference<String> errRef = new AtomicReference<>();
+        AtomicReference<BridgeException> errRef = new AtomicReference<>();
 
         AgentOverlay ov = overlay;
         if (ov != null) ov.suppressForScreenshot(true);
@@ -1599,23 +1598,23 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 @Override
                 public void onSuccess(ScreenshotResult screenshot) {
                     HardwareBuffer hb = screenshot.getHardwareBuffer();
+                    Bitmap hw = null, soft = null;
                     try {
-                        ColorSpace cs = screenshot.getColorSpace();
-                        Bitmap hw = Bitmap.wrapHardwareBuffer(hb, cs);
-                        if (hw == null) {
-                            errRef.set("Failed to wrap HardwareBuffer into Bitmap");
-                            return;
-                        }
-                        Bitmap soft = hw.copy(Bitmap.Config.ARGB_8888, false);
+                        hw = Bitmap.wrapHardwareBuffer(hb, screenshot.getColorSpace());
+                        if (hw == null) throw new IllegalStateException("Cannot wrap screenshot");
+                        shot.checkSize(hw.getWidth(), hw.getHeight());
+                        soft = hw.copy(Bitmap.Config.ARGB_8888, shot.drawOnSource());
+                        if (soft == null) throw new IllegalStateException("Cannot copy screenshot");
                         hw.recycle();
-                        if (soft == null) {
-                            errRef.set("Failed to copy hardware bitmap");
-                            return;
-                        }
-                        outRef.set(encodeScreenshot(soft, targetMaxW, jpegQuality));
+                        hw = null;
+                        outRef.set(shot.encode(soft, quality));
+                    } catch (BridgeException e) {
+                        errRef.set(e);
                     } catch (Exception e) {
-                        errRef.set(e.getMessage() != null ? e.getMessage() : e.toString());
+                        errRef.set(BridgeException.failed("screenshot_failed", "Could not encode the screenshot."));
                     } finally {
+                        if (hw != null) hw.recycle();
+                        if (soft != null) soft.recycle();
                         hb.close();
                         latch.countDown();
                     }
@@ -1623,7 +1622,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
                 @Override
                 public void onFailure(int errorCode) {
-                    errRef.set("takeScreenshot failed with errorCode=" + errorCode);
+                    errRef.set(BridgeException.failed("screenshot_failed", "takeScreenshot failed with errorCode=" + errorCode));
                     latch.countDown();
                 }
             });
@@ -1635,8 +1634,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (ov != null) ov.suppressForScreenshot(false);
         }
         if (errRef.get() != null) {
-            throw BridgeException.failed("screenshot_failed", errRef.get());
+            throw errRef.get();
         }
+        // A callback that arrives after the timeout must not replace the last delivered geometry.
+        recheckScreen();
+        guardPixels();
+        lastScreenshot = shot;
         return outRef.get();
     }
 

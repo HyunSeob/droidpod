@@ -50,7 +50,7 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
 [7004] LinearLayout "Network & internet | Mobile, Wi-Fi, hotspot" click [0,568,1080,766]
 ```
 
-- One line per node: `[node_id] Class "text" desc="â¦" hint="â¦" #res_id flags [left,top,right,bottom]`.
+- One line per node: `[node_id] Class "text" desc="…" hint="…" #res_id flags [left,top,right,bottom]`.
   Labels inside a clickable row are folded into the row (`a | b`).
 - `phone_click`, `phone_type`, `phone_scroll`, `phone_open_app`, `phone_open_url` and `phone_global_action`
   wait for the screen to settle and return the new tree with `window_changed` / `app_changed`
@@ -59,7 +59,7 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
   id, a node that left the active window, or a recycled list row fails with `not_sent` / `stale_node` plus a
   fresh tree. A script's read-only `find()` on an unchanged screen (same window, no input since) adds to the
   latest tree instead of replacing it, so ids from an earlier `read()` or `find()` stay valid.
-- `format: "json"` gives one object per node: `{id, class, text, desc, hint, res_id, flagsâ¦, bounds}`; `class`
+- `format: "json"` gives one object per node: `{id, class, text, desc, hint, res_id, flags…, bounds}`; `class`
   is the same short class name `find()` and `phone_read_list` report. The tree's (and `read()`'s) `text` of a
   row is its folded labels (`a | b`); `find()` reports each node's own `text` and `desc`, unfolded, so compare
   a `find()` match against a single label, not the whole row.
@@ -106,8 +106,8 @@ rows still visible after a scroll are lined up by position, so a row is returned
 that repeats further down (`OK`, a date, an amount) is kept. A row's `text` is its labels joined with
 ` | `.
 
-- Parameters: `direction` (`down` / `up`), `max_scrolls` (default 10, 0â30), `max_items` (default 100,
-  1â500), `within`, `item_res_id`, `stop_on_text` + `exact`, `stop_regex`, `group_selector`, `return_tree`
+- Parameters: `direction` (`down` / `up`), `max_scrolls` (default 10, 0–30), `max_items` (default 100,
+  1–500), `within`, `item_res_id`, `stop_on_text` + `exact`, `stop_regex`, `group_selector`, `return_tree`
   (default `false`).
 - It stops when the list ends (`reached_end: true`), at `max_scrolls` or `max_items` (`truncated: true`),
   after the screen where a row matches `stop_on_text` / `stop_regex`, when its 45 s budget runs low
@@ -162,7 +162,7 @@ return {total: total, count: items.length};
 | `args` | The call's `args`, frozen |
 
 - **Errors.** A step that fails without touching anything (`no_match`, `ambiguous_selector`, `wait_timeout`,
-  `not_editable`â¦) throws an `Error` with `code`, `outcome`, `hint` and `result`; `try` / `catch` handles
+  `not_editable`…) throws an `Error` with `code`, `outcome`, `hint` and `result`; `try` / `catch` handles
   optional dialogs. The script stops for good, whatever it catches, on its timeout (default 30 s, max 60 s),
   on pause, at the input cap (30 inputs; an input answered `not_sent` reached nothing and does not count,
   but at most 120 inputs may be tried in all), on an `unknown` outcome, and on `blocked_app`, `protected_ui`,
@@ -182,7 +182,7 @@ return {total: total, count: items.length};
   32 KiB of code, 100 scripts) and `phone_run_script` runs it with `args`. A saved script runs only while it
   is enabled, and only once the owner approved it (unless the policy is `full`).
 - **The owner's policy.** The phone's owner decides what runs without asking in the DroidPod app
-  (Settings â Scripts), or from an approval page when a request is reviewed:
+  (Settings → Scripts), or from an approval page when a request is reviewed:
 
   | Policy | One-off `phone_script` | Saved scripts | Save / delete |
   | --- | --- | --- | --- |
@@ -209,9 +209,9 @@ return {total: total, count: items.length};
 
 ## Safety behaviors
 
-- **Click:** several distinct targets for one `text` â `ambiguous_selector` with `candidates[]` instead of
-  a guess. A coordinate tap under a heads-up notification, the status bar or another overlay â `obscured`.
-  Locked phone â `device_locked`.
+- **Click:** several distinct targets for one `text` → `ambiguous_selector` with `candidates[]` instead of
+  a guess. A coordinate tap under a heads-up notification, the status bar or another overlay → `obscured`.
+  Locked phone → `device_locked`.
 - **Type:** only the focused field or an explicit `node_id`; otherwise `no_focused_field` with candidates.
   Existing text is replaced and returned as `value_before`. `submit` runs only a real IME action; a
   multiline chat box answers `submit_sent: false`, `submit_reason: "no_ime_action"` rather than inserting a

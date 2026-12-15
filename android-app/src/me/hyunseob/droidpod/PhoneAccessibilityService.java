@@ -1261,19 +1261,33 @@ public class PhoneAccessibilityService extends AccessibilityService {
         try {
             Selector within = null;
             Object w = p.opt("within");
-            // A within that names nothing is refused, not dropped: dropping
-            // it would widen the match to the whole screen.
-            if (w instanceof String && !((String) w).isEmpty() && Selector.blank((String) w)) {
-                throw BridgeException.notSent("invalid_args", "within is blank: give a text, #res_id or an object.");
+            // A within that names nothing (blank string or empty/blank object) is
+            // refused, not dropped: dropping it would widen the match to the whole screen.
+            if (w != null && !JSONObject.NULL.equals(w)) {
+                if (w instanceof String) {
+                    if (!((String) w).isEmpty()) {
+                        if (Selector.blank((String) w)) {
+                            throw BridgeException.notSent("invalid_args",
+                                    "within is blank: give a text, #res_id or an object.");
+                        }
+                        within = Selector.ofString((String) w);
+                        if (within == null || within.isEmpty()) {
+                            throw BridgeException.notSent("invalid_args",
+                                    "within needs a key: text, desc, hint, text_regex, res_id or class.");
+                        }
+                    }
+                } else if (w instanceof JSONObject) {
+                    JSONObject o = (JSONObject) w;
+                    within = new Selector(optStr(o, "text"), optStr(o, "desc"), optStr(o, "hint"),
+                            optStr(o, "text_regex"), optStr(o, "res_id"), optStr(o, "class"), null, null);
+                    if (within.isEmpty()) {
+                        throw BridgeException.notSent("invalid_args",
+                                "within needs a key: text, desc, hint, text_regex, res_id or class.");
+                    }
+                } else {
+                    throw BridgeException.notSent("invalid_args", "within must be a string or an object.");
+                }
             }
-            if (w instanceof String) {
-                within = Selector.ofString((String) w);
-            } else if (w instanceof JSONObject) {
-                JSONObject o = (JSONObject) w;
-                within = new Selector(optStr(o, "text"), optStr(o, "desc"), optStr(o, "hint"),
-                        optStr(o, "text_regex"), optStr(o, "res_id"), optStr(o, "class"), null, null);
-            }
-            if (within != null && within.isEmpty()) within = null;
             Integer index = optInt(p, "index");
             if (index != null && index < 0) {
                 throw BridgeException.notSent("invalid_args", "index must be 0 or more.");
@@ -1416,24 +1430,38 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     /**
-     * Whether c is a section rather than one row: beside own (the child of c
-     * the label is in) it holds a full-width container stacked above or
-     * below it with a label of its own. A card whose other parts are only
-     * buttons or plain text is still one row.
+     * Whether c is a section rather than one row: own is itself a container,
+     * and beside own c holds a full-width container stacked above or below it
+     * that looks like a sibling row (its own label, a clickable row, or a
+     * same-class row container holding controls). When own is a leaf label, c
+     * is the tightest container around it.
      */
     private static boolean holdsOtherRows(AccessibilityNodeInfo c, AccessibilityNodeInfo own) {
+        if (own.getChildCount() == 0) return false;
         List<AccessibilityNodeInfo> kids = visibleChildren(c);
         if (kids.size() < 2) return false;
         Rect cb = new Rect();
         c.getBoundsInScreen(cb);
         Rect ob = new Rect();
         own.getBoundsInScreen(ob);
+        String ownCls = str(own.getClassName());
         Rect kb = new Rect();
         for (AccessibilityNodeInfo k : kids) {
             if (k.equals(own) || k.getChildCount() == 0) continue;
             k.getBoundsInScreen(kb);
             boolean stacked = kb.top >= ob.bottom || kb.bottom <= ob.top;
-            if (stacked && kb.width() * 10L >= cb.width() * 6L && hasOwnLabel(k, 0)) return true;
+            if (!stacked || kb.width() * 10L < cb.width() * 6L) continue;
+            if (hasOwnLabel(k, 0) || k.isClickable()) return true;
+            if (!ownCls.isEmpty() && ownCls.equals(str(k.getClassName())) && hasInteractive(k, 0)) return true;
+        }
+        return false;
+    }
+
+    /** Whether n holds any interactive control below it (a button-only sibling row). */
+    private static boolean hasInteractive(AccessibilityNodeInfo n, int depth) {
+        for (AccessibilityNodeInfo k : visibleChildren(n)) {
+            if (k.isClickable() || k.isLongClickable() || k.isCheckable() || k.isEditable()) return true;
+            if (depth < 4 && hasInteractive(k, depth + 1)) return true;
         }
         return false;
     }
@@ -2705,7 +2733,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         } else {
             throw BridgeException.notSent("invalid_args", key + " must be a string or an object.");
         }
-        if (sel == null) throw BridgeException.notSent("invalid_args", key + " needs a key: text, desc, text_regex, res_id or class.");
+        if (sel == null || sel.isEmpty()) {
+            throw BridgeException.notSent("invalid_args", key + " needs a key: text, desc, text_regex, res_id or class.");
+        }
         return sel;
     }
 
@@ -2820,10 +2850,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (n.isClickable() && !nearlyFull) return false;
             // Something that only passes one view through.
             if (kids.size() == 1) return kids.get(0).getChildCount() > 0;
-            if (rowLike >= 2) return true;
-            // Plain labels: one row or card (a long message, the last row
-            // left), unless they are the lines of a list filling the view.
-            return nearlyFull && kids.size() >= 3;
+            // Only open when its children look like rows themselves: plain
+            // labels (sender, long body, timestamp) belong to one card.
+            return rowLike >= 2;
         }
         return nearlyFull && rowLike >= 2 && !n.isClickable();
     }
@@ -2909,6 +2938,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return stopRe != null && (Selector.find(stopRe, r.text) || Selector.find(stopRe, r.desc));
     }
 
+    /** Whether node is ancestor itself or sits below it in the view tree. */
+    private static boolean isInside(AccessibilityNodeInfo node, AccessibilityNodeInfo ancestor) {
+        AccessibilityNodeInfo cur = node;
+        for (int up = 0; up < 32 && cur != null; up++) {
+            if (cur.equals(ancestor)) return true;
+            cur = cur.getParent();
+        }
+        return false;
+    }
+
     /** The node read_list scrolls: the container itself, a list inside it, or one around it. */
     private static AccessibilityNodeInfo scrollTarget(AccessibilityNodeInfo container, String dir) {
         if (container == null) return null;
@@ -2949,7 +2988,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         Selector within = selectorValue(p.opt("within"), "within");
         Selector group = selectorValue(p.opt("group_selector"), "group_selector");
         String itemResId = optStr(p, "item_res_id");
+        if (itemResId != null && Selector.blank(itemResId)) {
+            throw BridgeException.notSent("invalid_args", "item_res_id is blank.");
+        }
         Selector item = itemResId == null ? null : new Selector(null, null, null, null, itemResId, null, null, null);
+        if (item != null && item.isEmpty()) {
+            throw BridgeException.notSent("invalid_args", "item_res_id is blank.");
+        }
         guardInput(false);
 
         steadyScreen();
@@ -3025,11 +3070,19 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     }
                 }
 
-                // One list per round, both read and scrolled: with nested
-                // scrolling containers the rows of the inner list are read,
-                // so that list is the one scrolled too.
+                // One list per round, both read and scrolled: pick the inner
+                // list first, then the scroller; when the scroller sits inside
+                // container (e.g. a small inner list), read from that same
+                // list so reading and scrolling never disagree.
                 AccessibilityNodeInfo body = listBody(container, loopEnd);
-                List<Row> rows = readRows(container, body, item, group, loopEnd);
+                AccessibilityNodeInfo scroller = scrollTarget(body, dir);
+                AccessibilityNodeInfo readScope = container;
+                AccessibilityNodeInfo readBody = body;
+                if (scroller != null && isInside(scroller, container)) {
+                    readBody = scroller;
+                    readScope = scroller;
+                }
+                List<Row> rows = readRows(readScope, readBody, item, group, loopEnd);
                 // Merged in scroll order: for "up" the rows nearest the start come last on screen.
                 if (dir.equals("up")) Collections.reverse(rows);
                 List<String> keys = new ArrayList<>(rows.size());
@@ -3126,7 +3179,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
                 Step step;
                 try {
-                    step = scrollStep(scrollTarget(body, dir), dir);
+                    step = scrollStep(scroller, dir);
                 } catch (BridgeException e) {
                     if (failsWholeLoop(scrolls, e)) throw e.put("scrolls", scrolls);
                     stoppedBy = e.code;
@@ -3306,7 +3359,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean selectorMode = false;
         for (String k : WAIT_SELECTOR_KEYS) {
             Object v = p.opt(k);
-            if (v instanceof JSONObject || (v instanceof String && !Selector.blank((String) v))) selectorMode = true;
+            if (v instanceof JSONObject || (v instanceof String && !((String) v).isEmpty())) selectorMode = true;
         }
         Selector sel = selectorMode ? selectorFrom(p) : null;
         if (selectorMode && sel == null) {

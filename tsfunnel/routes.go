@@ -298,6 +298,10 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 			writeJSON(w, http.StatusBadRequest, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": err.Error()}})
 			return
 		}
+		if len(batch) == 0 {
+			writeJSON(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32600, "message": "Invalid Request: empty batch"}})
+			return
+		}
 		var resps []map[string]any
 		for _, item := range batch {
 			// The token is checked again before every item: one checked

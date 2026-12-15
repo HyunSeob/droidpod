@@ -468,6 +468,14 @@ func fitsScriptResult(out map[string]any) bool {
 	return err == nil && len(b) <= maxScriptResultBytes
 }
 
+// canExposeScreen reports whether the script is still allowed to return a
+// failure screen summary (neither stopped, cancelled, paused, off, nor revoked).
+func (s *scriptRun) canExposeScreen() bool {
+	return s.aborted() == nil && s.ctx.Err() == nil && !s.a.isPaused() &&
+		s.a.scriptPolicy().Policy != scriptPolicyOff &&
+		!revokedContext(s.ctx) && !s.a.callerRevoked(s.opts.Caller)
+}
+
 // failureScreen is the screen a failed script ended on, as compact text:
 // the screen the failing step's own result carried, or else one read taken
 // now, while the script still holds the screen lease. It is "" when the
@@ -477,9 +485,7 @@ func fitsScriptResult(out map[string]any) bool {
 func (s *scriptRun) failureScreen(ab *scriptAbort) string {
 	// The checks come before any screen is shown, the one the failing step
 	// already brought included: a pause or revoke after it hides it too.
-	if s.aborted() != nil || s.ctx.Err() != nil || s.a.isPaused() ||
-		s.a.scriptPolicy().Policy == scriptPolicyOff ||
-		revokedContext(s.ctx) || s.a.callerRevoked(s.opts.Caller) {
+	if !s.canExposeScreen() {
 		return ""
 	}
 	if f := ab.failure; f != nil && f.summary != "" {
@@ -497,7 +503,7 @@ func (s *scriptRun) failureScreen(ab *scriptAbort) string {
 	}
 	res, err := s.a.callPhoneRPCBudget(s.ctx, "get_tree", map[string]any{"max_nodes": failureReadMaxNodes},
 		s.opts.Caller, s.opts.LeaseTTLMs, left.Milliseconds())
-	if err != nil || s.aborted() != nil {
+	if err != nil || !s.canExposeScreen() {
 		return ""
 	}
 	var m map[string]any
@@ -1153,12 +1159,12 @@ func (s *scriptRun) throw(call, code, outcome, msg string, result map[string]any
 	if h := hintFor(code, result); h != "" {
 		_ = obj.Set("hint", h)
 	}
-	if result != nil {
-		_ = obj.Set("result", result)
-	}
 	f := &scriptFailure{err: obj}
 	if sc, ok := result["screen"].(map[string]any); ok {
 		f.summary = summarizeScreen(sc)
+	}
+	if result != nil {
+		_ = obj.Set("result", result)
 	}
 	s.failure = f
 	panic(obj)

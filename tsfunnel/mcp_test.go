@@ -692,6 +692,8 @@ func TestRPCValidationIsSeparateFromNotifications(t *testing.T) {
 	for _, msg := range []map[string]any{
 		{},
 		{"jsonrpc": "2.0"},
+		{"jsonrpc": "1.0", "method": "ping"},
+		{"jsonrpc": "1.0", "id": 1, "method": "ping"},
 		{"jsonrpc": "2.0", "id": 3},
 		{"jsonrpc": "2.0", "id": 4, "method": ""},
 		{"jsonrpc": "2.0", "id": 5, "method": 12},

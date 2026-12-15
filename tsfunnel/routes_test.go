@@ -40,6 +40,8 @@ func TestRoutesAnswerByPathAndMethod(t *testing.T) {
 		{"mcp notification batch", "POST", "/mcp", access, `[{"jsonrpc":"2.0","method":"notifications/roots/list_changed"},{"jsonrpc":"2.0","method":"notifications/progress","params":{}}]`, http.StatusAccepted, ""},
 		{"mcp batch", "POST", "/mcp", access, `[{"jsonrpc":"2.0","id":1,"method":"ping"}]`, http.StatusOK, `[{`},
 		{"mcp empty object", "POST", "/mcp", access, `{}`, http.StatusOK, "-32600"},
+		{"mcp empty batch", "POST", "/mcp", access, `[]`, http.StatusOK, "-32600"},
+		{"mcp wrong jsonrpc version", "POST", "/mcp", access, `{"jsonrpc":"1.0","method":"ping"}`, http.StatusOK, "-32600"},
 		{"mcp notification with an id", "POST", "/mcp", access, `{"jsonrpc":"2.0","id":9,"method":"notifications/roots/list_changed"}`, http.StatusOK, `"result":{}`},
 		{"mcp bad JSON", "POST", "/mcp", access, `{`, http.StatusBadRequest, "-32700"},
 		{"mcp session end", "DELETE", "/mcp", access, "", http.StatusOK, ""},

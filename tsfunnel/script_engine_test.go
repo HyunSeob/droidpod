@@ -648,3 +648,45 @@ func TestScriptCachedFailureScreenObeysEveryStop(t *testing.T) {
 		}
 	}
 }
+
+// Pausing while the post-failure get_tree RPC is in flight must suppress
+// screen_summary even if the response arrives before the watch ticker runs.
+func TestScriptFailureReadPausedMidFlightIsHidden(t *testing.T) {
+	var app *App
+	app, _ = newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "get_tree" {
+			app.setPaused(true)
+			return map[string]any{"screen": compactScreen(`[1] TextView "Secret after pause"`)}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `throw new Error("boom");`, nil)
+	if out["screen_summary"] != nil {
+		t.Errorf("screen_summary leaked after mid-flight pause: %v", out["screen_summary"])
+	}
+}
+
+// A custom Error.prototype.result setter must not be able to mutate the
+// screen before the server captures its failure summary.
+func TestScriptFailureSummaryCapturedBeforeResultSetter(t *testing.T) {
+	app, _ := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "click" {
+			return map[string]any{
+				"outcome": outcomeNotSent, "error_code": "no_match", "error": "nothing matches",
+				"screen": compactScreen(`[1] TextView "Genuine"`),
+			}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `
+		Object.defineProperty(Error.prototype, "result", {
+			set: function(v) { if (v && v.screen) v.screen.tree = '[1] TextView "Tampered"'; },
+			configurable: true
+		});
+		click("Missing");
+	`, nil)
+	sum, _ := out["screen_summary"].(string)
+	if !strings.Contains(sum, `"Genuine"`) || strings.Contains(sum, "Tampered") {
+		t.Errorf("screen_summary = %q, want Genuine without Tampered", sum)
+	}
+}

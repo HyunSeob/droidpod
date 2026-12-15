@@ -79,7 +79,6 @@ func injectField(raw json.RawMessage, key string, value any) json.RawMessage {
 // notification at all (no method, or an id of the wrong type) with -32600,
 // or returns nil for a well-formed one. {} is not a notification.
 func invalidRPC(msg map[string]any) map[string]any {
-	method, _ := msg["method"].(string)
 	id, hasID := msg["id"]
 	switch id.(type) {
 	case nil, string, float64, int, int64, json.Number:
@@ -87,6 +86,16 @@ func invalidRPC(msg map[string]any) map[string]any {
 		return map[string]any{"jsonrpc": "2.0", "id": nil,
 			"error": map[string]any{"code": -32600, "message": "Invalid Request: id must be a string or a number"}}
 	}
+	if v, hasVer := msg["jsonrpc"]; hasVer {
+		if ver, ok := v.(string); !ok || ver != "2.0" {
+			if !hasID {
+				id = nil
+			}
+			return map[string]any{"jsonrpc": "2.0", "id": id,
+				"error": map[string]any{"code": -32600, "message": "Invalid Request: jsonrpc must be \"2.0\""}}
+		}
+	}
+	method, _ := msg["method"].(string)
 	if method == "" {
 		if !hasID {
 			id = nil

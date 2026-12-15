@@ -328,6 +328,17 @@ public class SelectorRowsTest {
             assertEquals("no_match", e.code);
             assertEquals(BridgeException.NOT_SENT, e.outcome);
         }
+
+        // Even when the neighbouring row carries only a button and no label of its own.
+        Node list2 = view(p, "androidx.recyclerview.widget.RecyclerView", 0, 60, 320, 470).scroll();
+        list2.add(view(p, "android.view.ViewGroup", 0, 60, 320, 260).id(p + ":id/section").add(
+                view(p, "android.view.ViewGroup", 0, 60, 320, 160).add(
+                        view(p, "TextView", 16, 70, 200, 120).text("07:45")),
+                view(p, "android.view.ViewGroup", 0, 160, 320, 260).add(
+                        view(p, "Button", 220, 180, 310, 230).text("Delete").click())));
+        a.clear().app("Clock", view(p, "FrameLayout", 0, 0, 320, 470).add(list2));
+        assertEquals("button-only neighbour row is never clicked", "no_match",
+                resolve(a, "{\"text\":\"Delete\",\"within\":\"07:45\"}"));
     }
 
     /** A wrapper covering most of the screen inside a ScrollView does not hide the rows from within. */
@@ -366,10 +377,16 @@ public class SelectorRowsTest {
                 "find:{\"hint\":\"" + b + "\"}",
                 "click:{\"text\":\"" + b + "\"}",
                 "click:{\"desc\":\"Expand\",\"within\":\"" + b + "\"}",
+                "click:{\"desc\":\"Expand\",\"within\":{\"text\":\"" + b + "\"}}",
                 "wait:{\"text\":\"" + b + "\",\"timeout_ms\":0}",
+                "wait:{\"text\":\"Alarm\",\"within\":\"" + b + "\",\"timeout_ms\":0}",
+                "wait:{\"text\":\"Alarm\",\"within\":{\"text\":\"" + b + "\"},\"timeout_ms\":0}",
                 "wait:{\"text_gone\":\"" + b + "\",\"timeout_ms\":0}",
                 "scroll:{\"until_text\":\"" + b + "\"}",
                 "read_list:{\"stop_on_text\":\"" + b + "\"}",
+                "read_list:{\"within\":\"" + b + "\"}",
+                "read_list:{\"group_selector\":\"" + b + "\"}",
+                "read_list:{\"item_res_id\":\"" + b + "\"}",
             };
             for (String c : calls) {
                 String action = c.substring(0, c.indexOf(':'));
@@ -409,14 +426,17 @@ public class SelectorRowsTest {
         assertEquals("Alice | See you at seven, I will bring the tickets",
                 r.getJSONArray("items").getJSONObject(0).getString("text"));
 
-        // A long message filling most of the list is still one row.
+        // A long message filling most of the list is still one row, even with 3+ labels.
         Node tall = view(p, "androidx.recyclerview.widget.RecyclerView", 0, 40, 320, 470).scroll();
         tall.add(view(p, "LinearLayout", 0, 40, 320, 440).add(
                 view(p, "TextView", 10, 40, 300, 70).text("Bob"),
-                view(p, "TextView", 10, 70, 300, 430).text("A very long message")));
+                view(p, "TextView", 10, 70, 300, 400).text("A very long message"),
+                view(p, "TextView", 10, 400, 300, 430).text("10:15 AM")));
         a.clear().app("Chat", view(p, "FrameLayout", 0, 0, 320, 470).add(tall));
         r = a.service.readList(new JSONObject("{\"max_scrolls\":0}"), deadline);
         assertEquals(r.toString(), 1, r.getJSONArray("items").length());
+        assertEquals("Bob | A very long message | 10:15 AM",
+                r.getJSONArray("items").getJSONObject(0).getString("text"));
 
         // The only child of the list holding three rows is a wrapper: three items.
         Node wrapped = view(p, "androidx.recyclerview.widget.RecyclerView", 0, 40, 320, 470).scroll();

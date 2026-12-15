@@ -361,4 +361,55 @@ public class ReadListLoopTest {
         assertTrue(texts(r).contains("Kettle (2)"));
         assertFalse(r.toString(), texts(r).contains("Cart"));
     }
+
+    /** A scroll that leaves no readable rows stops as no_progress, never reached_end. */
+    @Test
+    public void readListEmptyRowsAfterScrollIsNoProgress() throws Exception {
+        Node list = list(new Node[1]);
+        A11y a = new A11y();
+        a.app("Shop", screen(list));
+        Node empty = view("androidx.recyclerview.widget.RecyclerView", 0, 40, 320, 470).scroll();
+        empty.info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        onScroll(empty, (action, args) -> true);
+        onScroll(list, (action, args) -> {
+            // Simulate rows going blank/invisible after scroll while scroll still succeeds.
+            a.clear().app("Shop", screen(empty));
+            return true;
+        });
+        JSONObject r = a.service.readList(new JSONObject("{\"max_scrolls\":3}"), deadline());
+        assertEquals(r.toString(), "no_progress", r.getString("stopped_by"));
+        assertFalse(r.getBoolean("reached_end"));
+        assertEquals(5, r.getInt("count"));
+    }
+
+    /** With item_res_id or a small inner list inside a non-scrollable container, reading and scrolling stay aligned. */
+    @Test
+    public void readListItemResIdReadsOnlyTheListItScrolls() throws Exception {
+        // Small vertical inner list (<40% of box area, taller than wide so scrollsVertically is true).
+        Node inner = view("RecyclerView", 0, 180, 180, 450).scroll();
+        inner.info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        Node row = view("LinearLayout", 0, 180, 180, 250).id(SHOP + ":id/row").add(
+                view("TextView", 10, 190, 170, 240).text("Inner A"));
+        inner.add(row);
+        Node outerRow = view("LinearLayout", 0, 60, 320, 120).id(SHOP + ":id/row").add(
+                view("TextView", 16, 70, 300, 110).text("Outside header row"));
+        Node box = view("LinearLayout", 0, 40, 320, 460).id(SHOP + ":id/box").add(outerRow, inner);
+        AtomicInteger innerScrolls = new AtomicInteger();
+        onScroll(inner, (action, args) -> {
+            if (innerScrolls.incrementAndGet() == 1) {
+                Node r2 = view("LinearLayout", 0, 260, 180, 330).id(SHOP + ":id/row").add(
+                        view("TextView", 10, 270, 170, 320).text("Inner B"));
+                inner.add(r2);
+            }
+            return true;
+        });
+        A11y a = new A11y();
+        a.app("Shop", view("FrameLayout", 0, 0, 320, 470).add(box));
+        JSONObject r = a.service.readList(new JSONObject(
+                "{\"within\":\"#box\",\"item_res_id\":\"row\",\"max_scrolls\":1}"), deadline());
+        assertEquals(1, innerScrolls.get());
+        assertTrue(r.toString(), texts(r).contains("Inner A"));
+        assertTrue(r.toString(), texts(r).contains("Inner B"));
+        assertFalse("items outside the scrolled inner list are not mixed in", texts(r).contains("Outside header row"));
+    }
 }

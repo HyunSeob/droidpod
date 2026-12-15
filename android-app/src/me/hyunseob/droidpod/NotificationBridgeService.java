@@ -509,6 +509,7 @@ public class NotificationBridgeService extends NotificationListenerService {
         ackLatch = latch;
         try {
             try {
+                InputPauseGuard.beforeInput(this);
                 target.action.actionIntent.send(this, 0, fillIn);
             } catch (PendingIntent.CanceledException e) {
                 replyTargets.remove(sbnKey);

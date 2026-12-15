@@ -579,12 +579,22 @@ var (
 // float64, string, []any, map[string]any), the way JSON.stringify would,
 // within a budget. It never runs script code: accessor properties and
 // proxies are skipped, and only an Array's own length is read.
+// strictDefinedKeys are option keys whose silent omission on JS undefined
+// would retarget an action (e.g. typing into the focused field instead of
+// node_id, clicking anywhere instead of within, scrolling down instead of a
+// swipe, or submitting without text).
+var strictDefinedKeys = keySet(
+	"node_id", "target", "within", "text",
+	"from_node_id", "from", "to_node_id", "to",
+	"x", "y", "x1", "y1", "x2", "y2", "center_x", "center_y",
+)
+
 type exporter struct {
-	s               *scriptRun
-	entries         int
-	bytes           int
-	stack           map[*goja.Object]bool
-	rejectUndefined bool
+	s                   *scriptRun
+	entries             int
+	bytes               int
+	stack               map[*goja.Object]bool
+	rejectUndefinedKeys map[string]bool
 }
 
 type undefinedPropError struct {
@@ -730,7 +740,7 @@ func (e *exporter) object(obj *goja.Object, depth int) (any, error) {
 		if !ok {
 			continue
 		}
-		if e.rejectUndefined && (v == nil || goja.IsUndefined(v)) {
+		if e.rejectUndefinedKeys[k] && (v == nil || goja.IsUndefined(v)) {
 			return nil, undefinedPropError{key: k}
 		}
 		x, err := e.value(v, depth+1)
@@ -910,7 +920,7 @@ func (s *scriptRun) install() error {
 					s.throw("pinch", "invalid_args", outcomeNotSent, "expected a scale number or options object.", nil)
 				}
 			}
-			mergeInto(p, s.objArg("pinch", true, call.Argument(1)))
+			s.mergeOpts("pinch", true, p, s.objArg("pinch", true, call.Argument(1)))
 			if v := p["return_screenshot"]; v != nil && v != false {
 				s.throw("pinch", "invalid_args", outcomeNotSent, "Use phone_pinch outside a script to return an image.", nil)
 			}
@@ -918,7 +928,7 @@ func (s *scriptRun) install() error {
 		}, nil),
 		"key": phone("key", "key", true, func(call goja.FunctionCall) map[string]any {
 			p := s.selectorArg("key", true, call.Argument(0), "key", false)
-			mergeInto(p, s.objArg("key", true, call.Argument(1)))
+			s.mergeOpts("key", true, p, s.objArg("key", true, call.Argument(1)))
 			return p
 		}, nil),
 		"wait": phone("wait", "wait", false, func(call goja.FunctionCall) map[string]any {
@@ -1083,8 +1093,8 @@ func (s *scriptRun) mergeOpts(name string, mutating bool, dst, src map[string]an
 
 // objArg reads an options object. Anything other than undefined/null or a
 // plain JS object (such as a string, number, boolean or Array), explicit
-// undefined property values, or an object too large to send is thrown as
-// invalid_args.
+// undefined on targeting/coordinate/text keys (strictDefinedKeys), or an object
+// too large to send is thrown as invalid_args.
 func (s *scriptRun) objArg(name string, mutating bool, v goja.Value) map[string]any {
 	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 		return map[string]any{}
@@ -1098,7 +1108,7 @@ func (s *scriptRun) objArg(name string, mutating bool, v goja.Value) map[string]
 		s.throw(name, "invalid_args", outcome, "options must be an object.", nil)
 	}
 	e := s.newExporter(maxScriptResultBytes)
-	e.rejectUndefined = true
+	e.rejectUndefinedKeys = strictDefinedKeys
 	x, err := e.export(v)
 	if err != nil {
 		var ue undefinedPropError

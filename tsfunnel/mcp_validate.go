@@ -581,6 +581,9 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		}
 
 	case "type":
+		if hasExplicitNull(m, "text") {
+			return "text must be a string."
+		}
 		_, hasText, msg := checkString(m, "text")
 		if msg != "" {
 			return msg
@@ -732,9 +735,12 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 
 	case "drag":
 		checkDragEnd := func(label, nodeKey, selKey, xKey, yKey string) (usesCoords bool, errMsg string) {
-			_, hasNode, msg := checkInt(m, nodeKey)
+			_, hasNode, msg := checkStrictInt(m, nodeKey)
 			if msg != "" {
 				return false, msg
+			}
+			if hasExplicitNull(m, selKey) {
+				return false, selKey + " must be a selector object or non-blank text."
 			}
 			hasSel := nonNil(m, selKey)
 			if hasSel {
@@ -758,11 +764,11 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 					return false, selKey + " must be a selector object or non-blank text."
 				}
 			}
-			_, hasX, msg := checkInt(m, xKey)
+			_, hasX, msg := checkStrictInt(m, xKey)
 			if msg != "" {
 				return false, msg
 			}
-			_, hasY, msg := checkInt(m, yKey)
+			_, hasY, msg := checkStrictInt(m, yKey)
 			if msg != "" {
 				return false, msg
 			}
@@ -834,15 +840,15 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		if !ok || scale < 0.1 || scale > 10.0 || scale == 1.0 {
 			return "scale must be a number from 0.1 to 10.0 and not equal to 1.0."
 		}
-		_, hasNodeID, msg := checkInt(m, "node_id")
+		_, hasNodeID, msg := checkStrictInt(m, "node_id")
 		if msg != "" {
 			return msg
 		}
-		_, hasCX, msg := checkInt(m, "center_x")
+		_, hasCX, msg := checkStrictInt(m, "center_x")
 		if msg != "" {
 			return msg
 		}
-		_, hasCY, msg := checkInt(m, "center_y")
+		_, hasCY, msg := checkStrictInt(m, "center_y")
 		if msg != "" {
 			return msg
 		}

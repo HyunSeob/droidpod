@@ -42,6 +42,11 @@ func TestSchemaMatchesValidator(t *testing.T) {
 		if target, ok := props["target"].(map[string]any); ok {
 			checkKeys("tool "+name+".target", target["properties"].(map[string]any), selectorKeys)
 		}
+		for _, selField := range []string{"from", "to"} {
+			if sel, ok := props[selField].(map[string]any); ok {
+				checkKeys("tool "+name+"."+selField, sel["properties"].(map[string]any), selectorKeys)
+			}
+		}
 		// Every declared enum property must reject an out-of-range value.
 		for k, rawProp := range props {
 			pm, ok := rawProp.(map[string]any)
@@ -81,6 +86,7 @@ func TestPhoneTypeRejectsTopLevelSelectorsAndConflicts(t *testing.T) {
 		{"non-int node_id", map[string]any{"text": "Hello", "node_id": "1001"}, "node_id must be an integer"},
 		{"null node_id", map[string]any{"text": "Hello", "node_id": nil, "submit": true}, "node_id must be an integer"},
 		{"null target", map[string]any{"text": "Hello", "target": nil}, "target must be a selector object"},
+		{"null text with submit", map[string]any{"text": nil, "submit": true}, "text must be a string"},
 		{"non-string text", map[string]any{"text": 1234}, "text must be a string"},
 		{"neither text nor submit", map[string]any{"node_id": 1001}, "text is required"},
 	}
@@ -185,6 +191,13 @@ func TestOtherToolsRejectUnknownArgs(t *testing.T) {
 		{"phone_screenshot", map[string]any{"center_x": 10, "center_y": 10, "zoom": 2, "crop": map[string]any{"x": 0, "y": 0, "width": 10, "height": 10}}},
 		{"phone_wait", map[string]any{"within": "#box"}},
 		{"phone_wait", map[string]any{"text": "OK", "extra": 1}},
+		{"phone_click", map[string]any{"text": "OK", "long_click": true, "double_click": true}},
+		{"phone_drag", map[string]any{"from_node_id": 1, "to_node_id": 2, "extra": 1}},
+		{"phone_drag", map[string]any{"from_node_id": 1, "x1": 10, "y1": 20, "to_node_id": 2}},
+		{"phone_pinch", map[string]any{"scale": 1.0}},
+		{"phone_pinch", map[string]any{"scale": 2.0, "node_id": 1, "center_x": 10, "center_y": 20}},
+		{"phone_key", map[string]any{"key": "select_all", "repeat": 2}},
+		{"phone_key", map[string]any{"key": "enter", "extra": 1}},
 		{"phone_global_action", map[string]any{"action": "reboot"}},
 		{"phone_open_app", map[string]any{"package": "com.android.chrome"}},
 		{"phone_open_url", map[string]any{"url": "https://example.com", "extra": true}},
@@ -277,7 +290,9 @@ func TestScriptErgonomicsAndValidationParity(t *testing.T) {
 		cap("type_number", function() { type(123); });
 		cap("type_bool", function() { type(false); });
 		cap("type_undef_node_id", function() { type("Alice", {node_id: undefined, submit: true}); });
+		cap("type_undef_text", function() { type({text: undefined, submit: true}); });
 		cap("type_undef_nested", function() { type("Alice", {target: {text: "To", within: undefined}}); });
+		cap("scroll_undef_coord", function() { scroll({x1: undefined, y1: 0, x2: 10, y2: 10}); });
 		cap("click_conflict", function() { click(2001, {text: "Go"}); });
 		cap("click_dup_text", function() { click("A", {text: "B"}); });
 		cap("click_dup_node_id", function() { click({node_id: 2001}, {node_id: 2002}); });
@@ -429,6 +444,17 @@ func TestReviewRegressions(t *testing.T) {
 		if act == "type" {
 			t.Fatalf("legacy field.id script must never send type RPC; actions=%v", b.list())
 		}
+	}
+
+	// Optional non-target options with undefined (e.g. args.limit / args.timeout)
+	// remain allowed and fall back to defaults.
+	optOut := runTestScript(t, app, fullCaller, `
+		var sc = read({max_nodes: args.limit, settle: args.settle});
+		var w = wait("Done", {timeout_ms: args.timeout});
+		return {nodes: sc.nodes.length, matched: w.matched};
+	`, nil)
+	if optOut["ok"] != true {
+		t.Fatalf("optional undefined args should be allowed, got %v", optOut)
 	}
 
 	// H2: A script that already sent an input before failing with invalid_args

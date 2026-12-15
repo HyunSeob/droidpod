@@ -50,6 +50,12 @@ final class RpcDispatcher {
             "paused", "screen_off", "device_locked", "blocked_app", "protected_ui", "blocked_notification"));
     private static final Set<String> BLOCKED_SCHEMES = new HashSet<>(Arrays.asList(
             "intent", "android-app", "file", "content", "javascript", "data", "about", "blob"));
+    private static final Set<String> STATUS_KEYS = java.util.Collections.emptySet();
+    private static final Set<String> LIST_APPS_KEYS = new HashSet<>(Arrays.asList("query"));
+    private static final Set<String> OPEN_APP_KEYS = new HashSet<>(Arrays.asList("app", "return_tree", "settle"));
+    private static final Set<String> OPEN_URL_KEYS = new HashSet<>(Arrays.asList("url", "allow_deep_link", "return_tree", "settle"));
+    private static final Set<String> NOTIFICATIONS_KEYS = new HashSet<>(Arrays.asList(
+            "package_filter", "limit", "only_replyable"));
     private static final int JOURNAL_SIZE = 5;
 
     /**
@@ -322,6 +328,7 @@ final class RpcDispatcher {
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
 
         if ("status".equals(action)) {
+            PhoneAccessibilityService.rejectUnknownKeys(p, STATUS_KEYS, false, "phone_status", null);
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
             KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
             BridgeService.refreshPowerAndDataState(ctx);
@@ -373,14 +380,17 @@ final class RpcDispatcher {
         }
 
         if ("list_apps".equals(action)) {
+            PhoneAccessibilityService.rejectUnknownKeys(p, LIST_APPS_KEYS, false, "phone_list_apps", null);
             return listApps(p.optString("query", ""));
         }
 
         if ("open_app".equals(action)) {
+            PhoneAccessibilityService.rejectUnknownKeys(p, OPEN_APP_KEYS, true, "phone_open_app", null);
             return openApp(p);
         }
 
         if ("open_url".equals(action)) {
+            PhoneAccessibilityService.rejectUnknownKeys(p, OPEN_URL_KEYS, true, "phone_open_url", null);
             return openUrl(p);
         }
 
@@ -393,6 +403,7 @@ final class RpcDispatcher {
                         : BridgeException.failed("notification_listener_disabled", msg);
             }
             if (reply) return ns.reply(p, p.optString(PARAM_CALLER_ID, ""));
+            PhoneAccessibilityService.rejectUnknownKeys(p, NOTIFICATIONS_KEYS, false, "phone_notifications", null);
             return ns.getNotifications(
                     p.optString("package_filter", ""),
                     p.optInt("limit", 30),

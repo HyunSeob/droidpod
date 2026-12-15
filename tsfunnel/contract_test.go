@@ -208,3 +208,31 @@ func TestMCPToolsListIsAsRecorded(t *testing.T) {
 	resp := app.handleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	checkRecorded(t, "mcp-tools.json", resp)
 }
+
+func TestMCPResourcesListIsAsRecorded(t *testing.T) {
+	app := &App{}
+	resp := app.handleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "resources/list"})
+	checkRecorded(t, "mcp-resources.json", resp)
+}
+
+func TestEmbeddedGuideMatchesSkill(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read SKILL.md: %v", err)
+	}
+	s := string(raw)
+	if !strings.HasPrefix(s, "---\n") {
+		t.Fatal("SKILL.md missing YAML frontmatter")
+	}
+	end := strings.Index(s[4:], "\n---\n")
+	if end < 0 {
+		t.Fatal("SKILL.md frontmatter not closed")
+	}
+	want := strings.TrimLeft(s[4+end+5:], "\n")
+	if guideResourceText != want {
+		t.Fatalf("tsfunnel/guides/guide.md differs from SKILL.md body; keep them in sync")
+	}
+	if strings.TrimSpace(scriptAPIResourceText) == "" {
+		t.Fatal("tsfunnel/guides/script-api.md is empty")
+	}
+}

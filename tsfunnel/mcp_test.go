@@ -418,7 +418,7 @@ func screenFixture(format string) map[string]any {
 		},
 	}
 	if format == "json" {
-		sc["nodes"] = []any{map[string]any{"id": 7001, "cls": "TextView", "text": "Wi-Fi", "bounds": []int{0, 300, 1080, 450}}}
+		sc["nodes"] = []any{map[string]any{"node_id": 7001, "class": "TextView", "text": "Wi-Fi", "bounds": []int{0, 300, 1080, 450}}}
 	} else {
 		sc["tree"] = "[7001] LinearLayout \"Wi-Fi | Home\" click [0,300,1080,450]\n[7002] RecyclerView #list scroll [0,200,1080,2400]"
 	}
@@ -471,7 +471,7 @@ func TestJSONScreenStaysJSON(t *testing.T) {
 	}
 	screen, _ := decode(t, text)["screen"].(map[string]any)
 	nodes, _ := screen["nodes"].([]any)
-	if len(nodes) != 1 || nodes[0].(map[string]any)["id"] != float64(7001) {
+	if len(nodes) != 1 || nodes[0].(map[string]any)["node_id"] != float64(7001) {
 		t.Fatalf("nodes were not passed through: %s", text)
 	}
 }
@@ -549,14 +549,20 @@ func TestGuardRefusalsCarryHints(t *testing.T) {
 		app := newBridgeApp(t, func(req bridgeRequest) any {
 			return map[string]any{"outcome": "not_sent", "error_code": code, "error": "refused"}
 		})
-		for _, tool := range []string{"phone_get_tree", "phone_open_app"} {
-			text, isError := callTool(t, app, context.Background(), tool, map[string]any{"app": "com.x8bit.bitwarden"})
+		for _, tc := range []struct {
+			tool string
+			args map[string]any
+		}{
+			{"phone_get_tree", nil},
+			{"phone_open_app", map[string]any{"app": "com.x8bit.bitwarden"}},
+		} {
+			text, isError := callTool(t, app, context.Background(), tc.tool, tc.args)
 			m := decode(t, text)
 			if !isError || m["outcome"] != outcomeNotSent || m["error_code"] != code {
-				t.Errorf("%s / %s: got isError=%v %s", tool, code, isError, text)
+				t.Errorf("%s / %s: got isError=%v %s", tc.tool, code, isError, text)
 			}
 			if hint, _ := m["hint"].(string); !strings.Contains(hint, want) {
-				t.Errorf("%s / %s: hint %q should mention %q", tool, code, hint, want)
+				t.Errorf("%s / %s: hint %q should mention %q", tc.tool, code, hint, want)
 			}
 		}
 	}

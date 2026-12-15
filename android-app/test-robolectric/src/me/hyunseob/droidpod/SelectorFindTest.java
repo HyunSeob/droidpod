@@ -231,4 +231,77 @@ public class SelectorFindTest {
             assertEquals("blocked_app", e.code);
         }
     }
+
+    @Test
+    public void strictValidationRejectsUnknownAndConflictingArgs() throws Exception {
+        A11y a = new A11y();
+        Node first = view("EditText", 10, 40, 200, 80).edit().focus().text("existing").id(SHOP + ":id/first");
+        Node second = view("EditText", 10, 90, 200, 130).edit().hint("Second").id(SHOP + ":id/second");
+        Node btn = view("Button", 10, 140, 200, 180).click().text("Submit").id(SHOP + ":id/submit");
+        a.app("Shop", view("FrameLayout", 0, 0, 320, 470).add(first, second, btn));
+
+        // getTree(format:"json") and find() both expose node_id.
+        JSONObject tree = a.service.getTree(new JSONObject("{\"format\":\"json\"}"));
+        JSONArray nodes = tree.getJSONObject("screen").getJSONArray("nodes");
+        assertTrue(nodes.getJSONObject(0).has("node_id"));
+        assertFalse(nodes.getJSONObject(0).has("id"));
+
+        long deadline = android.os.SystemClock.uptimeMillis() + 5000;
+        // phone_type must never fall through to focused field when selector keys are misplaced at top level.
+        for (String bad : new String[] {
+                "{\"text\":\"Hello\",\"res_id\":\"second\"}",
+                "{\"text\":\"Hello\",\"hint\":\"Second\"}",
+                "{\"text\":\"Hello\",\"node_id\":1001,\"target\":{\"res_id\":\"second\"}}",
+                "{\"text\":\"Hello\",\"node_id\":\"1001\"}",
+                "{\"text\":\"Hello\",\"target\":{\"hint\":\"Second\",\"resId\":\"second\"}}",
+                "{\"text\":1234}"
+        }) {
+            try {
+                a.service.typeText(new JSONObject(bad), deadline);
+                fail("typeText should reject " + bad);
+            } catch (BridgeException e) {
+                assertEquals(bad, "invalid_args", e.code);
+                assertEquals(bad, BridgeException.NOT_SENT, e.outcome);
+                if (bad.contains("\"res_id\":\"second\"") || bad.contains("\"hint\":\"Second\",\"")) {
+                    assertTrue(e.getMessage(), e.getMessage().contains("target"));
+                }
+            }
+        }
+        // Focused field text was untouched.
+        assertEquals("existing", first.info.getText().toString());
+
+        // click rejects conflicting modes and unknown keys.
+        for (String bad : new String[] {
+                "{\"node_id\":1001,\"text\":\"Submit\"}",
+                "{\"node_id\":1001,\"x\":10,\"y\":20}",
+                "{\"text\":\"Submit\",\"x\":10,\"y\":20}",
+                "{\"text\":\"Submit\",\"coord_space\":\"screenshot\"}",
+                "{\"within\":\"#box\"}",
+                "{\"text\":\"Submit\",\"bogus\":true}"
+        }) {
+            try {
+                a.service.click(new JSONObject(bad));
+                fail("click should reject " + bad);
+            } catch (BridgeException e) {
+                assertEquals(bad, "invalid_args", e.code);
+                assertEquals(bad, BridgeException.NOT_SENT, e.outcome);
+            }
+        }
+
+        // scroll rejects mixing coordinate swipe and directional options.
+        for (String bad : new String[] {
+                "{\"x1\":10,\"y1\":20,\"x2\":30,\"y2\":40,\"direction\":\"down\"}",
+                "{\"x1\":10,\"y1\":20,\"x2\":30,\"y2\":40,\"until_text\":\"End\"}",
+                "{\"direction\":\"down\",\"duration_ms\":400}",
+                "{\"direction\":\"down\",\"bogus\":1}"
+        }) {
+            try {
+                a.service.scroll(new JSONObject(bad), deadline);
+                fail("scroll should reject " + bad);
+            } catch (BridgeException e) {
+                assertEquals(bad, "invalid_args", e.code);
+                assertEquals(bad, BridgeException.NOT_SENT, e.outcome);
+            }
+        }
+    }
 }

@@ -350,7 +350,7 @@ final class ScreenTree {
 
     static JSONObject nodeJson(int id, N n) throws Exception {
         JSONObject o = new JSONObject();
-        o.put("id", id);
+        o.put("node_id", id);
         o.put("class", n.cls);
         String label = label(n);
         if (!label.isEmpty()) o.put("text", clip(label, 300));

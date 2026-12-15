@@ -35,6 +35,7 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"ok":         true,
 		"standalone": true,
 		"mcpUrl":     a.baseURL(r) + "/mcp",
+		"resources":  mcpResourceURIs(),
 	}
 	if err != nil {
 		out["bridgeReady"] = false

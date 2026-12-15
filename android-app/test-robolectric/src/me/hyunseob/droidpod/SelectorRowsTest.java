@@ -126,6 +126,8 @@ public class SelectorRowsTest {
         assertEquals("TextView", m.getString("class"));
         JSONObject screen = a.service.captureScreen(new JSONObject("{\"format\":\"json\"}"));
         JSONObject first = screen.getJSONArray("nodes").getJSONObject(0);
+        assertTrue("read() nodes carry node_id: " + first, first.has("node_id"));
+        assertFalse(first.has("id"));
         assertTrue("read() nodes carry class: " + first, first.has("class"));
         assertFalse(first.has("cls"));
     }
@@ -135,7 +137,7 @@ public class SelectorRowsTest {
         A11y a = new A11y();
         a.app("Clock", alarms());
         JSONObject tree = a.service.captureScreen(new JSONObject("{\"format\":\"json\"}"));
-        int fromTree = tree.getJSONArray("nodes").getJSONObject(0).getInt("id");
+        int fromTree = tree.getJSONArray("nodes").getJSONObject(0).getInt("node_id");
         int first = find(a, "{\"desc\":\"Expand\",\"index\":0}").getJSONArray("matches").getJSONObject(0).getInt("node_id");
         int second = find(a, "{\"text\":\"8:30\"}").getJSONArray("matches").getJSONObject(0).getInt("node_id");
         assertEquals("an id from the tree survives a find", "ok", resolveId(a, fromTree));

@@ -2,7 +2,7 @@
 
 # MCP tools
 
-20 tools. Results are compact text: a one-line JSON verdict, then (for anything that shows the screen) one
+20 tools and 2 on-demand MCP resources (`droidpod://guide` and `droidpod://script-api`, available via `resources/list` and `resources/read` over `/mcp` for both `phone:read` and `phone:control` tokens). Results are compact text: a one-line JSON verdict, then (for anything that shows the screen) one
 line per node.
 
 | Tool | What it does |
@@ -65,8 +65,8 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
   id, a node that left the active window, or a recycled list row fails with `not_sent` / `stale_node` plus a
   fresh tree. A script's read-only `find()` on an unchanged screen (same window, no input since) adds to the
   latest tree instead of replacing it, so ids from an earlier `read()` or `find()` stay valid.
-- `format: "json"` gives one object per node: `{id, class, text, desc, hint, res_id, flags…, bounds}`; `class`
-  is the same short class name `find()` and `phone_read_list` report. The tree's (and `read()`'s) `text` of a
+- `format: "json"` gives one object per node: `{node_id, class, text, desc, hint, res_id, flags…, bounds}`; `node_id` and `class`
+  match what `find()`, `candidates[]`, `match` and `phone_read_list` report. The tree's (and `read()`'s) `text` of a
   row is its folded labels (`a | b`); `find()` reports each node's own `text` and `desc`, unfolded, so compare
   a `find()` match against a single label, not the whole row.
 - Hint text is reported as `hint`, never as content.
@@ -183,7 +183,10 @@ A key that shows nothing (only spaces or zero-width characters) is left out; wit
 `invalid_args`. The same goes for `phone_wait`'s `text` / `text_gone`, `phone_scroll`'s `until_text`,
 `phone_read_list`'s `stop_on_text`, and a string `within`.
 Several distinct targets and no `index` give `not_sent` / `ambiguous_selector` with `candidates[]`; nothing
-is clicked. A label inside a clickable row resolves to the row; for `phone_type` only input fields count.
+is clicked. A label inside a clickable row resolves to the row; for `phone_type` only input fields count, and selector
+keys must be nested under `target: {...}` (top-level selector keys on `phone_type`, unknown arguments on any tool, or
+conflicting target modes such as `node_id` + selector or `node_id` + `x`/`y` are rejected immediately with
+`not_sent` / `invalid_args`).
 In `phone_wait`, plain `text` never matches inside an input field; with `hint`, `res_id` or `class` given,
 fields count too.
 Text of a protected app's notification never matches.
@@ -244,13 +247,13 @@ return {total: total, count: items.length};
 
 | Function | Does |
 | --- | --- |
-| `status()`, `read(opts)` | `phone_status`; the screen as JSON (`phone_get_tree` with `format: "json"`) |
-| `find(selector, opts)` | Read-only: `{package, count, matches: [{node_id, text, desc, hint, res_id, class, bounds, clickable, editable, enabled}]}`; on an unchanged screen earlier ids stay valid |
-| `readField(selector, {take, regex, index})` | One match's text (or the `take` field: `text`, `desc`, `hint`, `res_id` or `class`; anything else throws `invalid_args`); with `regex`, its first group |
-| `click(target, opts)`, `type(text, opts)`, `scroll(direction or opts, opts)` | The input tools; a string target is a `text`, a number a `node_id`. `click` accepts `long_click` and `double_click`. Each waits for and returns the settled tree; pass `{return_tree: false}` for a tap that changes no screen, `{return_tree: false, settle: "fast"}` to settle without a tree, or `{settle: "fast" \| "none"}` for faster steps |
-| `drag(opts)`, `pinch(scale or opts, opts)`, `key(name, opts)` | Compound gestures and special keys, as the tools of the same name (`pinch(2.0)` zooms in; `key("backspace", {repeat: 3})` repeats) |
-| `wait(text or selector, opts)` | `phone_wait`; `wait("Done")` is `wait({text: "Done"})`, an object may hold selector keys, and `opts` adds `timeout_ms` / `settle`. Throws `wait_timeout` when the condition did not hold |
-| `globalAction(name, opts)`, `openApp(app, opts)`, `openUrl(url, opts)`, `apps(query)` | As the tools of the same name |
+| `status()`, `read(opts)` | `phone_status` (including `screen_lease`, `scripts`, `resources`); unwrapped JSON screen (`phone_get_tree` defaulting to `format: "json"`, with `nodes[].node_id`) |
+| `find(selector, opts)` | Read-only: `{package, count, matches: [{node_id, text, desc, hint, res_id, class, bounds, clickable, editable, enabled}]}`; optional `opts` adds `within`, `index`, `max` (1–200, default 50), `settle`. On an unchanged screen earlier ids stay valid |
+| `readField(selector, {take, regex, flags, index})` | One match's text (or the `take` field: `text`, `desc`, `hint`, `res_id` or `class`); with `regex`, its first group. Throws `no_match` if unmatched and `invalid_args` on unknown options or bad `take` |
+| `click(target, opts)`, `type(text or opts, opts)`, `scroll(direction or opts, opts)` | The input tools; for `click`, a string target is `text` and an integer is `node_id` (`long_click` and `double_click`, not both). `type` accepts either `type("hi", opts)` or `type({text: "hi", target: {...}})` (put selector keys inside `target`, never top-level). Each waits for and returns the settled tree; pass `{return_tree: false}` for a tap that changes no screen, `{return_tree: false, settle: "fast"}` to settle without a tree, or `{settle: "fast" \| "none"}` for faster steps |
+| `drag(opts)`, `pinch(scale or opts, opts)`, `key(name, opts)` | Compound gestures and special keys, as the tools of the same name (`pinch(2.0)` zooms in; `key("backspace", {repeat: 3})` repeats; no `return_screenshot` in scripts) |
+| `wait(text or selector, opts)` | `phone_wait`; `wait("Done")` is `wait({text: "Done"})`, an object may hold selector keys, and `opts` adds `timeout_ms` / `settle`. Defaults to `return_tree: false` (unlike `phone_wait`'s `true`) and throws `wait_timeout` when the condition did not hold |
+| `globalAction(name, opts)`, `openApp(app, opts)`, `openUrl(url, opts)`, `apps(query)` | As the tools of the same name (`opts` accepts e.g. `{return_tree: false, settle: "fast"}`) |
 | `notifications(opts)`, `replyNotification(opts)`, `readList(opts)` | As the tools of the same name |
 | `sleep(ms)` | At most 5000 ms at a time |
 | `log(...)`, `console.log(...)`, `output(key, value)` | Collected into `logs` (200 lines) and `outputs` (100 keys) |

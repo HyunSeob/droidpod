@@ -153,7 +153,10 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 			"id":      id,
 			"result": map[string]any{
 				"protocolVersion": proto,
-				"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
+				"capabilities": map[string]any{
+					"tools":     map[string]any{"listChanged": false},
+					"resources": map[string]any{"subscribe": false, "listChanged": false},
+				},
 				"serverInfo": map[string]any{
 					"name":        "droidpod",
 					"title":       serverTitle,
@@ -165,6 +168,21 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 				"instructions": mcpInstructions,
 			},
 		}
+	case "resources/list":
+		return map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"result":  map[string]any{"resources": mcpResourceList()},
+		}
+	case "resources/templates/list":
+		return map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"result":  map[string]any{"resourceTemplates": []map[string]any{}},
+		}
+	case "resources/read":
+		caller, hasCaller := callerFromContext(ctx)
+		return readMCPResource(id, params, caller, hasCaller)
 	case "tools/list":
 		tools := mcpTools
 		if caller, ok := callerFromContext(ctx); ok && !scopeAllowsControl(caller.Scope) {
@@ -177,7 +195,8 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 		}
 	case "tools/call":
 		name, _ := params["name"].(string)
-		args, _ := params["arguments"].(map[string]any)
+		rawArgs, hasArgs := params["arguments"]
+		args, okArgs := rawArgs.(map[string]any)
 		// Every call that gets this far is in the activity log, however it ends.
 		ctx, record := a.startCall(ctx, name, args)
 		defer func() { record(answer) }()
@@ -202,11 +221,17 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 			return errorResult(id, true, &phoneError{outcomeNotSent, "insufficient_scope",
 				"this connection was approved for " + scopeRead + " only, so it cannot use " + name})
 		}
+		if hasArgs && rawArgs != nil && !okArgs {
+			return errorResult(id, spec.mutating, &phoneError{outcomeNotSent, "invalid_args", "arguments must be an object."})
+		}
 		if !hasCaller {
 			caller = rpcCaller{}
 		}
 		if spec.local {
 			return a.handleScriptTool(ctx, id, name, args, caller, hasCaller)
+		}
+		if pe := validateToolArgs(name, args); pe != nil {
+			return errorResult(id, spec.mutating, pe)
 		}
 		var leaseTTLMs int64
 		if a.lease != nil && hasCaller && spec.screen != screenNone {
@@ -219,11 +244,6 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 			defer release()
 		}
 		supportsReturnShot := name == "phone_click" || name == "phone_drag" || name == "phone_pinch"
-		if supportsReturnShot && args["return_screenshot"] != nil {
-			if _, ok := args["return_screenshot"].(bool); !ok {
-				return errorResult(id, true, &phoneError{outcomeNotSent, "invalid_args", "return_screenshot must be a boolean."})
-			}
-		}
 		res, err := a.callPhoneRPCWithMeta(ctx, spec.action, args, caller, leaseTTLMs)
 		if err != nil {
 			return errorResult(id, spec.mutating, err)
@@ -238,6 +258,7 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 				}
 			}
 			res = injectField(res, "scripts", a.scriptsStatus())
+			res = injectField(res, "resources", mcpResourceURIs())
 		}
 		if name == "phone_screenshot" {
 			if image, meta := screenshotContent(res); image != nil {

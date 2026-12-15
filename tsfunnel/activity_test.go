@@ -95,7 +95,7 @@ func TestActivityRecordsHowCallsEnd(t *testing.T) {
 		case "type":
 			return map[string]any{"outcome": "unknown", "error_code": "action_timeout", "error": "x"}
 		case "get_tree":
-			if req.Params["interactive_only"] == true {
+			if req.Params["only_interactive"] == true {
 				return map[string]any{"screen": map[string]any{"error": "no_active_window"}}
 			}
 			return map[string]any{"screen": map[string]any{"package": "a", "tree": "[1] X"}}
@@ -121,11 +121,11 @@ func TestActivityRecordsHowCallsEnd(t *testing.T) {
 		args map[string]any
 		want activityEntry
 	}{
-		{ctx, "phone_click", nil, activityEntry{Result: "sent"}},
-		{ctx, "phone_type", nil, activityEntry{Result: "unknown", ErrorCode: "action_timeout"}},
+		{ctx, "phone_click", map[string]any{"text": "OK"}, activityEntry{Result: "sent"}},
+		{ctx, "phone_type", map[string]any{"text": "hi"}, activityEntry{Result: "unknown", ErrorCode: "action_timeout"}},
 		{ctx, "phone_get_tree", nil, activityEntry{Result: "ok"}},
-		{ctx, "phone_get_tree", map[string]any{"interactive_only": true}, activityEntry{Result: "failed", ErrorCode: "no_active_window"}},
-		{ctx, "phone_wait", nil, activityEntry{Result: "failed", ErrorCode: "wait_timeout"}},
+		{ctx, "phone_get_tree", map[string]any{"only_interactive": true}, activityEntry{Result: "failed", ErrorCode: "no_active_window"}},
+		{ctx, "phone_wait", map[string]any{"text": "Done"}, activityEntry{Result: "failed", ErrorCode: "wait_timeout"}},
 		{readOnly, "phone_click", nil, activityEntry{Result: "not_sent", ErrorCode: "insufficient_scope"}},
 		{ctx, "phone_scripts", map[string]any{"action": "save", "name": "job", "code": "click('a'); click('b')"},
 			activityEntry{Result: "ok", Detail: "save", Script: "job"}},
@@ -492,7 +492,7 @@ func TestActivityNeverFailsACall(t *testing.T) {
 	app := newBridgeApp(t, func(bridgeRequest) any { return map[string]any{"outcome": "sent"} })
 	// A directory in the way: neither an append nor a rewrite can work.
 	app.activity.path = filepath.Join(t.TempDir(), "missing", "x")
-	if text, isErr := callTool(t, app, context.Background(), "phone_click", nil); isErr {
+	if text, isErr := callTool(t, app, context.Background(), "phone_click", map[string]any{"text": "OK"}); isErr {
 		t.Errorf("the call failed: %s", text)
 	}
 	if err := app.activity.clear(); err == nil || len(app.activity.list()) != 1 {
@@ -500,7 +500,7 @@ func TestActivityNeverFailsACall(t *testing.T) {
 	}
 	// Once writing works again, nothing recorded meanwhile is missing.
 	app.activity.path = filepath.Join(t.TempDir(), activityFileName)
-	callTool(t, app, context.Background(), "phone_click", nil)
+	callTool(t, app, context.Background(), "phone_click", map[string]any{"text": "OK"})
 	if got := len(newActivityLog(app.activity.path, app.now).list()); got != 2 {
 		t.Errorf("%d entries on disk, want 2", got)
 	}

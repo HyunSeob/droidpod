@@ -4,7 +4,7 @@
   "result": {
     "tools": [
       {
-        "description": "Phone state: screen_on, is_locked, ime_visible, screen_size, foreground_package, top windows, service health (accessibility_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when a permission or setup check needs user attention), sensitive_app_active (the foreground app is protected by Sensitive App Guard and cannot be read or touched), screen_lease (present while a client holds the screen lease, with owner, mine, in_flight and expires_in_ms), scripts (policy, effective_policy, saved_count), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
+        "description": "Phone & service state (screen/lock/IME/foreground/windows/issues/guard/lease/scripts/last_actions). Check last_actions after `unknown` before retrying.",
         "inputSchema": {
           "properties": {},
           "type": "object"
@@ -12,11 +12,11 @@
         "name": "phone_status"
       },
       {
-        "description": "The current screen as a compact tree, one line per node: [node_id] Class \"text\" desc=\"…\" hint=\"…\" #res_id flags [left,top,right,bottom]. Labels inside a clickable row are folded into that row's line. Password values are never shown. node_ids are valid only until the next tree is returned, and every input tool returns one, so this is rarely needed right after an input.",
+        "description": "Current screen tree (passwords hidden; JSON returns nodes[].node_id). Rarely needed right after an input tool.",
         "inputSchema": {
           "properties": {
             "format": {
-              "description": "compact (default) or json (one object per node).",
+              "description": "Default compact.",
               "enum": [
                 "compact",
                 "json"
@@ -24,15 +24,15 @@
               "type": "string"
             },
             "max_nodes": {
-              "description": "Default 120 (10-300). Over the cap, text-only nodes are dropped first and truncated=true.",
+              "description": "Default 120 (10-300).",
               "type": "integer"
             },
             "only_interactive": {
-              "description": "Default true: interactive or labeled nodes only. false also lists bare containers.",
+              "description": "Default true.",
               "type": "boolean"
             },
             "settle": {
-              "description": "Screen settle wait: normal (default), fast (shorter wait, skips cursor glide delay, ignores content-only updates), or none (no settle wait). With return_tree:false, an explicit settle still waits without returning a tree.",
+              "description": "Settle wait: normal (default), fast, or none.",
               "enum": [
                 "normal",
                 "fast",
@@ -46,19 +46,19 @@
         "name": "phone_get_tree"
       },
       {
-        "description": "Visual fallback: a JPEG of the screen, for when the tree is empty or not enough (canvas, WebView, images). Zoom with center_x, center_y and zoom, or specify crop. Each capture replaces this client's previous image and is invalidated if screen size, orientation, foreground app or active window changes. For phone_click, phone_scroll, phone_drag or phone_pinch, pass image pixels with coord_space:\"screenshot\" and the returned screenshot_id.",
+        "description": "Visual fallback JPEG (canvas/WebView). Optional grid, centered zoom (center_x/center_y/zoom), or crop (not both). Reuse screenshot_id with coord_space:\"screenshot\" (invalidated on size/orientation/app/window change).",
         "inputSchema": {
           "properties": {
             "center_x": {
-              "description": "Zoom center X. Supply center_y and zoom too. Do not combine with crop.",
+              "description": "Zoom center X.",
               "type": "integer"
             },
             "center_y": {
-              "description": "Zoom center Y in the same coordinate space as center_x.",
+              "description": "Zoom center Y.",
               "type": "integer"
             },
             "coord_space": {
-              "description": "Zoom center in screen pixels (default) or the latest JPEG. With screenshot, zoom is relative to that image, even a crop.",
+              "description": "Default screen.",
               "enum": [
                 "screen",
                 "screenshot"
@@ -66,10 +66,9 @@
               "type": "string"
             },
             "crop": {
-              "description": "Zoom into a rectangle, scaled to max_width with height capped at 2400. Use coord_space:screenshot inside crop for the last JPEG. Click using coordinates local to the new image.",
               "properties": {
                 "coord_space": {
-                  "description": "Rectangle in screen pixels (default) or pixels of this client's last screenshot.",
+                  "description": "Default screen.",
                   "enum": [
                     "screen",
                     "screenshot"
@@ -81,7 +80,7 @@
                   "type": "integer"
                 },
                 "screenshot_id": {
-                  "description": "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.",
+                  "description": "JPEG id (requires coord_space:\"screenshot\").",
                   "type": "string"
                 },
                 "width": {
@@ -89,12 +88,10 @@
                   "type": "integer"
                 },
                 "x": {
-                  "description": "Left edge.",
                   "minimum": 0,
                   "type": "integer"
                 },
                 "y": {
-                  "description": "Top edge.",
                   "minimum": 0,
                   "type": "integer"
                 }
@@ -108,29 +105,27 @@
               "type": "object"
             },
             "grid": {
-              "description": "Label the returned JPEG in image pixels. Default false, or true when grid_step is supplied.",
+              "description": "Image-pixel grid.",
               "type": "boolean"
             },
             "grid_step": {
-              "description": "Grid spacing in returned image pixels (10-200). Enables the grid. Omit for automatic spacing with grid:true.",
               "maximum": 200,
               "minimum": 10,
               "type": "integer"
             },
             "max_width": {
-              "description": "Max width in pixels (default 720, clamped to 240-1080).",
+              "description": "Default 720 (240-1080).",
               "type": "integer"
             },
             "quality": {
-              "description": "JPEG quality 30-95 (default 75).",
+              "description": "30-95 (default 75).",
               "type": "integer"
             },
             "screenshot_id": {
-              "description": "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.",
+              "description": "JPEG id (requires coord_space:\"screenshot\").",
               "type": "string"
             },
             "zoom": {
-              "description": "Divide the source width and height by this factor (1–16). Near edges the region shifts inward. Read the returned crop in screen pixels.",
               "maximum": 16,
               "minimum": 1,
               "type": "number"
@@ -141,15 +136,14 @@
         "name": "phone_screenshot"
       },
       {
-        "description": "Click one target, delivered exactly once. Select by node_id (preferred), x/y, or a selector: text, desc, text_regex, res_id, class, within, index (all given keys must match). When several distinct targets match and no index is given nothing is clicked: the result is not_sent / ambiguous_selector with candidates[].node_id to choose from. Returns the settled screen with window_changed and app_changed, which describe what the click led to and are not errors.",
+        "description": "Click once by one mode only: node_id (preferred), selector (text/desc/hint/text_regex/res_id/class + within/index), or x/y. Multiple matches without index return ambiguous_selector with candidates[].node_id.",
         "inputSchema": {
           "properties": {
             "class": {
-              "description": "Class name, short (\"EditText\") or full.",
               "type": "string"
             },
             "coord_space": {
-              "description": "What x/y are measured in: screen pixels (default) or pixels of this client's latest image, relative to its top-left even for a crop.",
+              "description": "Default screen.",
               "enum": [
                 "screen",
                 "screenshot"
@@ -157,43 +151,43 @@
               "type": "string"
             },
             "desc": {
-              "description": "Content description; exact match wins over substring.",
               "type": "string"
             },
             "double_click": {
-              "description": "Double-tap the target in a single gesture. Cannot be combined with long_click.",
+              "description": "Do not combine with long_click.",
               "type": "boolean"
             },
+            "hint": {
+              "type": "string"
+            },
             "index": {
-              "description": "0-based index among the matches in reading order (top to bottom, then left to right).",
+              "description": "0-based reading order.",
               "type": "integer"
             },
             "long_click": {
-              "description": "Long-press the target. Cannot be combined with double_click.",
+              "description": "Do not combine with double_click.",
               "type": "boolean"
             },
             "node_id": {
-              "description": "node_id from the latest tree.",
               "type": "integer"
             },
             "res_id": {
-              "description": "Resource id, short (\"send\") or full (\"pkg:id/send\").",
               "type": "string"
             },
             "return_screenshot": {
-              "description": "After a sent action, wait for settling and include a fresh full-screen JPEG (Android 11+). Use screenshot.screenshot_id for the next image action. On screenshot_error the action was sent, so never repeat it just to get an image. Default false.",
+              "description": "Attach full-screen JPEG after sent action (Android 11+). Never repeat action on screenshot_error.",
               "type": "boolean"
             },
             "return_tree": {
-              "description": "Return the settled tree (default true). Set false with return_screenshot:true for image only.",
+              "description": "Default true.",
               "type": "boolean"
             },
             "screenshot_id": {
-              "description": "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.",
+              "description": "JPEG id (requires coord_space:\"screenshot\").",
               "type": "string"
             },
             "settle": {
-              "description": "Screen settle wait: normal (default), fast (shorter wait, skips cursor glide delay, ignores content-only updates), or none (no settle wait). With return_tree:false, an explicit settle still waits without returning a tree.",
+              "description": "Settle wait: normal (default), fast, or none.",
               "enum": [
                 "normal",
                 "fast",
@@ -202,15 +196,13 @@
               "type": "string"
             },
             "text": {
-              "description": "Visible text or content description; an exact (case-insensitive) match wins over a substring match.",
               "type": "string"
             },
             "text_regex": {
-              "description": "Java regular expression searched in the text or description.",
               "type": "string"
             },
             "within": {
-              "description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}. A list row's label works too: the row holding it is searched.",
+              "description": "Container: text/\"#res_id\" (row label works) or {text,desc,hint,text_regex,res_id,class}.",
               "type": [
                 "string",
                 "object"
@@ -228,27 +220,26 @@
         "name": "phone_click"
       },
       {
-        "description": "Set the text of the focused input field, of node_id, or of the field the target selector names (any Unicode text). Replaces text by default; append:true adds to it. Node edits report value and any prior value_before except passwords. Check value_matches (null if unverified, length only for password nodes). submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted for node-based submission only. If submit_sent is true, do not repeat just because submit_effect is none_observed. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no focused field the default is not_sent / no_focused_field with candidates.",
+        "description": "Type Unicode text into focused field, node_id, or target selector (put selector keys inside target, never top-level). Replaces unless append:true. Check value_matches; never resend if submit_sent:true; on no_ime_action click Send.",
         "inputSchema": {
           "properties": {
             "append": {
-              "description": "Add to the existing text instead of replacing it.",
               "type": "boolean"
             },
             "ime_fallback": {
-              "description": "Opt in on Android 13+ when the keyboard is visible but there is no editable node. Omit node_id and target. Requires text and a verifiable non-password text editor. ime_direct omits values and submits only verified edits. Default false.",
+              "description": "Android 13+ direct IME fallback when no editable node exists (omit node_id/target; non-password).",
               "type": "boolean"
             },
             "node_id": {
-              "description": "Input field from the latest tree. Default: the focused field.",
+              "description": "Do not combine with target.",
               "type": "integer"
             },
             "return_tree": {
-              "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
+              "description": "Default true.",
               "type": "boolean"
             },
             "settle": {
-              "description": "Screen settle wait: normal (default), fast (shorter wait, skips cursor glide delay, ignores content-only updates), or none (no settle wait). With return_tree:false, an explicit settle still waits without returning a tree.",
+              "description": "Settle wait: normal (default), fast, or none.",
               "enum": [
                 "normal",
                 "fast",
@@ -257,11 +248,11 @@
               "type": "string"
             },
             "submit": {
-              "description": "Trigger the field's IME action after typing.",
+              "description": "Trigger IME action.",
               "type": "boolean"
             },
             "target": {
-              "description": "Selector for the input field instead of node_id: {text, desc, hint, text_regex, res_id, class, within, index}.",
+              "description": "Input field selector.",
               "properties": {
                 "class": {
                   "type": "string"
@@ -285,7 +276,7 @@
                   "type": "string"
                 },
                 "within": {
-                  "description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}. A list row's label works too: the row holding it is searched.",
+                  "description": "Container: text/\"#res_id\" (row label works) or {text,desc,hint,text_regex,res_id,class}.",
                   "type": [
                     "string",
                     "object"
@@ -295,7 +286,7 @@
               "type": "object"
             },
             "text": {
-              "description": "Text to enter. Required for direct IME input. Optional for submit on an editable node.",
+              "description": "Optional only for node-based submit:true.",
               "type": "string"
             }
           },
@@ -304,11 +295,11 @@
         "name": "phone_type"
       },
       {
-        "description": "Scroll by direction (\"down\" reveals content further down), optionally inside the scrollable node_id. With until_text it keeps scrolling until that text is visible (found:true, match.node_id), the list ends (reached_end) or max_scrolls / the 12s budget runs out (budget_exhausted); text inside input fields does not count. Or swipe with x1,y1,x2,y2 in screen pixels or the latest JPEG.",
+        "description": "Scroll by direction (optionally node_id or until_text -> found/match.node_id) OR swipe by x1,y1,x2,y2 — do not mix modes.",
         "inputSchema": {
           "properties": {
             "coord_space": {
-              "description": "Swipe endpoints in screen pixels (default) or pixels local to the latest JPEG, including crops.",
+              "description": "Default screen.",
               "enum": [
                 "screen",
                 "screenshot"
@@ -326,31 +317,30 @@
               "type": "string"
             },
             "duration_ms": {
-              "description": "Coordinate swipe duration (default 300, max 3000).",
+              "description": "Default 300 (max 3000).",
               "type": "integer"
             },
             "exact": {
-              "description": "With until_text: require an exact match (case-insensitive) instead of a substring match. Default false.",
               "type": "boolean"
             },
             "max_scrolls": {
-              "description": "With until_text: default 8, max 25.",
+              "description": "Default 8 (max 25).",
               "type": "integer"
             },
             "node_id": {
-              "description": "Scrollable node from the latest tree. Default: the largest one.",
+              "description": "Scrollable node_id.",
               "type": "integer"
             },
             "return_tree": {
-              "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
+              "description": "Default true.",
               "type": "boolean"
             },
             "screenshot_id": {
-              "description": "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.",
+              "description": "JPEG id (requires coord_space:\"screenshot\").",
               "type": "string"
             },
             "settle": {
-              "description": "Screen settle wait: normal (default), fast (shorter wait, skips cursor glide delay, ignores content-only updates), or none (no settle wait). With return_tree:false, an explicit settle still waits without returning a tree.",
+              "description": "Settle wait: normal (default), fast, or none.",
               "enum": [
                 "normal",
                 "fast",
@@ -359,11 +349,10 @@
               "type": "string"
             },
             "until_text": {
-              "description": "Stop as soon as this text (or description) is visible.",
+              "description": "Scroll until visible (ignores input fields).",
               "type": "string"
             },
             "x1": {
-              "description": "Coordinate swipe start x; use with y1, x2, y2 instead of direction.",
               "type": "integer"
             },
             "x2": {
@@ -381,11 +370,11 @@
         "name": "phone_scroll"
       },
       {
-        "description": "Press and drag from a start target (from_node_id, from selector, or x1/y1) to an end target (to_node_id, to selector, or x2/y2). By default holds 500ms before moving so Android recognizes long-press drags (list reordering, moving icons); set hold_ms:0 for immediate drags such as sliders or canvases.",
+        "description": "Drag from one start (from_node_id, from selector, or x1/y1) to one end (to_node_id, to selector, or x2/y2). Default hold_ms:500 for long-press drags; hold_ms:0 for sliders/canvases.",
         "inputSchema": {
           "properties": {
             "coord_space": {
-              "description": "Coordinate space for x1/y1 and/or x2/y2: screen pixels (default) or pixels local to this client's latest JPEG.",
+              "description": "Default screen.",
               "enum": [
                 "screen",
                 "screenshot"
@@ -393,11 +382,11 @@
               "type": "string"
             },
             "duration_ms": {
-              "description": "Movement duration in milliseconds after hold (default 500, range 50-5000).",
+              "description": "Default 500 (50-5000).",
               "type": "integer"
             },
             "from": {
-              "description": "Selector for the drag start node.",
+              "description": "Start node selector.",
               "properties": {
                 "class": {
                   "type": "string"
@@ -421,7 +410,7 @@
                   "type": "string"
                 },
                 "within": {
-                  "description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}. A list row's label works too: the row holding it is searched.",
+                  "description": "Container: text/\"#res_id\" (row label works) or {text,desc,hint,text_regex,res_id,class}.",
                   "type": [
                     "string",
                     "object"
@@ -431,27 +420,26 @@
               "type": "object"
             },
             "from_node_id": {
-              "description": "Start node_id from the latest tree.",
               "type": "integer"
             },
             "hold_ms": {
-              "description": "Milliseconds to hold at start before moving (default 500, range 0-3000). Use 0 for immediate slider/canvas drags.",
+              "description": "Default 500 (0-3000).",
               "type": "integer"
             },
             "return_screenshot": {
-              "description": "After a sent action, wait for settling and include a fresh full-screen JPEG (Android 11+). Use screenshot.screenshot_id for the next image action. On screenshot_error the action was sent, so never repeat it just to get an image. Default false.",
+              "description": "Attach full-screen JPEG after sent action (Android 11+). Never repeat action on screenshot_error.",
               "type": "boolean"
             },
             "return_tree": {
-              "description": "Return the settled tree (default true). Set false with return_screenshot:true for image only.",
+              "description": "Default true.",
               "type": "boolean"
             },
             "screenshot_id": {
-              "description": "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.",
+              "description": "JPEG id (requires coord_space:\"screenshot\").",
               "type": "string"
             },
             "settle": {
-              "description": "Screen settle wait: normal (default), fast (shorter wait, skips cursor glide delay, ignores content-only updates), or none (no settle wait). With return_tree:false, an explicit settle still waits without returning a tree.",
+              "description": "Settle wait: normal (default), fast, or none.",
               "enum": [
                 "normal",
                 "fast",
@@ -460,7 +448,7 @@
               "type": "string"
             },
             "to": {
-              "description": "Selector for the drag end node.",
+              "description": "End node selector.",
               "properties": {
                 "class": {
                   "type": "string"
@@ -484,7 +472,7 @@
                   "type": "string"
                 },
                 "within": {
-                  "description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}. A list row's label works too: the row holding it is searched.",
+                  "description": "Container: text/\"#res_id\" (row label works) or {text,desc,hint,text_regex,res_id,class}.",
                   "type": [
                     "string",
                     "object"
@@ -494,23 +482,18 @@
               "type": "object"
             },
             "to_node_id": {
-              "description": "End node_id from the latest tree.",
               "type": "integer"
             },
             "x1": {
-              "description": "Start X coordinate; pair with y1.",
               "type": "integer"
             },
             "x2": {
-              "description": "End X coordinate; pair with y2.",
               "type": "integer"
             },
             "y1": {
-              "description": "Start Y coordinate.",
               "type": "integer"
             },
             "y2": {
-              "description": "End Y coordinate.",
               "type": "integer"
             }
           },
@@ -519,19 +502,17 @@
         "name": "phone_drag"
       },
       {
-        "description": "Two-finger pinch-to-zoom gesture on maps, photos, WebViews or canvases. scale > 1 zooms in (spreads two fingers apart); scale < 1 zooms out (brings two fingers together). Centers on node_id, center_x/center_y, or the usable screen center by default.",
+        "description": "Two-finger pinch zoom (>1 zooms in, <1 zooms out; cannot be 1.0). Centers on node_id, center_x/center_y, or usable screen center.",
         "inputSchema": {
           "properties": {
             "center_x": {
-              "description": "Pinch center X; pair with center_y. Cannot combine with node_id.",
               "type": "integer"
             },
             "center_y": {
-              "description": "Pinch center Y.",
               "type": "integer"
             },
             "coord_space": {
-              "description": "Coordinate space for center_x/center_y: screen pixels (default) or pixels local to this client's latest JPEG.",
+              "description": "Default screen.",
               "enum": [
                 "screen",
                 "screenshot"
@@ -539,33 +520,33 @@
               "type": "string"
             },
             "duration_ms": {
-              "description": "Pinch duration in milliseconds (default 400, range 100-2000).",
+              "description": "Default 400 (100-2000).",
               "type": "integer"
             },
             "node_id": {
-              "description": "Center and bound the pinch inside this visible node from the latest tree.",
+              "description": "Do not combine with center_x/center_y.",
               "type": "integer"
             },
             "return_screenshot": {
-              "description": "After a sent action, wait for settling and include a fresh full-screen JPEG (Android 11+). Use screenshot.screenshot_id for the next image action. On screenshot_error the action was sent, so never repeat it just to get an image. Default false.",
+              "description": "Attach full-screen JPEG after sent action (Android 11+). Never repeat action on screenshot_error.",
               "type": "boolean"
             },
             "return_tree": {
-              "description": "Return the settled tree (default true). Set false with return_screenshot:true for image only.",
+              "description": "Default true.",
               "type": "boolean"
             },
             "scale": {
-              "description": "Zoom factor: >1 zooms in (spread), <1 zooms out (pinch). Cannot be 1.0.",
+              "description": ">1 zoom in, <1 zoom out (!= 1.0).",
               "maximum": 10,
               "minimum": 0.1,
               "type": "number"
             },
             "screenshot_id": {
-              "description": "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.",
+              "description": "JPEG id (requires coord_space:\"screenshot\").",
               "type": "string"
             },
             "settle": {
-              "description": "Screen settle wait: normal (default), fast (shorter wait, skips cursor glide delay, ignores content-only updates), or none (no settle wait). With return_tree:false, an explicit settle still waits without returning a tree.",
+              "description": "Settle wait: normal (default), fast, or none.",
               "enum": [
                 "normal",
                 "fast",
@@ -582,11 +563,10 @@
         "name": "phone_pinch"
       },
       {
-        "description": "Send a special key (Android 13+). Editor keys (enter, backspace, delete, tab, escape, move_home, move_end, page_up, page_down, select_all) require an active non-password text editor. D-pad keys (dpad_up, dpad_down, dpad_left, dpad_right, dpad_center) move the cursor in an active editor or navigate app focus when no editor is active. Refused on password fields, DroidPod's own UI and protected apps.",
+        "description": "Send special key (Android 13+): editor keys need an active non-password editor; dpad_* navigates editor or app focus. Refused on passwords/guards.",
         "inputSchema": {
           "properties": {
             "key": {
-              "description": "Special key to send.",
               "enum": [
                 "enter",
                 "backspace",
@@ -607,17 +587,17 @@
               "type": "string"
             },
             "repeat": {
-              "description": "Number of times to send the key (default 1, max 20; select_all cannot repeat).",
+              "description": "Default 1 (1-20; select_all cannot repeat).",
               "maximum": 20,
               "minimum": 1,
               "type": "integer"
             },
             "return_tree": {
-              "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
+              "description": "Default true.",
               "type": "boolean"
             },
             "settle": {
-              "description": "Screen settle wait: normal (default), fast (shorter wait, skips cursor glide delay, ignores content-only updates), or none (no settle wait). With return_tree:false, an explicit settle still waits without returning a tree.",
+              "description": "Settle wait: normal (default), fast, or none.",
               "enum": [
                 "normal",
                 "fast",
@@ -634,7 +614,7 @@
         "name": "phone_key"
       },
       {
-        "description": "Wait up to timeout_ms until every given condition holds, then return the screen: text is visible, text_gone is no longer visible, package is the foreground app, a node matching the selector keys (desc, hint, text_regex, res_id, class, within; with text too when one is given) is visible. Set exact:true to require exact (case-insensitive) text matching instead of substring matching. matched:false with budget_exhausted:true means it timed out. Use this instead of polling phone_get_tree. Plain text inside input fields does not count; a selector key such as hint or res_id can name a field.",
+        "description": "Wait up to timeout_ms until all conditions hold (text, text_gone, package, or selector keys). Plain text ignores input fields unless hint/res_id/class is given. Timeout returns matched:false.",
         "inputSchema": {
           "properties": {
             "class": {
@@ -644,25 +624,23 @@
               "type": "string"
             },
             "exact": {
-              "description": "Require an exact match (case-insensitive) for text / text_gone instead of a substring match. Default false.",
               "type": "boolean"
             },
             "hint": {
               "type": "string"
             },
             "package": {
-              "description": "Package that must be in the foreground.",
               "type": "string"
             },
             "res_id": {
               "type": "string"
             },
             "return_tree": {
-              "description": "Default true. false returns only matched / waited_ms.",
+              "description": "Default true.",
               "type": "boolean"
             },
             "settle": {
-              "description": "Screen settle wait: normal (default), fast (shorter wait, skips cursor glide delay, ignores content-only updates), or none (no settle wait). With return_tree:false, an explicit settle still waits without returning a tree.",
+              "description": "Settle wait: normal (default), fast, or none.",
               "enum": [
                 "normal",
                 "fast",
@@ -671,22 +649,20 @@
               "type": "string"
             },
             "text": {
-              "description": "Text or description that must be visible.",
               "type": "string"
             },
             "text_gone": {
-              "description": "Text or description that must have disappeared.",
               "type": "string"
             },
             "text_regex": {
               "type": "string"
             },
             "timeout_ms": {
-              "description": "Default 5000, max 10000.",
+              "description": "Default 5000 (max 10000).",
               "type": "integer"
             },
             "within": {
-              "description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}. A list row's label works too: the row holding it is searched.",
+              "description": "Container: text/\"#res_id\" (row label works) or {text,desc,hint,text_regex,res_id,class}.",
               "type": [
                 "string",
                 "object"
@@ -698,7 +674,7 @@
         "name": "phone_wait"
       },
       {
-        "description": "System action: back, home, recents, notifications (open the shade), quick_settings (open quick settings), dismiss_notifications (close the shade, Android 12+) or wake. wake reports honestly whether the screen came on and cannot unlock a locked phone.",
+        "description": "System action (back, home, recents, notifications, quick_settings, dismiss_notifications, wake). wake cannot unlock a locked phone.",
         "inputSchema": {
           "properties": {
             "action": {
@@ -714,11 +690,11 @@
               "type": "string"
             },
             "return_tree": {
-              "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
+              "description": "Default true.",
               "type": "boolean"
             },
             "settle": {
-              "description": "Screen settle wait: normal (default), fast (shorter wait, skips cursor glide delay, ignores content-only updates), or none (no settle wait). With return_tree:false, an explicit settle still waits without returning a tree.",
+              "description": "Settle wait: normal (default), fast, or none.",
               "enum": [
                 "normal",
                 "fast",
@@ -735,7 +711,7 @@
         "name": "phone_global_action"
       },
       {
-        "description": "List installed launchable apps (name and package), optionally filtered by query.",
+        "description": "List launchable apps (name, package), optionally filtered by query.",
         "inputSchema": {
           "properties": {
             "query": {
@@ -747,18 +723,18 @@
         "name": "phone_list_apps"
       },
       {
-        "description": "Launch an app by package or display name (e.g. \"com.android.chrome\" or \"Chrome\") and wait for it: launched tells whether it reached the foreground. Wakes the screen first; a locked phone gives not_sent / device_locked, several matching apps give ambiguous_app with candidates, and an app covered by Sensitive App Guard gives blocked_app.",
+        "description": "Launch app by package or display name and wait (reports launched). Refuses device_locked, ambiguous_app, blocked_app.",
         "inputSchema": {
           "properties": {
             "app": {
               "type": "string"
             },
             "return_tree": {
-              "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
+              "description": "Default true.",
               "type": "boolean"
             },
             "settle": {
-              "description": "Screen settle wait: normal (default), fast (shorter wait, skips cursor glide delay, ignores content-only updates), or none (no settle wait). With return_tree:false, an explicit settle still waits without returning a tree.",
+              "description": "Settle wait: normal (default), fast, or none.",
               "enum": [
                 "normal",
                 "fast",
@@ -775,19 +751,18 @@
         "name": "phone_open_app"
       },
       {
-        "description": "Open an http(s) URL with the phone's default handler and return the resulting screen. App schemes (e.g. geo: or spotify:) need allow_deep_link:true; intent:, file: and content: URLs are always refused.",
+        "description": "Open http(s) URL. App schemes need allow_deep_link:true; intent:/file:/content: and DroidPod's own host are refused.",
         "inputSchema": {
           "properties": {
             "allow_deep_link": {
-              "description": "Allow a non-http(s) app scheme.",
               "type": "boolean"
             },
             "return_tree": {
-              "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
+              "description": "Default true.",
               "type": "boolean"
             },
             "settle": {
-              "description": "Screen settle wait: normal (default), fast (shorter wait, skips cursor glide delay, ignores content-only updates), or none (no settle wait). With return_tree:false, an explicit settle still waits without returning a tree.",
+              "description": "Settle wait: normal (default), fast, or none.",
               "enum": [
                 "normal",
                 "fast",
@@ -807,11 +782,11 @@
         "name": "phone_open_url"
       },
       {
-        "description": "Recent notifications, captured in real time even with the screen off (chat messages included). Replyable ones carry a reply_key bound to that conversation. Notifications from apps covered by Sensitive App Guard are left out.",
+        "description": "Recent notifications (works screen-off; omits Sensitive App Guard apps). Replyable items carry reply_key.",
         "inputSchema": {
           "properties": {
             "limit": {
-              "description": "Default 30, max 100.",
+              "description": "Default 30 (max 100).",
               "type": "integer"
             },
             "only_replyable": {
@@ -826,22 +801,20 @@
         "name": "phone_notifications"
       },
       {
-        "description": "Reply through a notification's inline reply (RemoteInput) without opening the app or the screen. If the reply_key no longer names the same conversation the result is not_sent / notification_changed or notification_gone: read phone_notifications again. The same message to the same conversation within 60s is refused (duplicate_suspected) unless allow_duplicate. Pass a unique operation_id so a retry returns the first result instead of sending twice; an id is yours alone and stands for one message, so reusing it for another message gives not_sent / operation_id_conflict. app_acknowledged tells whether the app updated its notification within 2s of delivery.",
+        "description": "Inline reply via reply_key without opening the app. Pass a unique operation_id for idempotent retries (reusing for another message -> operation_id_conflict). Refuses notification_changed, notification_gone, duplicate_suspected.",
         "inputSchema": {
           "properties": {
             "allow_duplicate": {
-              "description": "Send even if this exact message just went to the same conversation.",
               "type": "boolean"
             },
             "message": {
               "type": "string"
             },
             "operation_id": {
-              "description": "Idempotency key chosen by the caller.",
+              "description": "Idempotency key.",
               "type": "string"
             },
             "reply_key": {
-              "description": "From phone_notifications.",
               "type": "string"
             }
           },
@@ -854,7 +827,7 @@
         "name": "phone_reply_notification"
       },
       {
-        "description": "Collect the rows of a scrolling list in one call: reads the visible rows, scrolls, and merges each new screen with the last one (rows already seen are not repeated, repeated short texts in new rows are kept) until the list ends, max_scrolls or max_items is reached, a stop condition matches, or the foreground app changes (stopped_by app_changed: it never scrolls another app). Returns items[] {text, desc, res_id, class, bounds, group?} in on-screen order, count, scrolls, reached_end, stopped_by and truncated. Rows of apps protected by Sensitive App Guard are never read.",
+        "description": "Scroll and merge a list in one call -> items[], count, scrolls, reached_end, stopped_by, truncated. Stops on app_changed, guards, limits, or stop conditions.",
         "inputSchema": {
           "properties": {
             "direction": {
@@ -866,34 +839,32 @@
               "type": "string"
             },
             "exact": {
-              "description": "With stop_on_text: exact (case-insensitive) match. Default false.",
               "type": "boolean"
             },
             "group_selector": {
-              "description": "Rows matching this (a text, or {text, desc, text_regex, res_id, class}) are section headers such as dates: they are not returned as items, and the rows after one carry its text as group.",
+              "description": "Section header selector.",
               "type": [
                 "string",
                 "object"
               ]
             },
             "item_res_id": {
-              "description": "Only rows with this resource id; their text is the row's labels joined with \" | \".",
               "type": "string"
             },
             "max_items": {
-              "description": "Default 100, 1-500.",
+              "description": "Default 100 (1-500).",
               "type": "integer"
             },
             "max_scrolls": {
-              "description": "Default 10, 0-30.",
+              "description": "Default 10 (0-30).",
               "type": "integer"
             },
             "return_tree": {
-              "description": "Default false. true attaches the final screen.",
+              "description": "Default false.",
               "type": "boolean"
             },
             "settle": {
-              "description": "Screen settle wait: normal (default), fast (shorter wait, skips cursor glide delay, ignores content-only updates), or none (no settle wait). With return_tree:false, an explicit settle still waits without returning a tree.",
+              "description": "Settle wait: normal (default), fast, or none.",
               "enum": [
                 "normal",
                 "fast",
@@ -902,15 +873,13 @@
               "type": "string"
             },
             "stop_on_text": {
-              "description": "Stop after the screen where a row shows this text.",
               "type": "string"
             },
             "stop_regex": {
-              "description": "Stop after the screen where a row matches this Java regular expression.",
               "type": "string"
             },
             "within": {
-              "description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}. A list row's label works too: the row holding it is searched.",
+              "description": "Container: text/\"#res_id\" (row label works) or {text,desc,hint,text_regex,res_id,class}.",
               "type": [
                 "string",
                 "object"
@@ -922,23 +891,22 @@
         "name": "phone_read_list"
       },
       {
-        "description": "Run a synchronous JavaScript (ES5.1+, no async) on the phone in one call; `return` gives result. Use it once the path is known, for multi-step flows, loops and branching; under the default run_approve_save policy it runs at once. Globals: status(), read(opts) (screen json, nodes[]), find(selector, opts) -> {count, matches[]} (each node's own text/desc; read() folds a row's labels into 'a | b'), click(target, opts), type(text, opts), scroll(direction|opts, opts), drag(opts), pinch(scale|opts, opts), key(name, opts), wait(text|selector, opts), globalAction(name, opts), openApp(app, opts), openUrl(url, opts), apps(query), notifications(opts), replyNotification(opts), readList(opts), readField(selector, {take, regex, index}), sleep(ms <= 5000), log()/console.log(), output(key, value), args. Take screenshots outside the script with phone_screenshot or return_screenshot:true on phone_click/phone_drag/phone_pinch. click supports double_click and long_click; click, scroll, drag and pinch accept coord_space and screenshot_id. type accepts ime_fallback. A selector is a text string or {text, desc, hint, text_regex, res_id, class, within, index}. Inputs wait for the settled tree; pass {return_tree:false} for taps that change no screen, {return_tree:false, settle:\"fast\"} to settle intermediate steps without returning a tree, or {settle:\"fast\"|\"none\"} for faster steps. Return the final state (return read(), or the last click()). A failing step throws an Error with code/outcome/hint/result you may catch (e.g. optional popups). The script stops for good on timeout, pause, an unknown outcome, the input cap, or blocked_app / protected_ui / device_locked / insufficient_scope. Returns {ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?, failed_call?, screen_summary?}; outcome covers inputs only (not_sent: none was delivered, also after a successful read-only script). With phone:read only, input functions fail with insufficient_scope. The owner's script policy may answer script_policy_blocked with an approval_url for the user; retry with approval_id once they approve.",
+        "description": "Run sync JS (ES5.1+, no async) in one call; `return` sets result. Globals: status, read (unwrapped JSON nodes[].node_id), find, readField, click, type (selector in target), scroll, drag, pinch, key, wait (return_tree:false; throws wait_timeout), globalAction, openApp, openUrl, apps, notifications, replyNotification, readList, sleep, log/console.log, output, args. Pass settle:\"fast\"|\"none\" for faster steps. Non-fatal errors throw catchable Error; timeout, pause, unknown outcome, action cap, and guards abort immediately. `outcome` tracks inputs only (not_sent on read-only success). On approval_url, share link and retry with approval_id. Read droidpod://script-api (or droidpod skill) for full signatures and patterns.",
         "inputSchema": {
           "properties": {
             "approval_id": {
-              "description": "From an earlier script_policy_blocked answer, after the user approved it.",
               "type": "string"
             },
             "args": {
-              "description": "Values the script reads as the frozen global `args`.",
+              "description": "Frozen global `args`.",
               "type": "object"
             },
             "code": {
-              "description": "Script body (max 32 KiB). Top-level return is allowed.",
+              "description": "JS body (<= 32 KiB).",
               "type": "string"
             },
             "timeout_ms": {
-              "description": "Default 30000, max 60000.",
+              "description": "Default 30000 (max 60000).",
               "type": "integer"
             }
           },
@@ -950,21 +918,21 @@
         "name": "phone_script"
       },
       {
-        "description": "Run a saved script by name (see phone_scripts) with the same API and result as phone_script. It must be enabled and approved by the owner; otherwise the answer carries an approval_url for the user, and you retry with approval_id.",
+        "description": "Run saved script by name (same API/result as phone_script). Unapproved/disabled scripts return approval_url; retry with approval_id.",
         "inputSchema": {
           "properties": {
             "approval_id": {
               "type": "string"
             },
             "args": {
-              "description": "Values the script reads as the frozen global `args`.",
+              "description": "Frozen global `args`.",
               "type": "object"
             },
             "name": {
               "type": "string"
             },
             "timeout_ms": {
-              "description": "Default 30000, max 60000.",
+              "description": "Default 30000 (max 60000).",
               "type": "integer"
             }
           },
@@ -976,7 +944,7 @@
         "name": "phone_run_script"
       },
       {
-        "description": "Manage saved scripts. list and get read them (get includes code). save {name, code, description} and delete {name} need phone:control and, unless the owner's policy is full, the owner's approval: the answer then carries an approval_url for the user, and you retry with approval_id. Names match ^[a-z0-9][a-z0-9_-]{0,63}$.",
+        "description": "Manage saved scripts (list, get, save, delete). save/delete need phone:control and owner approval unless policy is full. Name: ^[a-z0-9][a-z0-9_-]{0,63}$.",
         "inputSchema": {
           "properties": {
             "action": {
@@ -996,7 +964,7 @@
               "type": "string"
             },
             "description": {
-              "description": "Up to 500 characters; default: the code's first // comment.",
+              "description": "<= 500 chars.",
               "type": "string"
             },
             "name": {

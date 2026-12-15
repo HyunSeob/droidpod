@@ -3,11 +3,15 @@
   "jsonrpc": "2.0",
   "result": {
     "capabilities": {
+      "resources": {
+        "listChanged": false,
+        "subscribe": false
+      },
       "tools": {
         "listChanged": false
       }
     },
-    "instructions": "DroidPod drives a real Android phone. Input tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix the `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check the screen or `phone_status.last_actions` first, never blindly resend). Screens come as a compact tree, one line per node: `[node_id] Class \"text\" #res_id flags [l,t,r,b]`. Input tools already return the settled tree (`return_tree:false` skips it; `settle:\"fast\"|\"none\"` speeds up rapid steps). A `node_id` is valid only for the latest tree; an old one fails with `stale_node`. Use `phone_wait` instead of polling and `phone_read_list` to collect a whole list. `phone_reply_notification` answers without opening the app; an `operation_id` makes retries idempotent. For multi-step flows run one JavaScript `phone_script` (or a saved `phone_run_script`); if it returns `approval_url`, give it to the user and retry with `approval_id`.",
+    "instructions": "DroidPod drives a real Android phone. Inputs return `outcome`: `sent` (once), `not_sent` (fix `error_code`/`hint`, retry) or `unknown` (check screen or `phone_status.last_actions`, never blindly resend). Trees list `[node_id] Class \"text\" #res_id flags [l,t,r,b]`; inputs already return the settled tree (`return_tree:false` skips it; `settle:\"fast\"|\"none\"` speeds up rapid steps). `node_id` is valid only for the latest tree (`stale_node` otherwise). Selectors use `{text,desc,hint,text_regex,res_id,class,within,index}` (nested under `target` in `phone_type`); unknown/conflicting args fail with `invalid_args`. Prefer `phone_wait` over polling, `phone_read_list` for lists, `phone_reply_notification` with a unique `operation_id`, and `phone_script`/`phone_run_script` for multi-step flows (on `approval_url`, share link and retry with `approval_id`). For workflows and full script API, load the `droidpod` skill (if available) or read MCP resources `droidpod://guide` and `droidpod://script-api`.",
     "protocolVersion": "2025-03-26",
     "serverInfo": {
       "description": "Turn a spare Android phone into a remote MCP server. Read screens, operate apps, reply to alerts.",

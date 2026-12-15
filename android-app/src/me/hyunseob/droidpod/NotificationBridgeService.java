@@ -12,6 +12,7 @@ import android.service.notification.StatusBarNotification;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -411,7 +412,11 @@ public class NotificationBridgeService extends NotificationListenerService {
      *
      * @param client the paired client that is calling, as tsfunnel names it
      */
+    private static final Set<String> REPLY_KEYS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "reply_key", "message", "operation_id", "allow_duplicate")));
+
     public JSONObject reply(JSONObject p, String client) throws Exception {
+        PhoneAccessibilityService.rejectUnknownKeys(p, REPLY_KEYS, true, "phone_reply_notification", null);
         String opId = p.optString("operation_id", "").trim();
         if (opId.isEmpty()) return doReply(p);
 

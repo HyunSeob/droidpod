@@ -696,6 +696,9 @@ func TestHealthRequiresAuthForPhoneStatus(t *testing.T) {
 		if _, leaked := out["bridgeError"]; leaked {
 			t.Fatalf("unauthenticated %s leaked bridgeError: %v", path, out)
 		}
+		if _, leaked := out["resources"]; leaked {
+			t.Fatalf("unauthenticated %s leaked resources: %v", path, out)
+		}
 	}
 
 	// A made-up token is as good as none.
@@ -712,6 +715,9 @@ func TestHealthRequiresAuthForPhoneStatus(t *testing.T) {
 	phone, _ := authed["phone"].(map[string]any)
 	if phone["model"] != "M2102J20SG" {
 		t.Fatalf("authenticated /health missing phone status: %v", authed)
+	}
+	if res, _ := authed["resources"].([]any); len(res) != 2 || res[0] != "droidpod://guide" || res[1] != "droidpod://script-api" {
+		t.Fatalf("authenticated /health missing resources: %v", authed["resources"])
 	}
 }
 

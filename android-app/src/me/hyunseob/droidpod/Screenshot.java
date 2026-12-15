@@ -7,6 +7,10 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.util.Base64;
 import java.io.ByteArrayOutputStream;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import org.json.JSONObject;
 
@@ -14,7 +18,6 @@ import org.json.JSONObject;
 final class Screenshot {
     static final int DEFAULT_MAX_WIDTH = 720;
     private static final int MAX_CROP_HEIGHT = 2400;
-
     /** Display and window state a screenshot's coordinates belong to. */
     static final class ScreenContext {
         final int width, height, rotation, windowId;
@@ -33,6 +36,11 @@ final class Screenshot {
         }
     }
 
+    private static final Set<String> SHOT_KEYS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "max_width", "quality", "grid", "grid_step", "center_x", "center_y", "zoom",
+            "coord_space", "screenshot_id", "crop")));
+    private static final Set<String> CROP_KEYS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "x", "y", "width", "height", "coord_space", "screenshot_id")));
     final String id = UUID.randomUUID().toString();
     final int screenWidth, screenHeight, width, height, step, rotation, windowId;
     final String fgPkg;
@@ -77,6 +85,7 @@ final class Screenshot {
 
     static Screenshot create(ScreenContext ctx, JSONObject p, Screenshot last) throws BridgeException {
         int w = ctx.width, h = ctx.height;
+        PhoneAccessibilityService.rejectUnknownKeys(p, SHOT_KEYS, false, "phone_screenshot", null);
         if (!p.isNull("grid") && !(p.opt("grid") instanceof Boolean)) {
             throw BridgeException.failed("invalid_args", "grid must be a boolean.");
         }
@@ -96,6 +105,7 @@ final class Screenshot {
         } else if (!p.isNull("crop")) {
             JSONObject c = p.optJSONObject("crop");
             if (c == null) throw BridgeException.failed("invalid_args", "crop needs x, y, width and height.");
+            PhoneAccessibilityService.rejectUnknownKeys(c, CROP_KEYS, false, "phone_screenshot.crop", null);
             boolean image = forCoordinates(last, p, c, ctx) != null;
             int maxX = image ? last.width : w;
             int maxY = image ? last.height : h;

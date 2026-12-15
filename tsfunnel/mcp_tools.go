@@ -2,13 +2,12 @@ package main
 
 // mcpInstructions is sent once at initialize; keep it within 150 words.
 const mcpInstructions = "DroidPod drives a real Android phone. " +
-	"Input tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix the `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check the screen or `phone_status.last_actions` first, never blindly resend). " +
-	"Screens come as a compact tree, one line per node: `[node_id] Class \"text\" #res_id flags [l,t,r,b]`. " +
-	"Input tools already return the settled tree (`return_tree:false` skips it; `settle:\"fast\"|\"none\"` speeds up rapid steps). " +
-	"A `node_id` is valid only for the latest tree; an old one fails with `stale_node`. " +
-	"Use `phone_wait` instead of polling and `phone_read_list` to collect a whole list. " +
-	"`phone_reply_notification` answers without opening the app; an `operation_id` makes retries idempotent. " +
-	"For multi-step flows run one JavaScript `phone_script` (or a saved `phone_run_script`); if it returns `approval_url`, give it to the user and retry with `approval_id`."
+	"Inputs return `outcome`: `sent` (once), `not_sent` (fix `error_code`/`hint`, retry) or `unknown` (check screen or `phone_status.last_actions`, never blindly resend). " +
+	"Trees list `[node_id] Class \"text\" #res_id flags [l,t,r,b]`; inputs already return the settled tree (`return_tree:false` skips it; `settle:\"fast\"|\"none\"` speeds up rapid steps). " +
+	"`node_id` is valid only for the latest tree (`stale_node` otherwise). " +
+	"Selectors use `{text,desc,hint,text_regex,res_id,class,within,index}` (nested under `target` in `phone_type`); unknown/conflicting args fail with `invalid_args`. " +
+	"Prefer `phone_wait` over polling, `phone_read_list` for lists, `phone_reply_notification` with a unique `operation_id`, and `phone_script`/`phone_run_script` for multi-step flows (on `approval_url`, share link and retry with `approval_id`). " +
+	"For workflows and full script API, load the `droidpod` skill (if available) or read MCP resources `droidpod://guide` and `droidpod://script-api`."
 
 type toolSpec struct {
 	action   string
@@ -77,14 +76,14 @@ func enumProp(desc string, values ...string) map[string]any {
 	return p
 }
 
-var screenshotIDProp = prop("string", "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.")
-var returnTreeProp = prop("boolean", "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.")
-var settleProp = enumProp("Screen settle wait: normal (default), fast (shorter wait, skips cursor glide delay, ignores content-only updates), or none (no settle wait). With return_tree:false, an explicit settle still waits without returning a tree.", "normal", "fast", "none")
-var returnScreenshotProp = prop("boolean", "After a sent action, wait for settling and include a fresh full-screen JPEG (Android 11+). Use screenshot.screenshot_id for the next image action. On screenshot_error the action was sent, so never repeat it just to get an image. Default false.")
+var screenshotIDProp = prop("string", "JPEG id (requires coord_space:\"screenshot\").")
+var returnTreeProp = prop("boolean", "Default true.")
+var settleProp = enumProp("Settle wait: normal (default), fast, or none.", "normal", "fast", "none")
+var returnScreenshotProp = prop("boolean", "Attach full-screen JPEG after sent action (Android 11+). Never repeat action on screenshot_error.")
 
 // withinProp limits a selector to the inside of a container.
 var withinProp = map[string]any{
-	"description": "Only match inside this container: a string matched against an ancestor's text or description (or \"#res_id\"), or an object {text, desc, res_id, class}. A list row's label works too: the row holding it is searched.",
+	"description": "Container: text/\"#res_id\" (row label works) or {text,desc,hint,text_regex,res_id,class}.",
 	"type":        []string{"string", "object"},
 }
 
@@ -105,178 +104,178 @@ func selectorProp(desc string) map[string]any {
 	}
 }
 
-var scriptArgsProp = map[string]any{"type": "object", "description": "Values the script reads as the frozen global `args`."}
+var scriptArgsProp = map[string]any{"type": "object", "description": "Frozen global `args`."}
 
 var mcpTools = []map[string]any{
 	{
 		"name":        "phone_status",
-		"description": "Phone state: screen_on, is_locked, ime_visible, screen_size, foreground_package, top windows, service health (accessibility_enabled, notification_listener_enabled, battery_optimization_ignored, post_notifications_granted, plus issues[] with code and user_action only when a permission or setup check needs user attention), sensitive_app_active (the foreground app is protected by Sensitive App Guard and cannot be read or touched), screen_lease (present while a client holds the screen lease, with owner, mine, in_flight and expires_in_ms), scripts (policy, effective_policy, saved_count), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
+		"description": "Phone & service state (screen/lock/IME/foreground/windows/issues/guard/lease/scripts/last_actions). Check last_actions after `unknown` before retrying.",
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
 		"name":        "phone_get_tree",
-		"description": "The current screen as a compact tree, one line per node: [node_id] Class \"text\" desc=\"…\" hint=\"…\" #res_id flags [left,top,right,bottom]. Labels inside a clickable row are folded into that row's line. Password values are never shown. node_ids are valid only until the next tree is returned, and every input tool returns one, so this is rarely needed right after an input.",
+		"description": "Current screen tree (passwords hidden; JSON returns nodes[].node_id). Rarely needed right after an input tool.",
 		"inputSchema": schema(nil, map[string]any{
-			"format":           enumProp("compact (default) or json (one object per node).", "compact", "json"),
-			"only_interactive": prop("boolean", "Default true: interactive or labeled nodes only. false also lists bare containers."),
-			"max_nodes":        prop("integer", "Default 120 (10-300). Over the cap, text-only nodes are dropped first and truncated=true."),
+			"format":           enumProp("Default compact.", "compact", "json"),
+			"only_interactive": prop("boolean", "Default true."),
+			"max_nodes":        prop("integer", "Default 120 (10-300)."),
 			"settle":           settleProp,
 		}),
 	},
 	{
 		"name":        "phone_screenshot",
-		"description": "Visual fallback: a JPEG of the screen, for when the tree is empty or not enough (canvas, WebView, images). Zoom with center_x, center_y and zoom, or specify crop. Each capture replaces this client's previous image and is invalidated if screen size, orientation, foreground app or active window changes. For phone_click, phone_scroll, phone_drag or phone_pinch, pass image pixels with coord_space:\"screenshot\" and the returned screenshot_id.",
+		"description": "Visual fallback JPEG (canvas/WebView). Optional grid, centered zoom (center_x/center_y/zoom), or crop (not both). Reuse screenshot_id with coord_space:\"screenshot\" (invalidated on size/orientation/app/window change).",
 		"inputSchema": schema(nil, map[string]any{
-			"max_width":     prop("integer", "Max width in pixels (default 720, clamped to 240-1080)."),
-			"quality":       prop("integer", "JPEG quality 30-95 (default 75)."),
-			"grid_step":     map[string]any{"type": "integer", "minimum": 10, "maximum": 200, "description": "Grid spacing in returned image pixels (10-200). Enables the grid. Omit for automatic spacing with grid:true."},
-			"center_x":      prop("integer", "Zoom center X. Supply center_y and zoom too. Do not combine with crop."),
-			"center_y":      prop("integer", "Zoom center Y in the same coordinate space as center_x."),
-			"zoom":          map[string]any{"type": "number", "minimum": 1, "maximum": 16, "description": "Divide the source width and height by this factor (1–16). Near edges the region shifts inward. Read the returned crop in screen pixels."},
-			"coord_space":   enumProp("Zoom center in screen pixels (default) or the latest JPEG. With screenshot, zoom is relative to that image, even a crop.", "screen", "screenshot"),
+			"max_width":     prop("integer", "Default 720 (240-1080)."),
+			"quality":       prop("integer", "30-95 (default 75)."),
+			"grid":          prop("boolean", "Image-pixel grid."),
+			"grid_step":     map[string]any{"type": "integer", "minimum": 10, "maximum": 200},
+			"center_x":      prop("integer", "Zoom center X."),
+			"center_y":      prop("integer", "Zoom center Y."),
+			"zoom":          map[string]any{"type": "number", "minimum": 1, "maximum": 16},
+			"coord_space":   enumProp("Default screen.", "screen", "screenshot"),
 			"screenshot_id": screenshotIDProp,
 			"crop": map[string]any{
-				"type":        "object",
-				"description": "Zoom into a rectangle, scaled to max_width with height capped at 2400. Use coord_space:screenshot inside crop for the last JPEG. Click using coordinates local to the new image.",
-				"required":    []string{"x", "y", "width", "height"},
+				"type":     "object",
+				"required": []string{"x", "y", "width", "height"},
 				"properties": map[string]any{
-					"x":             map[string]any{"type": "integer", "minimum": 0, "description": "Left edge."},
-					"y":             map[string]any{"type": "integer", "minimum": 0, "description": "Top edge."},
+					"x":             map[string]any{"type": "integer", "minimum": 0},
+					"y":             map[string]any{"type": "integer", "minimum": 0},
 					"width":         map[string]any{"type": "integer", "minimum": 1},
 					"height":        map[string]any{"type": "integer", "minimum": 1},
+					"coord_space":   enumProp("Default screen.", "screen", "screenshot"),
 					"screenshot_id": screenshotIDProp,
-					"coord_space":   enumProp("Rectangle in screen pixels (default) or pixels of this client's last screenshot.", "screen", "screenshot"),
 				},
 			},
-			"grid": prop("boolean", "Label the returned JPEG in image pixels. Default false, or true when grid_step is supplied."),
 		}),
 	},
 	{
 		"name":        "phone_click",
-		"description": "Click one target, delivered exactly once. Select by node_id (preferred), x/y, or a selector: text, desc, text_regex, res_id, class, within, index (all given keys must match). When several distinct targets match and no index is given nothing is clicked: the result is not_sent / ambiguous_selector with candidates[].node_id to choose from. Returns the settled screen with window_changed and app_changed, which describe what the click led to and are not errors.",
+		"description": "Click once by one mode only: node_id (preferred), selector (text/desc/hint/text_regex/res_id/class + within/index), or x/y. Multiple matches without index return ambiguous_selector with candidates[].node_id.",
 		"inputSchema": schema(nil, map[string]any{
-			"node_id":           prop("integer", "node_id from the latest tree."),
-			"text":              prop("string", "Visible text or content description; an exact (case-insensitive) match wins over a substring match."),
-			"desc":              prop("string", "Content description; exact match wins over substring."),
-			"text_regex":        prop("string", "Java regular expression searched in the text or description."),
-			"res_id":            prop("string", "Resource id, short (\"send\") or full (\"pkg:id/send\")."),
-			"class":             prop("string", "Class name, short (\"EditText\") or full."),
+			"node_id":           prop("integer", ""),
+			"text":              prop("string", ""),
+			"desc":              prop("string", ""),
+			"hint":              prop("string", ""),
+			"text_regex":        prop("string", ""),
+			"res_id":            prop("string", ""),
+			"class":             prop("string", ""),
 			"within":            withinProp,
-			"index":             prop("integer", "0-based index among the matches in reading order (top to bottom, then left to right)."),
+			"index":             prop("integer", "0-based reading order."),
 			"x":                 prop("integer", ""),
 			"y":                 prop("integer", ""),
+			"coord_space":       enumProp("Default screen.", "screen", "screenshot"),
 			"screenshot_id":     screenshotIDProp,
-			"coord_space":       enumProp("What x/y are measured in: screen pixels (default) or pixels of this client's latest image, relative to its top-left even for a crop.", "screen", "screenshot"),
-			"long_click":        prop("boolean", "Long-press the target. Cannot be combined with double_click."),
-			"double_click":      prop("boolean", "Double-tap the target in a single gesture. Cannot be combined with long_click."),
+			"long_click":        prop("boolean", "Do not combine with double_click."),
+			"double_click":      prop("boolean", "Do not combine with long_click."),
 			"return_screenshot": returnScreenshotProp,
-			"return_tree":       prop("boolean", "Return the settled tree (default true). Set false with return_screenshot:true for image only."),
+			"return_tree":       returnTreeProp,
 			"settle":            settleProp,
 		}),
 	},
 	{
 		"name":        "phone_type",
-		"description": "Set the text of the focused input field, of node_id, or of the field the target selector names (any Unicode text). Replaces text by default; append:true adds to it. Node edits report value and any prior value_before except passwords. Check value_matches (null if unverified, length only for password nodes). submit:true then triggers the field's IME action (search/go/send/done), and text may be omitted for node-based submission only. If submit_sent is true, do not repeat just because submit_effect is none_observed. A multiline chat box has no IME action: you get submit_sent:false with submit_reason:\"no_ime_action\", so click the app's send button. With no focused field the default is not_sent / no_focused_field with candidates.",
+		"description": "Type Unicode text into focused field, node_id, or target selector (put selector keys inside target, never top-level). Replaces unless append:true. Check value_matches; never resend if submit_sent:true; on no_ime_action click Send.",
 		"inputSchema": schema(nil, map[string]any{
-			"text":         prop("string", "Text to enter. Required for direct IME input. Optional for submit on an editable node."),
-			"node_id":      prop("integer", "Input field from the latest tree. Default: the focused field."),
-			"target":       selectorProp("Selector for the input field instead of node_id: {text, desc, hint, text_regex, res_id, class, within, index}."),
-			"append":       prop("boolean", "Add to the existing text instead of replacing it."),
-			"ime_fallback": prop("boolean", "Opt in on Android 13+ when the keyboard is visible but there is no editable node. Omit node_id and target. Requires text and a verifiable non-password text editor. ime_direct omits values and submits only verified edits. Default false."),
-			"submit":       prop("boolean", "Trigger the field's IME action after typing."),
+			"text":         prop("string", "Optional only for node-based submit:true."),
+			"node_id":      prop("integer", "Do not combine with target."),
+			"target":       selectorProp("Input field selector."),
+			"append":       prop("boolean", ""),
+			"ime_fallback": prop("boolean", "Android 13+ direct IME fallback when no editable node exists (omit node_id/target; non-password)."),
+			"submit":       prop("boolean", "Trigger IME action."),
 			"return_tree":  returnTreeProp,
 			"settle":       settleProp,
 		}),
 	},
 	{
 		"name":        "phone_scroll",
-		"description": "Scroll by direction (\"down\" reveals content further down), optionally inside the scrollable node_id. With until_text it keeps scrolling until that text is visible (found:true, match.node_id), the list ends (reached_end) or max_scrolls / the 12s budget runs out (budget_exhausted); text inside input fields does not count. Or swipe with x1,y1,x2,y2 in screen pixels or the latest JPEG.",
+		"description": "Scroll by direction (optionally node_id or until_text -> found/match.node_id) OR swipe by x1,y1,x2,y2 — do not mix modes.",
 		"inputSchema": schema(nil, map[string]any{
 			"direction":     enumProp("Default down.", "down", "up", "left", "right"),
-			"node_id":       prop("integer", "Scrollable node from the latest tree. Default: the largest one."),
-			"until_text":    prop("string", "Stop as soon as this text (or description) is visible."),
-			"exact":         prop("boolean", "With until_text: require an exact match (case-insensitive) instead of a substring match. Default false."),
-			"max_scrolls":   prop("integer", "With until_text: default 8, max 25."),
-			"screenshot_id": screenshotIDProp,
-			"coord_space":   enumProp("Swipe endpoints in screen pixels (default) or pixels local to the latest JPEG, including crops.", "screen", "screenshot"),
-			"x1":            prop("integer", "Coordinate swipe start x; use with y1, x2, y2 instead of direction."),
+			"node_id":       prop("integer", "Scrollable node_id."),
+			"until_text":    prop("string", "Scroll until visible (ignores input fields)."),
+			"exact":         prop("boolean", ""),
+			"max_scrolls":   prop("integer", "Default 8 (max 25)."),
+			"x1":            prop("integer", ""),
 			"y1":            prop("integer", ""),
 			"x2":            prop("integer", ""),
 			"y2":            prop("integer", ""),
-			"duration_ms":   prop("integer", "Coordinate swipe duration (default 300, max 3000)."),
+			"duration_ms":   prop("integer", "Default 300 (max 3000)."),
+			"coord_space":   enumProp("Default screen.", "screen", "screenshot"),
+			"screenshot_id": screenshotIDProp,
 			"return_tree":   returnTreeProp,
 			"settle":        settleProp,
 		}),
 	},
 	{
 		"name":        "phone_drag",
-		"description": "Press and drag from a start target (from_node_id, from selector, or x1/y1) to an end target (to_node_id, to selector, or x2/y2). By default holds 500ms before moving so Android recognizes long-press drags (list reordering, moving icons); set hold_ms:0 for immediate drags such as sliders or canvases.",
+		"description": "Drag from one start (from_node_id, from selector, or x1/y1) to one end (to_node_id, to selector, or x2/y2). Default hold_ms:500 for long-press drags; hold_ms:0 for sliders/canvases.",
 		"inputSchema": schema(nil, map[string]any{
-			"from_node_id":      prop("integer", "Start node_id from the latest tree."),
-			"from":              selectorProp("Selector for the drag start node."),
-			"x1":                prop("integer", "Start X coordinate; pair with y1."),
-			"y1":                prop("integer", "Start Y coordinate."),
-			"to_node_id":        prop("integer", "End node_id from the latest tree."),
-			"to":                selectorProp("Selector for the drag end node."),
-			"x2":                prop("integer", "End X coordinate; pair with y2."),
-			"y2":                prop("integer", "End Y coordinate."),
-			"coord_space":       enumProp("Coordinate space for x1/y1 and/or x2/y2: screen pixels (default) or pixels local to this client's latest JPEG.", "screen", "screenshot"),
+			"from_node_id":      prop("integer", ""),
+			"from":              selectorProp("Start node selector."),
+			"x1":                prop("integer", ""),
+			"y1":                prop("integer", ""),
+			"to_node_id":        prop("integer", ""),
+			"to":                selectorProp("End node selector."),
+			"x2":                prop("integer", ""),
+			"y2":                prop("integer", ""),
+			"coord_space":       enumProp("Default screen.", "screen", "screenshot"),
 			"screenshot_id":     screenshotIDProp,
-			"hold_ms":           prop("integer", "Milliseconds to hold at start before moving (default 500, range 0-3000). Use 0 for immediate slider/canvas drags."),
-			"duration_ms":       prop("integer", "Movement duration in milliseconds after hold (default 500, range 50-5000)."),
+			"hold_ms":           prop("integer", "Default 500 (0-3000)."),
+			"duration_ms":       prop("integer", "Default 500 (50-5000)."),
 			"return_screenshot": returnScreenshotProp,
-			"return_tree":       prop("boolean", "Return the settled tree (default true). Set false with return_screenshot:true for image only."),
+			"return_tree":       returnTreeProp,
 			"settle":            settleProp,
 		}),
 	},
 	{
 		"name":        "phone_pinch",
-		"description": "Two-finger pinch-to-zoom gesture on maps, photos, WebViews or canvases. scale > 1 zooms in (spreads two fingers apart); scale < 1 zooms out (brings two fingers together). Centers on node_id, center_x/center_y, or the usable screen center by default.",
+		"description": "Two-finger pinch zoom (>1 zooms in, <1 zooms out; cannot be 1.0). Centers on node_id, center_x/center_y, or usable screen center.",
 		"inputSchema": schema([]string{"scale"}, map[string]any{
-			"scale":             map[string]any{"type": "number", "minimum": 0.1, "maximum": 10, "description": "Zoom factor: >1 zooms in (spread), <1 zooms out (pinch). Cannot be 1.0."},
-			"node_id":           prop("integer", "Center and bound the pinch inside this visible node from the latest tree."),
-			"center_x":          prop("integer", "Pinch center X; pair with center_y. Cannot combine with node_id."),
-			"center_y":          prop("integer", "Pinch center Y."),
-			"coord_space":       enumProp("Coordinate space for center_x/center_y: screen pixels (default) or pixels local to this client's latest JPEG.", "screen", "screenshot"),
+			"scale":             map[string]any{"type": "number", "minimum": 0.1, "maximum": 10, "description": ">1 zoom in, <1 zoom out (!= 1.0)."},
+			"node_id":           prop("integer", "Do not combine with center_x/center_y."),
+			"center_x":          prop("integer", ""),
+			"center_y":          prop("integer", ""),
+			"coord_space":       enumProp("Default screen.", "screen", "screenshot"),
 			"screenshot_id":     screenshotIDProp,
-			"duration_ms":       prop("integer", "Pinch duration in milliseconds (default 400, range 100-2000)."),
+			"duration_ms":       prop("integer", "Default 400 (100-2000)."),
 			"return_screenshot": returnScreenshotProp,
-			"return_tree":       prop("boolean", "Return the settled tree (default true). Set false with return_screenshot:true for image only."),
+			"return_tree":       returnTreeProp,
 			"settle":            settleProp,
 		}),
 	},
 	{
 		"name":        "phone_key",
-		"description": "Send a special key (Android 13+). Editor keys (enter, backspace, delete, tab, escape, move_home, move_end, page_up, page_down, select_all) require an active non-password text editor. D-pad keys (dpad_up, dpad_down, dpad_left, dpad_right, dpad_center) move the cursor in an active editor or navigate app focus when no editor is active. Refused on password fields, DroidPod's own UI and protected apps.",
+		"description": "Send special key (Android 13+): editor keys need an active non-password editor; dpad_* navigates editor or app focus. Refused on passwords/guards.",
 		"inputSchema": schema([]string{"key"}, map[string]any{
-			"key":         enumProp("Special key to send.", "enter", "backspace", "delete", "tab", "escape", "move_home", "move_end", "page_up", "page_down", "select_all", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "dpad_center"),
-			"repeat":      map[string]any{"type": "integer", "minimum": 1, "maximum": 20, "description": "Number of times to send the key (default 1, max 20; select_all cannot repeat)."},
+			"key":         enumProp("", "enter", "backspace", "delete", "tab", "escape", "move_home", "move_end", "page_up", "page_down", "select_all", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "dpad_center"),
+			"repeat":      map[string]any{"type": "integer", "minimum": 1, "maximum": 20, "description": "Default 1 (1-20; select_all cannot repeat)."},
 			"return_tree": returnTreeProp,
 			"settle":      settleProp,
 		}),
 	},
 	{
 		"name":        "phone_wait",
-		"description": "Wait up to timeout_ms until every given condition holds, then return the screen: text is visible, text_gone is no longer visible, package is the foreground app, a node matching the selector keys (desc, hint, text_regex, res_id, class, within; with text too when one is given) is visible. Set exact:true to require exact (case-insensitive) text matching instead of substring matching. matched:false with budget_exhausted:true means it timed out. Use this instead of polling phone_get_tree. Plain text inside input fields does not count; a selector key such as hint or res_id can name a field.",
+		"description": "Wait up to timeout_ms until all conditions hold (text, text_gone, package, or selector keys). Plain text ignores input fields unless hint/res_id/class is given. Timeout returns matched:false.",
 		"inputSchema": schema(nil, map[string]any{
-			"text":        prop("string", "Text or description that must be visible."),
-			"text_gone":   prop("string", "Text or description that must have disappeared."),
-			"exact":       prop("boolean", "Require an exact match (case-insensitive) for text / text_gone instead of a substring match. Default false."),
-			"package":     prop("string", "Package that must be in the foreground."),
+			"text":        prop("string", ""),
+			"text_gone":   prop("string", ""),
+			"exact":       prop("boolean", ""),
+			"package":     prop("string", ""),
 			"desc":        prop("string", ""),
 			"hint":        prop("string", ""),
 			"text_regex":  prop("string", ""),
 			"res_id":      prop("string", ""),
 			"class":       prop("string", ""),
 			"within":      withinProp,
-			"timeout_ms":  prop("integer", "Default 5000, max 10000."),
-			"return_tree": prop("boolean", "Default true. false returns only matched / waited_ms."),
+			"timeout_ms":  prop("integer", "Default 5000 (max 10000)."),
+			"return_tree": returnTreeProp,
 			"settle":      settleProp,
 		}),
 	},
 	{
 		"name":        "phone_global_action",
-		"description": "System action: back, home, recents, notifications (open the shade), quick_settings (open quick settings), dismiss_notifications (close the shade, Android 12+) or wake. wake reports honestly whether the screen came on and cannot unlock a locked phone.",
+		"description": "System action (back, home, recents, notifications, quick_settings, dismiss_notifications, wake). wake cannot unlock a locked phone.",
 		"inputSchema": schema([]string{"action"}, map[string]any{
 			"action":      enumProp("", "back", "home", "recents", "notifications", "quick_settings", "dismiss_notifications", "wake"),
 			"return_tree": returnTreeProp,
@@ -285,14 +284,14 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_list_apps",
-		"description": "List installed launchable apps (name and package), optionally filtered by query.",
+		"description": "List launchable apps (name, package), optionally filtered by query.",
 		"inputSchema": schema(nil, map[string]any{
 			"query": prop("string", ""),
 		}),
 	},
 	{
 		"name":        "phone_open_app",
-		"description": "Launch an app by package or display name (e.g. \"com.android.chrome\" or \"Chrome\") and wait for it: launched tells whether it reached the foreground. Wakes the screen first; a locked phone gives not_sent / device_locked, several matching apps give ambiguous_app with candidates, and an app covered by Sensitive App Guard gives blocked_app.",
+		"description": "Launch app by package or display name and wait (reports launched). Refuses device_locked, ambiguous_app, blocked_app.",
 		"inputSchema": schema([]string{"app"}, map[string]any{
 			"app":         prop("string", ""),
 			"return_tree": returnTreeProp,
@@ -301,77 +300,77 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_open_url",
-		"description": "Open an http(s) URL with the phone's default handler and return the resulting screen. App schemes (e.g. geo: or spotify:) need allow_deep_link:true; intent:, file: and content: URLs are always refused.",
+		"description": "Open http(s) URL. App schemes need allow_deep_link:true; intent:/file:/content: and DroidPod's own host are refused.",
 		"inputSchema": schema([]string{"url"}, map[string]any{
 			"url":             prop("string", ""),
-			"allow_deep_link": prop("boolean", "Allow a non-http(s) app scheme."),
+			"allow_deep_link": prop("boolean", ""),
 			"return_tree":     returnTreeProp,
 			"settle":          settleProp,
 		}),
 	},
 	{
 		"name":        "phone_notifications",
-		"description": "Recent notifications, captured in real time even with the screen off (chat messages included). Replyable ones carry a reply_key bound to that conversation. Notifications from apps covered by Sensitive App Guard are left out.",
+		"description": "Recent notifications (works screen-off; omits Sensitive App Guard apps). Replyable items carry reply_key.",
 		"inputSchema": schema(nil, map[string]any{
 			"package_filter": prop("string", ""),
-			"limit":          prop("integer", "Default 30, max 100."),
+			"limit":          prop("integer", "Default 30 (max 100)."),
 			"only_replyable": prop("boolean", ""),
 		}),
 	},
 	{
 		"name":        "phone_reply_notification",
-		"description": "Reply through a notification's inline reply (RemoteInput) without opening the app or the screen. If the reply_key no longer names the same conversation the result is not_sent / notification_changed or notification_gone: read phone_notifications again. The same message to the same conversation within 60s is refused (duplicate_suspected) unless allow_duplicate. Pass a unique operation_id so a retry returns the first result instead of sending twice; an id is yours alone and stands for one message, so reusing it for another message gives not_sent / operation_id_conflict. app_acknowledged tells whether the app updated its notification within 2s of delivery.",
+		"description": "Inline reply via reply_key without opening the app. Pass a unique operation_id for idempotent retries (reusing for another message -> operation_id_conflict). Refuses notification_changed, notification_gone, duplicate_suspected.",
 		"inputSchema": schema([]string{"reply_key", "message"}, map[string]any{
-			"reply_key":       prop("string", "From phone_notifications."),
+			"reply_key":       prop("string", ""),
 			"message":         prop("string", ""),
-			"operation_id":    prop("string", "Idempotency key chosen by the caller."),
-			"allow_duplicate": prop("boolean", "Send even if this exact message just went to the same conversation."),
+			"operation_id":    prop("string", "Idempotency key."),
+			"allow_duplicate": prop("boolean", ""),
 		}),
 	},
 	{
 		"name":        "phone_read_list",
-		"description": "Collect the rows of a scrolling list in one call: reads the visible rows, scrolls, and merges each new screen with the last one (rows already seen are not repeated, repeated short texts in new rows are kept) until the list ends, max_scrolls or max_items is reached, a stop condition matches, or the foreground app changes (stopped_by app_changed: it never scrolls another app). Returns items[] {text, desc, res_id, class, bounds, group?} in on-screen order, count, scrolls, reached_end, stopped_by and truncated. Rows of apps protected by Sensitive App Guard are never read.",
+		"description": "Scroll and merge a list in one call -> items[], count, scrolls, reached_end, stopped_by, truncated. Stops on app_changed, guards, limits, or stop conditions.",
 		"inputSchema": schema(nil, map[string]any{
 			"direction":      enumProp("Default down.", "down", "up"),
-			"max_scrolls":    prop("integer", "Default 10, 0-30."),
-			"max_items":      prop("integer", "Default 100, 1-500."),
+			"max_scrolls":    prop("integer", "Default 10 (0-30)."),
+			"max_items":      prop("integer", "Default 100 (1-500)."),
 			"within":         withinProp,
-			"item_res_id":    prop("string", "Only rows with this resource id; their text is the row's labels joined with \" | \"."),
-			"stop_on_text":   prop("string", "Stop after the screen where a row shows this text."),
-			"exact":          prop("boolean", "With stop_on_text: exact (case-insensitive) match. Default false."),
-			"stop_regex":     prop("string", "Stop after the screen where a row matches this Java regular expression."),
-			"group_selector": map[string]any{"type": []string{"string", "object"}, "description": "Rows matching this (a text, or {text, desc, text_regex, res_id, class}) are section headers such as dates: they are not returned as items, and the rows after one carry its text as group."},
-			"return_tree":    prop("boolean", "Default false. true attaches the final screen."),
+			"item_res_id":    prop("string", ""),
+			"stop_on_text":   prop("string", ""),
+			"exact":          prop("boolean", ""),
+			"stop_regex":     prop("string", ""),
+			"group_selector": map[string]any{"type": []string{"string", "object"}, "description": "Section header selector."},
+			"return_tree":    prop("boolean", "Default false."),
 			"settle":         settleProp,
 		}),
 	},
 	{
 		"name":        "phone_script",
-		"description": "Run a synchronous JavaScript (ES5.1+, no async) on the phone in one call; `return` gives result. Use it once the path is known, for multi-step flows, loops and branching; under the default run_approve_save policy it runs at once. Globals: status(), read(opts) (screen json, nodes[]), find(selector, opts) -> {count, matches[]} (each node's own text/desc; read() folds a row's labels into 'a | b'), click(target, opts), type(text, opts), scroll(direction|opts, opts), drag(opts), pinch(scale|opts, opts), key(name, opts), wait(text|selector, opts), globalAction(name, opts), openApp(app, opts), openUrl(url, opts), apps(query), notifications(opts), replyNotification(opts), readList(opts), readField(selector, {take, regex, index}), sleep(ms <= 5000), log()/console.log(), output(key, value), args. Take screenshots outside the script with phone_screenshot or return_screenshot:true on phone_click/phone_drag/phone_pinch. click supports double_click and long_click; click, scroll, drag and pinch accept coord_space and screenshot_id. type accepts ime_fallback. A selector is a text string or {text, desc, hint, text_regex, res_id, class, within, index}. Inputs wait for the settled tree; pass {return_tree:false} for taps that change no screen, {return_tree:false, settle:\"fast\"} to settle intermediate steps without returning a tree, or {settle:\"fast\"|\"none\"} for faster steps. Return the final state (return read(), or the last click()). A failing step throws an Error with code/outcome/hint/result you may catch (e.g. optional popups). The script stops for good on timeout, pause, an unknown outcome, the input cap, or blocked_app / protected_ui / device_locked / insufficient_scope. Returns {ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?, failed_call?, screen_summary?}; outcome covers inputs only (not_sent: none was delivered, also after a successful read-only script). With phone:read only, input functions fail with insufficient_scope. The owner's script policy may answer script_policy_blocked with an approval_url for the user; retry with approval_id once they approve.",
+		"description": "Run sync JS (ES5.1+, no async) in one call; `return` sets result. Globals: status, read (unwrapped JSON nodes[].node_id), find, readField, click, type (selector in target), scroll, drag, pinch, key, wait (return_tree:false; throws wait_timeout), globalAction, openApp, openUrl, apps, notifications, replyNotification, readList, sleep, log/console.log, output, args. Pass settle:\"fast\"|\"none\" for faster steps. Non-fatal errors throw catchable Error; timeout, pause, unknown outcome, action cap, and guards abort immediately. `outcome` tracks inputs only (not_sent on read-only success). On approval_url, share link and retry with approval_id. Read droidpod://script-api (or droidpod skill) for full signatures and patterns.",
 		"inputSchema": schema([]string{"code"}, map[string]any{
-			"code":        prop("string", "Script body (max 32 KiB). Top-level return is allowed."),
+			"code":        prop("string", "JS body (<= 32 KiB)."),
 			"args":        scriptArgsProp,
-			"timeout_ms":  prop("integer", "Default 30000, max 60000."),
-			"approval_id": prop("string", "From an earlier script_policy_blocked answer, after the user approved it."),
+			"timeout_ms":  prop("integer", "Default 30000 (max 60000)."),
+			"approval_id": prop("string", ""),
 		}),
 	},
 	{
 		"name":        "phone_run_script",
-		"description": "Run a saved script by name (see phone_scripts) with the same API and result as phone_script. It must be enabled and approved by the owner; otherwise the answer carries an approval_url for the user, and you retry with approval_id.",
+		"description": "Run saved script by name (same API/result as phone_script). Unapproved/disabled scripts return approval_url; retry with approval_id.",
 		"inputSchema": schema([]string{"name"}, map[string]any{
 			"name":        prop("string", ""),
 			"args":        scriptArgsProp,
-			"timeout_ms":  prop("integer", "Default 30000, max 60000."),
+			"timeout_ms":  prop("integer", "Default 30000 (max 60000)."),
 			"approval_id": prop("string", ""),
 		}),
 	},
 	{
 		"name":        "phone_scripts",
-		"description": "Manage saved scripts. list and get read them (get includes code). save {name, code, description} and delete {name} need phone:control and, unless the owner's policy is full, the owner's approval: the answer then carries an approval_url for the user, and you retry with approval_id. Names match ^[a-z0-9][a-z0-9_-]{0,63}$.",
+		"description": "Manage saved scripts (list, get, save, delete). save/delete need phone:control and owner approval unless policy is full. Name: ^[a-z0-9][a-z0-9_-]{0,63}$.",
 		"inputSchema": schema([]string{"action"}, map[string]any{
 			"action":      enumProp("", "list", "get", "save", "delete"),
 			"name":        prop("string", ""),
-			"description": prop("string", "Up to 500 characters; default: the code's first // comment."),
+			"description": prop("string", "<= 500 chars."),
 			"code":        prop("string", "For save."),
 			"approval_id": prop("string", ""),
 		}),

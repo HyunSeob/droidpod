@@ -230,6 +230,10 @@ func renderToolResult(raw json.RawMessage) (string, bool) {
 		}
 		return string(raw), false
 	}
+	return renderResultMap(m)
+}
+
+func renderResultMap(m map[string]any) (string, bool) {
 	isError := false
 	if code, _ := m["error_code"].(string); code != "" {
 		isError = true

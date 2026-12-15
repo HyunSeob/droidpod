@@ -208,6 +208,11 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) map[string]any 
 			leaseTTLMs = ttl.Milliseconds()
 			defer release()
 		}
+		if name == "phone_click" && args["return_screenshot"] != nil {
+			if _, ok := args["return_screenshot"].(bool); !ok {
+				return errorResult(id, true, &phoneError{outcomeNotSent, "invalid_args", "return_screenshot must be a boolean."})
+			}
+		}
 		res, err := a.callPhoneRPCWithMeta(ctx, spec.action, args, caller, leaseTTLMs)
 		if err != nil {
 			return errorResult(id, spec.mutating, err)
@@ -221,53 +226,12 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) map[string]any 
 			res = injectField(res, "scripts", a.scriptsStatus())
 		}
 		if name == "phone_screenshot" {
-			var shot struct {
-				MimeType     string          `json:"mime_type"`
-				Base64       string          `json:"base64"`
-				ScreenWidth  int             `json:"screen_width"`
-				ScreenHeight int             `json:"screen_height"`
-				ScreenshotID string          `json:"screenshot_id"`
-				ImageWidth   int             `json:"image_width"`
-				ImageHeight  int             `json:"image_height"`
-				Grid         bool            `json:"grid"`
-				GridStep     int             `json:"grid_step"`
-				Crop         json.RawMessage `json:"crop"`
+			if image, meta := screenshotContent(res); image != nil {
+				return imageResult(id, image, string(compactJSON(meta)))
 			}
-			if err := json.Unmarshal(res, &shot); err == nil && shot.Base64 != "" {
-				if shot.MimeType == "" {
-					shot.MimeType = "image/jpeg"
-				}
-				note := "Use this JPEG's top-left as origin. Earlier image coordinates are invalid."
-				fields := map[string]any{
-					"screen_width":  shot.ScreenWidth,
-					"screen_height": shot.ScreenHeight,
-					"image_width":   shot.ImageWidth,
-					"image_height":  shot.ImageHeight,
-				}
-				if shot.ScreenshotID != "" {
-					fields["screenshot_id"] = shot.ScreenshotID
-				}
-				if shot.Grid && shot.GridStep > 0 {
-					fields["grid"] = true
-					fields["grid_step"] = shot.GridStep
-				}
-				if len(shot.Crop) > 0 {
-					fields["crop"] = shot.Crop
-					note = "Crop bounds are screen pixels. " + note
-				}
-				fields["note"] = note + ` For clicks, swipes or another crop, pass coord_space:"screenshot" and this screenshot_id with the image coordinates.`
-				meta := compactJSON(fields)
-				return map[string]any{
-					"jsonrpc": "2.0",
-					"id":      id,
-					"result": map[string]any{
-						"content": []map[string]any{
-							{"type": "image", "data": shot.Base64, "mimeType": shot.MimeType},
-							{"type": "text", "text": string(meta)},
-						},
-					},
-				}
-			}
+		}
+		if name == "phone_click" && args["return_screenshot"] == true {
+			return a.clickWithScreenshot(ctx, id, res, caller, leaseTTLMs)
 		}
 		text, isError := renderToolResult(res)
 		return textResult(id, text, isError)
@@ -283,4 +247,99 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) map[string]any 
 			"error":   map[string]any{"code": -32601, "message": "Method not found: " + method},
 		}
 	}
+}
+
+func imageResult(id any, image map[string]any, text string) map[string]any {
+	return map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{
+		"content": []map[string]any{image, {"type": "text", "text": text}},
+	}}
+}
+
+// Keep the JPEG out of the text block, including when it accompanies a click.
+func screenshotContent(raw json.RawMessage) (image, meta map[string]any) {
+	var shot map[string]any
+	if json.Unmarshal(raw, &shot) != nil || shot["error_code"] != nil {
+		return nil, nil
+	}
+	data, _ := shot["base64"].(string)
+	if data == "" {
+		return nil, nil
+	}
+	mime, _ := shot["mime_type"].(string)
+	if mime == "" {
+		mime = "image/jpeg"
+	}
+	image = map[string]any{"type": "image", "data": data, "mimeType": mime}
+	meta = map[string]any{}
+	for _, k := range []string{"screen_width", "screen_height", "image_width", "image_height", "screenshot_id", "grid", "grid_step", "crop"} {
+		if v, ok := shot[k]; ok {
+			meta[k] = v
+		}
+	}
+	note := "Use this JPEG's top-left as origin. Earlier image coordinates are invalid."
+	if meta["crop"] != nil {
+		note = "Crop bounds are screen pixels. " + note
+	}
+	meta["note"] = note + ` For clicks, swipes or another zoom, pass coord_space:"screenshot" and this screenshot_id with the image coordinates.`
+	return image, meta
+}
+
+// The caller still holds the click's screen lease. A separate read uses the
+// standard pixel guards and cannot turn a delivered click into a failed input.
+func (a *App) clickWithScreenshot(ctx context.Context, id any, click json.RawMessage, caller rpcCaller, ttl int64) map[string]any {
+	var result map[string]any
+	if json.Unmarshal(click, &result) != nil || result["outcome"] != outcomeSent || result["error_code"] != nil {
+		text, failed := renderToolResult(click)
+		return textResult(id, text, failed)
+	}
+	skip := func(code string) map[string]any {
+		result["screenshot_error"] = code
+		result["hint"] = "The click was sent. Do not repeat it. Check the screen separately with phone_screenshot when available."
+		text, _ := renderResultMap(result)
+		return textResult(id, text, false)
+	}
+	access := func() string {
+		if a.isPaused() {
+			return "paused"
+		}
+		if revokedContext(ctx) || a.callerRevoked(caller) {
+			return "revoked"
+		}
+		if ctx.Err() != nil {
+			return "request_cancelled"
+		}
+		return ""
+	}
+	if code := access(); code != "" {
+		delete(result, "screen")
+		return skip(code)
+	}
+	if code := nestedFatalCode(result); code != "" {
+		return skip(code)
+	}
+	raw, err := a.callPhoneRPCWithMeta(ctx, "screenshot", nil, caller, ttl)
+	if code := access(); code != "" {
+		delete(result, "screen")
+		return skip(code)
+	}
+	if err != nil {
+		var pe *phoneError
+		if errors.As(err, &pe) {
+			return skip(pe.Code)
+		}
+		return skip("screenshot_failed")
+	}
+	image, meta := screenshotContent(raw)
+	if image == nil {
+		var failure struct {
+			Code string `json:"error_code"`
+		}
+		if json.Unmarshal(raw, &failure) == nil && failure.Code != "" {
+			return skip(failure.Code)
+		}
+		return skip("screenshot_failed")
+	}
+	result["screenshot"] = meta
+	text, _ := renderResultMap(result)
+	return imageResult(id, image, text)
 }

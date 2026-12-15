@@ -225,4 +225,47 @@ public class ScreenshotTest {
             assertFalse(result.has("base64"));
         }
     }
+
+    private static JSONObject zoom(int x, int y, double factor) throws Exception {
+        return new JSONObject().put("center_x", x).put("center_y", y).put("zoom", factor);
+    }
+
+    @Test public void zoomCenterTracksLastJpegAndClampsInsideTheSource() throws Exception {
+        Screenshot full = Screenshot.create(1080, 2400, new JSONObject(), null);
+        JSONObject opts = zoom(270, 600, 2).put("coord_space", "screenshot")
+                .put("screenshot_id", full.id).put("grid_step", 25);
+        Screenshot middle = Screenshot.create(1080, 2400, opts, full);
+        assertEquals(25, middle.step);
+        assertArrayEquals(new int[]{270, 600}, middle.map(0, 0));
+        assertArrayEquals(new int[]{540, 1200}, middle.map(270, 600));
+        assertArrayEquals(new int[]{809, 1799}, middle.map(539, 1199));
+
+        opts.put("center_x", 539).put("center_y", 1199);
+        assertEquals("stale_screenshot", assertThrows(BridgeException.class,
+                () -> Screenshot.create(1080, 2400, opts, middle)).code);
+        opts.put("screenshot_id", middle.id);
+        Screenshot edge = Screenshot.create(1080, 2400, opts, middle);
+        assertArrayEquals(new int[]{540, 1200}, edge.map(0, 0));
+        assertArrayEquals(new int[]{809, 1799}, edge.map(539, 1199));
+        opts.put(RpcDispatcher.PARAM_CALLER_ID, "other");
+        assertEquals("no_screenshot", assertThrows(BridgeException.class,
+                () -> Screenshot.create(1080, 2400, opts, middle)).code);
+        Screenshot absolute = Screenshot.create(1080, 2400, zoom(0, 0, 2.5), edge);
+        assertArrayEquals(new int[]{0, 0}, absolute.map(0, 0));
+        assertArrayEquals(new int[]{431, 959}, absolute.map(539, 1199));
+    }
+
+    @Test public void zoomHandlesOnePixelAndRejectsIncompleteOrConflictingArguments() throws Exception {
+        Screenshot one = Screenshot.create(1080, 2400, new JSONObject().put("crop", crop(9, 52, 1, 1)), null);
+        Screenshot again = Screenshot.create(1080, 2400, zoom(1, 1, 16).put("coord_space", "screenshot"), one);
+        assertArrayEquals(new int[]{9, 52}, again.map(0, 0));
+        for (JSONObject bad : new JSONObject[]{
+                zoom(20, 10, 0.99), zoom(20, 10, 17), zoom(-1, 10, 2), zoom(1080, 10, 2),
+                zoom(0, 2400, 2), zoom(5, 5, 2).put("center_y", 1.5), zoom(5, 5, 2).put("zoom", "2"),
+                zoom(5, 5, 2).put("crop", crop(0, 0, 10, 10)), new JSONObject().put("zoom", 2),
+                new JSONObject().put("center_x", 5).put("center_y", 5)}) {
+            assertEquals("invalid_args", assertThrows(BridgeException.class,
+                    () -> Screenshot.create(1080, 2400, bad, null)).code);
+        }
+    }
 }

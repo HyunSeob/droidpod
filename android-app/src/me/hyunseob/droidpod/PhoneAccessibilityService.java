@@ -1162,11 +1162,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * and app_changed are observations of what the input led to, not errors.
      */
     public void finishAction(JSONObject out, Snapshot before, long actionAt, JSONObject p) throws Exception {
-        if (!p.optBoolean("return_tree", true)) return;
+        boolean tree = p.optBoolean("return_tree", true);
+        // A click may be followed by a guarded screenshot RPC instead of a tree.
+        if (!tree && !Boolean.TRUE.equals(p.opt("return_screenshot"))) return;
         settle(actionAt, SETTLE_QUIET_MS, SETTLE_MAX_MS);
         long stableBudget = Math.min(1200, Math.max(400, (actionAt + FINISH_TOTAL_BUDGET_MS) - now()));
         waitLayoutStable(stableBudget);
         refreshCache();
+        if (!tree) return;
         Capture cap = capture(p);
         if (before != null) {
             out.put("window_changed", !before.sameWindow(cap.snap));

@@ -9,9 +9,9 @@ line per node.
 | --- | --- |
 | `phone_status` | Screen / lock / keyboard state, `screen_size`, `foreground_package`, top windows, service health (`battery_optimization_ignored`, `post_notifications_granted`, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `last_actions` (the 5 most recent inputs with their outcome) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
 | `phone_get_tree` | The current screen as a compact tree (`format: "json"` for one object per node). `only_interactive`, `max_nodes` |
-| `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG with optional `grid`, `grid_step` and `crop`. See [image coordinates](#image-coordinates). Android 11+ |
+| `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG with optional `grid`, `grid_step`, `zoom` and `crop`. See [image coordinates](#image-coordinates). Android 11+ |
 | `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`), `package` and/or a node matching [selector](#selectors) keys (`desc`, `hint`, `text_regex`, `res_id`, `class`, `within`), then return the screen. Use instead of polling |
-| `phone_click` | Click by `node_id`, a [selector](#selectors), or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click`. Never delivered twice |
+| `phone_click` | Click by `node_id`, a [selector](#selectors), or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click` and `return_screenshot`. Never delivered twice |
 | `phone_type` | Set the text of the focused field, of `node_id`, or of the field a `target` [selector](#selectors) names (any Unicode); `append`, `submit` (the field's IME action) |
 | `phone_scroll` | Scroll by `direction`, keep going `until_text` is visible (optional `exact: true`), or swipe between screen or [image coordinates](#image-coordinates) |
 | `phone_global_action` | `back`, `home`, `recents`, `notifications`, `wake` |
@@ -51,7 +51,7 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
   Labels inside a clickable row are folded into the row (`a | b`).
 - `phone_click`, `phone_type`, `phone_scroll`, `phone_open_app`, `phone_open_url` and `phone_global_action`
   wait for the screen to settle and return the new tree with `window_changed` / `app_changed`
-  (`return_tree: false` skips both), so there is no need to call `phone_get_tree` after them.
+  (`return_tree:false` skips both unless a click requests a screenshot, which still waits), so there is no need to call `phone_get_tree` after them.
 - A `node_id` embeds the generation of the tree it came from and is valid only for the latest tree. An older
   id, a node that left the active window, or a recycled list row fails with `not_sent` / `stale_node` plus a
   fresh tree. A script's read-only `find()` on an unchanged screen (same window, no input since) adds to the
@@ -73,11 +73,39 @@ includes `grid_step` in image pixels. For example, a target at (150, 400) in the
 resizes the image. A plain screenshot (the default) also accepts image coordinates.
 
 Each image has a new `screenshot_id`. Pass it alongside `coord_space:"screenshot"` in `phone_click`,
-in `phone_scroll` for both swipe endpoints, or inside the next `crop`. This rejects an older image
+in `phone_scroll` for both swipe endpoints, at the top level for a centered zoom, or inside the next `crop`. This rejects an older image
 with `stale_screenshot` even if the new image has the same dimensions. Omitting the ID uses the
 latest mapping. Omitting both fields uses physical screen pixels.
 
-For a smaller target, zoom in before clicking. In this example, replace `full-id` with the ID of a
+### Zoom around a point
+
+For a small target near (150, 400) in the latest image, call `phone_screenshot` with
+`{"center_x":150,"center_y":400,"zoom":3,"coord_space":"screenshot","screenshot_id":"source-id","grid":true}`.
+Replace `source-id` with the ID of the image you inspected. The three fields `center_x`, `center_y`
+and `zoom` go together. The factor (1–16, including fractions) divides the source region's width
+and height. The default source is the full screen in physical pixels. With `coord_space:"screenshot"`
+the source is the last JPEG, even if it was already zoomed. Near edges the region shifts to fit.
+Check the actual target position in the new JPEG before clicking. Its `crop` reports screen pixels.
+
+### Capture after a click
+
+On Android 11+, add `return_screenshot:true` to `phone_click` to get a fresh, unmarked full-screen
+JPEG at the default width after a delivered click. By default the tree also returns. For visual-only
+navigation use, for example,
+`{"x":150,"y":400,"coord_space":"screenshot","screenshot_id":"source-id","return_screenshot":true,"return_tree":false}`.
+The click waits for settling, but a game may still be animating. The response includes the image
+and a `screenshot` object with dimensions and a fresh `screenshot_id`. Use that new ID for the next
+image action. Send actions sequentially. Scripts cannot request images.
+
+The optional capture uses the same screen lease and protections as `phone_screenshot`. With
+`not_sent` or `unknown` no follow-up capture runs. If a delivered click is followed by a blocked
+or failed capture, the click retains `outcome:"sent"` and returns `screenshot_error` without an
+image. An unsupported Android version also follows this rule. Never repeat the click to recover
+a missing image.
+
+### Zoom into a rectangle
+
+Use `crop` without the center or zoom fields. In this example, replace `full-id` with the ID of a
 540 × 1200 screenshot and `zoom-id` with the ID returned by step 1.
 
 1. Call `phone_screenshot` with

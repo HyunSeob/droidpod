@@ -37,9 +37,25 @@
         "name": "phone_get_tree"
       },
       {
-        "description": "Visual fallback: a JPEG of the screen, for when the tree is empty or not enough (canvas, WebView, images). Each capture replaces the previous image. For phone_click or phone_scroll, pass image pixels with coord_space:\"screenshot\" and the returned screenshot_id.",
+        "description": "Visual fallback: a JPEG of the screen, for when the tree is empty or not enough (canvas, WebView, images). Zoom with center_x, center_y and zoom, or specify crop. Each capture replaces the previous image. For phone_click or phone_scroll, pass image pixels with coord_space:\"screenshot\" and the returned screenshot_id.",
         "inputSchema": {
           "properties": {
+            "center_x": {
+              "description": "Zoom center X. Supply center_y and zoom too. Do not combine with crop.",
+              "type": "integer"
+            },
+            "center_y": {
+              "description": "Zoom center Y in the same coordinate space as center_x.",
+              "type": "integer"
+            },
+            "coord_space": {
+              "description": "Zoom center in screen pixels (default) or the latest JPEG. With screenshot, zoom is relative to that image, even a crop.",
+              "enum": [
+                "screen",
+                "screenshot"
+              ],
+              "type": "string"
+            },
             "crop": {
               "description": "Zoom into a rectangle, scaled to max_width with height capped at 2400. Use coord_space:screenshot inside crop for the last JPEG. Click using coordinates local to the new image.",
               "properties": {
@@ -99,6 +115,16 @@
             "quality": {
               "description": "JPEG quality 30-95 (default 75).",
               "type": "integer"
+            },
+            "screenshot_id": {
+              "description": "With coord_space screenshot, pass the source JPEG's screenshot_id to reject coordinates from an older capture.",
+              "type": "string"
+            },
+            "zoom": {
+              "description": "Divide the source width and height by this factor (1–16). Near edges the region shifts inward. Read the returned crop in screen pixels.",
+              "maximum": 16,
+              "minimum": 1,
+              "type": "number"
             }
           },
           "type": "object"
@@ -140,8 +166,12 @@
               "description": "Resource id, short (\"send\") or full (\"pkg:id/send\").",
               "type": "string"
             },
+            "return_screenshot": {
+              "description": "After a sent click, wait for settling and include a fresh full-screen JPEG (Android 11+). Use screenshot.screenshot_id for the next image action. On screenshot_error the click was sent, so never repeat it just to get an image. Default false.",
+              "type": "boolean"
+            },
             "return_tree": {
-              "description": "Default true: wait for the screen to settle and return the fresh tree. false returns immediately without one.",
+              "description": "Return the settled tree (default true). Set false with return_screenshot:true for image only.",
               "type": "boolean"
             },
             "screenshot_id": {
@@ -551,7 +581,7 @@
         "name": "phone_read_list"
       },
       {
-        "description": "Run a synchronous JavaScript (ES5.1+, no async) on the phone in one call; `return` gives result. Use it once the path is known, for multi-step flows, loops and branching; under the default run_approve_save policy it runs at once. Globals: status(), read(opts) (screen json, nodes[]), find(selector) -> {count, matches[]} (each node's own text/desc; read() folds a row's labels into 'a | b'), click(target, opts), type(text, opts), scroll(direction|opts, opts), wait(text|selector, opts), globalAction(name), openApp(app), openUrl(url, opts), apps(query), notifications(opts), replyNotification(opts), readList(opts), readField(selector, {take, regex, index}), sleep(ms <= 5000), log()/console.log(), output(key, value), args. Take screenshots outside the script with phone_screenshot. click and scroll accept coord_space and screenshot_id. type accepts ime_fallback. A selector is a text string or {text, desc, hint, text_regex, res_id, class, within, index}. Inputs wait for the settled tree; pass {return_tree:false} only for taps that change no screen. Return the final state (return read(), or the last click()). A failing step throws an Error with code/outcome/hint/result you may catch (e.g. optional popups). The script stops for good on timeout, pause, an unknown outcome, the input cap, or blocked_app / protected_ui / device_locked / insufficient_scope. Returns {ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?, failed_call?, screen_summary?}; outcome covers inputs only (not_sent: none was delivered, also after a successful read-only script). With phone:read only, input functions fail with insufficient_scope. The owner's script policy may answer script_policy_blocked with an approval_url for the user; retry with approval_id once they approve.",
+        "description": "Run a synchronous JavaScript (ES5.1+, no async) on the phone in one call; `return` gives result. Use it once the path is known, for multi-step flows, loops and branching; under the default run_approve_save policy it runs at once. Globals: status(), read(opts) (screen json, nodes[]), find(selector) -> {count, matches[]} (each node's own text/desc; read() folds a row's labels into 'a | b'), click(target, opts), type(text, opts), scroll(direction|opts, opts), wait(text|selector, opts), globalAction(name), openApp(app), openUrl(url, opts), apps(query), notifications(opts), replyNotification(opts), readList(opts), readField(selector, {take, regex, index}), sleep(ms <= 5000), log()/console.log(), output(key, value), args. Take screenshots outside the script with phone_screenshot or phone_click with return_screenshot:true. click and scroll accept coord_space and screenshot_id. type accepts ime_fallback. A selector is a text string or {text, desc, hint, text_regex, res_id, class, within, index}. Inputs wait for the settled tree; pass {return_tree:false} only for taps that change no screen. Return the final state (return read(), or the last click()). A failing step throws an Error with code/outcome/hint/result you may catch (e.g. optional popups). The script stops for good on timeout, pause, an unknown outcome, the input cap, or blocked_app / protected_ui / device_locked / insufficient_scope. Returns {ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?, failed_call?, screen_summary?}; outcome covers inputs only (not_sent: none was delivered, also after a successful read-only script). With phone:read only, input functions fail with insufficient_scope. The owner's script policy may answer script_policy_blocked with an approval_url for the user; retry with approval_id once they approve.",
         "inputSchema": {
           "properties": {
             "approval_id": {

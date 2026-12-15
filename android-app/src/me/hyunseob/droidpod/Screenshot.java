@@ -56,11 +56,15 @@ final class Screenshot {
             throw BridgeException.failed("invalid_args", "grid_step conflicts with grid:false.");
         }
         int step = !p.isNull("grid_step") ? integer(p, "grid_step", 10, 200) : grid ? -1 : 0;
-        if (!p.isNull("coord_space") || !p.isNull("screenshot_id")) {
-            throw BridgeException.failed("invalid_args", "Put coord_space and screenshot_id inside crop.");
-        }
         Rect region = null;
-        if (!p.isNull("crop")) {
+        if (!p.isNull("zoom") || !p.isNull("center_x") || !p.isNull("center_y")) {
+            if (!p.isNull("crop")) {
+                throw BridgeException.failed("invalid_args", "Use either crop or center_x, center_y and zoom.");
+            }
+            region = centeredRegion(w, h, p, last);
+        } else if (!p.isNull("coord_space") || !p.isNull("screenshot_id")) {
+            throw BridgeException.failed("invalid_args", "Use center_x, center_y and zoom or put coord_space and screenshot_id inside crop.");
+        } else if (!p.isNull("crop")) {
             JSONObject c = p.optJSONObject("crop");
             if (c == null) throw BridgeException.failed("invalid_args", "crop needs x, y, width and height.");
             boolean image = forCoordinates(last, p, c, w, h) != null;
@@ -80,6 +84,34 @@ final class Screenshot {
         }
         return new Screenshot(w, h, p.optInt("max_width", 540), region, step,
                 p.optString(RpcDispatcher.PARAM_CALLER_ID, ""));
+    }
+
+    // Zoom relative to the source viewport, measuring the new bounds in real pixels.
+    // At an edge shift the whole rectangle inward to keep the scale constant.
+    private static Rect centeredRegion(int w, int h, JSONObject p, Screenshot last) throws BridgeException {
+        Object value = p.opt("zoom");
+        double zoom = value instanceof Number ? ((Number) value).doubleValue() : 0;
+        if (!(zoom >= 1 && zoom <= 16) || p.isNull("center_x") || p.isNull("center_y")) {
+            throw BridgeException.failed("invalid_args", "Provide center_x, center_y and a zoom factor from 1 to 16.");
+        }
+        Screenshot source = forCoordinates(last, p, p, w, h);
+        int x = integer(p, "center_x", 0, (source == null ? w : source.width) - 1);
+        int y = integer(p, "center_y", 0, (source == null ? h : source.height) - 1);
+        int left = 0, top = 0;
+        if (source != null) {
+            int[] point = source.map(x, y);
+            x = point[0];
+            y = point[1];
+            left = source.left;
+            top = source.top;
+            w = source.regionWidth;
+            h = source.regionHeight;
+        }
+        int rw = Math.max(1, (int) Math.round(w / zoom));
+        int rh = Math.max(1, (int) Math.round(h / zoom));
+        int l = Math.max(left, Math.min(x - rw / 2, left + w - rw));
+        int t = Math.max(top, Math.min(y - rh / 2, top + h - rh));
+        return new Rect(l, t, l + rw, t + rh);
     }
 
     // The caller is always taken from the sealed request, never from the nested crop.
@@ -188,7 +220,7 @@ final class Screenshot {
     }
 
     private static void linePaint(Paint paint, boolean major, int pass) {
-        paint.setColor(pass == 0 ? (major ? 0x58000000 : 0x38000000) : (major ? 0xaaffffff : 0x66ffffff));
+        paint.setColor(pass == 0 ? (major ? 0x48000000 : 0x2c000000) : (major ? 0x85ffffff : 0x50ffffff));
         paint.setStrokeWidth(pass == 0 ? 3 : 1);
     }
 

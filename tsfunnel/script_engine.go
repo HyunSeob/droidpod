@@ -822,6 +822,9 @@ func (s *scriptRun) install() error {
 		"click": phone("click", "click", true, func(call goja.FunctionCall) map[string]any {
 			p := s.selectorArg(call.Argument(0), "text")
 			mergeInto(p, s.objArg(call.Argument(1)))
+			if v := p["return_screenshot"]; v != nil && v != false {
+				s.throw("click", "invalid_args", outcomeNotSent, "Use phone_click outside a script to return an image.", nil)
+			}
 			return p
 		}, nil),
 		"type": phone("type", "type", true, func(call goja.FunctionCall) map[string]any {

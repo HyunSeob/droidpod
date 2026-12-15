@@ -639,6 +639,19 @@ public class MainActivity extends Activity {
         guardSwitch.setContentDescription(getString(R.string.guard_title));
         accessCard.addView(settingRow(getString(R.string.guard_title), guardDesc, guardSwitch), topMargin(14));
 
+        if (LegacyScreenCapture.isLegacy()) {
+            // Android 10 and older: screenshots need MediaProjection consent,
+            // granted here by the user — never triggered remotely.
+            addDivider(accessCard, 14);
+            TextView legacyDesc = text(getString(R.string.legacy_screenshot_desc),
+                    12, TEXT_DIM, false);
+            legacyDesc.setLineSpacing(dp(2), 1f);
+            legacyScreenshotButton = button(getString(R.string.legacy_screenshot_enable), true);
+            legacyScreenshotButton.setOnClickListener(v -> requestLegacyScreenshotConsent());
+            accessCard.addView(settingRow(getString(R.string.legacy_screenshot_title),
+                    legacyDesc, legacyScreenshotButton), topMargin(14));
+        }
+
         addDivider(accessCard, 14);
 
         TextView overlayDesc = text(getString(R.string.overlay_desc),
@@ -655,19 +668,6 @@ public class MainActivity extends Activity {
         });
         overlaySwitch.setContentDescription(getString(R.string.overlay_title));
         accessCard.addView(settingRow(getString(R.string.overlay_title), overlayDesc, overlaySwitch), topMargin(14));
-
-        if (LegacyScreenCapture.isLegacy()) {
-            // Android 10 and older: screenshots need MediaProjection consent,
-            // granted here by the user — never triggered remotely.
-            addDivider(accessCard, 14);
-            TextView legacyDesc = text(getString(R.string.legacy_screenshot_desc),
-                    12, TEXT_DIM, false);
-            legacyDesc.setLineSpacing(dp(2), 1f);
-            legacyScreenshotButton = button(getString(R.string.legacy_screenshot_enable), true);
-            legacyScreenshotButton.setOnClickListener(v -> requestLegacyScreenshotConsent());
-            accessCard.addView(settingRow(getString(R.string.legacy_screenshot_title),
-                    legacyDesc, legacyScreenshotButton), topMargin(14));
-        }
 
         container.addView(accessCard, topMargin(14));
         return container;

@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"reflect"
 	"runtime/metrics"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -438,6 +439,8 @@ func (s *scriptRun) finish(val goja.Value, ab *scriptAbort) map[string]any {
 		out["error_code"] = ab.Code
 		if ab.failure != nil && ab.failure.hint != "" && ab.Code == "no_focused_field" {
 			out["hint"] = ab.failure.hint
+		} else if s.outcome() == outcomeSent && ab.Code == "invalid_args" {
+			out["hint"] = "Earlier inputs in this script were sent. Check screen_summary or phone_get_tree before retrying, and fix the invalid arguments (see droidpod://script-api)."
 		}
 		if ab.Call == "type" && s.uncertain {
 			for k, v := range s.editStatus {
@@ -577,10 +580,19 @@ var (
 // within a budget. It never runs script code: accessor properties and
 // proxies are skipped, and only an Array's own length is read.
 type exporter struct {
-	s       *scriptRun
-	entries int
-	bytes   int
-	stack   map[*goja.Object]bool
+	s               *scriptRun
+	entries         int
+	bytes           int
+	stack           map[*goja.Object]bool
+	rejectUndefined bool
+}
+
+type undefinedPropError struct {
+	key string
+}
+
+func (e undefinedPropError) Error() string {
+	return e.key + " is undefined"
 }
 
 func (s *scriptRun) newExporter(maxBytes int) *exporter {
@@ -718,6 +730,9 @@ func (e *exporter) object(obj *goja.Object, depth int) (any, error) {
 		if !ok {
 			continue
 		}
+		if e.rejectUndefined && (v == nil || goja.IsUndefined(v)) {
+			return nil, undefinedPropError{key: k}
+		}
 		x, err := e.value(v, depth+1)
 		if err != nil {
 			return nil, err
@@ -811,11 +826,6 @@ func (s *scriptRun) install() error {
 			return vm.ToValue(res)
 		}
 	}
-	noArgs := func(name string, mutating bool) func(goja.FunctionCall) map[string]any {
-		return func(call goja.FunctionCall) map[string]any {
-			return s.objArg(name, mutating, call.Argument(0))
-		}
-	}
 	firstObj := func(name string, mutating bool) func(goja.FunctionCall) map[string]any {
 		return func(call goja.FunctionCall) map[string]any {
 			return s.objArg(name, mutating, call.Argument(0))
@@ -823,10 +833,10 @@ func (s *scriptRun) install() error {
 	}
 
 	fns := map[string]func(goja.FunctionCall) goja.Value{
-		"status": phone("status", "status", false, noArgs("status", false), func(res map[string]any) goja.Value {
+		"status": phone("status", "status", false, firstObj("status", false), func(res map[string]any) goja.Value {
 			if s.a.lease != nil {
 				if snap := s.a.lease.snapshot(s.opts.Caller.ClientID); snap != nil {
-					res["screen_lease"] = snap
+					res["screen_lease"] = snap.toMap()
 				}
 			}
 			res["scripts"] = s.a.scriptsStatus()
@@ -848,12 +858,12 @@ func (s *scriptRun) install() error {
 		}),
 		"find": phone("find", "find", false, func(call goja.FunctionCall) map[string]any {
 			p := s.selectorArg("find", false, call.Argument(0), "text", false)
-			mergeInto(p, s.objArg("find", false, call.Argument(1)))
+			s.mergeOpts("find", false, p, s.objArg("find", false, call.Argument(1)))
 			return p
 		}, nil),
 		"click": phone("click", "click", true, func(call goja.FunctionCall) map[string]any {
 			p := s.selectorArg("click", true, call.Argument(0), "text", true)
-			mergeInto(p, s.objArg("click", true, call.Argument(1)))
+			s.mergeOpts("click", true, p, s.objArg("click", true, call.Argument(1)))
 			if v := p["return_screenshot"]; v != nil && v != false {
 				s.throw("click", "invalid_args", outcomeNotSent, "Use phone_click outside a script to return an image.", nil)
 			}
@@ -865,21 +875,19 @@ func (s *scriptRun) install() error {
 			if arg0 != nil && !goja.IsUndefined(arg0) && !goja.IsNull(arg0) {
 				if _, isObj := arg0.(*goja.Object); isObj {
 					p = s.objArg("type", true, arg0)
-					mergeInto(p, s.objArg("type", true, call.Argument(1)))
-					return p
+				} else if str, ok := arg0.Export().(string); ok {
+					p["text"] = str
+				} else {
+					s.throw("type", "invalid_args", outcomeNotSent, "expected a text string or options object.", nil)
 				}
-				p["text"] = arg0.String()
 			}
 			opts := s.objArg("type", true, call.Argument(1))
-			if _, hasText := p["text"]; hasText && nonNil(opts, "text") {
-				s.throw("type", "invalid_args", outcomeNotSent, "provide text either as the first argument or in the options object, not both.", nil)
-			}
-			mergeInto(p, opts)
+			s.mergeOpts("type", true, p, opts)
 			return p
 		}, nil),
 		"scroll": phone("scroll", "scroll", true, func(call goja.FunctionCall) map[string]any {
 			p := s.selectorArg("scroll", true, call.Argument(0), "direction", false)
-			mergeInto(p, s.objArg("scroll", true, call.Argument(1)))
+			s.mergeOpts("scroll", true, p, s.objArg("scroll", true, call.Argument(1)))
 			return p
 		}, nil),
 		"drag": phone("drag", "drag", true, func(call goja.FunctionCall) map[string]any {
@@ -917,8 +925,9 @@ func (s *scriptRun) install() error {
 			p := map[string]any{"return_tree": false}
 			// wait("Done") is wait({text: "Done"}); an object is a condition
 			// or a selector, and a second object adds options (timeout_ms).
-			mergeInto(p, s.selectorArg("wait", false, call.Argument(0), "text", false))
-			mergeInto(p, s.objArg("wait", false, call.Argument(1)))
+			arg0 := s.selectorArg("wait", false, call.Argument(0), "text", false)
+			s.mergeOpts("wait", false, arg0, s.objArg("wait", false, call.Argument(1)))
+			mergeInto(p, arg0)
 			return p
 		}, func(res map[string]any) goja.Value {
 			if m, _ := res["matched"].(bool); !m {
@@ -928,17 +937,17 @@ func (s *scriptRun) install() error {
 		}),
 		"globalAction": phone("globalAction", "global_action", true, func(call goja.FunctionCall) map[string]any {
 			p := s.selectorArg("globalAction", true, call.Argument(0), "action", false)
-			mergeInto(p, s.objArg("globalAction", true, call.Argument(1)))
+			s.mergeOpts("globalAction", true, p, s.objArg("globalAction", true, call.Argument(1)))
 			return p
 		}, nil),
 		"openApp": phone("openApp", "open_app", true, func(call goja.FunctionCall) map[string]any {
 			p := s.selectorArg("openApp", true, call.Argument(0), "app", false)
-			mergeInto(p, s.objArg("openApp", true, call.Argument(1)))
+			s.mergeOpts("openApp", true, p, s.objArg("openApp", true, call.Argument(1)))
 			return p
 		}, nil),
 		"openUrl": phone("openUrl", "open_url", true, func(call goja.FunctionCall) map[string]any {
 			p := s.selectorArg("openUrl", true, call.Argument(0), "url", false)
-			mergeInto(p, s.objArg("openUrl", true, call.Argument(1)))
+			s.mergeOpts("openUrl", true, p, s.objArg("openUrl", true, call.Argument(1)))
 			return p
 		}, nil),
 		"apps": phone("apps", "list_apps", false, func(call goja.FunctionCall) map[string]any {
@@ -982,6 +991,7 @@ const scriptPrelude = `
   delete g.__argsJSON;
   var log = g.log;
   g.console = Object.freeze({ log: log, info: log, warn: log, error: log, debug: log });
+  var hasOwn = Object.prototype.hasOwnProperty;
   g.readField = function (selector, opts) {
     if (opts !== undefined && opts !== null) {
       if (typeof opts !== 'object' || Array.isArray(opts)) {
@@ -992,7 +1002,7 @@ const scriptPrelude = `
       var allowed = { take: 1, regex: 1, flags: 1, index: 1 };
       var keys = Object.keys(opts);
       for (var k = 0; k < keys.length; k++) {
-        if (!allowed[keys[k]]) {
+        if (!hasOwn.call(allowed, keys[k])) {
           var unk = new Error('readField: unknown option ' + keys[k]);
           unk.code = 'invalid_args'; unk.call = 'readField';
           throw unk;
@@ -1048,9 +1058,33 @@ func mergeInto(dst, src map[string]any) {
 	}
 }
 
+// mergeOpts merges a second options map into dst, throwing invalid_args if any
+// key is supplied in both arguments instead of silently overwriting.
+func (s *scriptRun) mergeOpts(name string, mutating bool, dst, src map[string]any) {
+	if len(src) == 0 {
+		return
+	}
+	var dup []string
+	for k := range src {
+		if _, exists := dst[k]; exists {
+			dup = append(dup, k)
+		}
+	}
+	if len(dup) > 0 {
+		sort.Strings(dup)
+		outcome := ""
+		if mutating {
+			outcome = outcomeNotSent
+		}
+		s.throw(name, "invalid_args", outcome, fmt.Sprintf("duplicate argument %s in both arguments.", strings.Join(dup, ", ")), nil)
+	}
+	mergeInto(dst, src)
+}
+
 // objArg reads an options object. Anything other than undefined/null or a
-// plain JS object (such as a string, number, boolean or Array), or one too
-// large to send, is thrown as invalid_args.
+// plain JS object (such as a string, number, boolean or Array), explicit
+// undefined property values, or an object too large to send is thrown as
+// invalid_args.
 func (s *scriptRun) objArg(name string, mutating bool, v goja.Value) map[string]any {
 	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 		return map[string]any{}
@@ -1063,8 +1097,17 @@ func (s *scriptRun) objArg(name string, mutating bool, v goja.Value) map[string]
 	if !ok || obj.ClassName() != "Object" {
 		s.throw(name, "invalid_args", outcome, "options must be an object.", nil)
 	}
-	x, err := s.exportJSON(v, maxScriptResultBytes)
+	e := s.newExporter(maxScriptResultBytes)
+	e.rejectUndefined = true
+	x, err := e.export(v)
 	if err != nil {
+		var ue undefinedPropError
+		if errors.As(err, &ue) {
+			if ue.key == "node_id" {
+				s.throw(name, "invalid_args", outcome, "node_id must not be undefined (read().nodes[] uses node_id, not id).", nil)
+			}
+			s.throw(name, "invalid_args", outcome, fmt.Sprintf("%s must not be undefined.", ue.key), nil)
+		}
 		s.throw(name, "invalid_args", outcome, "the options object is too large or cannot be sent", nil)
 	}
 	// A round trip through JSON gives the phone plain values only.

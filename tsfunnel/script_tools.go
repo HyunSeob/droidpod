@@ -96,10 +96,24 @@ func (a *App) handleScriptTool(ctx context.Context, id any, name string, args ma
 	if args == nil {
 		args = map[string]any{}
 	}
+	control := !hasCaller || scopeAllowsControl(caller.Scope)
+	if name == "phone_scripts" {
+		if action := optString(args, "action"); action == "save" || action == "delete" {
+			if a.isPaused() {
+				return errorResult(id, true, &phoneError{outcomeNotSent, "paused", pausedMessage})
+			}
+			if a.callerRevoked(caller) {
+				return errorResult(id, true, &phoneError{outcomeNotSent, "revoked", errAccessRevoked.Error()})
+			}
+			if !control {
+				return errorResult(id, true, &phoneError{outcomeNotSent, "insufficient_scope",
+					"this connection was approved for " + scopeRead + " only, so it cannot " + action + " scripts"})
+			}
+		}
+	}
 	if pe := validateToolArgs(name, args); pe != nil {
 		return scriptArgError(id, pe.Msg)
 	}
-	control := !hasCaller || scopeAllowsControl(caller.Scope)
 	switch name {
 	case "phone_script":
 		return a.toolScript(ctx, id, args, caller, hasCaller, control)

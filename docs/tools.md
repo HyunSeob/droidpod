@@ -66,7 +66,7 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
   fresh tree. A script's read-only `find()` on an unchanged screen (same window, no input since) adds to the
   latest tree instead of replacing it, so ids from an earlier `read()` or `find()` stay valid.
 - `format: "json"` gives one object per node: `{node_id, class, text, desc, hint, res_id, flags…, bounds}`; `node_id` and `class`
-  match what `find()`, `candidates[]`, `match` and `phone_read_list` report. The tree's (and `read()`'s) `text` of a
+  match what `find()`, `candidates[]`, and `match` report (merged `phone_read_list` items report `class` without `node_id`, since rows come from multiple scrolled screens). The tree's (and `read()`'s) `text` of a
   row is its folded labels (`a | b`); `find()` reports each node's own `text` and `desc`, unfolded, so compare
   a `find()` match against a single label, not the whole row.
 - Hint text is reported as `hint`, never as content.

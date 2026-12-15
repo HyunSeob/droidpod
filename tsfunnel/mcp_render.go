@@ -94,6 +94,14 @@ func addHint(m map[string]any, code string) {
 	} else if m["outcome"] == outcomeUnknown && code != "in_flight" {
 		m["hint"] = unknownHint
 	} else if h := hintFor(code, m); h != "" {
+		if m["outcome"] == outcomeSent {
+			switch {
+			case strings.HasPrefix(h, "Nothing was sent. "):
+				h = "Earlier inputs were sent; check the screen before retrying. " + strings.TrimPrefix(h, "Nothing was sent. ")
+			case strings.HasPrefix(h, "Nothing ran. "):
+				h = "Earlier inputs were sent; check the screen before retrying. " + strings.TrimPrefix(h, "Nothing ran. ")
+			}
+		}
 		m["hint"] = h
 	}
 }

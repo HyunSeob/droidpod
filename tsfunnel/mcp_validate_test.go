@@ -7,8 +7,21 @@ import (
 )
 
 // TestSchemaMatchesValidator guarantees that every MCP tool's declared
-// inputSchema.properties and the runtime validator's allowed keys stay in sync.
+// inputSchema.properties (including nested object keys and enums) and the
+// runtime validator stay in sync.
 func TestSchemaMatchesValidator(t *testing.T) {
+	checkKeys := func(ctx string, props map[string]any, allowed map[string]bool) {
+		for k := range props {
+			if !allowed[k] {
+				t.Errorf("%s schema declares %q, but validator does not allow it", ctx, k)
+			}
+		}
+		for k := range allowed {
+			if _, ok := props[k]; !ok {
+				t.Errorf("%s validator allows %q, but schema does not declare it", ctx, k)
+			}
+		}
+	}
 	for _, tool := range mcpTools {
 		name := tool["name"].(string)
 		spec := toolActions[name]
@@ -22,14 +35,25 @@ func TestSchemaMatchesValidator(t *testing.T) {
 			t.Fatalf("validator missing allowed keys for tool %s", name)
 		}
 		props := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
-		for k := range props {
-			if !allowed[k] {
-				t.Errorf("tool %s schema declares %q, but validator does not allow it", name, k)
-			}
+		checkKeys("tool "+name, props, allowed)
+		if crop, ok := props["crop"].(map[string]any); ok {
+			checkKeys("tool "+name+".crop", crop["properties"].(map[string]any), screenshotCropKeys)
 		}
-		for k := range allowed {
-			if _, ok := props[k]; !ok {
-				t.Errorf("tool %s validator allows %q, but schema does not declare it", name, k)
+		if target, ok := props["target"].(map[string]any); ok {
+			checkKeys("tool "+name+".target", target["properties"].(map[string]any), selectorKeys)
+		}
+		// Every declared enum property must reject an out-of-range value.
+		for k, rawProp := range props {
+			pm, ok := rawProp.(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, hasEnum := pm["enum"]; !hasEnum {
+				continue
+			}
+			args := map[string]any{k: "__invalid_enum_value__"}
+			if pe := validateToolArgs(name, args); pe == nil || pe.Code != "invalid_args" {
+				t.Errorf("tool %s.%s enum did not reject invalid value: %v", name, k, pe)
 			}
 		}
 	}
@@ -55,6 +79,8 @@ func TestPhoneTypeRejectsTopLevelSelectorsAndConflicts(t *testing.T) {
 		{"unknown key inside target", map[string]any{"text": "Hello", "target": map[string]any{"text": "Email", "resId": "email"}}, "resId"},
 		{"empty target", map[string]any{"text": "Hello", "target": map[string]any{}}, "target needs a key"},
 		{"non-int node_id", map[string]any{"text": "Hello", "node_id": "1001"}, "node_id must be an integer"},
+		{"null node_id", map[string]any{"text": "Hello", "node_id": nil, "submit": true}, "node_id must be an integer"},
+		{"null target", map[string]any{"text": "Hello", "target": nil}, "target must be a selector object"},
 		{"non-string text", map[string]any{"text": 1234}, "text must be a string"},
 		{"neither text nor submit", map[string]any{"node_id": 1001}, "text is required"},
 	}
@@ -95,6 +121,7 @@ func TestPhoneClickAndScrollRejectConflictsAndUnknownArgs(t *testing.T) {
 		{"text": "OK", "screenshot_id": "abc"},
 		{"x": 10, "y": 20, "screenshot_id": "abc"},
 		{"text": "OK", "within": map[string]any{"text": "Row", "bogus": 1}},
+		{"text": "OK", "within": nil},
 		{"node_id": 1001.5},
 	}
 	for i, args := range clickBad {
@@ -245,11 +272,20 @@ func TestScriptErgonomicsAndValidationParity(t *testing.T) {
 		function cap(k, fn) { try { fn(); errs[k] = "ok"; } catch (e) { errs[k] = e.code + ":" + e.message; } }
 		cap("type_res_id", function() { type("Hello", {res_id: "second"}); });
 		cap("type_both_text", function() { type("a", {text: "b"}); });
+		cap("type_dup_objs", function() { type({text: "A", node_id: 1001}, {text: "B", node_id: 1002}); });
+		cap("type_obj_conflict", function() { type({text: "A", node_id: 1001}, {target: {text: "Search"}}); });
+		cap("type_number", function() { type(123); });
+		cap("type_bool", function() { type(false); });
+		cap("type_undef_node_id", function() { type("Alice", {node_id: undefined, submit: true}); });
+		cap("type_undef_nested", function() { type("Alice", {target: {text: "To", within: undefined}}); });
 		cap("click_conflict", function() { click(2001, {text: "Go"}); });
+		cap("click_dup_text", function() { click("A", {text: "B"}); });
+		cap("click_dup_node_id", function() { click({node_id: 2001}, {node_id: 2002}); });
 		cap("find_number", function() { find(2001); });
 		cap("read_non_obj", function() { read("json"); });
 		cap("notif_non_obj", function() { notifications("com.whatsapp"); });
 		cap("readfield_unknown_opt", function() { readField("Total", {field: "text"}); });
+		cap("readfield_proto_opt", function() { readField("Total", {constructor: 1}); });
 		return errs;
 	`, nil)
 	if out["ok"] != true {
@@ -363,6 +399,83 @@ func TestMCPResourcesListReadAndErrors(t *testing.T) {
 	} {
 		if h := errorHints[code]; !strings.Contains(h, want) {
 			t.Errorf("errorHints[%s] = %q, want %q", code, h, want)
+		}
+	}
+}
+
+func TestReviewRegressions(t *testing.T) {
+	// H1: Legacy saved script reading read().nodes[].id must fail with invalid_args
+	// instead of silently typing into the currently focused field.
+	app, b := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "get_tree" {
+			return map[string]any{"screen": map[string]any{
+				"format": "json", "package": "com.example", "node_count": 1, "truncated": false,
+				"nodes": []any{map[string]any{"node_id": 3001, "class": "EditText", "res_id": "recipient"}},
+			}}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `
+		var field = read().nodes.filter(function (n) { return n.res_id === "recipient"; })[0];
+		type("Alice", {node_id: field.id, submit: true});
+	`, nil)
+	if out["ok"] != false || out["outcome"] != outcomeNotSent || out["error_code"] != "invalid_args" {
+		t.Fatalf("legacy field.id script should fail not_sent/invalid_args, got %v", out)
+	}
+	if !strings.Contains(out["error"].(string), "node_id") {
+		t.Errorf("expected node_id guidance, got %q", out["error"])
+	}
+	for _, act := range b.list() {
+		if act == "type" {
+			t.Fatalf("legacy field.id script must never send type RPC; actions=%v", b.list())
+		}
+	}
+
+	// H2: A script that already sent an input before failing with invalid_args
+	// must NOT tell the agent "Nothing was sent."
+	text, isErr := callTool(t, app, withCaller(context.Background(), fullCaller), "phone_script", map[string]any{
+		"code": `click("Send"); read("json");`,
+	})
+	m := decode(t, text)
+	if !isErr || m["outcome"] != outcomeSent || m["error_code"] != "invalid_args" || m["failed_call"] != "read" {
+		t.Fatalf("partial script failure got isErr=%v %s", isErr, text)
+	}
+	hint, _ := m["hint"].(string)
+	if strings.Contains(hint, "Nothing was sent") || !strings.Contains(hint, "Earlier inputs") {
+		t.Errorf("partial script failure hint must warn about earlier inputs, got %q", hint)
+	}
+	// addHint also rewrites any "Nothing was sent." prefix when outcome is sent.
+	m2 := map[string]any{"outcome": outcomeSent, "error_code": "bridge_unreachable"}
+	addHint(m2, "bridge_unreachable")
+	if h2, _ := m2["hint"].(string); strings.Contains(h2, "Nothing was sent") || !strings.Contains(h2, "Earlier inputs") {
+		t.Errorf("addHint on outcome=sent got %q", h2)
+	}
+
+	// M1: status().screen_lease uses JSON field names both inside JS and when returned.
+	leaseOut := runTestScript(t, app, fullCaller, `
+		var sl = status().screen_lease;
+		return {mine: sl.mine, in_flight: sl.in_flight, tool: sl.active_tool, raw: sl};
+	`, nil)
+	if leaseOut["ok"] != true {
+		t.Fatalf("status().screen_lease script failed: %v", leaseOut)
+	}
+	lr := leaseOut["result"].(map[string]any)
+	raw, _ := lr["raw"].(map[string]any)
+	if lr["mine"] != true || lr["in_flight"] != true || lr["tool"] != "phone_script" ||
+		raw["mine"] != true || raw["in_flight"] != true || raw["active_tool"] != "phone_script" {
+		t.Fatalf("status().screen_lease mismatch: %v", lr)
+	}
+
+	// L1: Read-only token calling mutating phone_scripts with invalid args gets
+	// insufficient_scope before invalid_args.
+	for _, args := range []map[string]any{
+		{"action": "save", "code": 123},
+		{"action": "delete", "extra": 1},
+	} {
+		respText, respErr := callTool(t, app, withCaller(context.Background(), readCaller), "phone_scripts", args)
+		rm := decode(t, respText)
+		if !respErr || rm["error_code"] != "insufficient_scope" {
+			t.Errorf("read-only phone_scripts %v got isErr=%v %s, want insufficient_scope", args, respErr, respText)
 		}
 	}
 }

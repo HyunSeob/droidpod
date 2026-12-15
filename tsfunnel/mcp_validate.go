@@ -61,6 +61,24 @@ func nonNil(m map[string]any, key string) bool {
 	return ok && v != nil
 }
 
+func hasExplicitNull(m map[string]any, key string) bool {
+	if m == nil {
+		return false
+	}
+	v, ok := m[key]
+	return ok && v == nil
+}
+
+// checkRequiredInt behaves like checkInt except an explicit null value is
+// rejected rather than treated as omitted (for targeting keys like node_id or
+// coordinates where silently dropping a null target would change semantics).
+func checkStrictInt(m map[string]any, key string) (int64, bool, string) {
+	if hasExplicitNull(m, key) {
+		return 0, false, key + " must be an integer."
+	}
+	return checkInt(m, key)
+}
+
 func rejectUnknownKeys(ctx string, m map[string]any, allowed, targetHint map[string]bool) string {
 	if len(m) == 0 {
 		return ""
@@ -231,6 +249,9 @@ func checkSelectorFields(ctx string, m map[string]any, allowIndex bool) (hasKey,
 				hasKey = true
 			}
 		}
+	}
+	if hasExplicitNull(m, "within") {
+		return false, false, ctx + ".within must be a string or an object."
 	}
 	if nonNil(m, "within") {
 		hasMod = true
@@ -488,7 +509,7 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		}
 
 	case "click":
-		_, hasNodeID, msg := checkInt(m, "node_id")
+		_, hasNodeID, msg := checkStrictInt(m, "node_id")
 		if msg != "" {
 			return msg
 		}
@@ -496,11 +517,11 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		if msg != "" {
 			return msg
 		}
-		_, hasX, msg := checkInt(m, "x")
+		_, hasX, msg := checkStrictInt(m, "x")
 		if msg != "" {
 			return msg
 		}
-		_, hasY, msg := checkInt(m, "y")
+		_, hasY, msg := checkStrictInt(m, "y")
 		if msg != "" {
 			return msg
 		}
@@ -564,7 +585,7 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		if msg != "" {
 			return msg
 		}
-		_, hasNodeID, msg := checkInt(m, "node_id")
+		_, hasNodeID, msg := checkStrictInt(m, "node_id")
 		if msg != "" {
 			return msg
 		}
@@ -576,6 +597,9 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 			if _, _, msg := checkBool(m, bk); msg != "" {
 				return msg
 			}
+		}
+		if hasExplicitNull(m, "target") {
+			return "target must be a selector object."
 		}
 		hasTarget := nonNil(m, "target")
 		if hasNodeID && hasTarget {
@@ -611,7 +635,7 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		if msg != "" {
 			return msg
 		}
-		_, hasNodeID, msg := checkInt(m, "node_id")
+		_, hasNodeID, msg := checkStrictInt(m, "node_id")
 		if msg != "" {
 			return msg
 		}
@@ -627,19 +651,19 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		if msg != "" {
 			return msg
 		}
-		_, hasX1, msg := checkInt(m, "x1")
+		_, hasX1, msg := checkStrictInt(m, "x1")
 		if msg != "" {
 			return msg
 		}
-		_, hasY1, msg := checkInt(m, "y1")
+		_, hasY1, msg := checkStrictInt(m, "y1")
 		if msg != "" {
 			return msg
 		}
-		_, hasX2, msg := checkInt(m, "x2")
+		_, hasX2, msg := checkStrictInt(m, "x2")
 		if msg != "" {
 			return msg
 		}
-		_, hasY2, msg := checkInt(m, "y2")
+		_, hasY2, msg := checkStrictInt(m, "y2")
 		if msg != "" {
 			return msg
 		}
@@ -965,6 +989,9 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		}
 		if _, _, msg := checkInt(m, "max_items"); msg != "" {
 			return msg
+		}
+		if hasExplicitNull(m, "within") {
+			return ctx + ".within must be a string or an object."
 		}
 		if nonNil(m, "within") {
 			if msg := checkSelectorValue(ctx+".within", m["within"]); msg != "" {

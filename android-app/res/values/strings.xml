@@ -337,7 +337,6 @@
     <string name="notice_bg_kill_low_memory">Android stopped DroidPod due to low memory. Keep battery usage Unrestricted.</string>
     <string name="notice_bg_kill_generic">Android stopped DroidPod in the background earlier. Check battery and autostart settings.</string>
 
-    <!-- Legacy MediaProjection screenshots (Android 10 and older) -->
     <string name="legacy_screenshot_title">Screenshots (Android 10 and older)</string>
     <string name="legacy_screenshot_desc">This Android version needs your permission before DroidPod can take screenshots for a paired agent. Nothing is captured until a screenshot is requested, and pausing or revoking access turns this off.</string>
     <string name="legacy_screenshot_enable">Enable screenshots</string>

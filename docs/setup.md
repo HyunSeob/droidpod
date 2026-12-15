@@ -4,18 +4,18 @@
 
 ## Quick start
 
-You need Android 9 or newer and a free [Tailscale](https://tailscale.com) account.
-The release APK requires a 64-bit ARM version of Android (`arm64-v8a`). For 32-bit ARM
-(`armeabi-v7a`), [build the APK from source](development.md#build-from-source).
+You need an ARM phone (64-bit `arm64-v8a` or 32-bit `armeabi-v7a`) running Android 9 or newer
+and a free [Tailscale](https://tailscale.com) account.
 A spare phone is strongly recommended; see [Security and privacy](security.md).
 
 ### 1. Install the APK
 
 > **Upgrading from v0.5.0?** Install v0.6.0 or later for security fixes.
 
-Download `droidpod-<version>.apk` from [Releases](https://github.com/HyunSeob/droidpod/releases) (check it
-against `SHA256SUMS.txt`), or [build it yourself](development.md#build-from-source), and install it. Android will ask you
-to allow installs from your browser or file manager.
+Download `droidpod-<version>.apk` (64-bit ARM, `arm64-v8a`, for most phones) or
+`droidpod-<version>-armeabi-v7a.apk` (32-bit ARM) from [Releases](https://github.com/HyunSeob/droidpod/releases)
+(check it against `SHA256SUMS.txt`), or [build it yourself](development.md#build-from-source), and install it.
+Android will ask you to allow installs from your browser or file manager.
 
 ### 2. Allow restricted settings (Android 13+)
 
@@ -170,8 +170,9 @@ Things to expect elsewhere:
   lists them per manufacturer.
 - **Waking the screen** from a background service works on the tested ROM; some devices refuse it, in
   which case tools answer `wake_failed`.
-- **CPU architectures.** Releases include only the `arm64-v8a` APK. CI also builds and checks an
-  `armeabi-v7a` APK for 32-bit ARM. The build script does not support x86 or x86_64.
+- **CPU architectures.** Releases include both `arm64-v8a` (`droidpod-<version>.apk`) and
+  32-bit ARM `armeabi-v7a` (`droidpod-<version>-armeabi-v7a.apk`) APKs. The build script does not
+  support x86 or x86_64.
 - **Older Android.** The minimum is Android 9; screenshots need Android 11, and reading a field's IME action
   needs Android 13. Versions below 17 have not been tested by the project.
 

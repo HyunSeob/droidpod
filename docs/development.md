@@ -74,9 +74,10 @@ that file. To sign with your own key:
 KEYSTORE_PATH=/path/to/release.keystore KEYSTORE_PASS=... KEY_ALIAS=... KEY_PASS=... ./build.sh
 ```
 
-**CI and releases.** [`ci.yml`](../.github/workflows/ci.yml) vets, tests and builds the APK on every push and
-pull request to `main`. [`release.yml`](../.github/workflows/release.yml) runs on `v*` tags and publishes the
-APK with `SHA256SUMS.txt`. With the repository secrets `ANDROID_KEYSTORE_B64` (the keystore, base64),
-`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` it ships `droidpod-<tag>.apk`
-signed with that key; without them it ships `droidpod-<tag>-debug.apk`, signed with a throwaway key that
-cannot be updated in place.
+**CI and releases.** [`ci.yml`](../.github/workflows/ci.yml) vets, tests and builds both `arm64-v8a` and
+`armeabi-v7a` APKs on every push and pull request to `main`. [`release.yml`](../.github/workflows/release.yml)
+publishes both APKs with `SHA256SUMS.txt`. With the repository secrets `ANDROID_KEYSTORE_B64` (the keystore,
+base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` it ships
+`droidpod-<tag>.apk` (`arm64-v8a`) and `droidpod-<tag>-armeabi-v7a.apk` (`armeabi-v7a`) signed with that key;
+without them it ships `droidpod-<tag>-debug.apk` and `droidpod-<tag>-armeabi-v7a-debug.apk`, signed with a
+throwaway key that cannot be updated in place.

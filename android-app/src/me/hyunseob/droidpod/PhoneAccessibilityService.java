@@ -1265,16 +1265,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
             // refused, not dropped: dropping it would widen the match to the whole screen.
             if (w != null && !JSONObject.NULL.equals(w)) {
                 if (w instanceof String) {
-                    if (!((String) w).isEmpty()) {
-                        if (Selector.blank((String) w)) {
-                            throw BridgeException.notSent("invalid_args",
-                                    "within is blank: give a text, #res_id or an object.");
-                        }
-                        within = Selector.ofString((String) w);
-                        if (within == null || within.isEmpty()) {
-                            throw BridgeException.notSent("invalid_args",
-                                    "within needs a key: text, desc, hint, text_regex, res_id or class.");
-                        }
+                    if (Selector.blank((String) w)) {
+                        throw BridgeException.notSent("invalid_args",
+                                "within is blank: give a text, #res_id or an object.");
+                    }
+                    within = Selector.ofString((String) w);
+                    if (within == null || within.isEmpty()) {
+                        throw BridgeException.notSent("invalid_args",
+                                "within needs a key: text, desc, hint, text_regex, res_id or class.");
                     }
                 } else if (w instanceof JSONObject) {
                     JSONObject o = (JSONObject) w;
@@ -1444,15 +1442,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         c.getBoundsInScreen(cb);
         Rect ob = new Rect();
         own.getBoundsInScreen(ob);
-        String ownCls = str(own.getClassName());
         Rect kb = new Rect();
         for (AccessibilityNodeInfo k : kids) {
             if (k.equals(own) || k.getChildCount() == 0) continue;
             k.getBoundsInScreen(kb);
             boolean stacked = kb.top >= ob.bottom || kb.bottom <= ob.top;
             if (!stacked || kb.width() * 10L < cb.width() * 6L) continue;
-            if (hasOwnLabel(k, 0) || k.isClickable()) return true;
-            if (!ownCls.isEmpty() && ownCls.equals(str(k.getClassName())) && hasInteractive(k, 0)) return true;
+            if (hasOwnLabel(k, 0) || k.isClickable() || hasInteractive(k, 0)) return true;
         }
         return false;
     }
@@ -2719,7 +2715,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (v == null || v == JSONObject.NULL) return null;
         Selector sel;
         if (v instanceof String) {
-            if (((String) v).isEmpty()) return null;
+            if (Selector.blank((String) v)) {
+                throw BridgeException.notSent("invalid_args", key + " is blank.");
+            }
             try {
                 sel = Selector.ofString((String) v);
             } catch (Selector.InvalidRegex e) {
@@ -2987,13 +2985,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
         Selector within = selectorValue(p.opt("within"), "within");
         Selector group = selectorValue(p.opt("group_selector"), "group_selector");
-        String itemResId = optStr(p, "item_res_id");
-        if (itemResId != null && Selector.blank(itemResId)) {
-            throw BridgeException.notSent("invalid_args", "item_res_id is blank.");
-        }
-        Selector item = itemResId == null ? null : new Selector(null, null, null, null, itemResId, null, null, null);
-        if (item != null && item.isEmpty()) {
-            throw BridgeException.notSent("invalid_args", "item_res_id is blank.");
+        Selector item = null;
+        if (p.has("item_res_id") && !p.isNull("item_res_id")) {
+            Object rawItem = p.opt("item_res_id");
+            if (!(rawItem instanceof String) || Selector.blank((String) rawItem)) {
+                throw BridgeException.notSent("invalid_args", "item_res_id is blank.");
+            }
+            item = new Selector(null, null, null, null, (String) rawItem, null, null, null);
+            if (item.isEmpty()) {
+                throw BridgeException.notSent("invalid_args", "item_res_id is blank.");
+            }
         }
         guardInput(false);
 
@@ -3358,8 +3359,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // phone_click's does); without one, text keeps its plain meaning.
         boolean selectorMode = false;
         for (String k : WAIT_SELECTOR_KEYS) {
-            Object v = p.opt(k);
-            if (v instanceof JSONObject || (v instanceof String && !((String) v).isEmpty())) selectorMode = true;
+            if (p.has(k) && !p.isNull(k)) selectorMode = true;
         }
         Selector sel = selectorMode ? selectorFrom(p) : null;
         if (selectorMode && sel == null) {

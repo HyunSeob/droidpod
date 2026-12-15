@@ -329,12 +329,12 @@ public class SelectorRowsTest {
             assertEquals(BridgeException.NOT_SENT, e.outcome);
         }
 
-        // Even when the neighbouring row carries only a button and no label of its own.
+        // Even when the neighbouring row has a different container class and carries only a button.
         Node list2 = view(p, "androidx.recyclerview.widget.RecyclerView", 0, 60, 320, 470).scroll();
         list2.add(view(p, "android.view.ViewGroup", 0, 60, 320, 260).id(p + ":id/section").add(
                 view(p, "android.view.ViewGroup", 0, 60, 320, 160).add(
                         view(p, "TextView", 16, 70, 200, 120).text("07:45")),
-                view(p, "android.view.ViewGroup", 0, 160, 320, 260).add(
+                view(p, "LinearLayout", 0, 160, 320, 260).add(
                         view(p, "Button", 220, 180, 310, 230).text("Delete").click())));
         a.clear().app("Clock", view(p, "FrameLayout", 0, 0, 320, 470).add(list2));
         assertEquals("button-only neighbour row is never clicked", "no_match",
@@ -403,6 +403,31 @@ public class SelectorRowsTest {
                 } catch (BridgeException e) {
                     assertEquals(c, "invalid_args", e.code);
                 }
+            }
+        }
+        // Explicit empty strings and wrong types for scope/filter parameters are refused too.
+        String[] explicitEmpty = {
+            "click:{\"desc\":\"Expand\",\"within\":\"\"}",
+            "click:{\"desc\":\"Expand\",\"within\":42}",
+            "wait:{\"text\":\"Alarm\",\"within\":\"\",\"timeout_ms\":0}",
+            "wait:{\"text\":\"Alarm\",\"within\":42,\"timeout_ms\":0}",
+            "read_list:{\"within\":\"\"}",
+            "read_list:{\"group_selector\":\"\"}",
+            "read_list:{\"item_res_id\":\"\"}",
+            "read_list:{\"item_res_id\":42}",
+        };
+        for (String c : explicitEmpty) {
+            String action = c.substring(0, c.indexOf(':'));
+            JSONObject params = new JSONObject(c.substring(c.indexOf(':') + 1));
+            try {
+                switch (action) {
+                    case "click": a.service.click(params); break;
+                    case "wait": a.service.waitFor(params, deadline); break;
+                    default: a.service.readList(params, deadline);
+                }
+                fail(c + " was accepted");
+            } catch (BridgeException e) {
+                assertEquals(c, "invalid_args", e.code);
             }
         }
         // A blank key beside a real one is just left out.

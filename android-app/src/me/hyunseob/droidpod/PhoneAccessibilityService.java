@@ -2298,9 +2298,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     // Preserve the node contract: compare only displayed length. Never
                     // copy, return or query surrounding text for a password.
                     CharSequence shown = target.getText();
-                    matches = shown != null && !target.isShowingHintText()
-                            && Character.codePointCount(shown, 0, shown.length())
-                            == finalText.codePointCount(0, finalText.length());
+                    int displayedLength = shown == null || target.isShowingHintText() ? 0
+                            : Character.codePointCount(shown, 0, shown.length());
+                    matches = displayedLength == finalText.codePointCount(0, finalText.length());
                 } else {
                     value = realText(target);
                     matches = normalize(value).equals(expected);

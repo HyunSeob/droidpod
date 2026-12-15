@@ -202,17 +202,30 @@ public class DirectInputTest {
     }
 
     @Test public void passwordSubmitRequiresMatchingDisplayedLength() throws Exception {
+        checkPasswordSubmit("a👋b", "•••", false);
+    }
+
+    @Test public void clearedPasswordMatchesWhenOnlyHintIsShown() throws Exception {
+        checkPasswordSubmit("", "Password", true);
+    }
+
+    @Test public void clearedPasswordMatchesWhenNodeTextIsNull() throws Exception {
+        checkPasswordSubmit("", null, false);
+    }
+
+    private void checkPasswordSubmit(String input, String shown, boolean showingHint) throws Exception {
         Node field = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus().password();
         field.info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER);
         a.clear().app("Login", field);
         a.service.captureScreen(new JSONObject());
         bind(APP, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, EditorInfo.IME_ACTION_DONE);
         request.remove("ime_fallback");
-        request.put("node_id", 1001).put("text", "a👋b");
+        request.put("node_id", 1001).put("text", input);
         int[] enters = {0};
         shadowOf(field.info).setOnPerformActionListener((action, args) -> {
             if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
-                field.text("•••");
+                field.text(shown);
+                field.info.setShowingHintText(showingHint);
                 return true;
             }
             if (action != AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId()) return false;
@@ -225,10 +238,11 @@ public class DirectInputTest {
         assertTrue(ok.getBoolean("value_masked"));
         assertFalse(ok.has("value") || ok.has("value_before"));
         assertEquals(1, enters[0]);
-        request.put("text", "longer");
+        request.put("text", "mismatch");
         JSONObject mismatch = typeWithClock();
         assertFalse(mismatch.getBoolean("value_matches"));
         assertFalse(mismatch.getBoolean("submit_sent"));
+        assertFalse(mismatch.has("value") || mismatch.has("value_before"));
         assertEquals(1, enters[0]);
         assertEquals(0, connection.reads);
     }

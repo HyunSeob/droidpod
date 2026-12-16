@@ -465,13 +465,26 @@ func (a *App) requestIsHTTPS(r *http.Request) bool {
 	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-// issueOwnerSession starts an owner session and sets its cookie on w. It is
-// called only after the pairing code was checked, and on a consent page only
-// when the owner ticked remember_owner. Serialized with Revoke All via
-// ownerGate so a racing revoke cannot be outlived by a newly minted session.
-func (a *App) issueOwnerSession(w http.ResponseWriter, r *http.Request, label string) {
+// unlessRevoked runs fn, the part of an approval that gives access, unless
+// Revoke All ran since the caller read gen from authGen, which it does before
+// it checks the client or the pairing code. Revoke All takes ownerGate
+// exclusively, so it comes either before fn, which then does not run, or after
+// it, and then takes away what fn gave.
+func (a *App) unlessRevoked(gen uint64, fn func()) bool {
 	a.ownerGate.RLock()
 	defer a.ownerGate.RUnlock()
+	if gen != a.authGen.Load() {
+		return false
+	}
+	fn()
+	return true
+}
+
+// issueOwnerSession starts an owner session and sets its cookie on w. It is
+// called only after the pairing code was checked, and on a consent page only
+// when the owner ticked remember_owner. The caller runs it in unlessRevoked,
+// so a racing Revoke All cannot be outlived by a newly minted session.
+func (a *App) issueOwnerSession(w http.ResponseWriter, r *http.Request, label string) {
 	if a.isPaused() {
 		return
 	}
@@ -487,6 +500,7 @@ func (a *App) issueOwnerSession(w http.ResponseWriter, r *http.Request, label st
 	a.purgeOwnerSessionsLocked(now)
 	_ = a.saveStateLocked()
 	a.mu.Unlock()
+	a.recordEvent(activityOwnerSignedIn, "", "", "", "")
 	http.SetCookie(w, &http.Cookie{
 		Name:     ownerCookieName,
 		Value:    raw,

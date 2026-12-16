@@ -170,7 +170,7 @@ final class RpcDispatcher {
      */
     private static boolean startOverlay(PhoneAccessibilityService ax, String callerName, String action) {
         if (ax == null) return false;
-        if (ax.sensitiveOnScreen() != null) {
+        if (LegacyScreenCapture.consentPending() || ax.sensitiveOnScreen() != null) {
             ax.screenHold.cancel();
             ax.hideOverlay();
             return false;
@@ -181,7 +181,8 @@ final class RpcDispatcher {
 
     private void finishOverlay(PhoneAccessibilityService ax, JSONObject result, long leaseTtlMs) {
         String code = result != null ? result.optString("error_code", "") : "";
-        if ("blocked_app".equals(code) || "paused".equals(code) || ax.sensitiveOnScreen() != null) {
+        if ("blocked_app".equals(code) || "paused".equals(code) || "protected_ui".equals(code)
+                || LegacyScreenCapture.consentPending() || ax.sensitiveOnScreen() != null) {
             ax.screenHold.cancel();
             ax.hideOverlay();
             return;
@@ -394,7 +395,32 @@ final class RpcDispatcher {
             out.put("model", Build.MODEL);
             out.put("android", Build.VERSION.RELEASE);
             out.put("sdk", Build.VERSION.SDK_INT);
+            if (LegacyScreenCapture.isLegacy()) {
+                out.put("screenshot_consent", LegacyScreenCapture.ready() ? "granted" : "not_granted");
+            }
             return out;
+        }
+
+        // While the legacy consent dialog is up, the screen is DroidPod's own
+        // permission flow: nothing remote may read or drive it, including
+        // open_app/open_url which would dismiss or cover the dialog.
+        if (LegacyScreenCapture.consentPending()
+                && !"status".equals(action) && !"pairing_code".equals(action)) {
+            throw BridgeException.guarded("protected_ui",
+                    "DroidPod is asking for screenshot permission on the phone.");
+        }
+
+        // Android 10 and older has no accessibility screenshot; the
+        // MediaProjection fallback lives in its own method so the modern
+        // path stays untouched. Same guards as the screenshot case below.
+        if ("screenshot".equals(action) && LegacyScreenCapture.isLegacy()) {
+            if (ax == null) {
+                throw BridgeException.notSent("accessibility_disabled",
+                        "The DroidPod accessibility service is not enabled on the phone.");
+            }
+            ax.guardScreen(true);
+            ax.guardPixels();
+            return ax.takeLegacyScreenshotBase64(p);
         }
 
         if ("list_apps".equals(action)) {

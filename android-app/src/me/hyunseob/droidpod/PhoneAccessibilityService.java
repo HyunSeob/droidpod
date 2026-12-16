@@ -166,6 +166,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     @Override
     public void onInterrupt() {
         screenHold.cancel();
+        LegacyScreenCapture.release(this);
     }
 
     @Override
@@ -174,6 +175,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         clearScreenshots();
         if (instance == this) instance = null;
         screenHold.cancel();
+        LegacyScreenCapture.release(this);
         super.onDestroy();
         if (overlay != null) {
             overlay.destroy();
@@ -980,6 +982,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
      *     capture its pixels or operate it.
      */
     public void guardScreen(boolean alsoOwnUi) throws BridgeException {
+        // The legacy consent dialog is DroidPod's own permission flow: no
+        // remote read or input may reach it, whatever started earlier.
+        if (LegacyScreenCapture.consentPending()) {
+            throw BridgeException.guarded("protected_ui",
+                    "DroidPod is asking for screenshot permission on the phone.");
+        }
         List<AccessibilityWindowInfo> ws = windowsSafe();
         String blocked = sensitiveOnScreen(ws);
         if (blocked != null) throw BridgeException.blockedApp(blocked);
@@ -1112,6 +1120,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * A notification counts while its text can be seen, not for its icon alone.
      */
     public void guardPixels() throws BridgeException {
+        if (LegacyScreenCapture.consentPending()) {
+            throw BridgeException.guarded("protected_ui",
+                    "DroidPod is asking for screenshot permission on the phone.");
+        }
         List<AccessibilityWindowInfo> ws = windowsSafe();
         String blocked = sensitiveOnScreen(ws);
         if (blocked != null) throw BridgeException.blockedApp(blocked);
@@ -1175,6 +1187,59 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             if (found[0] != null) throw BridgeException.blockedApp(found[1]);
         }
+    }
+
+    /**
+     * Legacy (Android 10 and older) screenshot: no accessibility
+     * takeScreenshot before API 30, so the frame comes from the
+     * MediaProjection facade. Consent comes only from MainActivity;
+     * guards run before and after the frame, the overlay is suppressed
+     * only around the capture itself, and encoding happens after it
+     * returns. The frame goes through the same {@link Screenshot} as
+     * the modern path, so grid/zoom/crop and screenshot_id coordinates
+     * work the same on legacy devices.
+     */
+    public JSONObject takeLegacyScreenshotBase64(JSONObject p) throws Exception {
+        Screenshot.ScreenContext ctx = screenContext();
+        Screenshot shot = Screenshot.create(ctx, p, lastScreenshotFor(p));
+        int quality = p.optInt("quality", 75);
+        AgentOverlay ov = overlay;
+        Bitmap soft;
+        if (ov != null) ov.suppressForScreenshot(true);
+        try {
+            soft = LegacyScreenCapture.capture(this, () -> {
+                if (Prefs.isPaused(this)) {
+                    throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
+                }
+                guardScreen(true);
+                guardPixels();
+            });
+        } finally {
+            if (ov != null) ov.suppressForScreenshot(false);
+        }
+        JSONObject out;
+        try {
+            shot.checkSize(soft.getWidth(), soft.getHeight());
+            // A grid drawn on the source needs a mutable bitmap; a
+            // cropped legacy frame can be an immutable subset.
+            Bitmap enc = soft;
+            if (shot.drawOnSource() && !soft.isMutable()) {
+                enc = soft.copy(Bitmap.Config.ARGB_8888, true);
+                if (enc == null) throw new IllegalStateException("Cannot copy screenshot");
+            }
+            try {
+                out = shot.encode(enc, quality);
+            } finally {
+                if (enc != soft) enc.recycle();
+            }
+        } finally {
+            soft.recycle();
+        }
+        recheckScreen();
+        guardPixels();
+        shot.checkContext(screenContext());
+        recordScreenshot(p, shot);
+        return out;
     }
 
     /** What the user is looking at, reduced to what tells two screens apart. */
@@ -1413,6 +1478,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private Capture capture(JSONObject p) throws Exception {
+        if (LegacyScreenCapture.consentPending()) {
+            throw BridgeException.guarded("protected_ui",
+                    "DroidPod is asking for screenshot permission on the phone.");
+        }
         boolean compact = !"json".equals(p.optString("format", "compact"));
         boolean onlyInteractive = p.optBoolean("only_interactive", true);
         int limit = Math.max(10, Math.min(p.optInt("max_nodes", 120), 300));

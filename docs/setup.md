@@ -163,6 +163,8 @@ DroidPod looks for a new release on GitHub once a day. When there is one, a noti
    versions normally do not.
 3. DroidPod restarts by itself and a notification names the new version. Paired clients, settings, the
    Tailscale sign-in and Android permissions stay; connected agents drop for about a minute.
+   On Android 10 and older, tap **Enable screenshots** again: Android ends that consent whenever the app
+   restarts.
 
 An agent with control access hears about the new version too and can install it with
 [`phone_update`](tools.md#updating-droidpod). Two switches under **Settings → Updates** turn off the daily

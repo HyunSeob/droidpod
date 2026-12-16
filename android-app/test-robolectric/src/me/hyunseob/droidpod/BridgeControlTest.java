@@ -258,32 +258,32 @@ public class BridgeControlTest {
             log.title("revoking one client");
             log.effects();
             tsfunnel.answer("/control/revoke", 200, "{\"ok\":true}");
-            call(log, "revoke c1, tsfunnel agrees", () -> ControlClient.revokeClient("c1"));
-            call(log, "revoke a client the phone does not list, tsfunnel agrees", () -> ControlClient.revokeClient("zz"));
+            call(log, "revoke c1, tsfunnel agrees", () -> ControlClient.revokeClient(TestApp.app(), "c1"));
+            call(log, "revoke a client the phone does not list, tsfunnel agrees", () -> ControlClient.revokeClient(TestApp.app(), "zz"));
             tsfunnel.answer("/control/revoke", 404, "{\"ok\":false,\"error\":\"unknown_client\"}");
-            call(log, "revoke c3, tsfunnel does not know it", () -> ControlClient.revokeClient("c3"));
+            call(log, "revoke c3, tsfunnel does not know it", () -> ControlClient.revokeClient(TestApp.app(), "c3"));
             tsfunnel.answer("/control/revoke", 500, "{\"ok\":false,\"error\":\"store_failed\"}");
-            call(log, "revoke c2, tsfunnel fails", () -> ControlClient.revokeClient("c2"));
+            call(log, "revoke c2, tsfunnel fails", () -> ControlClient.revokeClient(TestApp.app(), "c2"));
             tsfunnel.answer("/control/revoke", 500, "");
-            call(log, "revoke c2, tsfunnel fails without a body", () -> ControlClient.revokeClient("c2"));
+            call(log, "revoke c2, tsfunnel fails without a body", () -> ControlClient.revokeClient(TestApp.app(), "c2"));
             tsfunnel.answer("/control/revoke", 200, "{\"ok\":false}");
-            call(log, "revoke c2, tsfunnel answers 200 but not ok", () -> ControlClient.revokeClient("c2"));
+            call(log, "revoke c2, tsfunnel answers 200 but not ok", () -> ControlClient.revokeClient(TestApp.app(), "c2"));
 
             log.title("revoking everyone");
             three.run();
             log.effects();
             tsfunnel.answer("/control/revoke_all", 200, "{\"ok\":true,\"revoked_clients\":3}");
-            call(log, "tsfunnel agrees", () -> ControlClient.revokeAll());
+            call(log, "tsfunnel agrees", () -> ControlClient.revokeAll(TestApp.app()));
             three.run();
             log.effects();
             tsfunnel.answer("/control/revoke_all", 200, "{\"ok\":true}");
-            call(log, "tsfunnel agrees without a count", () -> ControlClient.revokeAll());
+            call(log, "tsfunnel agrees without a count", () -> ControlClient.revokeAll(TestApp.app()));
             three.run();
             log.effects();
             tsfunnel.answer("/control/revoke_all", 200, "{\"ok\":false,\"error\":\"store_failed\"}");
-            call(log, "tsfunnel answers 200 but not ok", () -> ControlClient.revokeAll());
+            call(log, "tsfunnel answers 200 but not ok", () -> ControlClient.revokeAll(TestApp.app()));
             tsfunnel.answer("/control/revoke_all", 500, "{\"ok\":false,\"error\":\"store_failed\"}");
-            call(log, "tsfunnel fails", () -> ControlClient.revokeAll());
+            call(log, "tsfunnel fails", () -> ControlClient.revokeAll(TestApp.app()));
 
             log.title("unlocking pairing");
             call(log, "time left on the lock", () -> ControlClient.pairingLockRemainingMs());
@@ -314,8 +314,8 @@ public class BridgeControlTest {
         });
         Transcript log = new Transcript();
         log.title("nothing listens on the control port");
-        call(log, "revoke c1", () -> ControlClient.revokeClient("c1"));
-        call(log, "revoke everyone", () -> ControlClient.revokeAll());
+        call(log, "revoke c1", () -> ControlClient.revokeClient(TestApp.app(), "c1"));
+        call(log, "revoke everyone", () -> ControlClient.revokeAll(TestApp.app()));
         call(log, "unlock pairing", () -> {
             ControlClient.unlockPairing();
             return "nothing";

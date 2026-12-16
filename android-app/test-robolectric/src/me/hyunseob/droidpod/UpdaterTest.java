@@ -326,8 +326,8 @@ public class UpdaterTest {
             for (Object[] a : answers) {
                 tsfunnel.answer("/control/revoke", (Integer) a[0], (String) a[1]);
                 tsfunnel.answer("/control/revoke_all", (Integer) a[0], (String) a[1]);
-                stopsAtEveryStage("revoke, " + a[0], () -> quietly(() -> ControlClient.revokeClient("client-1")));
-                stopsAtEveryStage("revoke all, " + a[0], () -> quietly(ControlClient::revokeAll));
+                stopsAtEveryStage("revoke, " + a[0], () -> quietly(() -> ControlClient.revokeClient(TestApp.app(), "client-1")));
+                stopsAtEveryStage("revoke all, " + a[0], () -> quietly(() -> ControlClient.revokeAll(TestApp.app())));
             }
         }
     }

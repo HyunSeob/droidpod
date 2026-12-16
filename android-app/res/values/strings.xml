@@ -352,6 +352,17 @@
     <string name="notice_bg_kill_low_memory">Android stopped DroidPod due to low memory. Keep battery usage Unrestricted.</string>
     <string name="notice_bg_kill_generic">Android stopped DroidPod in the background earlier. Check battery and autostart settings.</string>
 
+    <string name="legacy_screenshot_title">Screenshots (Android 10 and older)</string>
+    <string name="legacy_screenshot_desc">This Android version needs your permission before DroidPod can take screenshots for a paired agent. Nothing is captured until a screenshot is requested, and pausing or revoking access turns this off.</string>
+    <string name="legacy_screenshot_enable">Enable screenshots</string>
+    <string name="legacy_screenshot_enabled">Screenshots enabled</string>
+    <string name="legacy_screenshot_waiting">Waiting for permission…</string>
+    <string name="legacy_capture_channel">Screen capture</string>
+    <string name="legacy_capture_title">DroidPod screen capture</string>
+    <string name="legacy_capture_text">Screenshots for your paired agent are enabled</string>
+    <string name="toast_legacy_screenshot_on">Screenshots enabled.</string>
+    <string name="toast_legacy_screenshot_off">Screenshots were not enabled.</string>
+
     <!-- Heads-up Alert Notifications -->
     <string name="alert_key_expired_title">Tailscale key expired</string>
     <string name="alert_key_expired_body">Sign in again and disable key expiry in the Tailscale admin console.</string>

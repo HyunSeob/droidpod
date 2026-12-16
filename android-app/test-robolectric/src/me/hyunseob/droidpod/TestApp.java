@@ -81,11 +81,14 @@ final class TestApp {
             e.updatePhase = UpdateRules.IDLE;
             e.updatePercent = 0;
             e.updateError = "";
+            e.legacyScreenshotReady = false;
+            e.legacyConsentPending = false;
         });
         ReflectionHelpers.setStaticField(Updater.class, "job", null);
         ReflectionHelpers.setStaticField(Updater.class, "lastTryElapsed", -1L);
         // No test may reach GitHub.
         ReflectionHelpers.setStaticField(Updater.class, "net", new FakeReleases());
+        LegacyScreenCapture.setBackendForTest(null);
         ReflectionHelpers.setStaticField(BridgeService.class, "lastAlertKey", "");
         ReflectionHelpers.setStaticField(BridgeService.class, "instance", null);
         ReflectionHelpers.setStaticField(ControlClient.class, "webhookLastAt", -1L);

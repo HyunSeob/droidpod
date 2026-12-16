@@ -170,9 +170,10 @@ and can request a screenshot when it needs visual context.
 
 ## Known limitations
 
+- On Android 10 and older, screenshots use MediaProjection: enable them once in the DroidPod app (Enable screenshots); a remote client cannot trigger the consent dialog, and pausing or revoking access turns screenshots off again. Android versions below 17 are untested.
 - DroidPod cannot enter your PIN, pattern or password. It opens only a lock screen that needs none.
   Waking the display depends on the device.
-- Screenshots require Android 11 or newer. Android versions below 17 are untested.
+- Android versions below 17 are untested.
 - Some manufacturers restrict background services even after battery optimization is disabled.
 - Webhook deliveries are not retried.
 

@@ -191,11 +191,11 @@ public class ControlScreenHoldTest {
             server.answer("/control/revoke_all", 200, "{\"ok\":true,\"revoked_clients\":1}");
             call("global_action", 30_000);
             assertTrue(held());
-            assertTrue(ControlClient.revokeClient("client"));
+            assertTrue(ControlClient.revokeClient(TestApp.app(), "client"));
             assertFalse(held());
             call("global_action", 30_000);
             assertTrue(held());
-            assertEquals(1, ControlClient.revokeAll());
+            assertEquals(1, ControlClient.revokeAll(TestApp.app()));
             assertFalse(held());
         }
     }

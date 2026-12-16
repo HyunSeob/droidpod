@@ -89,9 +89,9 @@ final class Selector {
         this.cls = blankToNull(cls);
         this.within = within;
         this.index = index;
-        this.textLc = lower(this.text);
-        this.descLc = lower(this.desc);
-        this.hintLc = lower(this.hint);
+        this.textLc = norm(this.text);
+        this.descLc = norm(this.desc);
+        this.hintLc = norm(this.hint);
         this.regex = compile(this.textRegex);
     }
 
@@ -340,8 +340,8 @@ final class Selector {
     int match(String nodeText, String nodeDesc, String nodeHint, String resIdFull, String clsFull) {
         if (resId != null && !resIdMatches(resIdFull)) return NONE;
         if (cls != null && !classMatches(clsFull)) return NONE;
-        String t = lower(nz(nodeText));
-        String d = lower(nz(nodeDesc));
+        String t = norm(nz(nodeText));
+        String d = norm(nz(nodeDesc));
         int quality = EXACT;
         if (textLc != null) {
             if (t.equals(textLc) || d.equals(textLc)) {
@@ -362,7 +362,7 @@ final class Selector {
             }
         }
         if (hintLc != null) {
-            String h = lower(nz(nodeHint));
+            String h = norm(nz(nodeHint));
             if (h.equals(hintLc)) {
                 // exact
             } else if (h.contains(hintLc)) {
@@ -387,10 +387,17 @@ final class Selector {
         return full.equals(resId) || shortResId(full).equals(resId);
     }
 
+    /**
+     * The full name, the name after the last '.' ("Outer$Inner", as trees
+     * show it) or the name after the last '$' ("Inner"), case-insensitively.
+     */
     boolean classMatches(String full) {
         if (cls == null) return true;
         if (full == null || full.isEmpty()) return false;
-        return full.equalsIgnoreCase(cls) || shortClass(full).equalsIgnoreCase(cls);
+        if (full.equalsIgnoreCase(cls)) return true;
+        String dotted = full.substring(full.lastIndexOf('.') + 1);
+        if (dotted.equalsIgnoreCase(cls)) return true;
+        return dotted.substring(dotted.lastIndexOf('$') + 1).equalsIgnoreCase(cls);
     }
 
     /**
@@ -479,12 +486,61 @@ final class Selector {
     }
 
     private static String blankToNull(String s) {
-        if (s == null) return null;
-        return s.trim().isEmpty() ? null : s.trim();
+        if (s == null || blank(s)) return null;
+        return s.trim();
+    }
+
+    /**
+     * Whether s shows nothing: empty, or only spaces of any kind (NBSP, hair
+     * space, ...) and zero-width characters. norm turns such a string into
+     * "", which as a query would match every text, so it is never a key.
+     */
+    static boolean blank(String s) {
+        if (s == null) return true;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isSpaceChar(c) || Character.isWhitespace(c)) continue;
+            if (c == '\u200B' || c == '\u200C' || c == '\u200D' || c == '\u2060' || c == '\uFEFF') continue;
+            return false;
+        }
+        return true;
     }
 
     private static String lower(String s) {
         return s == null ? null : s.toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Lower case with every run of Unicode spaces (no-break, thin, hair,
+     * narrow, ideographic, tabs, line breaks) turned into one ASCII space and
+     * the ends trimmed, so "7:45 AM" written with a narrow no-break space
+     * compares equal to "7:45 AM". Only text,
+     * desc and hint comparisons use it; text_regex sees the text as it is.
+     */
+    static String norm(String s) {
+        if (s == null) return null;
+        StringBuilder sb = null;
+        boolean space = false;
+        int n = s.length();
+        for (int i = 0; i < n; i++) {
+            char c = s.charAt(i);
+            boolean ws = Character.isSpaceChar(c) || Character.isWhitespace(c) || c == '\u200B' || c == '\uFEFF';
+            if (ws) {
+                if (sb == null) {
+                    sb = new StringBuilder(n);
+                    sb.append(s, 0, i);
+                }
+                space = true;
+                continue;
+            }
+            if (sb != null) {
+                if (space && sb.length() > 0) sb.append(' ');
+                sb.append(c);
+            }
+            space = false;
+        }
+        String out = sb == null ? s : sb.toString();
+        return out.toLowerCase(Locale.ROOT);
     }
 
     private static String nz(String s) {

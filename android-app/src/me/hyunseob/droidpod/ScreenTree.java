@@ -60,8 +60,10 @@ final class ScreenTree {
     // ---------------------------------------------------------------- node model
 
     static boolean isPasswordNode(AccessibilityNodeInfo n) {
-        if (n.isPassword()) return true;
-        int t = n.getInputType();
+        return n.isPassword() || isPasswordInputType(n.getInputType());
+    }
+
+    static boolean isPasswordInputType(int t) {
         int cls = t & InputType.TYPE_MASK_CLASS;
         int var = t & InputType.TYPE_MASK_VARIATION;
         if (cls == InputType.TYPE_CLASS_TEXT) {
@@ -192,7 +194,8 @@ final class ScreenTree {
                 if (c == null || !c.isVisibleToUser()) continue;
                 visited++;
                 if (PhoneAccessibilityService.isProtectedNode(c)) {
-                    hidden[0]++;
+                    // The count is of Sensitive App Guard's doing only.
+                    if (!PhoneAccessibilityService.isActivityLogNode(c)) hidden[0]++;
                     continue;
                 }
                 N k = describe(c);
@@ -347,8 +350,8 @@ final class ScreenTree {
 
     static JSONObject nodeJson(int id, N n) throws Exception {
         JSONObject o = new JSONObject();
-        o.put("id", id);
-        o.put("cls", n.cls);
+        o.put("node_id", id);
+        o.put("class", n.cls);
         String label = label(n);
         if (!label.isEmpty()) o.put("text", clip(label, 300));
         if (!n.desc.isEmpty()) o.put("desc", clip(n.desc, 300));

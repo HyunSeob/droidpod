@@ -3,6 +3,7 @@ package me.hyunseob.droidpod;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.app.RemoteInput;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
@@ -12,6 +13,7 @@ import android.service.notification.StatusBarNotification;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -71,13 +73,25 @@ public class NotificationBridgeService extends NotificationListenerService {
         }
     };
 
+    /** What one notification says, and the app that posted it. */
+    private static final class Shown {
+        final String pkg;
+        final Set<String> texts;
+
+        Shown(String pkg, Set<String> texts) {
+            this.pkg = pkg;
+            this.texts = texts;
+        }
+    }
+
     /**
-     * notification key -> the texts of a notification posted by an app that
-     * Sensitive App Guard covers. Kept whether or not the guard is on, so that
-     * switching it on takes effect at once. Static: the accessibility service
-     * reads it, and a listener rebind must not empty it.
+     * notification key -> what that notification says. Kept for every app and
+     * whether or not Sensitive App Guard is on, so that switching it on, or
+     * protecting one more app, hides what is already in the shade. Static: the
+     * accessibility service reads what comes of it, and a listener rebind must
+     * not empty it.
      */
-    private static final Map<String, Set<String>> protectedByKey = new ConcurrentHashMap<>();
+    private static final Map<String, Shown> shownByKey = new ConcurrentHashMap<>();
     private static volatile Set<String> protectedTexts = Collections.emptySet();
 
     /**
@@ -90,20 +104,25 @@ public class NotificationBridgeService extends NotificationListenerService {
         return protectedTexts;
     }
 
-    private static void rebuildProtectedTexts() {
+    /** The list of protected apps is another one now; see {@link Prefs#saveSensitiveApps}. */
+    static void protectedAppsChanged(Context ctx) {
+        rebuildProtectedTexts(Prefs.sensitiveApps(ctx));
+    }
+
+    private static void rebuildProtectedTexts(SensitiveApps apps) {
         Set<String> all = new HashSet<>();
-        for (Set<String> texts : protectedByKey.values()) all.addAll(texts);
+        for (Shown s : shownByKey.values()) {
+            if (apps.covers(s.pkg)) all.addAll(s.texts);
+        }
         protectedTexts = GuardText.freeze(all);
     }
 
-    private static void trackProtected(StatusBarNotification sbn) {
+    private void trackShown(StatusBarNotification sbn) {
         if (sbn == null) return;
-        String key = sbn.getKey();
-        Set<String> texts = SensitiveApps.isSensitive(sbn.getPackageName()) ? textsOf(sbn) : null;
-        boolean changed = texts == null || texts.isEmpty()
-                ? protectedByKey.remove(key) != null
-                : !texts.equals(protectedByKey.put(key, texts));
-        if (changed) rebuildProtectedTexts();
+        Shown now = new Shown(sbn.getPackageName(), textsOf(sbn));
+        Shown was = shownByKey.put(sbn.getKey(), now);
+        SensitiveApps apps = Prefs.sensitiveApps(this);
+        if (apps.covers(now.pkg) && (was == null || !was.texts.equals(now.texts))) rebuildProtectedTexts(apps);
     }
 
     /** Every text field a notification can show in the shade. */
@@ -149,14 +168,20 @@ public class NotificationBridgeService extends NotificationListenerService {
         instance = this;
         try {
             StatusBarNotification[] active = getActiveNotifications();
-            protectedByKey.clear();
-            if (active != null) {
-                for (StatusBarNotification sbn : active) {
-                    trackProtected(sbn);
-                    recordNotification(sbn);
-                }
+            // Unknown is not empty: what was hidden before stays hidden.
+            if (active == null) return;
+            Map<String, Shown> now = new LinkedHashMap<>();
+            for (StatusBarNotification sbn : active) {
+                if (sbn != null) now.put(sbn.getKey(), new Shown(sbn.getPackageName(), textsOf(sbn)));
             }
-            rebuildProtectedTexts();
+            // All of them first, then one rebuild: a screen read in between must
+            // not find the texts of half of the notifications.
+            shownByKey.keySet().retainAll(now.keySet());
+            shownByKey.putAll(now);
+            rebuildProtectedTexts(Prefs.sensitiveApps(this));
+            for (StatusBarNotification sbn : active) {
+                if (sbn != null) recordNotification(sbn);
+            }
         } catch (Exception ignored) {
         }
     }
@@ -170,7 +195,7 @@ public class NotificationBridgeService extends NotificationListenerService {
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn != null) {
-            trackProtected(sbn);
+            trackShown(sbn);
             JSONObject recorded = recordNotification(sbn);
             signalAck(sbn.getKey(), "updated");
             // Only a notification that arrives now is pushed. The ones replayed
@@ -182,7 +207,9 @@ public class NotificationBridgeService extends NotificationListenerService {
     @Override
     public void onNotificationRemoved(StatusBarNotification sbn) {
         if (sbn != null) {
-            if (protectedByKey.remove(sbn.getKey()) != null) rebuildProtectedTexts();
+            Shown was = shownByKey.remove(sbn.getKey());
+            SensitiveApps apps = Prefs.sensitiveApps(this);
+            if (was != null && apps.covers(was.pkg)) rebuildProtectedTexts(apps);
             // A dismissed notification's PendingIntent must not stay replyable forever.
             replyTargets.remove(sbn.getKey());
             synchronized (pushed) {
@@ -365,6 +392,7 @@ public class NotificationBridgeService extends NotificationListenerService {
         // Checked on every read, so the switch in the app takes effect at once
         // for notifications that were recorded before it was flipped.
         boolean guard = Prefs.sensitiveGuardEnabled(this);
+        SensitiveApps apps = Prefs.sensitiveApps(this);
         JSONArray arr = new JSONArray();
         Set<String> seen = new HashSet<>();
         Set<String> seenKeys = new HashSet<>();
@@ -376,7 +404,7 @@ public class NotificationBridgeService extends NotificationListenerService {
                 String key = item.optString("key");
                 // Newest first: only the latest entry of a key is what the shade shows now.
                 boolean latest = seenKeys.add(key);
-                if (guard && SensitiveApps.isSensitive(pkg)) continue;
+                if (guard && apps.covers(pkg)) continue;
                 if (pkgFilter != null && !pkgFilter.isEmpty() && !pkg.contains(pkgFilter)) continue;
                 // Only a key that still names the same conversation is offered for replying.
                 String replyKey = item.optString("reply_key", "");
@@ -411,7 +439,11 @@ public class NotificationBridgeService extends NotificationListenerService {
      *
      * @param client the paired client that is calling, as tsfunnel names it
      */
+    private static final Set<String> REPLY_KEYS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "reply_key", "message", "operation_id", "allow_duplicate")));
+
     public JSONObject reply(JSONObject p, String client) throws Exception {
+        PhoneAccessibilityService.rejectUnknownKeys(p, REPLY_KEYS, true, "phone_reply_notification", null);
         String opId = p.optString("operation_id", "").trim();
         if (opId.isEmpty()) return doReply(p);
 
@@ -422,7 +454,14 @@ public class NotificationBridgeService extends NotificationListenerService {
                 throw BridgeException.unknown("in_flight",
                         "The first call with this operation_id is still running; nothing was sent again.");
             case OperationLog.DONE:
-                return new JSONObject(claim.result).put("duplicate_operation", true);
+                JSONObject first = new JSONObject(claim.result);
+                // The reply did go out, so that is still the answer. Who it went
+                // to is not, once the owner has protected the app.
+                if (isProtected(first.optString("package"))) {
+                    first.remove("title");
+                    first.remove("room");
+                }
+                return first.put("duplicate_operation", true);
             case OperationLog.CONFLICT:
                 throw BridgeException.notSent("operation_id_conflict",
                         "This operation_id was already used for a different reply; nothing was sent.");
@@ -440,6 +479,10 @@ public class NotificationBridgeService extends NotificationListenerService {
             // A not_sent attempt delivered nothing, so the same id may try again.
             operations.finish(client, opId, print, result == null ? null : result.toString());
         }
+    }
+
+    private boolean isProtected(String pkg) {
+        return Prefs.sensitiveGuardEnabled(this) && Prefs.sensitiveApps(this).covers(pkg);
     }
 
     private JSONObject doReply(JSONObject p) throws Exception {
@@ -463,7 +506,7 @@ public class NotificationBridgeService extends NotificationListenerService {
             replyTargets.remove(sbnKey);
             throw BridgeException.notSent("notification_gone", "That notification is no longer active.");
         }
-        if (Prefs.sensitiveGuardEnabled(this) && SensitiveApps.isSensitive(sbn.getPackageName())) {
+        if (isProtected(sbn.getPackageName())) {
             throw BridgeException.blockedApp(sbn.getPackageName());
         }
         ReplyTarget target = targetOf(sbn);
@@ -524,8 +567,10 @@ public class NotificationBridgeService extends NotificationListenerService {
             JSONObject out = new JSONObject();
             out.put("outcome", BridgeException.SENT);
             out.put("package", target.packageName);
-            if (!target.title.isEmpty()) out.put("title", target.title);
-            if (!target.room.isEmpty()) out.put("room", target.room);
+            // Asked again: the owner may have protected the app during the wait.
+            boolean named = !isProtected(target.packageName);
+            if (named && !target.title.isEmpty()) out.put("title", target.title);
+            if (named && !target.room.isEmpty()) out.put("room", target.room);
             out.put("app_acknowledged", acked);
             if (acked) out.put("ack_signal", ackSignal);
             return out;

@@ -35,13 +35,7 @@ final class Webhooks {
     static boolean matchesPackageFilter(String filter, String pkg) {
         if (filter == null || filter.trim().isEmpty()) return true;
         for (String entry : filter.split("[,\\s]+")) {
-            if (entry.isEmpty()) continue;
-            if (entry.endsWith(".*")) {
-                String stem = entry.substring(0, entry.length() - 2);
-                if (pkg.equals(stem) || pkg.startsWith(stem + ".")) return true;
-            } else if (entry.equals(pkg)) {
-                return true;
-            }
+            if (SensitiveApps.entryCovers(entry, pkg)) return true;
         }
         return false;
     }
@@ -64,7 +58,7 @@ final class Webhooks {
         String pkg = notification.optString("package", "");
         if (pkg.isEmpty() || BridgeService.PACKAGE.equals(pkg)) return false;
         if (Prefs.isPaused(app)) return false;
-        if (Prefs.sensitiveGuardEnabled(app) && SensitiveApps.isSensitive(pkg)) return false;
+        if (Prefs.sensitiveGuardEnabled(app) && Prefs.sensitiveApps(app).covers(pkg)) return false;
         if (!matchesPackageFilter(Prefs.webhookPackages(app), pkg)) return false;
         String secret = Prefs.webhookSecret(app);
 
@@ -72,7 +66,7 @@ final class Webhooks {
             try {
                 // Both switches may have been flipped while this waited its turn.
                 if (Prefs.isPaused(app)) return;
-                if (Prefs.sensitiveGuardEnabled(app) && SensitiveApps.isSensitive(pkg)) return;
+                if (Prefs.sensitiveGuardEnabled(app) && Prefs.sensitiveApps(app).covers(pkg)) return;
                 notification.put("app", appLabel(app, pkg));
                 notification.put("title", clip(notification.optString("title", ""), WEBHOOK_MAX_TITLE));
                 notification.put("text", clip(notification.optString("text", ""), WEBHOOK_MAX_TEXT));

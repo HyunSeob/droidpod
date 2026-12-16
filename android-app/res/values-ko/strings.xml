@@ -157,6 +157,17 @@
 
     <string name="guard_title">민감한 앱 보호</string>
     <string name="guard_desc">금융, 2단계 인증기, 비밀번호 관리자, 지갑 앱을 차단합니다</string>
+    <string name="guard_apps_title">보호하는 앱</string>
+    <string name="guard_apps_built_in">기본 목록</string>
+    <string name="guard_apps_added">%1$d개 추가</string>
+    <string name="guard_apps_removed">%1$d개 제외</string>
+    <string name="guard_apps_search_hint">검색 또는 com.example.* 입력</string>
+    <string name="guard_apps_none_found">찾은 앱 없음</string>
+    <string name="guard_apps_not_installed">이 휴대전화에 없는 앱</string>
+    <plurals name="guard_apps_covers">
+        <item quantity="other">설치된 앱 %1$d개 포함</item>
+    </plurals>
+    <string name="guard_apps_refused">보호할 수 없음: 모든 화면에 나오는 앱(%1$s)</string>
     <string name="overlay_title">제어 표시기</string>
     <string name="overlay_desc">에이전트가 제어하는 동안 화면 테두리 빛, 상태 라벨, 탭과 스와이프를 따라 이동하는 커서를 표시합니다. 입력은 커서를 위해 최대 0.3초 대기합니다.</string>
     <string name="overlay_controlling">%1$s 제어 중</string>
@@ -168,7 +179,7 @@
     <string name="settings_hostname_label">Tailscale 호스트명</string>
     <string name="action_save_and_restart">저장 및 재시작</string>
     <string name="settings_reset_tailscale_title">Tailscale 노드</string>
-    <string name="settings_reset_tailscale_desc">로그인 오류를 복구하기 위해 로컬 Tailscale 로그인 상태와 인증서 캐시를 지웁니다. 앱 권한과 페어링된 클라이언트는 유지됩니다.</string>
+    <string name="settings_reset_tailscale_desc">로그인 오류를 복구하기 위해 로컬 Tailscale 로그인 상태와 인증서 캐시를 지웁니다. 앱 권한, 페어링된 클라이언트, 저장된 스크립트, 최근 활동은 유지됩니다.</string>
 
     <!-- Settings: Notification Webhook -->
     <string name="settings_webhook_title">알림 웹훅</string>
@@ -255,8 +266,11 @@
     <string name="dialog_revoke_client_message">이 클라이언트의 접근 권한이 즉시 사라집니다. 다시 연결하려면 페어링 코드로 승인해야 합니다.</string>
     <string name="dialog_revoke_all_title">모든 접근 권한을 해제할까요?</string>
     <string name="dialog_revoke_all_message">연결된 모든 클라이언트의 접근 권한이 즉시 사라지고, 스크립트 승인 페이지에 로그인한 모든 브라우저가 로그아웃되며, 실행 중인 스크립트가 멈춥니다. 다시 연결하려면 페어링 코드로 승인해야 합니다.</string>
+    <string name="dialog_unprotect_app_title">%1$s 보호를 해제할까요?</string>
+    <string name="dialog_unprotect_app_message">연결된 에이전트가 이 앱을 열고, 화면을 읽고, 조작하고, 알림도 읽을 수 있게 됩니다.</string>
+    <string name="action_unprotect">보호 해제</string>
     <string name="dialog_reset_tailscale_title">Tailscale 노드를 초기화할까요?</string>
-    <string name="dialog_reset_tailscale_message">로컬 Tailscale 로그인 상태, 저장된 인증 키, 인증서 캐시를 지운 뒤 새로 로그인할 수 있도록 Tailscale을 재시작합니다.\n\nAndroid 권한과 페어링된 클라이언트는 유지됩니다(기존 연결을 끊으려면 모두 해제를 사용하세요). Tailscale 관리 콘솔에 이 기기가 이미 남아 있다면 먼저 삭제하지 않으면 호스트명이 바뀔 수 있습니다(예: droidpod-1).</string>
+    <string name="dialog_reset_tailscale_message">로컬 Tailscale 로그인 상태, 저장된 인증 키, 인증서 캐시를 지운 뒤 새로 로그인할 수 있도록 Tailscale을 재시작합니다.\n\nAndroid 권한, 페어링된 클라이언트, 저장된 스크립트, 최근 활동은 유지됩니다(기존 연결을 끊으려면 모두 해제를 사용하세요). Tailscale 관리 콘솔에 이 기기가 이미 남아 있다면 먼저 삭제하지 않으면 호스트명이 바뀔 수 있습니다(예: droidpod-1).</string>
     <string name="dialog_incoming_title">Tailscale 설정을 적용할까요?</string>
     <string name="dialog_incoming_intro">앱 외부(adb 또는 이 기기의 다른 앱)에서 DroidPod의 Tailscale 설정 변경을 요청했습니다:</string>
     <string name="dialog_incoming_hostname">• 호스트명: %1$s</string>
@@ -340,4 +354,70 @@
         <item quantity="other">%1$d일 후 만료됩니다. Tailscale 관리 콘솔에서 키 만료를 해제하세요.</item>
     </plurals>
     <string name="alert_bg_kill_title">Android가 DroidPod를 중지했습니다</string>
+
+    <!-- Recent Activity -->
+    <string name="activity_title">최근 활동</string>
+    <string name="activity_desc">에이전트가 이 폰에서 한 일을 확인합니다</string>
+    <string name="activity_last">마지막: %1$s · %2$s</string>
+    <string name="action_view">보기</string>
+    <string name="action_clear">지우기</string>
+    <string name="action_close">닫기</string>
+    <string name="activity_empty">아직 활동이 없습니다.</string>
+    <string name="activity_loading">불러오는 중…</string>
+    <string name="activity_note">이 폰에만 저장됩니다. 화면 내용, 입력한 글자, 알림, 앱 이름, 링크는 기록하지 않습니다.</string>
+    <string name="activity_with_script">%1$s: %2$s</string>
+    <string name="activity_repeated">%1$s ×%2$d</string>
+    <string name="activity_tool_status">폰 상태 확인</string>
+    <string name="activity_tool_get_tree">화면 읽기</string>
+    <string name="activity_tool_screenshot">스크린샷 촬영</string>
+    <string name="activity_tool_wait">화면 변화 대기</string>
+    <string name="activity_tool_list_apps">설치된 앱 목록 확인</string>
+    <string name="activity_tool_notifications">알림 읽기</string>
+    <string name="activity_tool_click">화면 탭</string>
+    <string name="activity_tool_type">텍스트 입력</string>
+    <string name="activity_tool_scroll">스크롤</string>
+    <string name="activity_tool_drag">화면 드래그</string>
+    <string name="activity_tool_pinch">핀치 줌</string>
+    <string name="activity_tool_key">특수키 입력</string>
+    <string name="activity_tool_global_action">시스템 버튼 누르기</string>
+    <string name="activity_tool_open_app">앱 열기</string>
+    <string name="activity_tool_open_url">링크 열기</string>
+    <string name="activity_tool_reply_notification">알림에 답장</string>
+    <string name="activity_tool_read_list">목록 읽기</string>
+    <string name="activity_tool_run_script">스크립트 실행</string>
+    <string name="activity_tool_save_script">스크립트 저장</string>
+    <string name="activity_tool_delete_script">스크립트 삭제</string>
+    <string name="activity_tool_read_scripts">저장된 스크립트 확인</string>
+    <string name="activity_tool_unknown">알 수 없는 도구 호출</string>
+    <string name="activity_event_paired">클라이언트 페어링됨(전체 제어)</string>
+    <string name="activity_event_paired_read">클라이언트 페어링됨(읽기 전용)</string>
+    <string name="activity_event_pairing_failed">페어링 코드 틀림</string>
+    <string name="activity_event_pairing_locked">코드를 여러 번 틀려 페어링 잠김</string>
+    <string name="activity_event_pairing_unlocked">페어링 잠금 해제</string>
+    <string name="activity_event_owner_signed_in">스크립트 승인용 브라우저 로그인</string>
+    <string name="activity_event_client_revoked">클라이언트 연결 해제</string>
+    <string name="activity_event_all_revoked">모든 연결 해제</string>
+    <string name="activity_event_paused">DroidPod 일시정지</string>
+    <string name="activity_event_resumed">DroidPod 재개</string>
+    <string name="activity_event_script_approved">스크립트 승인</string>
+    <string name="activity_event_script_denied">스크립트 요청 거절</string>
+    <string name="activity_event_script_withdrawn">스크립트 승인 취소</string>
+    <string name="activity_event_script_enabled">스크립트 켜짐</string>
+    <string name="activity_event_script_disabled">스크립트 꺼짐</string>
+    <string name="activity_event_script_deleted">스크립트 삭제</string>
+    <string name="activity_event_script_policy">스크립트 정책 변경: %1$s</string>
+    <string name="activity_event_other">접근 설정 변경</string>
+    <string name="activity_policy_temp_full">일정 시간 전체 허용</string>
+    <string name="activity_result_done">완료</string>
+    <string name="activity_result_not_sent">전송 안 됨</string>
+    <string name="activity_result_failed">실패</string>
+    <string name="activity_result_sent_failed">입력 전송 후 실패</string>
+    <string name="activity_result_unknown">결과 불명</string>
+    <string name="dialog_clear_activity_title">최근 활동을 지울까요?</string>
+    <string name="dialog_clear_activity_message">이 폰에 저장된 기록을 모두 삭제합니다. 되돌릴 수 없습니다. 연결된 클라이언트에는 영향이 없습니다.</string>
+    <string name="toast_activity_cleared">최근 활동을 지웠습니다.</string>
+    <string name="toast_activity_clear_failed">최근 활동을 지우지 못했습니다. 다시 시도하세요.</string>
+    <plurals name="activity_steps">
+        <item quantity="other">%1$d단계</item>
+    </plurals>
 </resources>

@@ -129,15 +129,17 @@ public final class AgentOverlay {
     private static final float LABEL_LIFT_MAX_DP = 140f;
 
     // ---------------------------------------------------------------- cursor
-    /** A glide never takes less or more than this, whatever the distance. */
-    private static final long GLIDE_MIN_MS = 200L;
-    private static final long GLIDE_MAX_MS = 280L;
+    /** Distance below which the cursor snaps onto the target without waiting. */
+    private static final float GLIDE_SNAP_DP = 12f;
+    /** A glide never takes less or more than this once past GLIDE_SNAP_DP. */
+    private static final long GLIDE_MIN_MS = 65L;
+    private static final long GLIDE_MAX_MS = 175L;
     /** The first glide of a session: a short hop in from beside the target. */
-    private static final long FIRST_GLIDE_MS = 200L;
+    private static final long FIRST_GLIDE_MS = 110L;
     /** Hard cap on what glideTo adds to an input, however busy the main thread is. */
-    public static final long GLIDE_CAP_MS = 300L;
+    public static final long GLIDE_CAP_MS = 200L;
     /** How long glideTo waits for the main thread to take the glide before giving up on it. */
-    private static final long GLIDE_HANDOFF_MS = 100L;
+    private static final long GLIDE_HANDOFF_MS = 60L;
     private static final long CURSOR_FADE_MS = 140L;
     private static final long PRESS_DOWN_MS = 90L;
     /** Even a short tap stays visibly pressed this long before it springs back. */
@@ -426,6 +428,40 @@ public final class AgentOverlay {
         if (bounds == null || bounds.isEmpty()) return 0L;
         return glide(bounds.exactCenterX(), bounds.exactCenterY(), true,
                 bounds.left, bounds.top, bounds.right, bounds.bottom);
+    }
+
+    /**
+     * Starts gliding the cursor toward a screen point without blocking the
+     * caller. Used for fast / no-settle inputs and subsequent loop scrolls,
+     * where the overlay still animates (press burst, drag, nudge, pill dodge)
+     * without adding pointer-arrival latency.
+     */
+    public void moveTo(int x, int y) {
+        moveAsync(x, y, false, 0f, 0f, 0f, 0f);
+    }
+
+    /** Non-blocking counterpart to {@link #glideInto(Rect)}. */
+    public void moveInto(Rect bounds) {
+        if (bounds == null || bounds.isEmpty()) return;
+        moveAsync(bounds.exactCenterX(), bounds.exactCenterY(), true,
+                bounds.left, bounds.top, bounds.right, bounds.bottom);
+    }
+
+    /** Glide duration for a travel of distDp; 0 snaps without waiting. */
+    static long glideDurationMs(float distDp) {
+        if (distDp < GLIDE_SNAP_DP) return 0L;
+        long dur = Math.round(50f + 0.16f * distDp);
+        return Math.max(GLIDE_MIN_MS, Math.min(GLIDE_MAX_MS, dur));
+    }
+
+    private void moveAsync(final float x, final float y, final boolean hasKeep,
+            final float kl, final float kt, final float kr, final float kb) {
+        if (!shownHint || suppressedHint) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            startGlide(x, y, hasKeep, kl, kt, kr, kb);
+            return;
+        }
+        main.post(() -> startGlide(x, y, hasKeep, kl, kt, kr, kb));
     }
 
     private long glide(final float x, final float y, final boolean hasKeep,
@@ -926,7 +962,7 @@ public final class AgentOverlay {
                 return FIRST_GLIDE_MS;
             }
             samplePosition(now);
-            if (motion == MOTION_NUDGE && Math.hypot(x - curX, y - curY) < dp(2f)) {
+            if (motion == MOTION_NUDGE && Math.hypot(x - curX, y - curY) < dp(GLIDE_SNAP_DP)) {
                 // Still settling back onto this very point after a scroll; nothing to wait for.
                 return 0L;
             }
@@ -937,7 +973,8 @@ public final class AgentOverlay {
                 return 0L;
             }
             float dist = (float) Math.hypot(x - posX, y - posY);
-            if (dist < dp(2f)) {
+            long dur = glideDurationMs(dist / density);
+            if (dur == 0L) {
                 motion = MOTION_NONE;
                 curX = x;
                 curY = y;
@@ -945,8 +982,6 @@ public final class AgentOverlay {
                 postInvalidateOnAnimation();
                 return 0L;
             }
-            long dur = Math.round(170f + 0.14f * dist / density);
-            dur = Math.max(GLIDE_MIN_MS, Math.min(GLIDE_MAX_MS, dur));
             startMotion(MOTION_GLIDE, posX, posY, x, y, now, dur);
             return dur;
         }

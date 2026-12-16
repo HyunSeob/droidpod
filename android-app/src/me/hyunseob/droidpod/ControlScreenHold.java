@@ -67,7 +67,7 @@ final class ControlScreenHold {
         if (lock == null) return;
         try {
             if (!lock.isHeld() || !allowed()
-                    || (Prefs.sensitiveGuardEnabled(service) && SensitiveApps.isSensitive(packageName))
+                    || (Prefs.sensitiveGuardEnabled(service) && Prefs.sensitiveApps(service).covers(packageName))
                     || service.sensitiveOnScreen() != null) {
                 cancel();
             }

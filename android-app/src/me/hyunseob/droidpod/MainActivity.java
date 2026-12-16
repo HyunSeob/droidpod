@@ -1014,6 +1014,7 @@ public class MainActivity extends Activity {
         in.notifOk = notificationsAllowed();
         in.accessOk = PhoneAccessibilityService.instance != null;
         in.listenerOk = NotificationBridgeService.instance != null;
+        in.listenerGranted = NotificationBridgeService.isGranted(this);
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         in.batteryOk = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
         BridgeService.refreshPowerAndDataState(this);
@@ -1064,7 +1065,9 @@ public class MainActivity extends Activity {
                 () -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), null), null, null);
         bindStep(setupSteps[2], ui.listenerOk ? DONE : TODO, ui.activeSetupIdx == 2,
                 getString(R.string.setup_step_notification_access_title),
-                getString(R.string.setup_step_notification_access_desc),
+                getString(ui.listenerGranted && !ui.listenerOk
+                        ? R.string.setup_step_notification_access_unbound_desc
+                        : R.string.setup_step_notification_access_desc),
                 getString(R.string.setup_step_notification_access_action), true,
                 () -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), null), null, null);
         bindStep(setupSteps[3], ui.batteryOk ? DONE : TODO, ui.activeSetupIdx == 3,
@@ -1189,7 +1192,9 @@ public class MainActivity extends Activity {
                 () -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), null), null, null);
         bindStep(settingsSteps[2], ui.listenerOk ? DONE : TODO, !ui.listenerOk,
                 getString(R.string.setup_step_notification_access_title),
-                getString(R.string.checks_notification_access_desc),
+                getString(ui.listenerGranted && !ui.listenerOk
+                        ? R.string.setup_step_notification_access_unbound_desc
+                        : R.string.checks_notification_access_desc),
                 getString(R.string.action_open_settings), false,
                 () -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), null), null, null);
         bindStep(settingsSteps[3], ui.batteryOk ? DONE : TODO, !ui.batteryOk,

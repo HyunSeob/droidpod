@@ -366,6 +366,7 @@ final class RpcDispatcher {
             BridgeService.refreshPowerAndDataState(ctx);
             boolean accessibilityEnabled = ax != null;
             boolean notifListenerEnabled = NotificationBridgeService.instance != null;
+            boolean notifListenerGranted = NotificationBridgeService.isGranted(ctx);
             boolean batteryOptIgnored = pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
             boolean postNotifsGranted = postNotificationsGranted();
 
@@ -381,6 +382,11 @@ final class RpcDispatcher {
             out.put("mcp_url", st.mcpUrl);
             out.put("accessibility_enabled", accessibilityEnabled);
             out.put("notification_listener_enabled", notifListenerEnabled);
+            // Only in the granted-but-not-connected state, so the normal
+            // response is unchanged; enabled keeps meaning "tools work".
+            if (notifListenerGranted && !notifListenerEnabled) {
+                out.put("notification_listener_granted", true);
+            }
             out.put("battery_optimization_ignored", batteryOptIgnored);
             out.put("power_save_mode", st.powerSaveMode);
             out.put("background_data_restricted", st.backgroundDataRestricted);
@@ -400,8 +406,8 @@ final class RpcDispatcher {
                     : guard && Prefs.sensitiveApps(ctx).covers(PhoneAccessibilityService.lastPackage));
             if (inputLock.isLocked()) out.put("busy_with", "phone_" + busyWith);
 
-            JSONArray issues = collectStatusIssues(
-                    accessibilityEnabled, notifListenerEnabled, batteryOptIgnored, postNotifsGranted);
+            JSONArray issues = collectStatusIssues(accessibilityEnabled, notifListenerEnabled,
+                    notifListenerGranted, batteryOptIgnored, postNotifsGranted);
             if (issues.length() > 0) out.put("issues", issues);
 
             out.put("update", Updater.statusJson(ctx));
@@ -481,6 +487,13 @@ final class RpcDispatcher {
             boolean reply = "reply_notification".equals(action);
             NotificationBridgeService ns = NotificationBridgeService.instance;
             if (ns == null) {
+                if (NotificationBridgeService.isGranted(ctx)) {
+                    String msg = "Notification access is granted for DroidPod, but Android has not "
+                            + "connected the listener. Turn Notification access for DroidPod off "
+                            + "and on again on the phone.";
+                    throw reply ? BridgeException.notSent("notification_listener_unbound", msg)
+                            : BridgeException.failed("notification_listener_unbound", msg);
+                }
                 String msg = "Notification access is not enabled for DroidPod on the phone.";
                 throw reply ? BridgeException.notSent("notification_listener_disabled", msg)
                         : BridgeException.failed("notification_listener_disabled", msg);
@@ -777,11 +790,13 @@ final class RpcDispatcher {
     private static JSONArray collectStatusIssues(
             boolean accessibilityEnabled,
             boolean notifListenerEnabled,
+            boolean notifListenerGranted,
             boolean batteryOptIgnored,
             boolean postNotifsGranted) throws Exception {
         JSONArray issues = new JSONArray();
         for (StatusIssues.Issue issue : StatusIssues.collect(BridgeState.get(), accessibilityEnabled,
-                notifListenerEnabled, batteryOptIgnored, postNotifsGranted, System.currentTimeMillis() / 1000L)) {
+                notifListenerEnabled, notifListenerGranted, batteryOptIgnored, postNotifsGranted,
+                System.currentTimeMillis() / 1000L)) {
             issues.put(new JSONObject().put("code", issue.code).put("user_action", issue.userAction));
         }
         return issues;

@@ -32,6 +32,8 @@
 
     <string name="setup_step_notification_access_title">알림 접근</string>
     <string name="setup_step_notification_access_desc">에이전트가 수신 알림을 읽고 인라인 답장을 보낼 수 있도록 합니다. DroidPod 알림을 켜세요.</string>
+    <string name="setup_step_notification_access_unbound_title">알림 접근이 연결되지 않음</string>
+    <string name="setup_step_notification_access_unbound_desc">알림 접근이 켜져 있지만 Android가 아직 DroidPod에 연결하지 않았습니다. DroidPod 알림을 껐다가 다시 켜세요.</string>
     <string name="setup_step_notification_access_action">알림 접근 설정 열기</string>
 
     <string name="setup_step_battery_title">배터리 최적화</string>

@@ -1,8 +1,10 @@
 package me.hyunseob.droidpod;
 
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.RemoteInput;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
@@ -29,6 +31,20 @@ import org.json.JSONObject;
 
 public class NotificationBridgeService extends NotificationListenerService {
     public static volatile NotificationBridgeService instance;
+
+    /**
+     * Whether the owner has granted notification access, whether or not
+     * Android has connected this listener. The two differ after an update
+     * or a restore: access stays granted while {@link #instance} is null,
+     * and the notification tools, webhooks and the guard's notification
+     * hiding do not work until Android reconnects it.
+     */
+    static boolean isGranted(Context ctx) {
+        NotificationManager nm =
+                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        return nm != null && nm.isNotificationListenerAccessGranted(
+                new ComponentName(ctx, NotificationBridgeService.class));
+    }
 
     private static final long DUPLICATE_WINDOW_MS = 60_000;
     private static final long ACK_WAIT_MS = 2000;

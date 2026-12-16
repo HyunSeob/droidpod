@@ -36,6 +36,7 @@ final class AndroidStrings implements UiStrings {
             case SETUP_STEP_NOTIFICATIONS_TITLE: return R.string.setup_step_notifications_title;
             case SETUP_STEP_ACCESSIBILITY_TITLE: return R.string.setup_step_accessibility_title;
             case SETUP_STEP_NOTIFICATION_ACCESS_TITLE: return R.string.setup_step_notification_access_title;
+            case SETUP_STEP_NOTIFICATION_ACCESS_UNBOUND_TITLE: return R.string.setup_step_notification_access_unbound_title;
             case SETUP_STEP_BATTERY_TITLE: return R.string.setup_step_battery_title;
             case TAB_SETTINGS: return R.string.tab_settings;
             case TS_STEP_TITLE_FUNNEL: return R.string.ts_step_title_funnel;

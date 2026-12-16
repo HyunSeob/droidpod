@@ -6,7 +6,7 @@ import java.util.List;
 /**
  * What phone_status lists under issues: each permission or setup check that
  * needs the user, with what they have to do about it. Nothing here touches
- * Android; the service asks Android for the four flags.
+ * Android; the service asks Android for the flags.
  */
 final class StatusIssues {
     private StatusIssues() {
@@ -27,6 +27,7 @@ final class StatusIssues {
             BridgeState st,
             boolean accessibilityEnabled,
             boolean notifListenerEnabled,
+            boolean notifListenerGranted,
             boolean batteryOptIgnored,
             boolean postNotifsGranted,
             long nowSeconds) {
@@ -35,7 +36,10 @@ final class StatusIssues {
             issues.add(new Issue("accessibility_disabled",
                     "Enable DroidPod under Settings > Accessibility (on Android 13+, first open App info > menu > Allow restricted settings)."));
         }
-        if (!notifListenerEnabled) {
+        if (!notifListenerEnabled && notifListenerGranted) {
+            issues.add(new Issue("notification_listener_unbound",
+                    "Notification access is granted for DroidPod, but Android has not connected the listener. Turn Notification access for DroidPod off and on again under Settings > Notifications > Notification access."));
+        } else if (!notifListenerEnabled) {
             issues.add(new Issue("notification_listener_disabled",
                     "Enable Notification access for DroidPod under Settings > Notifications > Notification access."));
         }

@@ -22,6 +22,7 @@ interface UiStrings {
         SETUP_STEP_NOTIFICATIONS_TITLE("setup_step_notifications_title"),
         SETUP_STEP_ACCESSIBILITY_TITLE("setup_step_accessibility_title"),
         SETUP_STEP_NOTIFICATION_ACCESS_TITLE("setup_step_notification_access_title"),
+        SETUP_STEP_NOTIFICATION_ACCESS_UNBOUND_TITLE("setup_step_notification_access_unbound_title"),
         SETUP_STEP_BATTERY_TITLE("setup_step_battery_title"),
         TAB_SETTINGS("tab_settings"),
         TS_STEP_TITLE_FUNNEL("ts_step_title_funnel"),

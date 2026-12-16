@@ -7,6 +7,8 @@ import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Looper;
+import android.app.NotificationManager;
+import android.content.ComponentName;
 import android.os.PowerManager;
 import java.util.Collection;
 import java.util.Collections;
@@ -114,8 +116,21 @@ final class TestApp {
                 accessibility ? Robolectric.buildService(PhoneAccessibilityService.class).get() : null;
         NotificationBridgeService.instance =
                 listener ? Robolectric.buildService(NotificationBridgeService.class).get() : null;
+        setListenerGranted(listener);
         PowerManager pm = (PowerManager) app().getSystemService(Context.POWER_SERVICE);
         shadowOf(pm).setIgnoringBatteryOptimizations(app().getPackageName(), battery);
+    }
+
+    /**
+     * The system grant alone, apart from whether Android connected the
+     * listener: granted with no instance is the post-update state, and an
+     * instance with no grant is access revoked while still connected.
+     */
+    static void setListenerGranted(boolean granted) {
+        NotificationManager nm =
+                (NotificationManager) app().getSystemService(Context.NOTIFICATION_SERVICE);
+        shadowOf(nm).setNotificationListenerAccessGranted(
+                new ComponentName(app(), NotificationBridgeService.class), granted);
     }
 
     /** The secret the app shares with tsfunnel in this process. */

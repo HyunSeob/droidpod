@@ -95,6 +95,8 @@ final class MainUi {
         boolean notifOk;
         boolean accessOk;
         boolean listenerOk;
+        /** Access granted but Android has not connected the listener yet. */
+        boolean listenerGranted;
         boolean batteryOk;
         boolean setupCompletedOnce;
         int activeTab;
@@ -138,6 +140,7 @@ final class MainUi {
     boolean notifOk;
     boolean accessOk;
     boolean listenerOk;
+    boolean listenerGranted;
     boolean batteryOk;
     int done;
     int activeSetupIdx;
@@ -246,6 +249,7 @@ final class MainUi {
         boolean notifOk = in.notifOk;
         boolean accessOk = in.accessOk;
         boolean listenerOk = in.listenerOk;
+        boolean listenerGranted = in.listenerGranted;
         boolean batteryOk = in.batteryOk;
 
         boolean[] flags = {notifOk, accessOk, listenerOk, batteryOk, live};
@@ -274,6 +278,7 @@ final class MainUi {
         ui.notifOk = notifOk;
         ui.accessOk = accessOk;
         ui.listenerOk = listenerOk;
+        ui.listenerGranted = listenerGranted;
         ui.batteryOk = batteryOk;
         ui.done = done;
 
@@ -332,7 +337,7 @@ final class MainUi {
         // First-Run Setup focus step
         ui.activeSetupIdx = (manualSetupStep >= 0 && manualSetupStep < 5 && !flags[manualSetupStep])
                 ? manualSetupStep : firstTodo;
-        ui.needRestricted = in.sdk >= 33 && (!accessOk || !listenerOk);
+        ui.needRestricted = in.sdk >= 33 && (!accessOk || (!listenerOk && !listenerGranted));
 
         // ---- Home Hero Banner
         int clients = st.clientCount;
@@ -414,7 +419,9 @@ final class MainUi {
         }
         if (!listenerOk) {
             missing.add(new MissingCheck("notification_access",
-                    s.get(UiStrings.Key.SETUP_STEP_NOTIFICATION_ACCESS_TITLE),
+                    s.get(listenerGranted
+                            ? UiStrings.Key.SETUP_STEP_NOTIFICATION_ACCESS_UNBOUND_TITLE
+                            : UiStrings.Key.SETUP_STEP_NOTIFICATION_ACCESS_TITLE),
                     s.get(UiStrings.Key.ACTION_OPEN),
                     new Action(Act.OPEN_NOTIFICATION_ACCESS)));
         }

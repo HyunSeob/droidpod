@@ -40,6 +40,7 @@ var errorHints = map[string]string{
 	"deep_link_not_allowed":          "Pass allow_deep_link:true if opening an app link is intended.",
 	"accessibility_disabled":         "Ask the user to enable DroidPod under Settings > Accessibility.",
 	"notification_listener_disabled": "Ask the user to enable notification access for DroidPod.",
+	"notification_listener_unbound":  "Notification access is granted but Android has not connected the listener. Ask the user to turn notification access for DroidPod off and on again.",
 	"bridge_unreachable":             "Nothing was sent. The phone app is restarting; retry in a few seconds.",
 	"insufficient_scope":             "Nothing was sent. This connection can only read. To control the phone, the user has to remove the DroidPod server from this client, add it again and approve it with the phone:control scope.",
 	"bridge_unverified":              "Nothing was sent. The phone app is restarting; retry in a few seconds. If it keeps failing, ask the user to open the DroidPod app.",

@@ -32,6 +32,8 @@
 
     <string name="setup_step_notification_access_title">通知使用权</string>
     <string name="setup_step_notification_access_desc">让智能体读取收到的通知并直接回复。请开启「DroidPod 通知」。</string>
+    <string name="setup_step_notification_access_unbound_title">通知访问未连接</string>
+    <string name="setup_step_notification_access_unbound_desc">通知访问已开启，但 Android 尚未连接 DroidPod。请将「DroidPod 通知」关闭后再重新开启。</string>
     <string name="setup_step_notification_access_action">打开通知使用权设置</string>
 
     <string name="setup_step_battery_title">电池优化</string>

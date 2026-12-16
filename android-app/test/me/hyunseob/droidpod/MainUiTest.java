@@ -372,7 +372,7 @@ final class MainUiTest {
         Check.eq("메모리 부족으로 Android가 DroidPod를 중지했습니다. 배터리 사용을 제한 없음으로 유지하세요.",
                 MainUi.of(bgIn).warningText, "Korean UI localizes standard background-kill notice");
         Check.eq(BridgeState.BG_KILL_LOW_MEMORY,
-                StatusIssues.collect(bgIn.st, true, true, true, true, NOW).get(0).userAction,
+                StatusIssues.collect(bgIn.st, true, true, true, true, true, NOW).get(0).userAction,
                 "phone_status issue keeps English text regardless of UI locale");
 
         Alerts.Alert alert = Alerts.pick(BridgeState.update(bs -> {

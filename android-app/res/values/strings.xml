@@ -33,6 +33,8 @@
 
     <string name="setup_step_notification_access_title">Notification access</string>
     <string name="setup_step_notification_access_desc">Lets agents read incoming notifications and send inline replies. Turn on DroidPod Notifications.</string>
+    <string name="setup_step_notification_access_unbound_title">Notification access not connected</string>
+    <string name="setup_step_notification_access_unbound_desc">Notification access is on, but Android has not connected DroidPod yet. Turn DroidPod Notifications off and on again.</string>
     <string name="setup_step_notification_access_action">Open Notification Access</string>
 
     <string name="setup_step_battery_title">Battery optimization</string>

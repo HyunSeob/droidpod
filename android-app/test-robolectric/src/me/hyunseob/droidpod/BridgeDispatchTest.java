@@ -218,6 +218,10 @@ public class BridgeDispatchTest {
         log.text("  " + issues(true, false, true, true));
         log.text("  " + issues(true, true, false, true));
         log.text("  " + issues(true, true, true, false));
+        log.title("status issues, granted but not connected");
+        log.text("  " + issues(true, false, true, true, true));
+        log.title("status issues, revoked but still connected");
+        log.text("  " + issues(true, true, false, true, true));
         log.title("status issues, expiring soon without a date");
         BridgeState.update(e -> e.tsKeyExpiringSoon = true);
         log.text("  " + issues(true, true, true, true));
@@ -231,10 +235,46 @@ public class BridgeDispatchTest {
     }
 
     private static String issues(boolean accessibility, boolean listener, boolean battery, boolean notifications) {
+        return issues(accessibility, listener, listener, battery, notifications);
+    }
+
+    private static String issues(boolean accessibility, boolean listener, boolean granted,
+            boolean battery, boolean notifications) {
         JSONArray issues = ReflectionHelpers.callStaticMethod(RpcDispatcher.class, "collectStatusIssues",
                 ClassParameter.from(boolean.class, accessibility), ClassParameter.from(boolean.class, listener),
+                ClassParameter.from(boolean.class, granted),
                 ClassParameter.from(boolean.class, battery), ClassParameter.from(boolean.class, notifications));
         return issues.toString();
+    }
+
+    @Test
+    public void listenerGrantedButNotConnected() throws Exception {
+        Bridge b = new Bridge(new Transcript());
+        // Access granted, Android has not connected the listener (post-update).
+        TestApp.setListenerGranted(true);
+        JSONObject status = b.dispatch("status", "{}");
+        assertEquals(false, status.optBoolean("notification_listener_enabled", true));
+        assertEquals(true, status.optBoolean("notification_listener_granted", false));
+        assertEquals("notification_listener_unbound",
+                status.optJSONArray("issues").optJSONObject(1).optString("code"));
+        assertEquals("notification_listener_unbound",
+                b.dispatch("get_notifications", "{}").optString("error_code"));
+        JSONObject reply = b.dispatch("reply_notification",
+                "{\"key\":\"k1\",\"message\":\"On my way\"}");
+        assertEquals("notification_listener_unbound", reply.optString("error_code"));
+        assertEquals(BridgeException.NOT_SENT, reply.optString("outcome"));
+
+        // Revoked while still connected: the tools work, nothing to report.
+        TestApp.allow(false, false, true, false);
+        TestApp.setListenerGranted(false);
+        status = b.dispatch("status", "{}");
+        assertEquals(true, status.optBoolean("notification_listener_enabled", false));
+        assertEquals(false, status.has("notification_listener_granted"));
+        for (int i = 0; i < status.optJSONArray("issues").length(); i++) {
+            String code = status.optJSONArray("issues").optJSONObject(i).optString("code");
+            assertNotEquals("notification_listener_unbound", code);
+            assertNotEquals("notification_listener_disabled", code);
+        }
     }
 
     @Test

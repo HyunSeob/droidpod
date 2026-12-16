@@ -352,8 +352,8 @@ final class LegacyScreenCapture {
             ByteBuffer src = buffer.duplicate();
             int base = src.position();
             for (int y = 0; y < height; y++) {
-                src.position(base + y * rowStride);
                 src.limit(base + y * rowStride + pixelStride * width);
+                src.position(base + y * rowStride);
                 rows.put(src);
             }
             rows.rewind();

@@ -45,11 +45,13 @@ final class StatusIssues {
         }
         if (st.tsKeyExpired) {
             issues.add(new Issue("tailscale_key_expired",
-                    "The Tailscale node key expired. Open DroidPod to sign in again and disable key expiry in the Tailscale admin console."));
+                    st.profile.headscale ? "The Headscale node key expired. Open DroidPod to register this phone again."
+                            : "The Tailscale node key expired. Open DroidPod to sign in again and disable key expiry in the Tailscale admin console."));
         } else if (st.tsKeyExpiringSoon && st.tsKeyExpiryAt > 0L) {
             int days = Alerts.daysUntilKeyExpiry(st.tsKeyExpiryAt, nowSeconds);
             issues.add(new Issue("tailscale_key_expiring_soon",
-                    "Tailscale node key expires in " + days + " day(s). Disable key expiry for this device in the Tailscale admin console."));
+                    st.profile.headscale ? "The Headscale node key expires soon. Ask the server operator to renew it."
+                            : "Tailscale node key expires in " + days + " day(s). Disable key expiry for this device in the Tailscale admin console."));
         }
         if (!st.recentBackgroundKillNotice.isEmpty()) {
             issues.add(new Issue("background_kill_detected", st.recentBackgroundKillNotice));
@@ -60,7 +62,8 @@ final class StatusIssues {
         }
         if (!st.setupError.isEmpty()) {
             issues.add(new Issue("tailscale_setup_incomplete",
-                    "Finish Tailscale setup in the DroidPod app: " + st.setupError));
+                    st.profile.headscale ? "Check the Headscale DNS, certificate and Funnel settings with your server operator."
+                            : "Finish Tailscale setup in the DroidPod app: " + st.setupError));
         }
         return issues;
     }

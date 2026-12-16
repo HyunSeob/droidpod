@@ -42,6 +42,37 @@
     <string name="setup_continue_without_all">Continuar sin todos los permisos →</string>
 
     <!-- Tailscale Step (shared by Setup and Settings System Checks) -->
+    <string name="headscale_title">Headscale</string>
+    <string name="headscale_connected">Conectado a Headscale</string>
+    <string name="headscale_opening_funnel">Abriendo Funnel autoalojado…</string>
+    <string name="headscale_serving">MCP disponible a través de Funnel autoalojado.</string>
+    <string name="headscale_pending">Aparecerá al conectarse a Headscale</string>
+    <string name="headscale_cert_detail">Conectado a Headscale · %1$s</string>
+    <string name="headscale_expiring">La clave del nodo de Headscale caducará pronto. Solicita la renovación al administrador del servidor.</string>
+    <string name="headscale_login">Inicia sesión en Headscale</string>
+    <string name="headscale_login_detail">Registra este teléfono en %1$s.</string>
+    <string name="headscale_error">Revisa el registro en Headscale, MagicDNS y los certificados del nodo. Funnel público también requiere permiso y un relé.</string>
+    <string name="headscale_connecting">Conectando a Headscale…</string>
+    <string name="control_server">Servidor de control</string>
+    <string name="action_choose_server">Elegir</string>
+    <string name="action_review">Revisar</string>
+    <string name="action_switch_server">Cambiar</string>
+    <string name="headscale_address">URL del servidor Headscale</string>
+    <string name="headscale_address_hint">Escribe la dirección HTTPS de un operador de confianza. Cada servidor Headscale nuevo empieza en modo Solo Tailnet.</string>
+    <string name="headscale_invalid_address">Usa https:// y un dominio en minúsculas sin puerto ni ruta.</string>
+    <string name="control_server_confirm">¿Cambiar de servidor de control?</string>
+    <string name="control_server_warning">%1$s\n\nCambia solo si confías en este servidor. DroidPod se desconectará de la red actual. Al volver a un servidor, los clientes vinculados antes pueden recuperar el acceso y se pueden reanudar los webhooks de notificaciones.</string>
+    <string name="control_server_failed">No se pudo cambiar de servidor. Vuelve a intentarlo.</string>
+    <string name="settings_headscale_hint">Solo Tailnet mantiene el acceso privado. Funnel público requiere un servidor Headscale compatible y un relé público.</string>
+    <string name="headscale_hostname">Nombre de host de Headscale</string>
+    <string name="headscale_node">Nodo de Headscale</string>
+    <string name="headscale_reset_desc">Borra el registro local y los certificados en caché de este servidor para iniciar sesión de nuevo.</string>
+    <string name="headscale_reset_title">¿Restablecer el nodo de Headscale?</string>
+    <string name="headscale_reset_message">Se borrarán el registro local y los certificados en caché del servidor actual. Se conservarán los clientes vinculados, los scripts y la actividad reciente. Elimina antes el nodo antiguo en Headscale para evitar que cambie el nombre de host.</string>
+    <string name="headscale_resetting">Restableciendo el nodo de Headscale… Vuelve a iniciar sesión cuando esté listo.</string>
+    <string name="headscale_reset_failed">No se pudo restablecer el nodo de Headscale. Vuelve a intentarlo.</string>
+    <string name="headscale_invalid_link">Este enlace no coincide con el servidor Headscale elegido.</string>
+    <string name="headscale_incoming_intro">Una solicitud externa pide cambiar el nombre de host en este servidor Headscale.</string>
     <string name="ts_step_title_funnel">Tailscale y Funnel</string>
     <string name="ts_step_title_tailnet">Tailscale (solo Tailnet)</string>
     <string name="ts_step_login_desc">Inicia sesión para agregar este dispositivo a tu tailnet de Tailscale. Si falla el inicio de sesión (por ejemplo, un error de dirección IPv6), revisa la consola de administración o restablece el nodo de Tailscale en Ajustes.</string>
@@ -231,7 +262,7 @@
     <string name="action_apply">Aplicar</string>
     <string name="dialog_revoke_client_title">¿Revocar %1$s?</string>
     <string name="dialog_revoke_client_message">Este cliente pierde el acceso de inmediato. Para volver a conectarlo, hay que aprobarlo con el código de emparejamiento.</string>
-    <string name="dialog_revoke_all_title">¿Revocar todos los accesos?</string>
+    <string name="dialog_revoke_all_title">¿Revocar todos los accesos en este servidor?</string>
     <string name="dialog_revoke_all_message">Todos los clientes conectados pierden el acceso de inmediato y se cierra la sesión en cualquier navegador recordado para aprobar scripts. Para volver a conectarse, cada cliente debe aprobarse con el código de emparejamiento.</string>
     <string name="dialog_unprotect_app_title">¿Dejar de proteger %1$s?</string>
     <string name="dialog_unprotect_app_message">Los agentes conectados podrán abrir, leer y controlar esta app, y leer sus notificaciones.</string>

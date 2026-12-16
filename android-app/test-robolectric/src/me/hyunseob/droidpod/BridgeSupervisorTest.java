@@ -1,5 +1,8 @@
 package me.hyunseob.droidpod;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.content.Context;
@@ -109,6 +112,55 @@ public class BridgeSupervisorTest {
         log.text("  launches: " + new String(Files.readAllBytes(new File(RUN, "count").toPath()),
                 StandardCharsets.UTF_8).trim() + "\n");
         Golden.check("supervisor-launch", log.text());
+    }
+
+    @Test
+    public void switchingServerReplacesTheChildAndIsolatesItsState() throws Exception {
+        Bridge b = new Bridge(new Transcript());
+        b.service.getApplicationInfo().nativeLibraryDir = LIB.getPath();
+        installFakeTsfunnel();
+        TestApp.prefs().edit()
+                .putString(Prefs.KEY_HOSTNAME, "old-phone")
+                .putString(Prefs.KEY_AUTHKEY, "tskey-auth-example")
+                .putString(Prefs.KEY_WEBHOOK_URL, "https://hooks.example.org/")
+                .putBoolean(Prefs.KEY_PAUSED, true)
+                .commit();
+        ReflectionHelpers.setStaticField(BridgeService.class, "instance", b.service);
+        try {
+            b.running(true).startSupervisor();
+            await("Tailscale child", () -> new File(RUN, "started.1").exists());
+            Process first = ReflectionHelpers.getField(b.service.supervisor, "tsProcess");
+            assertTrue(first.isAlive());
+            NetworkProfile custom = NetworkProfile.headscale("https://control.example.org");
+            assertTrue(BridgeService.switchProfile(TestApp.app(), custom));
+            assertFalse(first.isAlive());
+            await("Headscale child", () -> new File(RUN, "started.2").exists());
+            String env = given(2);
+            assertTrue(env.contains("TS_CONTROL_URL=" + custom.controlUrl));
+            assertTrue(env.contains("TS_MODE=tailnet"));
+            assertTrue(env.contains("TS_HOSTNAME=droidpod"));
+            assertTrue(env.contains("TS_AUTHKEY is not set"));
+            assertTrue(env.contains("TS_STATE_DIR=<files>/" + custom.key(Prefs.TS_STATE_DIR)));
+            assertTrue(env.contains("DROIDPOD_PAUSED=1"));
+            assertEquals("", Prefs.webhookUrl(TestApp.app()));
+
+            BridgeService.setNetworkMode(TestApp.app(), Prefs.MODE_FUNNEL);
+            await("Headscale with public Funnel", () -> new File(RUN, "started.3").exists());
+            assertTrue(given(3).contains("TS_CONTROL_URL=" + custom.controlUrl));
+            assertTrue(given(3).contains("TS_MODE=funnel"));
+
+            assertTrue(BridgeService.switchProfile(TestApp.app(), NetworkProfile.TAILSCALE));
+            await("original Tailscale child", () -> new File(RUN, "started.4").exists());
+            assertFalse(given(4).contains("TS_CONTROL_URL="));
+            assertTrue(given(4).contains("TS_HOSTNAME=old-phone"));
+            assertTrue(given(4).contains("TS_AUTHKEY=tskey-auth-example"));
+            assertEquals("https://hooks.example.org/", Prefs.webhookUrl(TestApp.app()));
+        } finally {
+            b.running(false);
+            b.service.supervisor.restartTsProcess();
+            ReflectionHelpers.setStaticField(BridgeService.class, "instance", null);
+            BridgeState.selectProfile(NetworkProfile.TAILSCALE);
+        }
     }
 
     @Test
@@ -364,6 +416,7 @@ public class BridgeSupervisorTest {
                 + " TS_STATE_DIR HOME TMPDIR ANDROID_IFACES ANDROID_DEFAULT_IFACE ANDROID_DNS; do\n"
                 + "  if eval \"[ -n \\\"\\${$v+x}\\\" ]\"; then eval \"echo $v=\\$$v\"; else echo \"$v is not set\"; fi\n"
                 + "done > " + run + "/env.$n\n"
+                + "if [ -n \"$TS_CONTROL_URL\" ]; then echo \"TS_CONTROL_URL=$TS_CONTROL_URL\" >> " + run + "/env.$n; fi\n"
                 + "echo 'tsfunnel starting'\n"
                 + "touch " + run + "/started.$n\n"
                 + "while [ ! -f " + run + "/go.$n ]; do sleep 0.05; done\n"

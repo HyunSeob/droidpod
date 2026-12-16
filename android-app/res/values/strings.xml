@@ -43,6 +43,38 @@
     <string name="setup_continue_without_all">Continue without all permissions →</string>
 
     <!-- Tailscale Step (shared by Setup and Settings System Checks) -->
+    <string name="headscale_title">Headscale</string>
+    <string name="headscale_connected">Headscale connected</string>
+    <string name="headscale_opening_funnel">Opening self-hosted Funnel…</string>
+    <string name="headscale_serving">Serving MCP through the self-hosted Funnel.</string>
+    <string name="headscale_pending">Appears once Headscale is connected</string>
+    <string name="headscale_cert_detail">Headscale connected · %1$s</string>
+    <string name="headscale_expiring">The Headscale node key expires soon. Contact your server operator to renew it.</string>
+    <string name="headscale_login">Headscale sign-in required</string>
+    <string name="headscale_login_detail">Register this phone with %1$s.</string>
+    <string name="headscale_error">Check Headscale registration, MagicDNS and node certificates. Public Funnel also requires permission and a relay.</string>
+    <string name="headscale_connecting">Connecting to Headscale…</string>
+    <string name="tailscale_title" translatable="false">Tailscale</string>
+    <string name="control_server">Control server</string>
+    <string name="action_choose_server">Choose</string>
+    <string name="action_review">Review</string>
+    <string name="action_switch_server">Switch</string>
+    <string name="headscale_address">Headscale server URL</string>
+    <string name="headscale_address_hint">Enter the HTTPS address from a trusted operator. New Headscale connections start in Tailnet Only mode.</string>
+    <string name="headscale_invalid_address">Use https:// and a lowercase domain without a port or path.</string>
+    <string name="control_server_confirm">Switch control servers?</string>
+    <string name="control_server_warning">%1$s\n\nOnly switch if you trust this server. DroidPod will disconnect from the current network. Returning to a server can restore access for previously paired clients and resume notification webhooks.</string>
+    <string name="control_server_failed">Could not switch servers. Try again.</string>
+    <string name="settings_headscale_hint">Tailnet Only keeps access private. Public Funnel requires a compatible Headscale server and a public relay.</string>
+    <string name="headscale_hostname">Headscale hostname</string>
+    <string name="headscale_node">Headscale node</string>
+    <string name="headscale_reset_desc">Clear local registration and cached certificates for this server to sign in again.</string>
+    <string name="headscale_reset_title">Reset Headscale node?</string>
+    <string name="headscale_reset_message">This clears local registration and cached certificates for the current server. Paired clients, saved scripts and recent activity remain. Remove the old node in Headscale first to avoid a hostname change.</string>
+    <string name="headscale_resetting">Resetting Headscale node… Sign in again when ready.</string>
+    <string name="headscale_reset_failed">Could not reset the Headscale node. Try again.</string>
+    <string name="headscale_invalid_link">This link does not match the selected Headscale server.</string>
+    <string name="headscale_incoming_intro">An external request asks to change the hostname on this Headscale server.</string>
     <string name="ts_step_title_funnel">Tailscale &amp; Funnel</string>
     <string name="ts_step_title_tailnet">Tailscale (Tailnet only)</string>
     <string name="ts_step_login_desc">Sign in to add this device to your Tailscale tailnet. If sign-in fails (such as an IPv6 address error), check the admin console or reset the Tailscale node in Settings.</string>
@@ -274,7 +306,7 @@
     <string name="action_apply">Apply</string>
     <string name="dialog_revoke_client_title">Revoke %1$s?</string>
     <string name="dialog_revoke_client_message">This client loses access right away. To connect again, it has to be approved with the pairing code.</string>
-    <string name="dialog_revoke_all_title">Revoke all access?</string>
+    <string name="dialog_revoke_all_title">Revoke all access on this server?</string>
     <string name="dialog_revoke_all_message">Every connected client loses access right away, every browser signed in to the script approval pages is signed out, and running scripts stop. To connect again, a client has to be approved with the pairing code.</string>
     <string name="dialog_unprotect_app_title">Stop protecting %1$s?</string>
     <string name="dialog_unprotect_app_message">Connected agents will be able to open, read and control this app, and to read its notifications.</string>

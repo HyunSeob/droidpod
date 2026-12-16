@@ -5,7 +5,7 @@
 ## Quick start
 
 You need an ARM phone (64-bit `arm64-v8a` or 32-bit `armeabi-v7a`) running Android 9 or newer
-and a free [Tailscale](https://tailscale.com) account.
+and either a free [Tailscale](https://tailscale.com) account or a [compatible Headscale server](headscale.md).
 A spare phone is strongly recommended; see [Security and privacy](security.md).
 
 ### 1. Install the APK
@@ -42,6 +42,8 @@ The first-run setup flow walks through five checks one step at a time and moves 
 
 ### 4. Sign in to Tailscale and enable Funnel (once per tailnet)
 
+Using Headscale? Follow [Headscale setup](headscale.md) in place of this step.
+
 Tap **Open Tailscale Login** and add the phone to your tailnet. Then, in the
 [Tailscale admin console](https://login.tailscale.com/admin):
 
@@ -65,7 +67,10 @@ your own tailnet, switch to **Tailnet Only** instead and skip it; see
 
 ### 5. Connect a client
 
-On your computer, open [Connect your agent](https://hyunseob.github.io/droidpod/install.html#connect).
+For **Headscale**, copy the full **MCP URL** shown in DroidPod directly into your client.
+The web page below builds Tailscale URLs only.
+
+For **Tailscale**, open [Connect your agent](https://hyunseob.github.io/droidpod/install.html#connect).
 Once Live, read **Device** and **Tailnet** under **MCP URL** on your phone. Match both names on
 the page, including suffixes like `-1`. The browser builds the URL locally. Check it against the
 phone, then choose **Copy setup prompt** for chat or **Copy URL** for connector settings.
@@ -136,9 +141,9 @@ Once everything works, consider starring [DroidPod on GitHub](https://github.com
 The **Settings → Network** card in the app has a two-way switch. Both modes serve the same MCP URL with the same
 Let's Encrypt certificate, provisioned on the phone; they differ in who can open a connection to it.
 
-| | **Public Funnel** (default) | **Tailnet Only** |
+| | **Public Funnel** (Tailscale default) | **Tailnet Only** (Headscale default) |
 | --- | --- | --- |
-| Reachable from | The whole internet, through Tailscale Funnel | Only devices signed in to your tailnet |
+| Reachable from | The whole internet, through Tailscale Funnel or a [self-hosted relay](headscale.md) | Only devices signed in to your tailnet |
 | Pick it for | Cloud-hosted clients: Claude, ChatGPT and Meta Muse connectors call the phone from their own servers | Clients that run on your own machines: Claude Code, Cursor, scripts, a home server |
 | Tailscale setup | MagicDNS, HTTPS certificates and the `funnel` node attribute | MagicDNS and HTTPS certificates. No Funnel policy needed |
 | Exposure | Hostname is public; OAuth and the pairing code are what protect it | No public listener at all. OAuth and the pairing code still apply inside the tailnet |

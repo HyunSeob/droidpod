@@ -52,6 +52,7 @@ final class Webhooks {
      * @return whether the notification was accepted for delivery
      */
     public static boolean dispatchNotificationWebhook(Context ctx, JSONObject notification) {
+        NetworkProfile profile = BridgeState.get().profile;
         Context app = ctx.getApplicationContext();
         String url = Prefs.webhookUrl(app);
         if (url.isEmpty()) return false;
@@ -63,7 +64,9 @@ final class Webhooks {
         String secret = Prefs.webhookSecret(app);
 
         webhookPool.execute(() -> {
+            BridgeService.profileLock.readLock().lock();
             try {
+                if (BridgeState.get().profile != profile) return;
                 // Both switches may have been flipped while this waited its turn.
                 if (Prefs.isPaused(app)) return;
                 if (Prefs.sensitiveGuardEnabled(app) && Prefs.sensitiveApps(app).covers(pkg)) return;
@@ -80,6 +83,8 @@ final class Webhooks {
                 // tsfunnel is starting or restarting. The class name only: the
                 // message could quote the request.
                 Log.w(TAG, "webhook handoff failed: " + e.getClass().getSimpleName());
+            } finally {
+                BridgeService.profileLock.readLock().unlock();
             }
         });
         return true;

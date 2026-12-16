@@ -56,12 +56,16 @@ const (
 	modeTailnet = "tailnet" // devices of the user's tailnet only
 )
 
-// parseMode reads TS_MODE. An empty value means Funnel, the default; anything
-// unknown is an error rather than a guess, since guessing wrong could publish
-// a server its owner meant to keep private.
-func parseMode(raw string) (string, error) {
+// Preserve the Tailscale default. A Headscale profile must opt into Funnel
+// explicitly. Never guess for an unknown mode.
+func parseMode(raw string, headscale bool) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", modeFunnel:
+	case "":
+		if headscale {
+			return modeTailnet, nil
+		}
+		return modeFunnel, nil
+	case modeFunnel:
 		return modeFunnel, nil
 	case modeTailnet:
 		return modeTailnet, nil
@@ -411,7 +415,8 @@ func main() {
 	setEventTag(localSecret)
 
 	// Checked before anything is brought up: see parseMode.
-	mode, err := parseMode(os.Getenv("TS_MODE"))
+	control, headscale := os.LookupEnv("TS_CONTROL_URL")
+	mode, err := parseMode(os.Getenv("TS_MODE"), headscale)
 	if err != nil {
 		log.Fatalf("MODE_ERROR=%v", err)
 	}
@@ -428,7 +433,6 @@ func main() {
 	if controlAddr == "" {
 		controlAddr = defaultControlAddr
 	}
-	go app.serveControl(controlAddr)
 
 	srv := &tsnet.Server{
 		Hostname: hostname,
@@ -436,7 +440,13 @@ func main() {
 		AuthKey:  os.Getenv("TS_AUTHKEY"),
 		UserLogf: userLogf,
 	}
+	if headscale {
+		if err := configureHeadscale(srv, control); err != nil {
+			log.Fatalf("MODE_ERROR=%v", err)
+		}
+	}
 	defer srv.Close()
+	go app.serveControl(controlAddr)
 
 	// Up blocks until the node is logged in. Exiting on a short timeout would
 	// restart the process and replace the login URL every few minutes, while
@@ -449,6 +459,9 @@ func main() {
 		code := classifyStartError(err)
 		emit("TS_START_ERROR=%s", code)
 		log.Fatalf("tsnet.Up failed (%s)", code)
+	}
+	if headscale {
+		st = waitHeadscaleNode(srv, st, mode)
 	}
 	dnsName := strings.TrimSuffix(st.Self.DNSName, ".")
 	app.publicBase = "https://" + dnsName
@@ -503,6 +516,7 @@ func main() {
 			_ = public.Close()
 		},
 	)
+	wd.controlURL = srv.ControlURL
 	app.watchdog.Store(wd)
 	go wd.run(watchdogCtx, lc, watchdogPollInterval)
 
@@ -537,11 +551,13 @@ func listenFunnel(srv *tsnet.Server, lc *local.Client) net.Listener {
 		if msg := err.Error(); msg != lastMsg {
 			lastMsg = msg
 			emit("FUNNEL_ERROR=%s", msg)
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			if resp, qerr := lc.QueryFeature(ctx, "funnel"); qerr == nil && resp != nil && resp.URL != "" {
-				emit("FUNNEL_HELP_URL=%s", resp.URL)
+			if srv.ControlURL == "" {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				if resp, qerr := lc.QueryFeature(ctx, "funnel"); qerr == nil && resp != nil && resp.URL != "" {
+					emit("FUNNEL_HELP_URL=%s", resp.URL)
+				}
+				cancel()
 			}
-			cancel()
 		}
 		time.Sleep(5 * time.Second)
 	}

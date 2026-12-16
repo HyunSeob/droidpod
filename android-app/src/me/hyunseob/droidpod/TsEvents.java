@@ -54,7 +54,7 @@ final class TsEvents {
         UiStrings text = s != null ? s : UiStrings.english();
         String v;
         if ((v = marker(event, "FUNNEL_HELP_URL=")) != null) {
-            bs.funnelHelpUrl = SafeUrls.tailscaleOrEmpty(v);
+            bs.funnelHelpUrl = bs.profile.headscale ? "" : SafeUrls.tailscaleOrEmpty(v);
             return NOTHING;
         }
         if ((v = marker(event, "FUNNEL_ERROR=")) != null) {
@@ -100,7 +100,8 @@ final class TsEvents {
         }
         if (event.startsWith("READY Funnel listening")) {
             listening(bs);
-            return statusAndAlert(text.get(UiStrings.Key.STATUS_SERVING_FUNNEL));
+            return statusAndAlert(text.get(bs.profile.headscale
+                    ? UiStrings.Key.HEADSCALE_SERVING : UiStrings.Key.STATUS_SERVING_FUNNEL));
         }
         if (event.startsWith("READY Tailnet-only listening")) {
             listening(bs);
@@ -110,8 +111,9 @@ final class TsEvents {
             bs.funnelReady = false;
             bs.tsOnline = false;
             bs.tsStartError = "";
-            bs.authUrl = SafeUrls.tailscaleOrEmpty(v);
-            return statusAndAlert(text.get(UiStrings.Key.STATUS_TS_NEEDS_LOGIN));
+            bs.authUrl = SafeUrls.loginOrEmpty(v, bs.profile);
+            return statusAndAlert(text.get(bs.profile.headscale
+                    ? UiStrings.Key.HEADSCALE_LOGIN : UiStrings.Key.STATUS_TS_NEEDS_LOGIN));
         }
         if ((v = marker(event, "TS_OFFLINE=")) != null) {
             boolean keyExpired = "key_expired".equals(v);
@@ -119,9 +121,12 @@ final class TsEvents {
             bs.tsOnline = false;
             if (keyExpired) bs.tsKeyExpired = true;
             if (keyExpired || needsLogin) bs.funnelReady = false;
-            if (keyExpired) return statusAndAlert(text.get(UiStrings.Key.STATUS_TS_KEY_EXPIRED));
-            if (needsLogin) return statusAndAlert(text.get(UiStrings.Key.STATUS_TS_LOGIN_REQUIRED));
-            if (bs.funnelReady) return statusAndAlert(text.get(UiStrings.Key.STATUS_TS_RECONNECTING));
+            if (keyExpired) return statusAndAlert(text.get(bs.profile.headscale
+                    ? UiStrings.Key.HEADSCALE_LOGIN : UiStrings.Key.STATUS_TS_KEY_EXPIRED));
+            if (needsLogin) return statusAndAlert(text.get(bs.profile.headscale
+                    ? UiStrings.Key.HEADSCALE_LOGIN : UiStrings.Key.STATUS_TS_LOGIN_REQUIRED));
+            if (bs.funnelReady) return statusAndAlert(text.get(bs.profile.headscale
+                    ? UiStrings.Key.HEADSCALE_CONNECTING : UiStrings.Key.STATUS_TS_RECONNECTING));
             return statusAndAlert(null);
         }
         if (event.equals("TS_ONLINE")) {
@@ -135,7 +140,7 @@ final class TsEvents {
             bs.funnelReady = true;
             return statusAndAlert(text.get(tailnetOnly
                     ? UiStrings.Key.STATUS_SERVING_TAILNET
-                    : UiStrings.Key.STATUS_SERVING_FUNNEL));
+                    : bs.profile.headscale ? UiStrings.Key.HEADSCALE_SERVING : UiStrings.Key.STATUS_SERVING_FUNNEL));
         }
         if ((v = marker(event, "TS_START_ERROR=")) != null) {
             String code = normalizeStartError(v);
@@ -143,15 +148,16 @@ final class TsEvents {
             bs.tsOnline = false;
             bs.authUrl = "";
             bs.tsStartError = code;
-            return status(text.get(startErrorStatusKey(code)));
+            return status(text.get(bs.profile.headscale ? UiStrings.Key.HEADSCALE_ERROR : startErrorStatusKey(code)));
         }
         if ((v = marker(event, "TS_LOGIN_URL=")) != null) {
             // The sign-in link tsnet prints while the node is logged out.
-            String link = SafeUrls.tailscaleOrEmpty(v);
+            String link = SafeUrls.loginOrEmpty(v, bs.profile);
             if (link.isEmpty() || bs.funnelReady) return NOTHING;
             bs.authUrl = link;
             bs.tsStartError = "";
-            return statusAndAlert(text.get(UiStrings.Key.STATUS_TS_SIGN_IN_BRING_ONLINE));
+            return statusAndAlert(text.get(bs.profile.headscale
+                    ? UiStrings.Key.HEADSCALE_LOGIN : UiStrings.Key.STATUS_TS_SIGN_IN_BRING_ONLINE));
         }
         return NOTHING;
     }

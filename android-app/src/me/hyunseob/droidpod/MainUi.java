@@ -212,8 +212,9 @@ final class MainUi {
         boolean tailnetOnly = in.tailnetOnly;
         boolean live = st.funnelReady;
         boolean needsLogin = !live && !authUrl.isEmpty();
-        boolean needsFunnel = !live && !needsLogin && !setupError.isEmpty();
-        boolean hasStartError = !live && !needsLogin && !needsFunnel && !tsStartError.isEmpty();
+        boolean headscaleError = st.profile.headscale && (!setupError.isEmpty() || !tsStartError.isEmpty());
+        boolean needsFunnel = !st.profile.headscale && !live && !needsLogin && !setupError.isEmpty();
+        boolean hasStartError = !live && !needsLogin && !needsFunnel && (headscaleError || !tsStartError.isEmpty());
         boolean paused = in.paused;
 
         boolean notifOk = in.notifOk;
@@ -251,13 +252,15 @@ final class MainUi {
         ui.done = done;
 
         // ---- The Tailscale step (used by both First-Run Setup and Settings System Checks)
-        ui.tsTitle = s.get(tailnetOnly ? UiStrings.Key.TS_STEP_TITLE_TAILNET : UiStrings.Key.TS_STEP_TITLE_FUNNEL);
+        ui.tsTitle = s.get(st.profile.headscale ? UiStrings.Key.HEADSCALE_TITLE
+                : tailnetOnly ? UiStrings.Key.TS_STEP_TITLE_TAILNET : UiStrings.Key.TS_STEP_TITLE_FUNNEL);
         if (live) {
             ui.tsState = DONE;
         } else if (needsLogin) {
             ui.tsState = TODO;
-            ui.tsDesc = s.get(UiStrings.Key.TS_STEP_LOGIN_DESC);
-            ui.tsAction = s.get(UiStrings.Key.TS_STEP_LOGIN_ACTION);
+            ui.tsDesc = st.profile.headscale ? s.get(UiStrings.Key.HEADSCALE_LOGIN_DETAIL, st.profile.controlUrl)
+                    : s.get(UiStrings.Key.TS_STEP_LOGIN_DESC);
+            ui.tsAction = s.get(st.profile.headscale ? UiStrings.Key.ACTION_SIGN_IN : UiStrings.Key.TS_STEP_LOGIN_ACTION);
             ui.tsPrimary = true;
             ui.tsRun = new Action(Act.OPEN_TAILSCALE, authUrl);
         } else if (needsFunnel && tailnetOnly) {
@@ -278,14 +281,16 @@ final class MainUi {
             ui.tsRun = new Action(Act.OPEN_TAILSCALE, target);
         } else if (hasStartError) {
             ui.tsState = TODO;
-            ui.tsDesc = startErrorDesc(tsStartError, s);
+            ui.tsDesc = st.profile.headscale ? s.get(UiStrings.Key.HEADSCALE_ERROR)
+                    : startErrorDesc(tsStartError, s);
             ui.tsAction = s.get(UiStrings.Key.TS_STEP_START_ERROR_ACTION);
             ui.tsPrimary = true;
             ui.tsRun = new Action(Act.OPEN_SETTINGS);
         } else {
             ui.tsState = WAITING;
             if (st.certProvisioning) {
-                ui.tsSubDone = s.get(UiStrings.Key.TS_STEP_SUB_CONNECTED);
+                ui.tsSubDone = s.get(st.profile.headscale ? UiStrings.Key.HEADSCALE_CONNECTED
+                        : UiStrings.Key.TS_STEP_SUB_CONNECTED);
                 if (!st.certError.isEmpty()) {
                     ui.tsSubProgress = certErrorDetail(st.certError, s);
                 } else {
@@ -293,12 +298,13 @@ final class MainUi {
                             st.certProvisioningSince, in.elapsedNow, s);
                 }
             } else if (!st.mcpUrl.isEmpty()) {
-                ui.tsSubDone = s.get(UiStrings.Key.TS_STEP_SUB_CONNECTED);
+                ui.tsSubDone = s.get(st.profile.headscale ? UiStrings.Key.HEADSCALE_CONNECTED
+                        : UiStrings.Key.TS_STEP_SUB_CONNECTED);
                 ui.tsSubProgress = s.get(tailnetOnly
                         ? UiStrings.Key.TS_STEP_SUB_STARTING_TAILNET
-                        : UiStrings.Key.TS_STEP_SUB_OPENING_FUNNEL);
+                        : st.profile.headscale ? UiStrings.Key.HEADSCALE_OPENING_FUNNEL : UiStrings.Key.TS_STEP_SUB_OPENING_FUNNEL);
             } else {
-                ui.tsSubProgress = s.get(UiStrings.Key.TS_STEP_SUB_CONNECTING);
+                ui.tsSubProgress = s.get(st.profile.headscale ? UiStrings.Key.HEADSCALE_CONNECTING : UiStrings.Key.TS_STEP_SUB_CONNECTING);
             }
         }
 
@@ -320,7 +326,8 @@ final class MainUi {
         } else if (live && !st.tsOnline) {
             ui.banner(Tone.AMBER, true, Tone.AMBER, Tone.AMBER);
             ui.statusTitle = s.get(UiStrings.Key.BANNER_RECONNECTING_TITLE);
-            ui.statusDetail = s.get(UiStrings.Key.BANNER_RECONNECTING_DETAIL);
+            ui.statusDetail = s.get(st.profile.headscale ? UiStrings.Key.HEADSCALE_CONNECTING
+                        : UiStrings.Key.BANNER_RECONNECTING_DETAIL);
             ui.statusButton(s.get(UiStrings.Key.ACTION_PAUSE), false, new Action(Act.TOGGLE_PAUSE));
         } else if (live) {
             ui.banner(Tone.GREEN, false, Tone.GREEN, Tone.GREEN);
@@ -332,10 +339,11 @@ final class MainUi {
             ui.statusButton(s.get(UiStrings.Key.ACTION_PAUSE), false, new Action(Act.TOGGLE_PAUSE));
         } else if (needsLogin) {
             ui.banner(Tone.AMBER, false, Tone.AMBER, Tone.AMBER);
-            ui.statusTitle = s.get(st.tsKeyExpired
+            ui.statusTitle = s.get(st.profile.headscale ? UiStrings.Key.HEADSCALE_LOGIN : st.tsKeyExpired
                     ? UiStrings.Key.BANNER_KEY_EXPIRED_TITLE
                     : UiStrings.Key.BANNER_LOGIN_TITLE);
-            ui.statusDetail = s.get(st.tsKeyExpired
+            ui.statusDetail = st.profile.headscale ? s.get(UiStrings.Key.HEADSCALE_LOGIN_DETAIL, st.profile.controlUrl)
+                    : s.get(st.tsKeyExpired
                     ? UiStrings.Key.BANNER_KEY_EXPIRED_DETAIL
                     : UiStrings.Key.BANNER_LOGIN_DETAIL);
             ui.statusButton(s.get(UiStrings.Key.ACTION_SIGN_IN), true, new Action(Act.OPEN_TAILSCALE, authUrl));
@@ -350,8 +358,9 @@ final class MainUi {
             ui.statusButton(s.get(UiStrings.Key.ACTION_CONFIGURE), true, new Action(Act.OPEN_TAILSCALE, target));
         } else if (hasStartError) {
             ui.banner(Tone.AMBER, false, Tone.AMBER, Tone.AMBER);
-            ui.statusTitle = s.get(UiStrings.Key.BANNER_START_ERROR_TITLE);
-            ui.statusDetail = startErrorDesc(tsStartError, s);
+            ui.statusTitle = s.get(st.profile.headscale ? UiStrings.Key.HEADSCALE_TITLE : UiStrings.Key.BANNER_START_ERROR_TITLE);
+            ui.statusDetail = st.profile.headscale ? s.get(UiStrings.Key.HEADSCALE_ERROR)
+                    : startErrorDesc(tsStartError, s);
             ui.statusButton(s.get(UiStrings.Key.TAB_SETTINGS), true, new Action(Act.OPEN_SETTINGS));
         } else if (st.certProvisioning) {
             if (!st.certError.isEmpty()) {
@@ -361,7 +370,8 @@ final class MainUi {
             } else {
                 ui.banner(Tone.PLAIN, true, Tone.GREEN, Tone.PLAIN);
                 ui.statusTitle = s.get(UiStrings.Key.BANNER_CERT_TITLE);
-                ui.statusDetail = s.get(UiStrings.Key.BANNER_CERT_DETAIL,
+                ui.statusDetail = s.get(st.profile.headscale ? UiStrings.Key.HEADSCALE_CERT_DETAIL
+                        : UiStrings.Key.BANNER_CERT_DETAIL,
                         certWait("Let's Encrypt", st.certProvisioningSince, in.elapsedNow, s));
             }
             ui.statusButton(s.get(paused ? UiStrings.Key.ACTION_RESUME : UiStrings.Key.ACTION_PAUSE),
@@ -370,7 +380,7 @@ final class MainUi {
             ui.banner(Tone.PLAIN, true, Tone.DIM, Tone.PLAIN);
             ui.statusTitle = s.get(!st.mcpUrl.isEmpty()
                     ? UiStrings.Key.BANNER_STARTING_LISTENER_TITLE
-                    : UiStrings.Key.BANNER_CONNECTING_TITLE);
+                    : st.profile.headscale ? UiStrings.Key.HEADSCALE_CONNECTING : UiStrings.Key.BANNER_CONNECTING_TITLE);
             ui.statusDetail = lastStatus;
             ui.statusButton(s.get(paused ? UiStrings.Key.ACTION_RESUME : UiStrings.Key.ACTION_PAUSE),
                     paused, new Action(Act.TOGGLE_PAUSE));
@@ -412,11 +422,11 @@ final class MainUi {
         } else if (!st.tsKeyExpired && st.tsKeyExpiringSoon && st.tsKeyExpiryAt > 0L) {
             int days = Alerts.daysUntilKeyExpiry(st.tsKeyExpiryAt, in.nowSeconds);
             ui.warningVisible = true;
-            ui.warningText = days <= 1
+            ui.warningText = st.profile.headscale ? s.get(UiStrings.Key.HEADSCALE_EXPIRING) : days <= 1
                     ? s.get(UiStrings.Key.WARNING_KEY_EXPIRES_24H)
                     : s.plural(UiStrings.PluralKey.WARNING_KEY_EXPIRES_DAYS, days, days);
-            ui.warningAction = s.get(UiStrings.Key.ACTION_CONSOLE);
-            ui.warningRun = new Action(Act.OPEN_WEB, MACHINES_SETTINGS_URL);
+            ui.warningAction = s.get(st.profile.headscale ? UiStrings.Key.TAB_SETTINGS : UiStrings.Key.ACTION_CONSOLE);
+            ui.warningRun = st.profile.headscale ? new Action(Act.OPEN_SETTINGS) : new Action(Act.OPEN_WEB, MACHINES_SETTINGS_URL);
         } else if (!st.recentBackgroundKillNotice.isEmpty()) {
             ui.warningVisible = true;
             ui.warningText = UiStrings.XmlLoader.localizeBgKillNotice(st.recentBackgroundKillNotice, s);
@@ -440,7 +450,8 @@ final class MainUi {
 
         String url = st.mcpUrl;
         ui.hasUrl = !url.isEmpty();
-        ui.urlText = ui.hasUrl ? url : s.get(UiStrings.Key.MCP_URL_PLACEHOLDER);
+        ui.urlText = ui.hasUrl ? url : s.get(st.profile.headscale ? UiStrings.Key.HEADSCALE_PENDING
+                : UiStrings.Key.MCP_URL_PLACEHOLDER);
 
         if (live && st.tsOnline && !paused && ui.hasUrl) {
             Matcher address = MCP_ADDRESS.matcher(url);

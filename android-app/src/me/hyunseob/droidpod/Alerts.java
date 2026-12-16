@@ -34,6 +34,10 @@ final class Alerts {
 
     static Alert pick(BridgeState st, boolean setupDone, boolean batteryOk, long nowSeconds, UiStrings s) {
         UiStrings text = s != null ? s : UiStrings.english();
+        if (st.profile.headscale && (st.tsKeyExpired || (setupDone && !st.funnelReady && !st.authUrl.isEmpty()))) {
+            return new Alert("headscale_login", text.get(UiStrings.Key.HEADSCALE_LOGIN),
+                    text.get(UiStrings.Key.HEADSCALE_LOGIN_DETAIL, st.profile.controlUrl));
+        }
         if (st.tsKeyExpired) {
             return new Alert("key_expired", text.get(UiStrings.Key.ALERT_KEY_EXPIRED_TITLE),
                     text.get(UiStrings.Key.ALERT_KEY_EXPIRED_BODY));
@@ -48,6 +52,10 @@ final class Alerts {
         }
         if (st.tsKeyExpiringSoon && st.tsKeyExpiryAt > 0L) {
             int days = daysUntilKeyExpiry(st.tsKeyExpiryAt, nowSeconds);
+            if (st.profile.headscale) {
+                return new Alert("headscale_expiring:" + days, text.get(UiStrings.Key.HEADSCALE_TITLE),
+                        text.get(UiStrings.Key.HEADSCALE_EXPIRING));
+            }
             String body = days <= 1
                     ? text.get(UiStrings.Key.ALERT_KEY_EXPIRING_24H)
                     : text.plural(UiStrings.PluralKey.ALERT_KEY_EXPIRING_DAYS, days, days);

@@ -45,6 +45,7 @@ type tsWatchdog struct {
 	mu sync.Mutex
 
 	now          func() time.Time
+	controlURL   string // pinned Headscale origin, empty for Tailscale
 	hostOnline   func() bool
 	rebind       func(context.Context, string) (bool, error)
 	startLogin   func(context.Context) error
@@ -109,6 +110,13 @@ func (w *tsWatchdog) snapshot() *tailscaleHealth {
 	return &cp
 }
 
+func (w *tsWatchdog) loginURL(raw string) string {
+	if w.controlURL != "" && !headscaleLogin(w.controlURL, raw) {
+		return ""
+	}
+	return strings.TrimSpace(raw)
+}
+
 // observeNotify handles asynchronous IPN bus events (notably BrowseToURL when
 // a node key expires at runtime and StartLoginInteractive issues a new URL).
 func (w *tsWatchdog) observeNotify(n ipn.Notify) {
@@ -116,7 +124,7 @@ func (w *tsWatchdog) observeNotify(n ipn.Notify) {
 	defer w.mu.Unlock()
 
 	if n.BrowseToURL != nil {
-		if url := strings.TrimSpace(*n.BrowseToURL); url != "" {
+		if url := w.loginURL(*n.BrowseToURL); url != "" {
 			w.health.AuthURL = url
 			w.hasSnapshot = true
 			if url != w.lastLoggedAuthURL {
@@ -171,7 +179,7 @@ func (w *tsWatchdog) observeStatus(ctx context.Context, st *ipnstate.Status, pro
 
 	h := tailscaleHealth{
 		BackendState: st.BackendState,
-		AuthURL:      strings.TrimSpace(st.AuthURL),
+		AuthURL:      w.loginURL(st.AuthURL),
 	}
 	if h.AuthURL == "" && (st.BackendState == "NeedsLogin" || (st.Self != nil && st.Self.Expired)) {
 		// Keep a BrowseToURL delivered via WatchIPNBus if Status doesn't echo it.

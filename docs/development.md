@@ -22,6 +22,10 @@ Android phone ── one APK (me.hyunseob.droidpod)
         └─ NotificationBridgeService   live notifications, inline (RemoteInput) replies, webhook push
 ```
 
+The same APK supports [Headscale](headscale.md). Selecting a control server in
+Settings changes the embedded tsnet node's control URL and state directory.
+Public Funnel uses the operator's relay in place of the Tailscale Funnel edge.
+
 ## Android tests
 
 From the repository root, run `./android-app/test.sh` for JVM and local link tests.

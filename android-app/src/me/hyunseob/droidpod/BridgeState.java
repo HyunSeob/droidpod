@@ -65,6 +65,7 @@ final class BridgeState {
     static final String BG_KILL_GENERIC =
             "Android stopped DroidPod in the background earlier. Check battery and autostart settings.";
 
+    final NetworkProfile profile;
     final boolean funnelReady;
     final String mcpUrl;
     final String authUrl;
@@ -123,6 +124,7 @@ final class BridgeState {
     final String activityLastClient;
 
     private BridgeState(Editor e) {
+        profile = e.profile;
         funnelReady = e.funnelReady;
         mcpUrl = e.mcpUrl;
         authUrl = e.authUrl;
@@ -160,6 +162,7 @@ final class BridgeState {
 
     /** A working copy that an {@link #update} changes before it becomes the next state. */
     static final class Editor {
+        NetworkProfile profile = NetworkProfile.TAILSCALE;
         boolean funnelReady = false;
         String mcpUrl = "";
         String authUrl = "";
@@ -198,6 +201,7 @@ final class BridgeState {
         }
 
         private Editor(BridgeState s) {
+            profile = s.profile;
             funnelReady = s.funnelReady;
             mcpUrl = s.mcpUrl;
             authUrl = s.authUrl;
@@ -241,6 +245,19 @@ final class BridgeState {
 
     private static final Object LOCK = new Object();
     private static volatile BridgeState current = new BridgeState(new Editor());
+
+    /** Never carry a previous server's links, clients, scripts or activity into the new profile. */
+    static void selectProfile(NetworkProfile profile) {
+        synchronized (LOCK) {
+            Editor e = new Editor();
+            e.profile = profile;
+            e.serviceRunning = current.serviceRunning;
+            e.powerSaveMode = current.powerSaveMode;
+            e.backgroundDataRestricted = current.backgroundDataRestricted;
+            e.recentBackgroundKillNotice = current.recentBackgroundKillNotice;
+            current = new BridgeState(e);
+        }
+    }
 
     /** The state as of now. Take it once per use and read every field from that one value. */
     static BridgeState get() {

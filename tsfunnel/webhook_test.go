@@ -619,12 +619,12 @@ func TestParseMode(t *testing.T) {
 		"TAILNET":   modeTailnet,
 		" tailnet ": modeTailnet,
 	} {
-		if got, err := parseMode(raw); err != nil || got != want {
+		if got, err := parseMode(raw, false); err != nil || got != want {
 			t.Errorf("parseMode(%q) = %q, %v; want %q", raw, got, err, want)
 		}
 	}
 	for _, raw := range []string{"public", "private", "tailnet-only", "funnel,tailnet", "1", "true", "off"} {
-		if got, err := parseMode(raw); err == nil {
+		if got, err := parseMode(raw, false); err == nil {
 			t.Errorf("parseMode(%q) = %q, want an error", raw, got)
 		} else if !strings.Contains(err.Error(), "TS_MODE") {
 			t.Errorf("parseMode(%q) error %q should name TS_MODE", raw, err)

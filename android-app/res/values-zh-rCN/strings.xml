@@ -42,6 +42,37 @@
     <string name="setup_continue_without_all">暂不授予全部权限并继续 →</string>
 
     <!-- Tailscale Step (shared by Setup and Settings System Checks) -->
+    <string name="headscale_title">Headscale</string>
+    <string name="headscale_connected">已连接 Headscale</string>
+    <string name="headscale_opening_funnel">正在开启自托管 Funnel…</string>
+    <string name="headscale_serving">正在通过自托管 Funnel 提供 MCP 服务。</string>
+    <string name="headscale_pending">连接 Headscale 后显示</string>
+    <string name="headscale_cert_detail">已连接 Headscale · %1$s</string>
+    <string name="headscale_expiring">Headscale 节点密钥即将过期。请联系服务器管理员续期。</string>
+    <string name="headscale_login">需要登录 Headscale</string>
+    <string name="headscale_login_detail">请在 %1$s 注册此手机。</string>
+    <string name="headscale_error">请检查 Headscale 注册状态、MagicDNS 和节点证书。Public Funnel 还需要相应权限和中继。</string>
+    <string name="headscale_connecting">正在连接 Headscale…</string>
+    <string name="control_server">控制服务器</string>
+    <string name="action_choose_server">选择</string>
+    <string name="action_review">核对</string>
+    <string name="action_switch_server">切换</string>
+    <string name="headscale_address">Headscale 服务器地址</string>
+    <string name="headscale_address_hint">请输入可信管理员提供的 HTTPS 地址。首次连接新的 Headscale 服务器时，默认使用「仅 Tailnet」模式。</string>
+    <string name="headscale_invalid_address">请使用 https:// 加小写域名，不要包含端口或路径。</string>
+    <string name="control_server_confirm">切换控制服务器？</string>
+    <string name="control_server_warning">%1$s\n\n请确认你信任此服务器。切换后，DroidPod 将断开与当前网络的连接。切回曾用服务器时，之前配对的客户端可能恢复访问，通知 Webhook 也可能恢复发送。</string>
+    <string name="control_server_failed">无法切换服务器，请重试。</string>
+    <string name="settings_headscale_hint">「仅 Tailnet」只允许内网访问。Public Funnel 需要兼容的 Headscale 服务器和公网中继。</string>
+    <string name="headscale_hostname">Headscale 主机名</string>
+    <string name="headscale_node">Headscale 节点</string>
+    <string name="headscale_reset_desc">清除此服务器的本地注册信息和证书缓存，以重新登录。</string>
+    <string name="headscale_reset_title">重置 Headscale 节点？</string>
+    <string name="headscale_reset_message">这将清除当前服务器的本地注册信息和证书缓存。已配对的客户端、保存的脚本和最近活动都会保留。请先在 Headscale 中删除旧节点，以免主机名发生变化。</string>
+    <string name="headscale_resetting">正在重置 Headscale 节点，完成后请重新登录。</string>
+    <string name="headscale_reset_failed">无法重置 Headscale 节点，请重试。</string>
+    <string name="headscale_invalid_link">此链接与所选 Headscale 服务器不匹配。</string>
+    <string name="headscale_incoming_intro">外部请求更改此 Headscale 服务器上的主机名。</string>
     <string name="ts_step_title_funnel">Tailscale 与 Funnel</string>
     <string name="ts_step_title_tailnet">Tailscale（仅 Tailnet）</string>
     <string name="ts_step_login_desc">登录以将此设备加入你的 Tailscale Tailnet。若登录失败（例如 IPv6 地址错误），请检查管理控制台或在设置中重置 Tailscale 节点。</string>
@@ -265,7 +296,7 @@
     <string name="action_apply">应用</string>
     <string name="dialog_revoke_client_title">撤销 %1$s？</string>
     <string name="dialog_revoke_client_message">该客户端将立即失去访问权限。如需再次连接，必须使用配对码重新批准。</string>
-    <string name="dialog_revoke_all_title">撤销所有访问权限？</string>
+    <string name="dialog_revoke_all_title">撤销此服务器上的所有访问权限？</string>
     <string name="dialog_revoke_all_message">所有已连接的客户端将立即失去访问权限，登录脚本批准页面的所有浏览器都会被登出，正在运行的脚本会停止。如需再次连接，客户端必须使用配对码重新批准。</string>
     <string name="dialog_unprotect_app_title">停止保护 %1$s？</string>
     <string name="dialog_unprotect_app_message">已连接的智能体将能够打开、读取和操控此应用，并读取其通知。</string>

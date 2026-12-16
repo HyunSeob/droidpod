@@ -179,6 +179,9 @@ public class MainActivity extends Activity {
     private Switch overlaySwitch;
 
     // Settings views
+    /** A change of server always rebuilds this activity and its profile-specific fields. */
+    private NetworkProfile profile;
+    private AlertDialog serverDialog;
     private TextView modeFunnelSeg;
     private TextView modeTailnetSeg;
     private EditText hostInput;
@@ -214,6 +217,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        profile = BridgeState.get().profile;
         getWindow().setBackgroundDrawable(new ColorDrawable(BG));
         // The recents thumbnail would show the pairing code to anything that
         // can capture the screen while the app switcher is open.
@@ -297,6 +301,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (pendingSetupDialog != null) pendingSetupDialog.dismiss();
+        if (serverDialog != null) serverDialog.dismiss();
         if (activityDialog != null) activityDialog.dismiss();
         if (unprotectDialog != null) unprotectDialog.dismiss();
         if (guardAppsDialog != null) guardAppsDialog.dismiss();
@@ -404,6 +409,7 @@ public class MainActivity extends Activity {
                 13, TEXT_DIM, false);
         intro.setLineSpacing(dp(2), 1f);
         container.addView(intro, topMargin(4));
+        container.addView(controlServerRow(), topMargin(12));
 
         setupRestrictedBox = buildRestrictedHint();
         container.addView(setupRestrictedBox, topMargin(14));
@@ -413,7 +419,7 @@ public class MainActivity extends Activity {
             getString(R.string.setup_step_accessibility_initial),
             getString(R.string.setup_step_notification_access_initial),
             getString(R.string.setup_step_battery_initial),
-            getString(R.string.setup_step_tailscale_initial)
+            getString(profile.headscale ? R.string.headscale_title : R.string.setup_step_tailscale_initial)
         };
         setupSteps = new SetupStep[titles.length];
         for (int i = 0; i < titles.length; i++) {
@@ -439,7 +445,7 @@ public class MainActivity extends Activity {
         setupSkipLink.setGravity(Gravity.CENTER_VERTICAL);
         setupSkipLink.setOnClickListener(v -> {
             getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).edit()
-                    .putBoolean(Prefs.KEY_SETUP_COMPLETED, true).apply();
+                    .putBoolean(profile.key(Prefs.KEY_SETUP_COMPLETED), true).apply();
             manualSetupStep = -1;
             updateUi();
         });
@@ -707,6 +713,80 @@ public class MainActivity extends Activity {
 
     // ---- Settings View ---------------------------------------------------
 
+    private View controlServerRow() {
+        TextView current = text(serverName(profile), 13, TEXT_DIM, false);
+        TextView choose = inlineAction(getString(R.string.action_choose_server), BLUE, true);
+        choose.setContentDescription(getString(R.string.control_server));
+        choose.setOnClickListener(v -> chooseControlServer());
+        return settingRow(getString(R.string.control_server), current, choose);
+    }
+
+    private String serverName(NetworkProfile server) {
+        return server.headscale ? getString(R.string.headscale_title) + " · " + server.controlUrl
+                : getString(R.string.tailscale_title);
+    }
+
+    private void chooseControlServer() {
+        String[] choices = {getString(R.string.tailscale_title), getString(R.string.headscale_title)};
+        serverDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.control_server)
+                .setSingleChoiceItems(choices, profile.headscale ? 1 : 0, (dialog, which) -> {
+                    dialog.dismiss();
+                    if (which == 1) editHeadscaleUrl();
+                    else if (profile.headscale) confirmServerSwitch(NetworkProfile.TAILSCALE);
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    private void editHeadscaleUrl() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(24), dp(12), dp(24), 0);
+        body.addView(text(getString(R.string.headscale_address_hint), 13, TEXT_DIM, false));
+        // Protect pasted text from remote readers even before it has passed validation.
+        EditText input = field(profile.controlUrl, "https://control.example.org",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        body.addView(input, fieldParams());
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.headscale_address)
+                .setView(body)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_review, null)
+                .show();
+        serverDialog = dialog;
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String url = input.getText().toString().trim();
+            if (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+            if (!NetworkProfile.validOrigin(url)) {
+                input.setError(getString(R.string.headscale_invalid_address));
+                return;
+            }
+            dialog.dismiss();
+            if (!url.equals(profile.controlUrl)) confirmServerSwitch(NetworkProfile.headscale(url));
+        });
+    }
+
+    private void confirmServerSwitch(NetworkProfile target) {
+        serverDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.control_server_confirm)
+                .setMessage(getString(R.string.control_server_warning, serverName(target)))
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_switch_server, (dialog, which) -> {
+                    if (!BridgeService.switchProfile(this, target)) {
+                        Toast.makeText(this, R.string.control_server_failed, Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    // Never restore the previous server's fields over the new ones.
+                    contentColumn.setSaveFromParentEnabled(false);
+                    recreate();
+                })
+                .show();
+        protectConfirmation(serverDialog);
+    }
+
     private LinearLayout buildSettingsView() {
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
@@ -714,6 +794,7 @@ public class MainActivity extends Activity {
         // 1) Network & Hostname Card
         LinearLayout netCard = card();
         netCard.addView(text(getString(R.string.settings_network_title), 16, TEXT, true));
+        netCard.addView(controlServerRow(), topMargin(10));
 
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -734,15 +815,17 @@ public class MainActivity extends Activity {
         modeRow.addView(modeTailnetSeg, mlp);
         netCard.addView(modeRow, topMargin(12));
 
-        TextView modeHint = text(getString(R.string.settings_network_mode_hint), 12, TEXT_DIM, false);
+        TextView modeHint = text(getString(profile.headscale
+                ? R.string.settings_headscale_hint : R.string.settings_network_mode_hint), 12, TEXT_DIM, false);
         modeHint.setLineSpacing(dp(2), 1f);
         netCard.addView(modeHint, topMargin(8));
 
         addDivider(netCard, 16);
-        netCard.addView(text(getString(R.string.settings_hostname_label), 13, TEXT_DIM, true), topMargin(14));
+        netCard.addView(text(getString(profile.headscale ? R.string.headscale_hostname
+                : R.string.settings_hostname_label), 13, TEXT_DIM, true), topMargin(14));
 
         SharedPreferences sp = getSharedPreferences(Prefs.PREFS, MODE_PRIVATE);
-        hostInput = field(sp.getString(Prefs.KEY_HOSTNAME, Prefs.DEFAULT_HOSTNAME), "",
+        hostInput = field(sp.getString(profile.key(Prefs.KEY_HOSTNAME), Prefs.DEFAULT_HOSTNAME), "",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
                         | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         Button saveHost = button(getString(R.string.action_save_and_restart), false);
@@ -757,11 +840,13 @@ public class MainActivity extends Activity {
         netCard.addView(hostRow, topMargin(8));
 
         addDivider(netCard, 16);
-        TextView resetDesc = text(getString(R.string.settings_reset_tailscale_desc), 12, TEXT_DIM, false);
+        TextView resetDesc = text(getString(profile.headscale
+                ? R.string.headscale_reset_desc : R.string.settings_reset_tailscale_desc), 12, TEXT_DIM, false);
         resetDesc.setLineSpacing(dp(2), 1f);
         Button resetTailscale = dangerButton(getString(R.string.action_reset));
         resetTailscale.setOnClickListener(v -> confirmResetTailscale());
-        netCard.addView(settingRow(getString(R.string.settings_reset_tailscale_title), resetDesc, resetTailscale),
+        netCard.addView(settingRow(getString(profile.headscale ? R.string.headscale_node
+                : R.string.settings_reset_tailscale_title), resetDesc, resetTailscale),
                 topMargin(14));
         container.addView(netCard);
 
@@ -855,7 +940,7 @@ public class MainActivity extends Activity {
             getString(R.string.setup_step_accessibility_title),
             getString(R.string.setup_step_notification_access_title),
             getString(R.string.setup_step_battery_title),
-            getString(R.string.ts_step_title_funnel)
+            getString(profile.headscale ? R.string.headscale_title : R.string.ts_step_title_funnel)
         };
         settingsSteps = new SetupStep[titles.length];
         for (int i = 0; i < titles.length; i++) {
@@ -898,10 +983,13 @@ public class MainActivity extends Activity {
     // ---- State Sync -------------------------------------------------------
 
     private void updateUi() {
-        MainUi ui = MainUi.of(readUiInputs());
+        MainUi.Inputs in = readUiInputs();
+        // A pending background callback can outlive a server switch and this activity.
+        if (in.st.profile != profile) return;
+        MainUi ui = MainUi.of(in);
         if (ui.markSetupCompleted) {
             getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).edit()
-                    .putBoolean(Prefs.KEY_SETUP_COMPLETED, true).apply();
+                    .putBoolean(profile.key(Prefs.KEY_SETUP_COMPLETED), true).apply();
         }
         manualSetupStep = ui.manualSetupStep;
         render(ui);
@@ -923,7 +1011,7 @@ public class MainActivity extends Activity {
         BridgeService.refreshPowerAndDataState(this);
 
         in.setupCompletedOnce = getSharedPreferences(Prefs.PREFS, MODE_PRIVATE)
-                .getBoolean(Prefs.KEY_SETUP_COMPLETED, false);
+                .getBoolean(profile.key(Prefs.KEY_SETUP_COMPLETED), false);
         in.activeTab = activeTab;
         in.manualSetupStep = manualSetupStep;
         in.checksExpanded = checksExpanded;
@@ -1269,15 +1357,16 @@ public class MainActivity extends Activity {
 
     private void confirmResetTailscale() {
         askDanger(new AlertDialog.Builder(this)
-                .setTitle(R.string.dialog_reset_tailscale_title)
-                .setMessage(R.string.dialog_reset_tailscale_message)
+                .setTitle(profile.headscale ? R.string.headscale_reset_title : R.string.dialog_reset_tailscale_title)
+                .setMessage(profile.headscale ? R.string.headscale_reset_message : R.string.dialog_reset_tailscale_message)
                 .setNegativeButton(R.string.action_cancel, null)
                 .setPositiveButton(R.string.action_reset, (dialog, which) -> {
                     boolean started = BridgeService.resetTailscaleNode(this);
                     updateUi();
-                    Toast.makeText(this, started
-                            ? R.string.toast_tailscale_resetting
-                            : R.string.toast_tailscale_reset_failed, Toast.LENGTH_LONG).show();
+                    int toast = profile.headscale
+                            ? (started ? R.string.headscale_resetting : R.string.headscale_reset_failed)
+                            : (started ? R.string.toast_tailscale_resetting : R.string.toast_tailscale_reset_failed);
+                    Toast.makeText(this, toast, Toast.LENGTH_LONG).show();
                 }));
     }
 
@@ -2150,7 +2239,7 @@ public class MainActivity extends Activity {
         hostInput.setText(host);
         hostInput.clearFocus();
         Intent svc = new Intent(this, BridgeService.class);
-        svc.putExtra(Prefs.KEY_HOSTNAME, host);
+        svc.putExtra(profile.key(Prefs.KEY_HOSTNAME), host);
         svc.putExtra(BridgeService.EXTRA_FORCE_RESTART, true);
         startForegroundService(svc);
         Toast.makeText(this, getString(R.string.toast_hostname_restarting, host), Toast.LENGTH_SHORT).show();
@@ -2227,10 +2316,11 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Opens a sign-in or help link, and only one that is on tailscale.com over https. */
+    /** Recheck the exact link before handing it to the browser. */
     private void openTailscale(String url) {
-        if (!SafeUrls.isTailscale(url)) {
-            Toast.makeText(this, R.string.toast_not_tailscale_link, Toast.LENGTH_SHORT).show();
+        if (!SafeUrls.isLogin(url, BridgeState.get().profile)) {
+            Toast.makeText(this, profile.headscale ? R.string.headscale_invalid_link
+                    : R.string.toast_not_tailscale_link, Toast.LENGTH_SHORT).show();
             return;
         }
         open(new Intent(Intent.ACTION_VIEW, Uri.parse(url)), null);
@@ -2266,12 +2356,12 @@ public class MainActivity extends Activity {
      */
     private void handleIncomingIntent(Intent intent) {
         if (intent == null) return;
-        String rawHost = intent.getStringExtra(Prefs.KEY_HOSTNAME);
-        String rawKey = intent.getStringExtra(Prefs.KEY_AUTHKEY);
-        if (rawHost == null && rawKey == null) return;
+        String rawHost = intent.getStringExtra(Prefs.EXTRA_HOSTNAME);
+        String rawKey = profile.headscale ? null : intent.getStringExtra(Prefs.KEY_AUTHKEY);
         // Offer them once: not again when the activity is rebuilt.
-        intent.removeExtra(Prefs.KEY_HOSTNAME);
+        intent.removeExtra(Prefs.EXTRA_HOSTNAME);
         intent.removeExtra(Prefs.KEY_AUTHKEY);
+        if (rawHost == null && rawKey == null) return;
 
         String host = SetupExtras.cleanHostname(rawHost);
         String key = rawKey == null ? "" : rawKey.trim();
@@ -2281,11 +2371,12 @@ public class MainActivity extends Activity {
         }
         SharedPreferences sp = getSharedPreferences(Prefs.PREFS, MODE_PRIVATE);
         boolean newHost = !host.isEmpty()
-                && !host.equals(sp.getString(Prefs.KEY_HOSTNAME, Prefs.DEFAULT_HOSTNAME));
+                && !host.equals(sp.getString(profile.key(Prefs.KEY_HOSTNAME), Prefs.DEFAULT_HOSTNAME));
         if (!newHost && key.isEmpty()) return;
         if (pendingSetupDialog != null) pendingSetupDialog.dismiss();
 
-        StringBuilder message = new StringBuilder(getString(R.string.dialog_incoming_intro)).append("\n");
+        StringBuilder message = new StringBuilder(getString(profile.headscale
+                ? R.string.headscale_incoming_intro : R.string.dialog_incoming_intro)).append("\n");
         if (newHost) message.append("\n").append(getString(R.string.dialog_incoming_hostname, host));
         if (!key.isEmpty()) {
             message.append("\n").append(getString(R.string.dialog_incoming_authkey));
@@ -2294,7 +2385,7 @@ public class MainActivity extends Activity {
         final String applyHost = newHost ? host : null;
         final String applyKey = key.isEmpty() ? null : key;
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(R.string.dialog_incoming_title)
+                .setTitle(profile.headscale ? R.string.headscale_hostname : R.string.dialog_incoming_title)
                 .setMessage(message.toString())
                 .setCancelable(false)
                 .setNegativeButton(R.string.action_ignore, null)
@@ -2307,13 +2398,17 @@ public class MainActivity extends Activity {
             if (pendingSetupDialog == d) pendingSetupDialog = null;
         });
         dialog.show();
+        protectConfirmation(dialog);
+        pendingSetupDialog = dialog;
+    }
+
+    private static void protectConfirmation(AlertDialog dialog) {
         // A window drawn over the dialog must not be able to pass a tap on to it.
         if (dialog.getWindow() != null) dialog.getWindow().getDecorView().setFilterTouchesWhenObscured(true);
         for (int which : new int[] {AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE}) {
             Button b = dialog.getButton(which);
             if (b != null) b.setFilterTouchesWhenObscured(true);
         }
-        pendingSetupDialog = dialog;
     }
 
     @Override
@@ -2612,6 +2707,7 @@ public class MainActivity extends Activity {
     private EditText field(String value, String hint, int inputType) {
         EditText e = new EditText(this);
         e.setSingleLine(true);
+        e.setSaveEnabled(false);
         e.setInputType(inputType);
         e.setText(value);
         e.setHint(hint);

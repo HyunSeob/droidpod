@@ -19,6 +19,11 @@ ScrollView
           Text "Finish setup" color=#FFF1F3F5 size=18
           Text "1 of 5 ready" color=#FF9AA4B0 size=13
         Text "Complete these steps once to turn this phone into a standalone MCP server." color=#FF9AA4B0 size=13 top=4
+        LinearLayout top=12
+          LinearLayout
+            Text "Control server" color=#FFF1F3F5 size=14
+            Text "Tailscale" color=#FF9AA4B0 size=13 top=2
+          Text "Choose" color=#FF6CB6FF size=13 desc="Control server" pad=10,8,2,8 tappable
         LinearLayout bg=#FF1C2026 stroke=#FF353D47/1 pad=16,14,16,16 top=10
           LinearLayout tappable
             Text "" color=#B3FFFFFF size=11 bg=#00000000 stroke=#FF3FB950/2
@@ -145,6 +150,11 @@ ScrollView
       LinearLayout top=18
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18
           Text "Network" color=#FFF1F3F5 size=16
+          LinearLayout top=10
+            LinearLayout
+              Text "Control server" color=#FFF1F3F5 size=14
+              Text "Tailscale" color=#FF9AA4B0 size=13 top=2
+            Text "Choose" color=#FF6CB6FF size=13 desc="Control server" pad=10,8,2,8 tappable
           LinearLayout bg=#FF141619 stroke=#FF2A3038/1 pad=3,3,3,3 top=12
             Text "Public Funnel" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=10,10,10,10 tappable
             Text "Tailnet Only" color=#FF9AA4B0 size=13 plain bg=#00000000 pad=10,10,10,10 tappable
@@ -185,18 +195,14 @@ ScrollView
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout
             Text "Scripts" color=#FFF1F3F5 size=16
-            Text "Saved scripts only" color=#FF56D364 size=12
+            Text "" color=#FF56D364 size=12
           Text "AI clients can run JavaScript on the phone in one call and save scripts to run again. The policy decides what needs your approval; a request you must approve opens as a link the client gives you." color=#FF9AA4B0 size=12 top=4
           LinearLayout top=10
             LinearLayout
               Text "Policy" color=#FFF1F3F5 size=14
-              Text "Saved scripts only" color=#FF9AA4B0 size=12 top=2
-            Text "Change" color=#FF56D364 size=13 pad=10,8,2,8 tappable
-          Text "Only saved scripts you approved run. Anything else asks you first." color=#FF8B96A3 size=12 top=2
-          LinearLayout bg=#FF141619 stroke=#FF2A3038/1 top=12
-            LinearLayout desc="tidy. Approved · Disabled · Runs: 0" pad=12,10,12,10 tappable
-              Text "tidy" color=#FF9AA4B0 size=14
-              Text "Approved · Disabled · Runs: 0" color=#FF56D364 size=12 top=2
+              Text "Unavailable while the server is starting" color=#FF9AA4B0 size=12 top=2
+            Text "Change" color=#FF56D364 size=13 pad=10,8,2,8 disabled alpha=0.4 tappable
+          Text "" color=#FF8B96A3 size=12 top=2
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout tappable
             Text "System checks" color=#FFF1F3F5 size=16
@@ -260,13 +266,30 @@ ScrollView
         LinearLayout top=18
 -         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18
 -           Text "Network" color=#FFF1F3F5 size=16
+-           LinearLayout top=10
++         LinearLayout bg=#FF16281E stroke=#FF274835/1 pad=18,16,18,16
++           LinearLayout
+  ...
+              LinearLayout
+-               Text "Control server" color=#FFF1F3F5 size=14
+-               Text "Tailscale" color=#FF9AA4B0 size=13 top=2
+-             Text "Choose" color=#FF6CB6FF size=13 desc="Control server" pad=10,8,2,8 tappable
 -           LinearLayout bg=#FF141619 stroke=#FF2A3038/1 pad=3,3,3,3 top=12
 -             Text "Public Funnel" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=10,10,10,10 tappable
 -             Text "Tailnet Only" color=#FF9AA4B0 size=13 plain bg=#00000000 pad=10,10,10,10 tappable
 -           Text "Public Funnel: for Claude, ChatGPT, Meta Muse · Tailnet Only: private to your Tailscale devices" color=#FF9AA4B0 size=12 top=8
 -           View bg=#FF2A3038 top=16
 -           Text "Tailscale hostname" color=#FF9AA4B0 size=13 top=14
--           LinearLayout top=8
++               View bg=#FF56D364
++               Text "Live · Public Funnel" color=#FF56D364 size=16
++             Text "Checking clients… · TLS active" color=#FF9AA4B0 size=13 top=3
++           Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++         LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
++           LinearLayout
++             Text "Setup incomplete · 1/5 ready" color=#FFF0B072 size=13
++             Button "Checks" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+  ...
+            LinearLayout top=8
 -             Field "droidpod" hint="" color=#FFF1F3F5 size=14 bg=#FF141619 stroke=#FF353D47/1 pad=12,0,12,0
 -             Button "Save & Restart" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 -           View bg=#FF2A3038 top=16
@@ -275,19 +298,37 @@ ScrollView
 -               Text "Tailscale node" color=#FFF1F3F5 size=14
 -               Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions, paired clients, saved scripts and recent activity stay saved." color=#FF9AA4B0 size=12 top=2
 -             Button "Reset" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
--         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
-+         LinearLayout bg=#FF16281E stroke=#FF274835/1 pad=18,16,18,16
++             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 tappable
++               Text "Accessibility service" color=#FFF1F3F5 size=13
++               Text "Open" color=#FF6CB6FF size=13
++             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
++               Text "Notification access" color=#FFF1F3F5 size=13
++               Text "Open" color=#FF6CB6FF size=13
++             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
++               Text "Notifications" color=#FFF1F3F5 size=13
++               Text "Allow" color=#FF6CB6FF size=13
++             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
++               Text "Battery optimization" color=#FFF1F3F5 size=13
++               Text "Allow" color=#FF6CB6FF size=13
   ...
-              LinearLayout
+            LinearLayout
+-             LinearLayout
 -               Text "Keep screen on while controlling" color=#FFF1F3F5 size=14
 -               Text "Keeps an unlocked screen on for up to 30 seconds after each control action. Reading does not extend it. Pause releases it immediately." color=#FF9AA4B0 size=12 top=2
 -             Switch "" color=#FFFFFFFF size=14 on desc="Keep screen on while controlling"
 -         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
-+               View bg=#FF56D364
-+               Text "Live · Public Funnel" color=#FF56D364 size=16
-+             Text "Checking clients… · TLS active" color=#FF9AA4B0 size=13 top=3
-+           Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
-+         LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
++             Text "Pairing code" color=#FF9AA4B0 size=13
++             Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
++             Text "New" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
++           Text "123 456" color=#FFF1F3F5 size=32 top=2
++           Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
++           View bg=#FF2A3038 top=16
++           LinearLayout top=10
++             Text "MCP URL" color=#FF9AA4B0 size=13
++             Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
++             Text "Share" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
++           Text "Device   droidpod\nTailnet  tail1234" color=#FFF1F3F5 size=15 top=6
++           Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
   ...
             LinearLayout
 -             Text "Notification webhook" color=#FFF1F3F5 size=16
@@ -304,54 +345,38 @@ ScrollView
 -             Button "Save" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 -             Button "Send Test" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 -           Text "Off. Add a URL to push new notifications as they arrive." color=#FF9AA4B0 size=12 top=10
-+             Text "Setup incomplete · 1/5 ready" color=#FFF0B072 size=13
-+             Button "Checks" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
-+           LinearLayout top=8
-+             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 tappable
-+               Text "Accessibility service" color=#FFF1F3F5 size=13
-+               Text "Open" color=#FF6CB6FF size=13
-+             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
-+               Text "Notification access" color=#FFF1F3F5 size=13
-+               Text "Open" color=#FF6CB6FF size=13
-+             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
-+               Text "Notifications" color=#FFF1F3F5 size=13
-+               Text "Allow" color=#FF6CB6FF size=13
-+             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
-+               Text "Battery optimization" color=#FFF1F3F5 size=13
-+               Text "Allow" color=#FF6CB6FF size=13
++             View bg=#FF2A3038 top=16
++             Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
++             Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
   ...
-            LinearLayout
+          LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
+-           LinearLayout
 -             Text "Scripts" color=#FFF1F3F5 size=16
--             Text "Saved scripts only" color=#FF56D364 size=12
+-             Text "" color=#FF56D364 size=12
 -           Text "AI clients can run JavaScript on the phone in one call and save scripts to run again. The policy decides what needs your approval; a request you must approve opens as a link the client gives you." color=#FF9AA4B0 size=12 top=4
-+             Text "Pairing code" color=#FF9AA4B0 size=13
-+             Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
-+             Text "New" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
-+           Text "123 456" color=#FFF1F3F5 size=32 top=2
-+           Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
-+           View bg=#FF2A3038 top=16
++           Text "Access & Protection" color=#FFF1F3F5 size=16
++           LinearLayout top=14
++             LinearLayout
++               Text "Connected clients" color=#FFF1F3F5 size=14
++               Text "Checking…" color=#FF9AA4B0 size=13 top=2
++             Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 disabled alpha=0.4 tappable
++           View bg=#FF2A3038 top=14
++           LinearLayout top=14
++             LinearLayout
++               Text "Protect sensitive apps" color=#FFF1F3F5 size=14
++               Text "Blocks banking, 2FA authenticators, password managers, and wallets" color=#FF9AA4B0 size=12 top=2
++             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
   ...
-            LinearLayout top=10
--             LinearLayout
+              LinearLayout
 -               Text "Policy" color=#FFF1F3F5 size=14
--               Text "Saved scripts only" color=#FF9AA4B0 size=12 top=2
--             Text "Change" color=#FF56D364 size=13 pad=10,8,2,8 tappable
--           Text "Only saved scripts you approved run. Anything else asks you first." color=#FF8B96A3 size=12 top=2
--           LinearLayout bg=#FF141619 stroke=#FF2A3038/1 top=12
--             LinearLayout desc="tidy. Approved · Disabled · Runs: 0" pad=12,10,12,10 tappable
--               Text "tidy" color=#FF9AA4B0 size=14
--               Text "Approved · Disabled · Runs: 0" color=#FF56D364 size=12 top=2
+-               Text "Unavailable while the server is starting" color=#FF9AA4B0 size=12 top=2
+-             Text "Change" color=#FF56D364 size=13 pad=10,8,2,8 disabled alpha=0.4 tappable
+-           Text "" color=#FF8B96A3 size=12 top=2
 -         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
 -           LinearLayout tappable
 -             Text "System checks" color=#FFF1F3F5 size=16
 -             Text "1/5 ready · Hide" color=#FFF0B072 size=13
-+             Text "MCP URL" color=#FF9AA4B0 size=13
-+             Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
-+             Text "Share" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
-+           Text "Device   droidpod\nTailnet  tail1234" color=#FFF1F3F5 size=15 top=6
-+           Text "https://droidpod.tail1234.ts.net/mcp" color=#FFF1F3F5 size=13 top=2
-  ...
-            LinearLayout
+-           LinearLayout
 -             LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=14,12,14,14 top=12
 -               Text "Allow restricted settings first (Android 13+)" color=#FFF0B072 size=14
 -               Text "Android blocks Accessibility and Notification access for sideloaded apps. Open App info → top-right ⋮ menu → Allow restricted settings. If missing, try switching Accessibility on once and return." color=#FFF1F3F5 size=12 top=4
@@ -385,24 +410,6 @@ ScrollView
 -                 Text "✓" color=#FFFFFFFF size=11 bg=#FF1F7A31
 -                 Text "Tailscale & Funnel" color=#FF9AA4B0 size=14
 -         Text "DroidPod v<version> · OAuth 2.0 (PKCE S256) · Standalone tsnet" color=#FF8B96A3 size=12 top=20
-+             View bg=#FF2A3038 top=16
-+             Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
-+             Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
-+         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
-+           Text "Access & Protection" color=#FFF1F3F5 size=16
-+           LinearLayout top=14
-+             LinearLayout
-+               Text "Connected clients" color=#FFF1F3F5 size=14
-+               Text "Checking…" color=#FF9AA4B0 size=13 top=2
-+             Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 disabled alpha=0.4 tappable
-+           View bg=#FF2A3038 top=14
-+           LinearLayout top=14
-+             LinearLayout
-+               Text "Protect sensitive apps" color=#FFF1F3F5 size=14
-+               Text "Blocks banking, 2FA authenticators, password managers, and wallets" color=#FF9AA4B0 size=12 top=2
-+             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
-+           LinearLayout top=10
-+             LinearLayout
 +               Text "Protected apps" color=#FFF1F3F5 size=14
 +               Text "Built-in list" color=#FF9AA4B0 size=12 top=2
 +             Text "Change" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable

@@ -35,6 +35,7 @@ javac -encoding UTF-8 -Xlint:-options -d "$OUT" \
   "$PKG/GuardText.java" \
   "$PKG/ListMerge.java" \
   "$PKG/LocalLink.java" \
+  "$PKG/NetworkProfile.java" \
   "$PKG/MainUi.java" \
   "$PKG/OperationLog.java" \
   "$PKG/SafeUrls.java" \
@@ -46,6 +47,7 @@ javac -encoding UTF-8 -Xlint:-options -d "$OUT" \
   "$PKG/UiStrings.java" \
   $(find "$DIR/test" -name "*.java")
 java -ea -Ddroidpod.res.dir="$DIR/res" -cp "$OUT" me.hyunseob.droidpod.Tests
+java -ea -Ddroidpod.res.dir="$DIR/res" -cp "$OUT" me.hyunseob.droidpod.HeadscaleProfileTest
 
 if command -v go >/dev/null 2>&1; then
   (cd "$DIR/../tsfunnel" && DROIDPOD_LINK_JAVA_CP="$OUT" go test -count=1 -run 'TestLocalLinkJavaInterop' -v .)

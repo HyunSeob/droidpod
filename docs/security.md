@@ -37,7 +37,9 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   thumbnail. A connected agent therefore cannot read the code and hand it to someone else.
 - **Revoke All.** One button (with confirmation) deletes every client registration, access token, refresh
   token and pending approval, and signs every browser out of the owner pages. Tokens stop working on the
-  next request.
+  next request. This applies to the current control server. If you [switch servers](headscale.md),
+  previously paired clients on the other server can regain access. Revoke them before switching
+  or pause DroidPod to suspend access across all servers.
 - **Pause.** A kill switch in the top card: while paused, `/mcp` answers `503 server_paused`, no new client
   can be approved, no token is issued or refreshed, and the app refuses local commands as a second layer.
   It stays paused across restarts and reboots until you tap **Resume**.

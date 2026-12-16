@@ -5,7 +5,7 @@ import java.util.Locale;
 
 /**
  * Checks on the links the app opens in a browser on the user's behalf. They
- * come from tsfunnel, which gets them from Tailscale; the check makes sure
+ * come from tsfunnel, which gets them from the control server; the check makes sure
  * nothing else can ever be opened by the sign-in and help buttons.
  */
 final class SafeUrls {
@@ -30,6 +30,18 @@ final class SafeUrls {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    // Only the selected control origin and its registration path can open for Headscale.
+    static boolean isLogin(String url, NetworkProfile profile) {
+        if (!profile.headscale) return isTailscale(url);
+        if (!profile.usable() || url == null || url.length() > 2048) return false;
+        String prefix = profile.controlUrl + "/register/";
+        return url.startsWith(prefix) && url.substring(prefix.length()).matches("[A-Za-z0-9_-]+");
+    }
+
+    static String loginOrEmpty(String url, NetworkProfile profile) {
+        return isLogin(url, profile) ? url : "";
     }
 
     /** The link, or an empty string when it is not one the app may open. */

@@ -42,6 +42,37 @@
     <string name="setup_continue_without_all">일부 권한 없이 계속 →</string>
 
     <!-- Tailscale Step -->
+    <string name="headscale_title">Headscale</string>
+    <string name="headscale_connected">Headscale 연결됨</string>
+    <string name="headscale_opening_funnel">자체 호스팅 Funnel 연결 중…</string>
+    <string name="headscale_serving">자체 호스팅 Funnel로 MCP를 제공하고 있습니다.</string>
+    <string name="headscale_pending">Headscale 연결 후 표시됩니다</string>
+    <string name="headscale_cert_detail">Headscale 연결됨 · %1$s</string>
+    <string name="headscale_expiring">Headscale 기기 키가 곧 만료됩니다. 서버 관리자에게 갱신을 요청하세요.</string>
+    <string name="headscale_login">Headscale 로그인이 필요합니다</string>
+    <string name="headscale_login_detail">%1$s에 이 휴대전화를 등록하세요.</string>
+    <string name="headscale_error">Headscale 등록 상태, MagicDNS 및 노드 인증서를 확인하세요. Public Funnel에는 권한과 릴레이도 필요합니다.</string>
+    <string name="headscale_connecting">Headscale에 연결하는 중…</string>
+    <string name="control_server">제어 서버</string>
+    <string name="action_choose_server">선택</string>
+    <string name="action_review">검토</string>
+    <string name="action_switch_server">전환</string>
+    <string name="headscale_address">Headscale 서버 주소</string>
+    <string name="headscale_address_hint">신뢰하는 관리자가 제공한 HTTPS 주소를 입력하세요. 새 Headscale 서버에는 Tailnet 전용 모드로 처음 연결됩니다.</string>
+    <string name="headscale_invalid_address">https:// 뒤에 소문자 도메인만 입력하세요. 포트와 경로는 제외하세요.</string>
+    <string name="control_server_confirm">제어 서버를 전환할까요?</string>
+    <string name="control_server_warning">%1$s\n\n신뢰하는 서버인지 확인하세요. 전환하면 현재 네트워크와의 연결이 끊깁니다. 이전에 사용한 서버로 돌아가면 기존 클라이언트의 접근 권한과 알림 웹훅 전송이 다시 활성화될 수 있습니다.</string>
+    <string name="control_server_failed">서버를 전환할 수 없습니다. 다시 시도하세요.</string>
+    <string name="settings_headscale_hint">Tailnet 전용은 내부 접속만 허용합니다. Public Funnel을 사용하려면 호환되는 Headscale 서버와 외부에 공개된 릴레이가 필요합니다.</string>
+    <string name="headscale_hostname">Headscale 호스트명</string>
+    <string name="headscale_node">Headscale 노드</string>
+    <string name="headscale_reset_desc">이 서버의 로컬 등록 정보와 인증서 캐시를 지우고 다시 로그인합니다.</string>
+    <string name="headscale_reset_title">Headscale 노드를 초기화할까요?</string>
+    <string name="headscale_reset_message">현재 서버의 로컬 등록 정보와 인증서 캐시를 지웁니다. 페어링된 클라이언트, 저장된 스크립트, 최근 활동은 유지됩니다. 호스트명이 바뀌지 않도록 먼저 Headscale에서 기존 노드를 삭제하세요.</string>
+    <string name="headscale_resetting">Headscale 노드를 초기화하는 중입니다. 준비되면 다시 로그인하세요.</string>
+    <string name="headscale_reset_failed">Headscale 노드를 초기화할 수 없습니다. 다시 시도하세요.</string>
+    <string name="headscale_invalid_link">선택한 Headscale 서버와 일치하지 않는 링크입니다.</string>
+    <string name="headscale_incoming_intro">외부에서 이 Headscale 서버의 호스트명 변경을 요청했습니다.</string>
     <string name="ts_step_title_funnel">Tailscale 및 Funnel</string>
     <string name="ts_step_title_tailnet">Tailscale (Tailnet 전용)</string>
     <string name="ts_step_login_desc">이 기기를 Tailscale tailnet에 추가하려면 로그인하세요. 로그인 오류가 나면(예: IPv6 주소 오류) 관리 콘솔을 확인하거나 설정에서 Tailscale 노드를 초기화하세요.</string>
@@ -264,7 +295,7 @@
     <string name="action_apply">적용</string>
     <string name="dialog_revoke_client_title">%1$s 연결을 해제할까요?</string>
     <string name="dialog_revoke_client_message">이 클라이언트의 접근 권한이 즉시 사라집니다. 다시 연결하려면 페어링 코드로 승인해야 합니다.</string>
-    <string name="dialog_revoke_all_title">모든 접근 권한을 해제할까요?</string>
+    <string name="dialog_revoke_all_title">이 서버의 모든 접근 권한을 해제할까요?</string>
     <string name="dialog_revoke_all_message">연결된 모든 클라이언트의 접근 권한이 즉시 사라지고, 스크립트 승인 페이지에 로그인한 모든 브라우저가 로그아웃되며, 실행 중인 스크립트가 멈춥니다. 다시 연결하려면 페어링 코드로 승인해야 합니다.</string>
     <string name="dialog_unprotect_app_title">%1$s 보호를 해제할까요?</string>
     <string name="dialog_unprotect_app_message">연결된 에이전트가 이 앱을 열고, 화면을 읽고, 조작하고, 알림도 읽을 수 있게 됩니다.</string>

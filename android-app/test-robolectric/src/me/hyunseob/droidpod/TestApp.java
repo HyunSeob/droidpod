@@ -47,6 +47,7 @@ final class TestApp {
         settle();
         prefs().edit().clear().putString(Prefs.KEY_PAIRING_CODE, PAIRING_CODE).commit();
         BridgeState.update(e -> {
+            e.profile = NetworkProfile.TAILSCALE;
             e.funnelReady = false;
             e.mcpUrl = "";
             e.authUrl = "";

@@ -42,6 +42,7 @@ final class ControlClient {
 
     /** Reads tsfunnel's state and makes its pause flag match the preference. */
     static void syncControl(Context ctx) {
+        NetworkProfile profile = BridgeState.get().profile;
         try {
             JSONObject st = control("GET", "/control/status", null);
             boolean want = Prefs.isPaused(ctx);
@@ -92,12 +93,13 @@ final class ControlClient {
             }
             JSONObject activity = st.optJSONObject("activity");
             JSONObject ts = st.optJSONObject("tailscale");
-            String runtimeAuthUrl = ts == null ? "" : SafeUrls.tailscaleOrEmpty(ts.optString("auth_url", "").trim());
+            String runtimeAuthUrl = ts == null ? "" : SafeUrls.loginOrEmpty(ts.optString("auth_url", "").trim(), profile);
             final String line = hookLine;
             final boolean ok = hookOk;
             // One answer, one change: a reader never sees the clients of this
             // answer with the scripts or the owner sessions of the last one.
             BridgeState.update(bs -> {
+                if (bs.profile != profile) return;
                 bs.connectedClients = Collections.unmodifiableList(list);
                 bs.clientNames = names.toString();
                 bs.clientCount = st.optInt("client_count", list.size());
@@ -132,6 +134,7 @@ final class ControlClient {
         } catch (Exception e) {
             // tsfunnel is starting or restarting; the next poll asks again.
             BridgeState.update(bs -> {
+                if (bs.profile != profile) return;
                 bs.clientCount = -1;
                 bs.ownerSessionCount = -1;
                 bs.clientNames = "";
@@ -365,7 +368,13 @@ final class ControlClient {
     static JSONObject controlCall(String method, String path, JSONObject body, int readTimeoutMs)
             throws Exception {
         byte[] payload = body == null ? new byte[0] : body.toString().getBytes(StandardCharsets.UTF_8);
-        LocalLink.Answer answer = BridgeService.localLink.call(LOCAL_CONTROL_BASE, method, path, payload, 1500, readTimeoutMs);
+        LocalLink.Answer answer;
+        BridgeService.profileLock.readLock().lock();
+        try {
+            answer = BridgeService.localLink.call(LOCAL_CONTROL_BASE, method, path, payload, 1500, readTimeoutMs);
+        } finally {
+            BridgeService.profileLock.readLock().unlock();
+        }
         String text = new String(answer.body, StandardCharsets.UTF_8);
         JSONObject res = text.trim().isEmpty() ? new JSONObject() : new JSONObject(text);
         return res.put("http_status", answer.status);

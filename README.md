@@ -58,7 +58,8 @@ and turn off your computer.
 ## Quick start
 
 Use a **spare ARM phone (64-bit or 32-bit) running Android 9 or newer**, a [Tailscale account](https://tailscale.com)
-and a client that supports remote MCP over Streamable HTTP with OAuth.
+or [compatible Headscale server](docs/headscale.md), and a client that supports remote MCP over
+Streamable HTTP with OAuth.
 
 > **Early release.** So far, device testing covers one POCO X3 Pro running Android 17.
 > Review [what an agent can access](#security-and-privacy) before pairing.
@@ -73,7 +74,8 @@ and a client that supports remote MCP over Streamable HTTP with OAuth.
 2. **Complete the in-app checks.** Allow notifications, Accessibility and notification access,
    then exempt DroidPod from battery optimization. On Android 13+, you may need
    **App info → ⋮ → Allow restricted settings** first.
-3. **Sign in to Tailscale.** Enable MagicDNS and HTTPS certificates. For a cloud connector,
+3. **Sign in to Tailscale** or follow the [Headscale setup](docs/headscale.md).
+   On Tailscale, enable MagicDNS and HTTPS certificates. For a cloud connector,
    also enable **Public Funnel** in your tailnet policy. If the client runs inside your tailnet,
    choose **Tailnet Only** to keep the endpoint private. Wait for **LIVE**.
 4. **Pair your agent.** Add the phone’s **MCP URL** to your client as a remote connector.
@@ -137,8 +139,9 @@ and can request a screenshot when it needs visual context.
   Text in apps and notifications can also mislead an agent.
 - **Check the consent page.** Read-only access includes screens and notifications.
   Control access also allows actions such as tapping, typing and sending messages.
-- **Choose who can connect.** Public Funnel is the default and exposes the endpoint to the
-  internet. Tailnet Only limits connections to your tailnet. Both require OAuth for MCP access.
+- **Choose who can connect.** Public Funnel (the Tailscale default) exposes the endpoint to the
+  internet. Tailnet Only (the Headscale default) limits connections to your tailnet.
+  Both require OAuth for MCP access.
 - **Keep screen on while controlling** is on by default in **Settings**. Each control action can
   hold an already unlocked display on for up to 30 seconds. Only a successful input renews
   the timer; reads and failed inputs do not. **Pause**, revoking access, screen-off, or a

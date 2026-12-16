@@ -38,6 +38,17 @@ final class AndroidStrings implements UiStrings {
             case SETUP_STEP_NOTIFICATION_ACCESS_TITLE: return R.string.setup_step_notification_access_title;
             case SETUP_STEP_BATTERY_TITLE: return R.string.setup_step_battery_title;
             case TAB_SETTINGS: return R.string.tab_settings;
+            case HEADSCALE_CONNECTED: return R.string.headscale_connected;
+            case HEADSCALE_OPENING_FUNNEL: return R.string.headscale_opening_funnel;
+            case HEADSCALE_SERVING: return R.string.headscale_serving;
+            case HEADSCALE_PENDING: return R.string.headscale_pending;
+            case HEADSCALE_CERT_DETAIL: return R.string.headscale_cert_detail;
+            case HEADSCALE_EXPIRING: return R.string.headscale_expiring;
+            case HEADSCALE_TITLE: return R.string.headscale_title;
+            case HEADSCALE_LOGIN: return R.string.headscale_login;
+            case HEADSCALE_LOGIN_DETAIL: return R.string.headscale_login_detail;
+            case HEADSCALE_ERROR: return R.string.headscale_error;
+            case HEADSCALE_CONNECTING: return R.string.headscale_connecting;
             case TS_STEP_TITLE_FUNNEL: return R.string.ts_step_title_funnel;
             case TS_STEP_TITLE_TAILNET: return R.string.ts_step_title_tailnet;
             case TS_STEP_LOGIN_DESC: return R.string.ts_step_login_desc;

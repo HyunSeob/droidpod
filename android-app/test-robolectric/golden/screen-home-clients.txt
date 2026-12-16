@@ -153,7 +153,7 @@ ScrollView
   state clientNames: "Cursor" -> "Claude, Cursor"
   state connectedClients: [c2|Cursor|0] -> [client-claude-0123456789|Claude|1765500000, c2|Cursor|0]
 > tap "Revoke All"
-  dialog: "Revoke all access?" / "Every connected client loses access right away, every browser signed in to the script approval pages is signed out, and running scripts stop. To connect again, a client has to be approved with the pairing code." [Cancel | Revoke All]
+  dialog: "Revoke all access on this server?" / "Every connected client loses access right away, every browser signed in to the script approval pages is signed out, and running scripts stop. To connect again, a client has to be approved with the pairing code." [Cancel | Revoke All]
 > confirm the dialog ("Revoke All")
   state clientCount: 2 -> 0
   state clientNames: "Claude, Cursor" -> ""

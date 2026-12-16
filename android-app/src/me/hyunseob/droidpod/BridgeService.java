@@ -33,6 +33,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import org.json.JSONObject;
 
 public class BridgeService extends Service {
@@ -61,6 +62,9 @@ public class BridgeService extends Service {
     static final String localSecret = randomHex(24);
     static final LocalLink localLink = new LocalLink(localSecret);
 
+    // Do not replace a server during a phone action, delivery or control call.
+    static final ReentrantReadWriteLock profileLock = new ReentrantReadWriteLock();
+
     volatile boolean running = false;
     private volatile ServerSocket rpcServer;
     private final ExecutorService rpcPool = Executors.newCachedThreadPool();
@@ -87,8 +91,9 @@ public class BridgeService extends Service {
 
     public static void start(Context ctx, String hostname, String authKey) {
         Intent svc = new Intent(ctx, BridgeService.class);
-        if (hostname != null && !hostname.isEmpty()) svc.putExtra(Prefs.KEY_HOSTNAME, hostname);
-        if (authKey != null && !authKey.isEmpty()) svc.putExtra(Prefs.KEY_AUTHKEY, authKey);
+        NetworkProfile profile = BridgeState.get().profile;
+        if (hostname != null && !hostname.isEmpty()) svc.putExtra(profile.key(Prefs.KEY_HOSTNAME), hostname);
+        if (authKey != null && !authKey.isEmpty()) svc.putExtra(profile.key(Prefs.KEY_AUTHKEY), authKey);
         try {
             if (Build.VERSION.SDK_INT >= 26) {
                 ctx.startForegroundService(svc);
@@ -101,6 +106,38 @@ public class BridgeService extends Service {
         }
     }
 
+    /** Called only by the local control-server confirmation dialog. */
+    static boolean switchProfile(Context ctx, NetworkProfile target) {
+        if (!target.usable()) return false;
+        Context app = ctx.getApplicationContext();
+        NetworkProfile old = BridgeState.get().profile;
+        if (old.controlUrl.equals(target.controlUrl)) return true;
+        if (!profileLock.writeLock().tryLock()) return false;
+        try {
+            BridgeService svc = instance;
+            if (svc != null && !svc.supervisor.stopForProfileChange()) return false;
+            SharedPreferences sp = app.getSharedPreferences(Prefs.PREFS, MODE_PRIVATE);
+            if (!sp.edit().putString(Prefs.KEY_CONTROL_URL, target.controlUrl).commit()) {
+                // A failed commit still changes the in-memory preferences.
+                sp.edit().putString(Prefs.KEY_CONTROL_URL, old.controlUrl).commit();
+                return false;
+            }
+            BridgeState.selectProfile(NetworkProfile.load(target.controlUrl));
+            Prefs.getPairingCode(app);
+            Prefs.webhookUrl(app);
+            ControlClient.resetWebhookLocaleCache();
+            PhoneAccessibilityService.releaseScreenHold();
+            PhoneAccessibilityService.clearScreenshotsNow();
+            PhoneAccessibilityService.hideOverlayNow();
+            if (svc != null) svc.postStatus();
+            else ensureStarted(app);
+            refreshAlertNotification(app);
+            return true;
+        } finally {
+            profileLock.writeLock().unlock();
+        }
+    }
+
     /**
      * Switches between Public Funnel and Tailnet Only. The preference is read
      * on every launch of tsfunnel, so the restart is what applies it.
@@ -109,7 +146,7 @@ public class BridgeService extends Service {
         Context app = ctx.getApplicationContext();
         String want = Prefs.MODE_TAILNET.equals(mode) ? Prefs.MODE_TAILNET : Prefs.MODE_FUNNEL;
         if (want.equals(Prefs.networkMode(app))) return;
-        app.getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).edit().putString(Prefs.KEY_NETWORK_MODE, want).commit();
+        app.getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).edit().putString(BridgeState.get().profile.key(Prefs.KEY_NETWORK_MODE), want).commit();
         Log.i(TAG, "network_mode=" + want);
         BridgeService svc = instance;
         if (svc != null) {
@@ -134,9 +171,10 @@ public class BridgeService extends Service {
      */
     public static boolean resetTailscaleNode(Context ctx) {
         Context app = ctx.getApplicationContext();
+        NetworkProfile profile = BridgeState.get().profile;
         boolean committed = app.getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).edit()
-                .remove(Prefs.KEY_AUTHKEY)
-                .putBoolean(Prefs.KEY_PENDING_TS_RESET, true)
+                .remove(profile.key(Prefs.KEY_AUTHKEY))
+                .putBoolean(profile.key(Prefs.KEY_PENDING_TS_RESET), true)
                 .commit();
         Log.i(TAG, "tailscale_node_reset committed=" + committed);
         if (!committed) {
@@ -178,7 +216,7 @@ public class BridgeService extends Service {
             refreshAlertNotification(app);
             return true;
         }
-        boolean cleared = TsSupervisor.clearTailscaleState(new File(app.getFilesDir(), "tsnet-state"));
+        boolean cleared = TsSupervisor.clearTailscaleState(new File(app.getFilesDir(), profile.key(Prefs.TS_STATE_DIR)));
         if (cleared && Prefs.setPendingTsReset(app, false)) {
             ensureStarted(app);
             refreshAlertNotification(app);
@@ -326,7 +364,7 @@ public class BridgeService extends Service {
             if (ts <= seen) return;
             sp.edit().putLong(Prefs.KEY_LAST_EXIT_TS, ts).apply();
             // Do not warn before the user has finished initial setup once.
-            if (!sp.getBoolean(Prefs.KEY_SETUP_COMPLETED, false)) return;
+            if (!sp.getBoolean(BridgeState.get().profile.key(Prefs.KEY_SETUP_COMPLETED), false)) return;
 
             int reason = latest.getReason();
             if (reason == ApplicationExitInfo.REASON_LOW_MEMORY) {
@@ -346,17 +384,18 @@ public class BridgeService extends Service {
         if (intent != null) {
             SharedPreferences sp = getSharedPreferences(Prefs.PREFS, MODE_PRIVATE);
             boolean changed = intent.getBooleanExtra(EXTRA_FORCE_RESTART, false);
-            if (intent.hasExtra(Prefs.KEY_HOSTNAME)) {
-                String h = intent.getStringExtra(Prefs.KEY_HOSTNAME);
-                if (h != null && !h.trim().isEmpty() && !h.trim().equals(sp.getString(Prefs.KEY_HOSTNAME, Prefs.DEFAULT_HOSTNAME))) {
-                    sp.edit().putString(Prefs.KEY_HOSTNAME, h.trim()).apply();
+            NetworkProfile profile = BridgeState.get().profile;
+            if (intent.hasExtra(profile.key(Prefs.KEY_HOSTNAME))) {
+                String h = intent.getStringExtra(profile.key(Prefs.KEY_HOSTNAME));
+                if (h != null && !h.trim().isEmpty() && !h.trim().equals(sp.getString(profile.key(Prefs.KEY_HOSTNAME), Prefs.DEFAULT_HOSTNAME))) {
+                    sp.edit().putString(profile.key(Prefs.KEY_HOSTNAME), h.trim()).apply();
                     changed = true;
                 }
             }
-            if (intent.hasExtra(Prefs.KEY_AUTHKEY)) {
-                String k = intent.getStringExtra(Prefs.KEY_AUTHKEY);
-                if (k != null && !k.trim().isEmpty() && !k.trim().equals(sp.getString(Prefs.KEY_AUTHKEY, ""))) {
-                    sp.edit().putString(Prefs.KEY_AUTHKEY, k.trim()).apply();
+            if (!profile.headscale && intent.hasExtra(profile.key(Prefs.KEY_AUTHKEY))) {
+                String k = intent.getStringExtra(profile.key(Prefs.KEY_AUTHKEY));
+                if (k != null && !k.trim().isEmpty() && !k.trim().equals(sp.getString(profile.key(Prefs.KEY_AUTHKEY), ""))) {
+                    sp.edit().putString(profile.key(Prefs.KEY_AUTHKEY), k.trim()).apply();
                     changed = true;
                 }
             }
@@ -411,6 +450,7 @@ public class BridgeService extends Service {
     private void handleLocalHttp(Socket sock) {
         try {
             sock.setSoTimeout(15000);
+            NetworkProfile profile = BridgeState.get().profile;
             localLink.serve(sock, (method, path, body) -> {
                 if (!"POST".equals(method) || !"/rpc".equals(path)) {
                     return new LocalLink.Answer(404, "{\"ok\":false,\"error\":\"not_found\"}".getBytes(StandardCharsets.UTF_8));
@@ -427,7 +467,14 @@ public class BridgeService extends Service {
                     // Set here on every request, so a client cannot name another one in its arguments.
                     params.put(RpcDispatcher.PARAM_CALLER_ID, req.optString("caller_id", ""));
                     long leaseTtlMs = Math.max(0L, req.optLong("lease_ttl_ms", 0L));
-                    JSONObject result = rpc.dispatch(action, params, SystemClock.uptimeMillis() + budget, callerName, leaseTtlMs);
+                    JSONObject result;
+                    profileLock.readLock().lock();
+                    try {
+                        if (profile != BridgeState.get().profile) throw new IOException("Server changed");
+                        result = rpc.dispatch(action, params, SystemClock.uptimeMillis() + budget, callerName, leaseTtlMs);
+                    } finally {
+                        profileLock.readLock().unlock();
+                    }
                     resp.put("ok", true);
                     resp.put("result", result);
                 } catch (Exception e) {
@@ -506,7 +553,7 @@ public class BridgeService extends Service {
             if (nm == null) return;
 
             SharedPreferences sp = ctx.getSharedPreferences(Prefs.PREFS, MODE_PRIVATE);
-            boolean setupDone = sp.getBoolean(Prefs.KEY_SETUP_COMPLETED, false);
+            boolean setupDone = sp.getBoolean(BridgeState.get().profile.key(Prefs.KEY_SETUP_COMPLETED), false);
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
             boolean batteryOk = pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
 

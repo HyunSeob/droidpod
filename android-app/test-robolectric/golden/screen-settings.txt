@@ -14,6 +14,11 @@ ScrollView
       LinearLayout top=18
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18
           Text "Network" color=#FFF1F3F5 size=16
+          LinearLayout top=10
+            LinearLayout
+              Text "Control server" color=#FFF1F3F5 size=14
+              Text "Tailscale" color=#FF9AA4B0 size=13 top=2
+            Text "Choose" color=#FF6CB6FF size=13 desc="Control server" pad=10,8,2,8 tappable
           LinearLayout bg=#FF141619 stroke=#FF2A3038/1 pad=3,3,3,3 top=12
             Text "Public Funnel" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=10,10,10,10 tappable
             Text "Tailnet Only" color=#FF9AA4B0 size=13 plain bg=#00000000 pad=10,10,10,10 tappable
@@ -292,6 +297,11 @@ ScrollView
         LinearLayout top=18
 -         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18
 -           Text "Network" color=#FFF1F3F5 size=16
+-           LinearLayout top=10
+-             LinearLayout
+-               Text "Control server" color=#FFF1F3F5 size=14
+-               Text "Tailscale" color=#FF9AA4B0 size=13 top=2
+-             Text "Choose" color=#FF6CB6FF size=13 desc="Control server" pad=10,8,2,8 tappable
 -           LinearLayout bg=#FF141619 stroke=#FF2A3038/1 pad=3,3,3,3 top=12
 -             Text "Public Funnel" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=10,10,10,10 tappable
 -             Text "Tailnet Only" color=#FF9AA4B0 size=13 plain bg=#00000000 pad=10,10,10,10 tappable

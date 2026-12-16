@@ -18,7 +18,11 @@ final class Prefs {
     private static final String TAG = "DroidPod";
 
     public static final String PREFS = "droidpod_prefs";
-    public static final String KEY_HOSTNAME = "ts_hostname";
+    static final String KEY_CONTROL_URL = "control_url";
+    static final String EXTRA_HOSTNAME = "ts_hostname";
+    public static final String KEY_HOSTNAME = EXTRA_HOSTNAME;
+    // Keep registration, pairing and notification destinations separate across
+    // control servers. The owner's pause and sensitive app protections stay global.
     public static final String KEY_AUTHKEY = "ts_authkey";
     public static final String KEY_PAIRING_CODE = "pairing_code";
     /** Kill switch: while true, nothing remote reaches the phone. Survives restarts. */
@@ -30,10 +34,11 @@ final class Prefs {
     /** On-screen edge glow, status label and agent cursor while an agent controls the phone, on by default. */
     public static final String KEY_SHOW_OVERLAY = "show_overlay";
     private static final String KEY_KEEP_SCREEN_ON = "keep_screen_on";
-    /** How the MCP endpoint is served: {@link #MODE_FUNNEL} (default) or {@link #MODE_TAILNET}. */
+    /** Each Headscale server starts in Tailnet Only mode until the owner opts in to Funnel. */
     public static final String KEY_NETWORK_MODE = "network_mode";
     public static final String MODE_FUNNEL = "funnel";
     public static final String MODE_TAILNET = "tailnet";
+    static final String TS_STATE_DIR = "tsnet-state";
     /** Where new notifications are pushed. Empty means the webhook is off. */
     public static final String KEY_WEBHOOK_URL = "webhook_url";
     /** Optional HMAC-SHA256 signing secret for webhook bodies. */
@@ -54,10 +59,11 @@ final class Prefs {
     public static String getPairingCode(Context ctx) {
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         synchronized (Prefs.class) {
-            String code = sp.getString(KEY_PAIRING_CODE, "");
+            NetworkProfile profile = BridgeState.get().profile;
+            String code = sp.getString(profile.key(KEY_PAIRING_CODE), "");
             if (code.length() != 6) {
                 code = newPairingCode();
-                sp.edit().putString(KEY_PAIRING_CODE, code).apply();
+                sp.edit().putString(profile.key(KEY_PAIRING_CODE), code).apply();
             }
             rememberForRedaction(code);
             return code;
@@ -68,8 +74,9 @@ final class Prefs {
     public static String rotatePairingCode(Context ctx) {
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         synchronized (Prefs.class) {
+            NetworkProfile profile = BridgeState.get().profile;
             String code = newPairingCode();
-            sp.edit().putString(KEY_PAIRING_CODE, code).apply();
+            sp.edit().putString(profile.key(KEY_PAIRING_CODE), code).apply();
             rememberForRedaction(code);
             return code;
         }
@@ -118,7 +125,13 @@ final class Prefs {
     }
 
     public static String networkMode(Context ctx) {
-        String mode = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_NETWORK_MODE, MODE_FUNNEL);
+        return networkMode(ctx, BridgeState.get().profile);
+    }
+
+    static String networkMode(Context ctx, NetworkProfile profile) {
+        String fallback = profile.headscale ? MODE_TAILNET : MODE_FUNNEL;
+        String mode = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(profile.key(KEY_NETWORK_MODE), fallback);
+        if (profile.headscale && !MODE_FUNNEL.equals(mode)) return MODE_TAILNET;
         return MODE_TAILNET.equals(mode) ? MODE_TAILNET : MODE_FUNNEL;
     }
 
@@ -127,13 +140,21 @@ final class Prefs {
     }
 
     static boolean isPendingTsReset(Context ctx) {
-        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_PENDING_TS_RESET, false);
+        return isPendingTsReset(ctx, BridgeState.get().profile);
+    }
+
+    static boolean isPendingTsReset(Context ctx, NetworkProfile profile) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(profile.key(KEY_PENDING_TS_RESET), false);
     }
 
     static boolean setPendingTsReset(Context ctx, boolean pending) {
+        return setPendingTsReset(ctx, BridgeState.get().profile, pending);
+    }
+
+    static boolean setPendingTsReset(Context ctx, NetworkProfile profile, boolean pending) {
         SharedPreferences.Editor ed = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
-        if (pending) ed.putBoolean(KEY_PENDING_TS_RESET, true);
-        else ed.remove(KEY_PENDING_TS_RESET);
+        if (pending) ed.putBoolean(profile.key(KEY_PENDING_TS_RESET), true);
+        else ed.remove(profile.key(KEY_PENDING_TS_RESET));
         return ed.commit();
     }
 
@@ -198,8 +219,9 @@ final class Prefs {
     /** Every read refreshes the redaction list, so it is in place before a value can reach the screen. */
     private static String webhookPref(Context ctx, String key) {
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        rememberWebhookForRedaction(sp.getString(KEY_WEBHOOK_URL, ""), sp.getString(KEY_WEBHOOK_SECRET, ""));
-        return sp.getString(key, "");
+        NetworkProfile profile = BridgeState.get().profile;
+        rememberWebhookForRedaction(sp.getString(profile.key(KEY_WEBHOOK_URL), ""), sp.getString(profile.key(KEY_WEBHOOK_SECRET), ""));
+        return sp.getString(profile.key(key), "");
     }
 
     private static void rememberWebhookForRedaction(String url, String secret) {
@@ -224,11 +246,12 @@ final class Prefs {
             if (filter.length() > 0) filter.append(", ");
             filter.append(pkg);
         }
+        NetworkProfile profile = BridgeState.get().profile;
         rememberWebhookForRedaction(url, secret);
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString(KEY_WEBHOOK_URL, url)
-                .putString(KEY_WEBHOOK_SECRET, secret)
-                .putString(KEY_WEBHOOK_PACKAGES, filter.toString())
+                .putString(profile.key(KEY_WEBHOOK_URL), url)
+                .putString(profile.key(KEY_WEBHOOK_SECRET), secret)
+                .putString(profile.key(KEY_WEBHOOK_PACKAGES), filter.toString())
                 .commit();
         BridgeState.update(bs -> {
             bs.webhookLast = "";

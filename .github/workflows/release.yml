@@ -165,7 +165,7 @@ jobs:
     if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     env:
-      # Optional. Without it the release ships a debug-signed APK, named so.
+      # Optional. Without it the release ships debug-signed APKs, named so.
       ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
     steps:
       - uses: actions/checkout@v7
@@ -194,7 +194,24 @@ jobs:
           CGO_ENABLED: "0"
           GOOS: android
           GOARCH: arm64
-        run: go build -trimpath -ldflags="-s -w" -o libtsfunnel.so .
+        run: go build -trimpath -ldflags="-s -w" -o libtsfunnel-arm64-v8a.so .
+
+      # android/arm requires CGO external linking via the Android NDK clang.
+      - name: Build libtsfunnel.so (android/arm, armeabi-v7a)
+        working-directory: tsfunnel
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          for sdk_dir in "${ANDROID_HOME:-}" "/usr/local/lib/android/sdk"; do
+            if [ -z "$NDK" ] && [ -n "$sdk_dir" ] && [ -d "$sdk_dir/ndk" ]; then
+              NDK="$(ls -1d "$sdk_dir"/ndk/* | sort -V | tail -n 1)"
+            fi
+          done
+          [ -n "$NDK" ] && [ -d "$NDK" ] || { echo "Android NDK not found on runner." >&2; exit 1; }
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi28-clang"
+          [ -x "$CC" ] || { echo "NDK clang not found at $CC." >&2; exit 1; }
+          CGO_ENABLED=1 GOOS=android GOARCH=arm GOARM=7 CC="$CC" \
+            go build -trimpath -ldflags="-s -w" -o libtsfunnel-armeabi-v7a.so .
 
       - uses: actions/setup-java@v6
         with:
@@ -210,45 +227,90 @@ jobs:
         with:
           packages: "platforms;android-36 build-tools;36.0.0"
 
+      - name: Test app screens and services on the JVM
+        run: ./android-app/test-robolectric.sh
+
       - name: Decode the release keystore
         if: env.ANDROID_KEYSTORE_B64 != ''
         run: |
           printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
 
-      - name: Build APK
+      - name: Build APKs (arm64-v8a and armeabi-v7a)
         env:
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./android-app/build.sh
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if [ -n "${KEYSTORE_PATH:-}" ]; then
+            apk_arm64="droidpod-${TAG}.apk"
+            apk_arm32="droidpod-${TAG}-armeabi-v7a.apk"
+          else
+            apk_arm64="droidpod-${TAG}-debug.apk"
+            apk_arm32="droidpod-${TAG}-armeabi-v7a-debug.apk"
+          fi
+
+          cp tsfunnel/libtsfunnel-arm64-v8a.so tsfunnel/libtsfunnel.so
+          TARGET_ABI=arm64-v8a ./android-app/build.sh
+          cp android-app/build/droidpod.apk "dist/$apk_arm64"
+
+          cp tsfunnel/libtsfunnel-armeabi-v7a.so tsfunnel/libtsfunnel.so
+          TARGET_ABI=armeabi-v7a ./android-app/build.sh
+          cp android-app/build/droidpod.apk "dist/$apk_arm32"
+
+          rm -f tsfunnel/libtsfunnel.so tsfunnel/libtsfunnel-arm64-v8a.so tsfunnel/libtsfunnel-armeabi-v7a.so
 
       - name: Remove the keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.keystore"
 
-      - name: Test app screens and services on the JVM
-        run: ./android-app/test-robolectric.sh
-
-      - name: Name the APK and write checksums
+      - name: Verify APKs and write checksums
         id: assets
         env:
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          mkdir -p dist
+          set -euo pipefail
           if [ -n "${KEYSTORE_PATH:-}" ]; then
-            apk="droidpod-${TAG}.apk"
+            apk_arm64="droidpod-${TAG}.apk"
+            apk_arm32="droidpod-${TAG}-armeabi-v7a.apk"
             note="Signed with the project's release key."
           else
-            apk="droidpod-${TAG}-debug.apk"
-            note="**Debug-signed build.** No release keystore is configured for this repository, so this APK is signed with a throwaway key: it cannot be installed over a build signed with another key, and the next release will not install over it without uninstalling first."
+            apk_arm64="droidpod-${TAG}-debug.apk"
+            apk_arm32="droidpod-${TAG}-armeabi-v7a-debug.apk"
+            note="**Debug-signed build.** No release keystore is configured for this repository, so these APKs are signed with a throwaway key: they cannot be installed over a build signed with another key, and the next release will not install over them without uninstalling first."
           fi
-          cp android-app/build/droidpod.apk "dist/$apk"
-          (cd dist && sha256sum "$apk" > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+          verify_apk() {
+            local apk_path="$1" abi="$2"
+            "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk_path" \
+              | grep -Fq "native-code: '$abi'"
+            python3 -c '
+          import sys, zipfile
+          apk_path, abi = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(apk_path) as z:
+              libs = [n for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")]
+              expected = f"lib/{abi}/libtsfunnel.so"
+              assert libs == [expected], f"expected only {[expected]}, got {libs}"
+              info = z.getinfo(expected)
+              assert info.compress_type == zipfile.ZIP_STORED, f"expected stored, got {info.compress_type}"
+              assert info.file_size > 0
+          ' "$apk_path" "$abi"
+          }
+
+          verify_apk "dist/$apk_arm64" "arm64-v8a"
+          verify_apk "dist/$apk_arm32" "armeabi-v7a"
+
+          (cd dist && sha256sum "$apk_arm64" "$apk_arm32" > SHA256SUMS.txt && cat SHA256SUMS.txt)
           {
             echo "$note"
             echo
-            echo "Verify the download with \`sha256sum -c SHA256SUMS.txt\`."
+            echo "- \`$apk_arm64\` — 64-bit ARM (\`arm64-v8a\`, default for most phones)"
+            echo "- \`$apk_arm32\` — 32-bit ARM (\`armeabi-v7a\`, for older 32-bit Android phones)"
+            echo
+            echo "Verify the download with \`sha256sum -c --ignore-missing SHA256SUMS.txt\`."
           } > dist/notes.md
 
       - uses: actions/upload-artifact@v7
@@ -279,11 +341,12 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           apks=(dist/*.apk)
-          if [ "${#apks[@]}" -ne 1 ]; then
-            echo "::error::Expected 1 APK in dist/, found ${#apks[@]}"
+          if [ "${#apks[@]}" -ne 2 ]; then
+            echo "::error::Expected 2 APKs in dist/, found ${#apks[@]}"
             exit 1
           fi
-          gh release create "$TAG" "${apks[0]}" dist/SHA256SUMS.txt \
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          gh release create "$TAG" "${apks[@]}" dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
             --target "$SHA" \
             --title "DroidPod $TAG" \
@@ -292,7 +355,7 @@ jobs:
 
   mcp_registry:
     needs: [plan, release]
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.mcp_registry == 'true' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.mcp_registry == 'true' && (needs.release.result == 'success' || (needs.plan.outputs.release == 'false' && needs.release.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -31,7 +31,7 @@ Use this only if you can make HTTPS requests, keep credentials private across ca
 
 ## Verify the connection
 
-Call `phone_status` and report any issues. If the connector is only available in a new chat, have the user run that check there. A locked phone can still be connected. Ask the user to unlock it locally only for screen control.
+Call `phone_status` and report any issues. If the connector is only available in a new chat, have the user run that check there. A locked phone can still be connected. For screen control, `phone_global_action` `wake` opens a lock screen that needs no PIN; otherwise ask the user to unlock it locally.
 
 If the user wants a control test and granted control, open Calculator, compute 123 × 456 and check that the display shows 56,088. The optional [DroidPod skill](https://github.com/HyunSeob/droidpod/blob/main/SKILL.md) covers everyday tasks after pairing.
 

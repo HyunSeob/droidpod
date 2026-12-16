@@ -11,7 +11,6 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.accessibilityservice.InputMethod;
-import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -652,8 +651,20 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     public boolean isLocked() {
-        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-        return km != null && km.isKeyguardLocked();
+        return LockScreen.isShowing(this);
+    }
+
+    /**
+     * Puts away a lock screen that asks for no credential; true when none is
+     * left. Where a vendor's system does not let an app show over the lock
+     * screen, Android is never asked, so this swipes it up as a person would.
+     */
+    boolean openLockScreen() {
+        if (LockScreen.dismiss(this)) return true;
+        if (LockScreen.needsCredential(this)) return false;
+        int[] size = screenSize();
+        swipe(size[0] / 2, size[1] * 4 / 5, size[0] / 2, size[1] / 5, 250);
+        return LockScreen.waitGone(this, 1000);
     }
 
     private int displayRotation() {
@@ -689,17 +700,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /**
      * Rejects UI input that cannot land: screen off, or the keyguard is up.
-     * A keyguard with no credential can still be swiped away, so coordinate
-     * swipes pass allowInsecureKeyguard.
+     * A keyguard that asks for no credential can still be swiped away, so
+     * coordinate swipes pass allowInsecureKeyguard.
      */
     private void guardInput(boolean allowInsecureKeyguard) throws BridgeException {
         if (!isScreenOn()) {
             throw BridgeException.notSent("screen_off", "The screen is off.");
         }
-        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-        if (km != null && km.isKeyguardLocked()) {
-            if (allowInsecureKeyguard && !km.isDeviceSecure()) return;
-            throw BridgeException.notSent("device_locked", "The phone is locked.");
+        if (LockScreen.isShowing(this)) {
+            if (allowInsecureKeyguard && !LockScreen.needsCredential(this)) return;
+            throw LockScreen.refusal(this);
         }
     }
 
@@ -4697,9 +4707,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
             out.put("outcome", BridgeException.SENT);
             out.put("screen_on", true);
             if (wasOn) out.put("already_on", true);
-            out.put("is_locked", isLocked());
+            openLockScreen();
+            LockScreen.describe(this, out);
             return out;
         }
+        if ("lock".equals(a)) return lockPhone();
         int code;
         if ("back".equals(a)) code = GLOBAL_ACTION_BACK;
         else if ("home".equals(a)) code = GLOBAL_ACTION_HOME;
@@ -4724,6 +4736,29 @@ public class PhoneAccessibilityService extends AccessibilityService {
         out.put("outcome", BridgeException.SENT);
         out.put("action", a);
         finishAction(out, before, at, p);
+        return out;
+    }
+
+    /**
+     * Turns the screen off and locks, as the power button does. The system says
+     * yes whatever comes of it, so the answer is the state afterwards: a phone
+     * whose screen lock is None only goes dark.
+     */
+    private JSONObject lockPhone() throws Exception {
+        // Nothing that keeps or marks the screen for an agent belongs on a locked phone.
+        screenHold.cancel();
+        if (!performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)) {
+            throw BridgeException.notSent("global_action_failed", "The system refused the lock action.");
+        }
+        hideOverlay();
+        long end = now() + 2000;
+        while (isScreenOn() && now() < end) sleep(50);
+        LockScreen.waitLocked(this, 800);
+        JSONObject out = new JSONObject();
+        out.put("outcome", BridgeException.SENT);
+        out.put("action", "lock");
+        out.put("screen_on", isScreenOn());
+        LockScreen.describe(this, out);
         return out;
     }
 

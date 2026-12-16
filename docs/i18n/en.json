@@ -211,7 +211,7 @@
   "subtotal": "$26.50",
   "t_apps": "Installed apps by name and package",
   "t_click": "Tap by node, text, resource id or coordinates",
-  "t_global": "Back, Home, Recents, the notification shade, or wake",
+  "t_global": "Back, Home, Recents, the notification shade, wake or lock",
   "t_notif": "Live notifications, with the screen on or off",
   "t_open": "Launch an app by name",
   "t_reply": "Answer a message without opening the app",

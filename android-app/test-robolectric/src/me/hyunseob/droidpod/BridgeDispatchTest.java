@@ -103,10 +103,12 @@ public class BridgeDispatchTest {
         log.title("the same with the phone locked");
         KeyguardManager km = (KeyguardManager) TestApp.app().getSystemService(Context.KEYGUARD_SERVICE);
         shadowOf(km).setKeyguardLocked(true);
+        shadowOf(km).setIsDeviceLocked(true);
         b.call("open_url", "{\"url\":\"https://example.com\"}");
         b.call("open_url", "{\"url\":\"example.com\"}");
         b.call("open_app", "{\"app\":\"Maps\"}");
         shadowOf(km).setKeyguardLocked(false);
+        shadowOf(km).setIsDeviceLocked(false);
 
         log.title("Sensitive App Guard off");
         Prefs.setSensitiveGuard(TestApp.app(), false);

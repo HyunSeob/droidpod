@@ -568,6 +568,43 @@ func TestGuardRefusalsCarryHints(t *testing.T) {
 	}
 }
 
+// A lock screen that needs no PIN is for the agent to open, any other for the
+// user; the phone says which it is.
+func TestDeviceLockedHintFollowsTheCredential(t *testing.T) {
+	for _, tc := range []struct {
+		required any
+		want     string
+	}{
+		{false, "action \"wake\""},
+		{true, "Ask the user to unlock"},
+		{nil, "Ask the user to unlock"},
+	} {
+		app := newBridgeApp(t, func(req bridgeRequest) any {
+			m := map[string]any{"outcome": "not_sent", "error_code": "device_locked", "error": "refused"}
+			if tc.required != nil {
+				m["credential_required"] = tc.required
+			}
+			return m
+		})
+		text, _ := callTool(t, app, context.Background(), "phone_click", map[string]any{"text": "OK"})
+		if hint, _ := decode(t, text)["hint"].(string); !strings.Contains(hint, tc.want) {
+			t.Errorf("credential_required=%v: hint %q should mention %q", tc.required, hint, tc.want)
+		}
+	}
+}
+
+func TestLockReachesThePhone(t *testing.T) {
+	var got string
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		got, _ = req.Params["action"].(string)
+		return map[string]any{"outcome": "sent", "action": "lock", "screen_on": false, "is_locked": true, "credential_required": true}
+	})
+	text, isError := callTool(t, app, context.Background(), "phone_global_action", map[string]any{"action": "lock"})
+	if m := decode(t, text); isError || got != "lock" || m["credential_required"] != true {
+		t.Fatalf("isError=%v action=%q: %s", isError, got, text)
+	}
+}
+
 // A tree that had a protected app's notification cut out of it says so, since
 // the rows around the gap would otherwise look like the whole screen.
 func TestHiddenProtectedContentIsExplained(t *testing.T) {

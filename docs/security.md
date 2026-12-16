@@ -120,7 +120,10 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
 - **Password masking.** Password fields are flagged `password` and their contents are never read back, not
   even their length. Agents can still type into them.
 - **Narrow launch surface.** `phone_open_url` opens `http(s)` only unless a deep link is explicitly allowed,
-  and never `intent:`, `file:` or `content:` URLs. A locked phone is never unlocked.
+  and never `intent:`, `file:` or `content:` URLs.
+- **The lock screen holds.** DroidPod stores no PIN, pattern or password and never enters one, so a phone that
+  asks for a credential stays locked until you open it. A client with control access can open a lock screen
+  that asks for nothing (set to Swipe, or while Extend Unlock holds the phone open), and can lock the phone.
 
 **What you should know before relying on it**
 

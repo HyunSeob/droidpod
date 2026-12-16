@@ -275,9 +275,9 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_global_action",
-		"description": "System action (back, home, recents, notifications, quick_settings, dismiss_notifications, wake). wake cannot unlock a locked phone.",
+		"description": "System action (back, home, recents, notifications, quick_settings, dismiss_notifications, wake, lock). wake also opens a lock screen that needs no PIN; if credential_required, the user must unlock. lock turns the screen off and locks, and you may be unable to undo it: only when the user asks.",
 		"inputSchema": schema([]string{"action"}, map[string]any{
-			"action":      enumProp("", "back", "home", "recents", "notifications", "quick_settings", "dismiss_notifications", "wake"),
+			"action":      enumProp("", "back", "home", "recents", "notifications", "quick_settings", "dismiss_notifications", "wake", "lock"),
 			"return_tree": returnTreeProp,
 			"settle":      settleProp,
 		}),

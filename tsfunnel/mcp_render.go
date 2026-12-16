@@ -24,7 +24,7 @@ var errorHints = map[string]string{
 	"no_match":                       "Check the attached screen for the exact text, or scroll with until_text.",
 	"reached_end":                    "Already at the end in this direction; scroll the other way or look elsewhere.",
 	"obscured":                       "Another window covers that point. Dismiss it or wait, then retry.",
-	"device_locked":                  "DroidPod cannot unlock the phone. Ask the user to unlock it.",
+	"device_locked":                  "DroidPod never enters a PIN, pattern or password. Ask the user to unlock the phone.",
 	"screen_off":                     "Call phone_global_action with action \"wake\" first.",
 	"wake_failed":                    "Ask the user to turn the screen on.",
 	"no_focused_field":               "Tap the intended field. Use a candidate node_id only if it identifies that field.",
@@ -69,8 +69,15 @@ var noScreenHints = map[string]string{
 	"stale_node": "Read the screen again (phone_get_tree, or read() / find() in a script) and use a node_id from it.",
 }
 
+// openLockScreenHint replaces the device_locked hint when the phone says that
+// its lock screen asks for no credential.
+const openLockScreenHint = "This lock screen needs no PIN, pattern or password: call phone_global_action with action \"wake\" to open it, then retry. If it stays, ask the user to open it."
+
 // hintFor is the hint for code in a result m (which may be nil).
 func hintFor(code string, m map[string]any) string {
+	if code == "device_locked" && m["credential_required"] == false {
+		return openLockScreenHint
+	}
 	if h, ok := noScreenHints[code]; ok && !hasScreen(m) {
 		return h
 	}

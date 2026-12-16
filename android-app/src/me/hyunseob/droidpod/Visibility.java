@@ -22,6 +22,8 @@ final class Visibility {
 
     private static final String WEB_VIEW = "android.webkit.WebView";
     private static final String COMPOSE_VIEW = "androidx.compose.ui.platform.ComposeView";
+    /** Compose 1.5 and later offers this with every node of its own; a View never does. */
+    private static final String COMPOSE_NODE = "androidx.compose.ui.semantics.id";
 
     /**
      * Whether to look below node, a child of parent that is not visible itself.
@@ -30,10 +32,9 @@ final class Visibility {
      * <li>One with no part of it on the screen: scrolled away, collapsed or
      *     clipped off. A long web page has thousands of them, and reading
      *     them all would use up the time meant for what is on screen.
-     * <li>One that hosts content not made of Views, a web page or Compose.
-     *     Such content does not know that its host is transparent and goes on
-     *     saying that it is visible. A page's own root, right inside
-     *     the WebView, has the same class name but is not the host.
+     * <li>One that hosts content not made of Views, a web page or Compose, or
+     *     that is a node of Compose itself. What is in it does not know that
+     *     it is transparent and goes on saying that it is visible.
      * </ul>
      */
     static boolean opens(AccessibilityNodeInfo parent, AccessibilityNodeInfo node) {
@@ -41,11 +42,19 @@ final class Visibility {
         Rect b = new Rect();
         node.getBoundsInScreen(b);
         if (b.isEmpty()) return false;
-        if (is(node, COMPOSE_VIEW)) return false;
-        return !is(node, WEB_VIEW) || is(parent, WEB_VIEW);
+        // A page's own root, right inside the WebView, has the same class name but is not the host.
+        if (is(node, WEB_VIEW)) return is(parent, WEB_VIEW);
+        // The name is for apps with an older Compose. It is the real class name before Compose 1.13,
+        // so a release build can change it, and a host of the app's own never has it.
+        if (isComposeNode(node) || is(node, COMPOSE_VIEW)) return false;
+        AccessibilityNodeInfo first = node.getChild(0);
+        return first == null || !isComposeNode(first);
     }
 
-    /** Both hosts report these names themselves, so release builds keep them. */
+    private static boolean isComposeNode(AccessibilityNodeInfo n) {
+        return n.getAvailableExtraData().contains(COMPOSE_NODE);
+    }
+
     private static boolean is(AccessibilityNodeInfo n, String cls) {
         CharSequence c = n.getClassName();
         return c != null && cls.contentEquals(c);

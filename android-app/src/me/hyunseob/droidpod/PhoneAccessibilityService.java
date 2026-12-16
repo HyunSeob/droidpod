@@ -498,9 +498,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     /**
-     * Window bounds plus a BFS sample of the bounds and child counts of visible
-     * nodes, and of those that hold some ({@link Visibility#opens}), in the
-     * active window, paired with the last structural event timestamp.
+     * Window bounds plus a BFS sample of visible node bounds and child counts
+     * in the active window, paired with the last structural event timestamp.
      * Bottom sheets and modal dialogs often keep a full-screen Window while
      * animating an inner container's translationY; sampling the active tree
      * detects those slides even when no accessibility events fire during the
@@ -515,25 +514,35 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (root != null) {
             Rect b = new Rect();
             int hash = 17;
-            int visited = 0;
+            int sampled = 1;
+            // Nodes that are only passed through (Visibility), counted apart so that they never thin the sample.
+            int opened = 0;
             ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
             q.add(root);
-            while (!q.isEmpty() && visited < LAYOUT_SAMPLE_NODES) {
+            while (!q.isEmpty()) {
                 AccessibilityNodeInfo n = q.poll();
-                visited++;
-                n.getBoundsInScreen(b);
-                hash = 31 * hash + b.left;
-                hash = 31 * hash + b.top;
-                hash = 31 * hash + b.right;
-                hash = 31 * hash + b.bottom;
                 int cc = n.getChildCount();
-                hash = 31 * hash + cc;
-                for (int i = 0; i < cc && visited + q.size() < LAYOUT_SAMPLE_NODES; i++) {
+                if (n == root || n.isVisibleToUser()) {
+                    n.getBoundsInScreen(b);
+                    hash = 31 * hash + b.left;
+                    hash = 31 * hash + b.top;
+                    hash = 31 * hash + b.right;
+                    hash = 31 * hash + b.bottom;
+                    hash = 31 * hash + cc;
+                }
+                for (int i = 0; i < cc && sampled < LAYOUT_SAMPLE_NODES; i++) {
                     AccessibilityNodeInfo c = n.getChild(i);
-                    if (c != null && (c.isVisibleToUser() || Visibility.opens(n, c))) q.add(c);
+                    if (c == null) continue;
+                    if (c.isVisibleToUser()) {
+                        sampled++;
+                        q.add(c);
+                    } else if (opened < LAYOUT_SAMPLE_NODES && Visibility.opens(n, c)) {
+                        opened++;
+                        q.add(c);
+                    }
                 }
             }
-            sb.append("r:").append(root.getWindowId()).append(':').append(visited).append(':').append(hash);
+            sb.append("r:").append(root.getWindowId()).append(':').append(sampled).append(':').append(hash);
         }
         sb.append(":s").append(lastStructuralEventAt);
         return sb.toString();

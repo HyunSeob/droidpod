@@ -160,12 +160,20 @@ public class VisibilityTest {
 
     @Test
     public void contentOfAHiddenHostStaysHidden() throws Exception {
-        // Both as seen on a phone: the host is transparent, and its content still says it is visible.
+        // As seen on a phone: the host is transparent, and its content still says it is visible.
         Node page = webPage(item(40, "Secret"));
         page.invisible();
-        Node compose = view(COMPOSE_VIEW, 0, 40, 320, 430).invisible().add(
+        Node oldCompose = view(COMPOSE_VIEW, 0, 40, 320, 430).invisible().add(
                 view("android.view.View", 0, 40, 320, 430).add(item(40, "Secret")));
-        for (Node host : new Node[] {page, compose}) {
+        // A release build renames the host, and a host of the app's own gives the name of its base class.
+        Node renamed = view("a.b.c", 0, 40, 320, 430).invisible().add(
+                view("android.view.View", 0, 40, 320, 430).compose().add(item(40, "Secret").compose()));
+        Node custom = view("android.view.ViewGroup", 0, 40, 320, 430).invisible().add(
+                view("android.view.View", 0, 40, 320, 430).compose().add(item(40, "Secret").compose()));
+        // Compose says itself that a part of it is transparent; the View in there does not know.
+        Node part = view("android.view.View", 0, 40, 320, 430).compose().invisible().add(
+                holder(HOLDERS[1], 0, 40, 320, 430).add(item(40, "Secret")));
+        for (Node host : new Node[] {page, oldCompose, renamed, custom, part}) {
             for (Node middle : new Node[] {
                     host,
                     view("FrameLayout", 0, 40, 320, 430).invisible().add(host),
@@ -340,6 +348,29 @@ public class VisibilityTest {
             } else {
                 assertEquals("nothing on screen moved", before, after);
             }
+        }
+    }
+
+    @Test
+    public void transparentLayersDoNotHideMovementFromTheSample() throws Exception {
+        // More views in a layer left behind at alpha 0 than the sample holds, and a sheet a few levels down.
+        Node layer = view("FrameLayout", 0, 0, 320, 470).invisible();
+        for (int i = 0; i < 100; i++) layer.add(hiddenPair(0, 470));
+        Node sheet = item(300, "Pay");
+        Node wrapped = view("FrameLayout", 0, 0, 320, 470).add(
+                view("FrameLayout", 0, 0, 320, 470).add(view("FrameLayout", 0, 0, 320, 470).add(sheet)));
+        for (Node[] order : new Node[][] {{layer, wrapped}, {wrapped, layer}}) {
+            A11y a = new A11y();
+            a.app("Market", view("FrameLayout", 0, 0, 320, 470).add(order));
+            sheet.info.setBoundsInScreen(new Rect(0, 300, 320, 360));
+            String before = ReflectionHelpers.callInstanceMethod(a.service, "layoutSignature");
+            sheet.info.setBoundsInScreen(new Rect(0, 200, 320, 260));
+            String after = ReflectionHelpers.callInstanceMethod(a.service, "layoutSignature");
+            assertNotEquals(before, after);
+            layer.info.setBoundsInScreen(new Rect(0, 100, 320, 470));
+            assertEquals("the layer itself moving changes nothing on screen",
+                    after, ReflectionHelpers.callInstanceMethod(a.service, "layoutSignature"));
+            layer.info.setBoundsInScreen(new Rect(0, 0, 320, 470));
         }
     }
 

@@ -66,8 +66,13 @@ public class ControlScreenHoldTest {
         ShadowPowerManager.clearWakeLocks();
     }
 
+    private JSONObject release(String callerId) throws Exception {
+        return rpc.dispatch("release", new JSONObject().put(RpcDispatcher.PARAM_CALLER_ID, callerId),
+                SystemClock.uptimeMillis() + 3_000, "client", 0);
+    }
+
     private void call(String action, long leaseMs) throws Exception {
-        JSONObject params = new JSONObject().put("action", "home");
+        JSONObject params = new JSONObject().put("action", "home").put(RpcDispatcher.PARAM_CALLER_ID, "client_a");
         JSONObject result = rpc.dispatch(action, params, SystemClock.uptimeMillis() + 5_000, "client", leaseMs);
         if ("global_action".equals(action)) assertEquals(BridgeException.SENT, result.optString("outcome"));
     }
@@ -97,11 +102,44 @@ public class ControlScreenHoldTest {
     public void aReleaseLetsTheDisplaySleepAndTheNextInputHoldsItAgain() throws Exception {
         call("global_action", 30_000);
         assertTrue(held());
-        JSONObject result = rpc.dispatch("release", new JSONObject(), SystemClock.uptimeMillis() + 3_000, "client", 0);
+        JSONObject result = release("client_a");
         assertTrue(result.toString(), result.getBoolean("released"));
         assertFalse(held());
         call("global_action", 30_000);
         assertTrue(held());
+    }
+
+    @Test
+    public void aLateReleaseLeavesTheNextClientsDisplayAlone() throws Exception {
+        call("global_action", 30_000);
+        assertTrue(release("client_b").getBoolean("released"));
+        assertTrue(held());
+    }
+
+    @Test
+    public void theScreenIsNotReleasedWhileAnInputStillRuns() throws Exception {
+        JSONObject[] during = new JSONObject[1];
+        service.duringControl = () -> {
+            Thread other = new Thread(() -> {
+                try {
+                    during[0] = release("client_a");
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+            other.start();
+            try {
+                other.join();
+            } catch (InterruptedException e) {
+                throw new RuntimeException(e);
+            }
+        };
+        call("global_action", 30_000);
+        assertEquals(String.valueOf(during[0]), "busy", during[0].optString("error_code"));
+        assertFalse(during[0].has("released"));
+        assertTrue(held());
+        assertTrue(release("client_a").getBoolean("released"));
+        assertFalse(held());
     }
 
     @Test

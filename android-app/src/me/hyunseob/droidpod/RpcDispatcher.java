@@ -63,8 +63,6 @@ final class RpcDispatcher {
      */
     private static final long OPEN_WAIT_MS = 8000;
     private static final long OPEN_WAIT_MAX_MS = 10000;
-    /** Kept back from the RPC deadline for settling on the new screen and reading it. */
-    private static final long OPEN_RESERVE_MS = 3300;
     private static final Set<String> NOTIFICATIONS_KEYS = new HashSet<>(Arrays.asList(
             "package_filter", "limit", "only_replyable"));
     private static final int JOURNAL_SIZE = 5;
@@ -76,6 +74,8 @@ final class RpcDispatcher {
      */
     private static final ReentrantLock inputLock = new ReentrantLock();
     private static volatile String busyWith = "";
+    /** The client whose call last used the screen; the display hold and the indicator are that one's. */
+    private static volatile String screenCaller = "";
 
     private static final class JournalEntry {
         String tool;
@@ -112,6 +112,7 @@ final class RpcDispatcher {
             return BridgeException.guarded("paused", "DroidPod is paused on the phone.").toJson(true);
         }
         if (!mutating) {
+            if (showOverlay) screenCaller = p.optString(PARAM_CALLER_ID, "");
             boolean overlayStarted = startOverlay(ax, callerName, action);
             JSONObject result;
             try {
@@ -141,6 +142,7 @@ final class RpcDispatcher {
         boolean provisional = false;
         try {
             busyWith = action;
+            if (showOverlay) screenCaller = p.optString(PARAM_CALLER_ID, "");
             // Node ids from before this input are no longer added to by a find.
             PhoneAccessibilityService service = PhoneAccessibilityService.instance;
             if (service != null) service.noteInput();
@@ -453,7 +455,18 @@ final class RpcDispatcher {
         if ("release".equals(action)) {
             // The client gave the screen up (phone_release); tsfunnel holds the lease itself.
             PhoneAccessibilityService.rejectUnknownKeys(p, RELEASE_KEYS, false, "phone_release", null);
-            if (ax != null) ax.endControl();
+            // An input goes on when the client that sent it hangs up, and the
+            // screen is not free before it has ended.
+            if (!inputLock.tryLock()) {
+                throw BridgeException.failed("busy",
+                        "An input (phone_" + busyWith + ") is still running on the phone.");
+            }
+            try {
+                // This can arrive late, when another client is using the screen already.
+                if (ax != null && screenCaller.equals(p.optString(PARAM_CALLER_ID, ""))) ax.endControl();
+            } finally {
+                inputLock.unlock();
+            }
             return new JSONObject().put("released", true);
         }
 
@@ -605,10 +618,17 @@ final class RpcDispatcher {
         return pool.keySet().iterator().next();
     }
 
-    /** When to stop waiting for an app to come up, as an uptime. */
-    private static long openWaitEnd(Integer timeoutMs, long deadline) {
+    /**
+     * When to stop waiting for an app to come up, as an uptime. Leaves time to
+     * settle on the new screen and read it before the RPC deadline. Near the
+     * end of a script there is less than that: the wait then gets half of it,
+     * since both normally take a fraction of their limit.
+     */
+    private static long openWaitEnd(JSONObject p, Integer timeoutMs, long deadline) throws BridgeException {
         long timeout = timeoutMs == null ? OPEN_WAIT_MS : Math.max(0, Math.min(timeoutMs, OPEN_WAIT_MAX_MS));
-        return Math.min(SystemClock.uptimeMillis() + timeout, deadline - OPEN_RESERVE_MS);
+        long now = SystemClock.uptimeMillis();
+        long left = Math.max(0, deadline - now);
+        return now + Math.min(timeout, Math.max(left - PhoneAccessibilityService.finishReserveMs(p), left / 2));
     }
 
     private static long until(long end) {
@@ -650,7 +670,7 @@ final class RpcDispatcher {
         out.put("package", targetPkg);
         if (ax != null) {
             // startActivity only queues the launch; say whether the app really came up.
-            out.put("launched", ax.waitForForeground(targetPkg, until(openWaitEnd(timeoutMs, deadline))));
+            out.put("launched", ax.waitForForeground(targetPkg, until(openWaitEnd(p, timeoutMs, deadline))));
             ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
         }
         return out;
@@ -698,21 +718,22 @@ final class RpcDispatcher {
         Intent view = new Intent(Intent.ACTION_VIEW, uri);
         view.addCategory(Intent.CATEGORY_BROWSABLE);
         view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (Prefs.sensitiveGuardEnabled(ctx)) {
-            // A link can be a side door into a protected app.
-            ResolveInfo handler = ctx.getPackageManager().resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY);
-            if (handler != null && handler.activityInfo != null
-                    && Prefs.sensitiveApps(ctx).covers(handler.activityInfo.packageName)) {
-                throw BridgeException.blockedApp(handler.activityInfo.packageName);
-            }
+        ResolveInfo handler = ctx.getPackageManager().resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY);
+        String handlerPkg = handler != null && handler.activityInfo != null ? handler.activityInfo.packageName : null;
+        // A link can be a side door into a protected app.
+        if (handlerPkg != null && Prefs.sensitiveGuardEnabled(ctx) && Prefs.sensitiveApps(ctx).covers(handlerPkg)) {
+            throw BridgeException.blockedApp(handlerPkg);
         }
         if (waitPkg != null) {
             // Refused like open_app refuses it, so the wait never tells when a protected app is up.
             if (Prefs.sensitiveGuardEnabled(ctx) && Prefs.sensitiveApps(ctx).covers(waitPkg)) {
                 throw BridgeException.blockedApp(waitPkg);
             }
-            if (!isInstalled(waitPkg)) {
-                throw BridgeException.notSent("app_not_found", "wait_package " + waitPkg + " is not installed.");
+            // Launchable apps only, as phone_list_apps lists them: whether any
+            // other package is installed is nothing a client can ask.
+            if (ctx.getPackageManager().getLaunchIntentForPackage(waitPkg) == null) {
+                throw BridgeException.notSent("app_not_found",
+                        "wait_package " + waitPkg + " is not a launchable app on this phone.");
             }
         }
         requireUsableScreen();
@@ -733,28 +754,15 @@ final class RpcDispatcher {
             boolean wantTree = p.optBoolean("return_tree", true);
             boolean waitChange = (wantTree || PhoneAccessibilityService.hasExplicitSettle(p))
                     && settleMode != PhoneAccessibilityService.SettleMode.NONE;
-            long changeMs = settleMode == PhoneAccessibilityService.SettleMode.FAST ? 1200 : 2500;
             if (waitPkg != null) {
-                long end = openWaitEnd(timeoutMs, deadline);
-                // An app that was in front already may give way to a browser and
-                // come back, so its being in front says nothing yet.
-                if (waitPkg.equals(before.fgPkg)) ax.waitToGiveWay(waitPkg, before, Math.min(changeMs, until(end)));
-                out.put("launched", ax.waitForForeground(waitPkg, until(end)));
-            } else if (waitChange) {
-                ax.waitForChange(before, changeMs);
+                ax.finishLink(out, before, p, waitPkg, waitPkg.equals(handlerPkg),
+                        openWaitEnd(p, timeoutMs, deadline));
+            } else {
+                if (waitChange) ax.waitForChange(before, PhoneAccessibilityService.changeWaitMs(settleMode));
+                ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
             }
-            ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
         }
         return out;
-    }
-
-    private boolean isInstalled(String pkg) {
-        try {
-            ctx.getPackageManager().getPackageInfo(pkg, 0);
-            return true;
-        } catch (PackageManager.NameNotFoundException e) {
-            return false;
-        }
     }
 
     private boolean postNotificationsGranted() {

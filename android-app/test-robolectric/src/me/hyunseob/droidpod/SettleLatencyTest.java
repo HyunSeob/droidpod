@@ -250,7 +250,7 @@ public class SettleLatencyTest {
     private static final String BROWSER = "com.example.browser";
     private static final String CHAT = "com.example.chat";
 
-    /** A phone whose https links open in a browser, with a chat app next to it. */
+    /** A phone whose https links open in a browser, with a chat app next to it that opens chat: links. */
     private RpcDispatcher linkPhone(A11y a) throws Exception {
         ComponentName browser = new ComponentName(BROWSER, BROWSER + ".Main");
         shadowOf(TestApp.app().getPackageManager()).addActivityIfNotPresent(browser);
@@ -264,6 +264,11 @@ public class SettleLatencyTest {
         IntentFilter main = new IntentFilter(Intent.ACTION_MAIN);
         main.addCategory(Intent.CATEGORY_LAUNCHER);
         shadowOf(TestApp.app().getPackageManager()).addIntentFilterForActivity(chat, main);
+        IntentFilter own = new IntentFilter(Intent.ACTION_VIEW);
+        own.addCategory(Intent.CATEGORY_DEFAULT);
+        own.addCategory(Intent.CATEGORY_BROWSABLE);
+        own.addDataScheme("chat");
+        shadowOf(TestApp.app().getPackageManager()).addIntentFilterForActivity(chat, own);
         PhoneAccessibilityService.instance = a.service;
         return new RpcDispatcher(TestApp.app());
     }
@@ -342,10 +347,97 @@ public class SettleLatencyTest {
     }
 
     @Test
+    public void openUrlFromTheAppItselfWaitsForASlowBrowser() throws Exception {
+        A11y a = new A11y();
+        RpcDispatcher rpc = linkPhone(a);
+        String link = "{\"url\":\"https://chat.example.com/room\",\"wait_package\":\"" + CHAT + "\"";
+        Object[][] slow = {
+            // Nothing is listed until the browser is there at last.
+            {100, null, 2600, BROWSER, 4000, CHAT},
+            // The app stays in front for as long as the browser needs to start.
+            {3000, BROWSER, 4000, CHAT},
+        };
+        for (Object[] steps : slow) {
+            for (String rest : new String[] {"}", ",\"return_tree\":false}"}) {
+                show(a, CHAT);
+                timeline(a, steps);
+                long t0 = SystemClock.uptimeMillis();
+                JSONObject r = send(rpc, "open_url", link + rest, 15_000);
+                long elapsed = SystemClock.uptimeMillis() - t0;
+                assertTrue(r.toString(), r.getBoolean("launched"));
+                if (r.has("screen")) assertEquals(CHAT, r.getJSONObject("screen").getString("package"));
+                assertTrue("answered after " + elapsed + "ms", elapsed >= 4000);
+            }
+        }
+
+        // The browser never showed up, so the link never got to the app.
+        show(a, CHAT);
+        onTick = null;
+        JSONObject r = send(rpc, "open_url", link + ",\"timeout_ms\":600}", 15_000);
+        assertFalse(r.toString(), r.getBoolean("launched"));
+    }
+
+    @Test
+    public void openUrlFromTheAppItselfNoticesABrowserItNeverSaw() throws Exception {
+        A11y a = new A11y();
+        RpcDispatcher rpc = linkPhone(a);
+        show(a, CHAT);
+        timeline(a, 100, null, 400, CHAT);
+        long t0 = SystemClock.uptimeMillis();
+        JSONObject r = send(rpc, "open_url", "{\"url\":\"https://chat.example.com/room\",\"wait_package\":\""
+                + CHAT + "\",\"return_tree\":false}", 15_000);
+        long elapsed = SystemClock.uptimeMillis() - t0;
+        assertTrue(r.toString(), r.getBoolean("launched"));
+        assertTrue("took " + elapsed + "ms", elapsed >= 1100 && elapsed < 1900);
+    }
+
+    @Test
+    public void openUrlWaitsAgainWhenTheAppIsCoveredWhileItSettles() throws Exception {
+        A11y a = new A11y();
+        RpcDispatcher rpc = linkPhone(a);
+        show(a, APP);
+        timeline(a, 150, BROWSER, 600, CHAT, 700, BROWSER, 2000, CHAT);
+        JSONObject r = send(rpc, "open_url", "{\"url\":\"https://chat.example.com/room\",\"wait_package\":\""
+                + CHAT + "\"}", 15_000);
+        assertTrue(r.toString(), r.getBoolean("launched"));
+        assertEquals(CHAT, r.getJSONObject("screen").getString("package"));
+
+        // It is still covered when the time is up: launched goes with the screen.
+        show(a, APP);
+        timeline(a, 150, BROWSER, 600, CHAT, 700, BROWSER);
+        r = send(rpc, "open_url", "{\"url\":\"https://chat.example.com/room\",\"wait_package\":\""
+                + CHAT + "\",\"timeout_ms\":1500}", 15_000);
+        assertFalse(r.toString(), r.getBoolean("launched"));
+        assertEquals(BROWSER, r.getJSONObject("screen").getString("package"));
+    }
+
+    @Test
+    public void aShortScriptStillWaitsForTheApp() throws Exception {
+        A11y a = new A11y();
+        RpcDispatcher rpc = linkPhone(a);
+        String link = "{\"url\":\"https://chat.example.com/room\",\"wait_package\":\"" + CHAT + "\"";
+        String[][] calls = {
+            {"open_app", "{\"app\":\"" + CHAT + "\",\"return_tree\":false}"},
+            {"open_app", "{\"app\":\"" + CHAT + "\"}"},
+            {"open_url", link + ",\"return_tree\":false}"},
+            {"open_url", link + "}"},
+        };
+        for (String[] call : calls) {
+            show(a, APP);
+            timeline(a, 300, CHAT);
+            long t0 = SystemClock.uptimeMillis();
+            JSONObject r = send(rpc, call[0], call[1], 3000);
+            long elapsed = SystemClock.uptimeMillis() - t0;
+            assertTrue(call[1] + ": " + r, r.getBoolean("launched"));
+            assertTrue(call[1] + " took " + elapsed + "ms", elapsed >= 300 && elapsed < 2000);
+        }
+    }
+
+    @Test
     public void openUrlFromTheAppItselfEndsSoonWhenTheAppHandlesTheLink() throws Exception {
         A11y a = new A11y();
         RpcDispatcher rpc = linkPhone(a);
-        String params = "{\"url\":\"https://chat.example.com/room\",\"wait_package\":\"" + CHAT
+        String params = "{\"url\":\"chat://room\",\"allow_deep_link\":true,\"wait_package\":\"" + CHAT
                 + "\",\"return_tree\":false}";
         show(a, CHAT);
         timeline(a, 150, CHAT);
@@ -353,7 +445,7 @@ public class SettleLatencyTest {
         JSONObject moved = send(rpc, "open_url", params, 15_000);
         long elapsed = SystemClock.uptimeMillis() - t0;
         assertTrue(moved.toString(), moved.getBoolean("launched"));
-        assertTrue("another screen of the same app (was " + elapsed + "ms)", elapsed >= 800 && elapsed < 1500);
+        assertTrue("another screen of the same app (was " + elapsed + "ms)", elapsed >= 150 && elapsed < 900);
 
         onTick = null;
         t0 = SystemClock.uptimeMillis();
@@ -370,11 +462,12 @@ public class SettleLatencyTest {
         show(a, APP);
         String link = "{\"url\":\"https://chat.example.com/room\",\"wait_package\":\"" + CHAT + "\"";
         String[][] calls = {
-            {"open_url", link + ",\"timeout_ms\":300,\"settle\":\"none\"}", "15000"},
-            {"open_app", "{\"app\":\"" + CHAT + "\",\"timeout_ms\":300,\"settle\":\"none\"}", "15000"},
-            // Little is left of the script this step runs in.
-            {"open_url", link + ",\"settle\":\"none\"}", "3600"},
-            {"open_app", "{\"app\":\"" + CHAT + "\",\"settle\":\"none\"}", "3600"},
+            {"open_url", link + ",\"timeout_ms\":300,\"settle\":\"none\"}", "15000", "300"},
+            {"open_app", "{\"app\":\"" + CHAT + "\",\"timeout_ms\":300,\"settle\":\"none\"}", "15000", "300"},
+            // Little is left of the script this step runs in: reading the screen needs some of it.
+            {"open_url", link + ",\"settle\":\"none\"}", "2400", "1200"},
+            {"open_app", "{\"app\":\"" + CHAT + "\",\"settle\":\"none\"}", "2400", "1200"},
+            {"open_app", "{\"app\":\"" + CHAT + "\",\"settle\":\"none\"}", "3600", "2100"},
         };
         for (String[] call : calls) {
             long t0 = SystemClock.uptimeMillis();
@@ -383,7 +476,8 @@ public class SettleLatencyTest {
             assertEquals(call[1] + ": " + r, BridgeException.SENT, r.optString("outcome"));
             assertFalse(call[1], r.getBoolean("launched"));
             assertEquals(APP, r.getJSONObject("screen").getString("package"));
-            assertTrue(call[1] + " took " + elapsed + "ms", elapsed >= 250 && elapsed < 900);
+            long wait = Long.parseLong(call[3]);
+            assertTrue(call[1] + " took " + elapsed + "ms", elapsed >= wait - 50 && elapsed < wait + 600);
         }
     }
 
@@ -397,6 +491,8 @@ public class SettleLatencyTest {
             {"\"timeout_ms\":500", "invalid_args"},
             {"\"wait_package\":\"" + CHAT + "\",\"timeout_ms\":\"soon\"", "invalid_args"},
             {"\"wait_package\":\"com.example.missing\"", "app_not_found"},
+            // Installed, but nothing phone_list_apps would show: the answer must not tell them apart.
+            {"\"wait_package\":\"" + BROWSER + "\"", "app_not_found"},
             {"\"wait_package\":\"com.x8bit.bitwarden\"", "blocked_app"},
         };
         for (String[] c : refused) {

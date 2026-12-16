@@ -53,8 +53,14 @@ Only one input runs at a time; a concurrent one gets `not_sent` / `busy` at once
 A link to an app often opens the browser first, which then hands over to the app. `phone_open_url` cannot
 know that, and returns on the first screen that settles. Name the app the link should end in and the call
 waits for it instead: `{"url": "https://open.kakao.com/o/…", "wait_package": "com.kakao.talk"}`. `launched`
-then says whether that app came to the front within `timeout_ms` (default 8 s, max 10 s). The wait ends as
-soon as it does. If `launched` is `false`, the attached screen shows what came up instead.
+then says whether that app came to the front within `timeout_ms` (default 8 s, max 10 s) and stayed there
+while the screen settled. The wait ends as soon as it has. If `launched` is `false`, the attached screen shows
+what came up instead.
+
+- The app has to be one that `phone_list_apps` lists; any other package is refused with `app_not_found`.
+- If the app is in front already and the link opens in another app first, the call waits for that app to take
+  over. `launched` is `false` when it never does.
+- Near the end of a script less time is left than that, and the wait is shorter.
 
 ## One client at a time
 
@@ -65,7 +71,8 @@ screen), so that it can think between steps. Until then another client's screen 
 `phone_release` gives the screen up at once: call it after the last step of a task, not between steps. It
 also takes down the control indicator and lets the display sleep again. It answers `released: true`, or
 `released: false` with a `reason`: `not_held` (nothing to give up) or `in_flight` (another call of the same
-client is still running).
+client is still running, or an input on the phone, which goes on when its client hangs up). If the phone does
+not answer, the call fails and the screen is free when the 30 seconds are over.
 
 ## The screen tree
 

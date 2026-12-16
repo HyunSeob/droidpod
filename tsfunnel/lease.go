@@ -115,6 +115,7 @@ type screenLease struct {
 	activeTool string
 	expiresAt  time.Time
 	hasControl bool
+	acquired   uint64 // counts acquire calls that got the lease
 }
 
 func newScreenLease(now func() time.Time) *screenLease {
@@ -181,6 +182,7 @@ func (l *screenLease) acquire(caller rpcCaller, tool string, use screenUse) (fun
 	l.ownerID = caller.ClientID
 	l.ownerName = caller.displayName()
 	l.inFlight++
+	l.acquired++
 	l.activeTool = tool
 	if use == screenControl {
 		l.hasControl = true
@@ -217,16 +219,18 @@ func (l *screenLease) finish(clientID string, use screenUse) {
 // Why a release gave nothing up.
 const (
 	releaseNotHeld  = "not_held"  // the client does not hold the screen
-	releaseInFlight = "in_flight" // another call of the same client is still running
+	releaseInFlight = "in_flight" // a call of the client, or an input on the phone, is still running
 )
 
 // beginRelease starts giving up the lease clientID holds. Until the returned
 // func runs, the lease stays with the client as if a call were running, so
-// the phone can be told first and no other client gets in between. The func
-// frees the screen and reports whether it did: a call the client started in
-// the meantime keeps the lease. finish is nil, and reason says why, when
-// there is nothing to give up.
-func (l *screenLease) beginRelease(clientID, tool string) (finish func() bool, reason string) {
+// the phone can be asked first and no other client gets in between. The func
+// is told whether the phone agreed, frees the screen if so, and reports
+// whether it did: a call the client started in the meantime keeps the lease,
+// also when that call is over already. A lease that is kept ends when it
+// would have ended without the release. finish is nil, and reason says why,
+// when there is nothing to give up.
+func (l *screenLease) beginRelease(clientID, tool string) (finish func(agreed bool) bool, reason string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.expireIfIdleLocked(l.now())
@@ -238,14 +242,18 @@ func (l *screenLease) beginRelease(clientID, tool string) (finish func() bool, r
 	}
 	l.inFlight++
 	l.activeTool = tool
-	return func() bool {
+	acquired := l.acquired
+	return func(agreed bool) bool {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		if l.ownerID != clientID {
 			return true // revoked meanwhile
 		}
 		l.inFlight--
-		if l.inFlight > 0 {
+		if l.inFlight == 0 {
+			l.activeTool = ""
+		}
+		if !agreed || l.inFlight > 0 || l.acquired != acquired {
 			return false
 		}
 		l.resetLocked()

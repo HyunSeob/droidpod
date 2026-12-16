@@ -87,7 +87,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final long TREE_RESERVE_MS = 1500;
     private static final long SCROLL_LOOP_BUDGET_MS = 12000;
     private static final long WAIT_MAX_MS = 10000;
-    /** How long a new screen of the same app has to stay before it counts as where a link ended. */
+    /** How long an app that was gone for a moment has to stay before it counts as where a link ended. */
     private static final long GIVE_WAY_MS = 700;
 
     private static final int IDS_PER_GEN = 1000;
@@ -823,21 +823,28 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * keyboard emit events all the time.
      */
     private String foregroundPackage(List<AccessibilityWindowInfo> ws) {
+        String pkg = listedApp(ws);
+        if (pkg != null) {
+            lastAppPackage = pkg;
+            return pkg;
+        }
+        // The notification shade and the keyguard hide every app window; the
+        // app underneath is still the one in the foreground.
+        return !lastAppPackage.isEmpty() ? lastAppPackage : lastPackage;
+    }
+
+    /** The same from the windows alone: null while no app window is listed. */
+    private static String listedApp(List<AccessibilityWindowInfo> ws) {
         for (int pass = 0; pass < 3; pass++) {
             for (AccessibilityWindowInfo w : ws) {
                 if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
                 if (pass == 0 && !w.isActive()) continue;
                 if (pass == 1 && !w.isFocused()) continue;
                 String pkg = windowPackage(w);
-                if (pkg != null) {
-                    lastAppPackage = pkg;
-                    return pkg;
-                }
+                if (pkg != null) return pkg;
             }
         }
-        // The notification shade and the keyguard hide every app window; the
-        // app underneath is still the one in the foreground.
-        return !lastAppPackage.isEmpty() ? lastAppPackage : lastPackage;
+        return null;
     }
 
     public String foregroundPackage() {
@@ -1322,26 +1329,91 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     /**
-     * For a link opened while pkg, the app it should end in, was in front
-     * already: polls until another app has taken over, so that pkg being in
-     * front afterwards means it came back. Ends early when the link opened
-     * another screen of pkg itself and nothing followed. While apps change
-     * places no app window is listed and {@link #foregroundPackage} still
-     * names the old one, so a moment without a root says nothing.
+     * Finishes a link that should end in pkg: waits until pkg is in front and
+     * still there once the screen has settled, then reports launched and the
+     * screen. Only a window that is listed right now counts: while apps change
+     * places there is none, and {@link #foregroundPackage} names the old app.
+     *
+     * @param direct Android gives the link to pkg itself; otherwise another app, such as a browser, comes first
      */
-    void waitToGiveWay(String pkg, Snapshot before, long maxMs) {
-        long end = now() + maxMs;
-        long movedAt = 0;
-        while (true) {
-            Snapshot s = snapshot();
-            if (!s.rootPkg.isEmpty()) {
-                if (s.fgPkg != null && !pkg.equals(s.fgPkg)) return;
-                if (movedAt == 0 && !s.sameWindow(before)) movedAt = now();
+    void finishLink(JSONObject out, Snapshot before, JSONObject p, String pkg, boolean direct, long end)
+            throws Exception {
+        SettleMode mode = parseSettle(p, true);
+        boolean settle = wantsSettle(p, mode);
+        boolean settled = false;
+        boolean launched = false;
+        boolean moved = true;
+        if (pkg.equals(before.fgPkg)) {
+            // In front already, which says nothing yet about the link.
+            if (direct) waitForChange(before, Math.min(changeWaitMs(mode), end - now()));
+            else moved = waitToGiveWay(pkg, before, end);
+        }
+        while (moved && !launched) {
+            settled = false;
+            if (!waitForWindow(pkg, end)) break;
+            if (settle) {
+                settleForAction(now(), mode, true);
+                settled = true;
             }
-            if (movedAt != 0 && now() - movedAt >= GIVE_WAY_MS) return;
-            if (now() >= end) return;
+            launched = pkg.equals(listedApp(windowsSafe()));
+            if (now() >= end) break;
+        }
+        out.put("launched", launched);
+        finishAction(out, before, now(), p, settled);
+    }
+
+    /** Polls until a window of pkg is the app window in front. */
+    private boolean waitForWindow(String pkg, long end) {
+        while (true) {
+            if (pkg.equals(listedApp(windowsSafe()))) return true;
+            if (now() >= end) return false;
             sleep(Math.min(60, Math.max(1, end - now())));
         }
+    }
+
+    /**
+     * For a link that another app opens while pkg is in front: polls until pkg
+     * has made way, so that it being in front afterwards means it came back.
+     * That other app can be gone again between two polls; pkg then counts as
+     * back once it has stayed for a moment after it was gone, or in another
+     * window. False when pkg never moved.
+     */
+    private boolean waitToGiveWay(String pkg, Snapshot before, long end) {
+        boolean gone = false;
+        long backAt = 0;
+        while (true) {
+            List<AccessibilityWindowInfo> ws = windowsSafe();
+            Snapshot s = snapshot(ws, getActiveRoot());
+            String app = listedApp(ws);
+            if (app == null) {
+                gone = true;
+                backAt = 0;
+            } else if (!pkg.equals(app)) {
+                return true;
+            } else if (gone || (pkg.equals(s.rootPkg) && s.windowId != before.windowId)) {
+                if (backAt == 0) backAt = now();
+                if (now() - backAt >= GIVE_WAY_MS) return true;
+            }
+            if (now() >= end) return false;
+            sleep(Math.min(60, Math.max(1, end - now())));
+        }
+    }
+
+    /** How long a link may take to change the screen. */
+    static long changeWaitMs(SettleMode mode) {
+        return mode == SettleMode.FAST ? 1200 : 2500;
+    }
+
+    private static boolean wantsSettle(JSONObject p, SettleMode mode) {
+        return (p.optBoolean("return_tree", true) || Boolean.TRUE.equals(p.opt("return_screenshot"))
+                || hasExplicitSettle(p)) && mode != SettleMode.NONE;
+    }
+
+    /** The longest that settling and reading the screen normally take in {@link #finishAction}. */
+    static long finishReserveMs(JSONObject p) throws BridgeException {
+        SettleMode mode = parseSettle(p, true);
+        long settle = !wantsSettle(p, mode) ? 0 : mode == SettleMode.FAST ? FAST_SETTLE_MAX_MS : SETTLE_MAX_MS;
+        return settle + (p.optBoolean("return_tree", true) ? TREE_RESERVE_MS : 100);
     }
 
     // ---------------------------------------------------------------- generations
@@ -1676,9 +1748,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private void finishAction(JSONObject out, Snapshot before, long actionAt, JSONObject p, boolean alreadySettled)
             throws Exception {
         boolean tree = p.optBoolean("return_tree", true);
-        boolean screenshot = Boolean.TRUE.equals(p.opt("return_screenshot"));
         SettleMode mode = parseSettle(p, true);
-        boolean wantSettle = (tree || screenshot || hasExplicitSettle(p)) && mode != SettleMode.NONE;
+        boolean wantSettle = wantsSettle(p, mode);
         if (!tree && !wantSettle) return;
         if (wantSettle && !alreadySettled) {
             settleForAction(actionAt, mode, true);

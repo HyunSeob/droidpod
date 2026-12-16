@@ -53,30 +53,48 @@ func leaseBusyResult(id any, mutating bool, c *leaseConflict) map[string]any {
 	return textResult(id, marshalResult(m), true)
 }
 
-// releaseBudget is how long phone_release waits for the phone to take down its
-// control indicator. The screen is given up whether or not the phone answers:
-// both the indicator and the display hold also end on their own.
+// releaseBudget is how long phone_release waits for the phone to answer.
 const releaseBudget = 3 * time.Second
 
 // handleRelease gives up the caller's screen lease before it expires, so
-// another client can start at once.
+// another client can start at once. The phone has to agree: an input goes on
+// there when its client hangs up, and the next client must not meet it. When
+// the phone does not answer, the lease ends by itself as before.
 func (a *App) handleRelease(ctx context.Context, id any, caller rpcCaller) map[string]any {
-	reason := releaseNotHeld
-	if a.lease != nil {
-		var finish func() bool
-		if finish, reason = a.lease.beginRelease(caller.ClientID, "phone_release"); finish != nil {
-			ctx, cancel := context.WithTimeout(ctx, releaseBudget)
-			defer cancel()
-			if _, err := a.callPhoneRPCBudget(ctx, "release", nil, caller, 0, releaseBudget.Milliseconds()); err != nil {
-				log.Printf("[MCP] the phone was not told that the screen is free: %v", err)
-			}
-			if finish() {
-				return textResult(id, marshalResult(map[string]any{"released": true}), false)
-			}
-			reason = releaseInFlight
-		}
+	notReleased := func(reason string) map[string]any {
+		return textResult(id, marshalResult(map[string]any{"released": false, "reason": reason}), false)
 	}
-	return textResult(id, marshalResult(map[string]any{"released": false, "reason": reason}), false)
+	if a.lease == nil {
+		return notReleased(releaseNotHeld)
+	}
+	finish, reason := a.lease.beginRelease(caller.ClientID, "phone_release")
+	if finish == nil {
+		return notReleased(reason)
+	}
+	res, err := a.releaseOnPhone(ctx, caller)
+	if err != nil {
+		finish(false)
+		return errorResult(id, false, err)
+	}
+	var answer struct {
+		Released  bool   `json:"released"`
+		ErrorCode string `json:"error_code"`
+	}
+	_ = json.Unmarshal(res, &answer)
+	if finish(answer.Released) {
+		return textResult(id, marshalResult(map[string]any{"released": true}), false)
+	}
+	if !answer.Released && answer.ErrorCode != "busy" {
+		text, isError := renderToolResult(res)
+		return textResult(id, text, isError)
+	}
+	return notReleased(releaseInFlight)
+}
+
+func (a *App) releaseOnPhone(ctx context.Context, caller rpcCaller) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, releaseBudget)
+	defer cancel()
+	return a.callPhoneRPCBudget(ctx, "release", nil, caller, 0, releaseBudget.Milliseconds())
 }
 
 func injectScreenLease(raw json.RawMessage, snap *leaseSnapshot) json.RawMessage {

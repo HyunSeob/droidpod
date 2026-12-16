@@ -483,7 +483,7 @@ func TestReleaseHandsTheScreenOverAtOnce(t *testing.T) {
 	var seen []bridgeRequest
 	app, _ := newLeasedBridgeApp(t, func(req bridgeRequest) any {
 		seen = append(seen, req)
-		return map[string]any{"outcome": "sent"}
+		return map[string]any{"outcome": "sent", "released": req.Action == "release"}
 	})
 	ctxA := withCaller(context.Background(), rpcCaller{ClientID: "client_a", ClientName: "Bot A"})
 	ctxB := withCaller(context.Background(), rpcCaller{ClientID: "client_b", ClientName: "Bot B"})
@@ -548,7 +548,7 @@ func TestReleaseKeepsOthersOutUntilThePhoneKnows(t *testing.T) {
 			close(entered)
 			<-proceed
 		}
-		return map[string]any{"outcome": "sent"}
+		return map[string]any{"outcome": "sent", "released": req.Action == "release"}
 	})
 	ctxA := withCaller(context.Background(), rpcCaller{ClientID: "client_a", ClientName: "Bot A"})
 	ctxB := withCaller(context.Background(), rpcCaller{ClientID: "client_b", ClientName: "Bot B"})
@@ -590,7 +590,7 @@ func TestReleaseLeavesACallInFlightAlone(t *testing.T) {
 		t.Fatalf("release = %v", reason)
 	}
 	end, _, _ = lease.acquire(a, "phone_click", screenControl)
-	if finish() {
+	if finish(true) {
 		t.Error("the release took the screen from a running call")
 	}
 	if snap := lease.snapshot("client_a"); snap == nil || !snap.InFlight {
@@ -598,33 +598,78 @@ func TestReleaseLeavesACallInFlightAlone(t *testing.T) {
 	}
 	end()
 
+	// So does one that has ended again by then: its 30 s have just begun.
+	finish, _ = lease.beginRelease("client_a", "phone_release")
+	end, _, _ = lease.acquire(a, "phone_click", screenControl)
+	end()
+	if finish(true) {
+		t.Error("the release took the screen from a client that went on using it")
+	}
+	if snap := lease.snapshot("client_a"); snap == nil || snap.InFlight || *snap.ExpiresInMs != 30_000 {
+		t.Fatalf("lease after the release = %+v", snap)
+	}
+
 	// Revoked while the release was on its way, and the next client is in.
 	finish, _ = lease.beginRelease("client_a", "phone_release")
 	lease.clearOwner("client_a")
-	lease.acquire(rpcCaller{ClientID: "client_b"}, "phone_click", screenControl)
-	if !finish() {
+	end, _, _ = lease.acquire(rpcCaller{ClientID: "client_b"}, "phone_click", screenControl)
+	if !finish(true) {
 		t.Error("a revoked client still holds the screen")
 	}
 	if snap := lease.snapshot("client_b"); snap == nil || !*snap.Mine {
 		t.Fatalf("the next client lost the screen: %+v", snap)
 	}
 
-	clock.t = clock.t.Add(time.Hour)
-	if finish, reason := lease.beginRelease("client_a", "phone_release"); finish != nil || reason != releaseNotHeld {
+	end()
+	clock.t = clock.t.Add(screenLeaseControlTTL - time.Millisecond)
+	finish, reason = lease.beginRelease("client_b", "phone_release")
+	if finish == nil {
+		t.Fatalf("release just before the end = %v", reason)
+	}
+	// The phone did not agree: the lease ends when it would have anyway.
+	if finish(false) {
+		t.Error("released although the phone did not agree")
+	}
+	if snap := lease.snapshot("client_b"); snap == nil || snap.InFlight || *snap.ExpiresInMs != 1 {
+		t.Fatalf("lease after a release that failed = %+v", snap)
+	}
+	clock.t = clock.t.Add(time.Millisecond)
+	if finish, reason := lease.beginRelease("client_b", "phone_release"); finish != nil || reason != releaseNotHeld {
 		t.Fatalf("release of an expired lease = %v", reason)
 	}
 }
 
-// The screen is given up even when the phone does not answer.
-func TestReleaseWithoutThePhone(t *testing.T) {
-	app := newApp(t.TempDir(), "http://127.0.0.1:1/rpc", "secret")
+// An input goes on when the client that sent it hangs up. The next client must
+// not meet it, so without the phone's word the lease just runs out.
+func TestReleaseNeedsThePhoneToAgree(t *testing.T) {
+	answer := map[string]any{"error_code": "busy", "error": "An input (phone_read_list) is still running on the phone."}
+	app, clock := newLeasedBridgeApp(t, func(req bridgeRequest) any {
+		if req.Action == "release" {
+			return answer
+		}
+		return map[string]any{"outcome": "sent"}
+	})
 	ctxA := withCaller(context.Background(), rpcCaller{ClientID: "client_a", ClientName: "Bot A"})
+	ctxB := withCaller(context.Background(), rpcCaller{ClientID: "client_b", ClientName: "Bot B"})
 	callTool(t, app, ctxA, "phone_click", map[string]any{"text": "OK"})
-	if app.lease.snapshot("") == nil {
-		t.Fatal("the click did not take the lease")
-	}
+
 	text, isErr := callTool(t, app, ctxA, "phone_release", nil)
-	if isErr || decode(t, text)["released"] != true || app.lease.snapshot("") != nil {
-		t.Fatalf("release = %s, lease %+v", text, app.lease.snapshot(""))
+	if m := decode(t, text); isErr || m["released"] != false || m["reason"] != "in_flight" {
+		t.Fatalf("release while an input runs = %s", text)
+	}
+	answer = map[string]any{"error_code": "protected_ui", "error": "DroidPod is asking for something on the phone."}
+	if text, isErr = callTool(t, app, ctxA, "phone_release", nil); !isErr || decode(t, text)["error_code"] != "protected_ui" {
+		t.Fatalf("release that the phone refuses = %s", text)
+	}
+	app.localRPCURL = "http://127.0.0.1:1/rpc"
+	if text, isErr = callTool(t, app, ctxA, "phone_release", nil); !isErr || decode(t, text)["error_code"] != "bridge_unreachable" {
+		t.Fatalf("release without the phone = %s", text)
+	}
+	if text, isErr = callTool(t, app, ctxB, "phone_click", map[string]any{"text": "OK"}); !isErr || decode(t, text)["error_code"] != "busy" {
+		t.Fatalf("Bot B got in: %s", text)
+	}
+	clock.t = clock.t.Add(screenLeaseControlTTL)
+	if snap := app.lease.snapshot(""); snap != nil {
+		t.Fatalf("the lease outlived its time: %+v", snap)
 	}
 }

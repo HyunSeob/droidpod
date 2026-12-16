@@ -419,7 +419,7 @@ final class MainUi {
             ui.warningRun = new Action(Act.OPEN_WEB, MACHINES_SETTINGS_URL);
         } else if (!st.recentBackgroundKillNotice.isEmpty()) {
             ui.warningVisible = true;
-            ui.warningText = UiStrings.XmlLoader.localizeBgKillNotice(st.recentBackgroundKillNotice, s);
+            ui.warningText = UiStrings.bgKillNotice(st.recentBackgroundKillNotice, s);
             ui.warningAction = s.get(UiStrings.Key.ACTION_DISMISS);
             ui.warningRun = new Action(Act.DISMISS_KILL_NOTICE);
         }

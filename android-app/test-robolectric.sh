@@ -135,10 +135,13 @@ CLASSES="$(cd "$TESTS/src" && find . -name "*Test.java" | sed -e 's|^\./||' -e '
 # framework, and JUnit only needs the SDK's stubs to read the test classes.
 # golden/ holds what the tests recorded the app doing; GOLDEN_UPDATE=1 records
 # it again. contract/ is what the app and tsfunnel agree on.
+# UiStrings.english() reads strings.xml from this folder, which no phone has:
+# without it here too, app code that relies on it fails these tests.
 UPDATE=false
 [ "${GOLDEN_UPDATE:-}" = "1" ] && UPDATE=true
 # shellcheck disable=SC2086
 java -Dfile.encoding=UTF-8 \
   -Dgolden.dir="$TESTS/golden" -Dgolden.update="$UPDATE" -Dcontract.dir="$DIR/../contract" \
+  -Ddroidpod.res.dir="$OUT/not-on-a-phone" \
   -cp "$OUT/config:$TESTS/resources:$OUT/test-classes:$OUT/classes:$OUT/lib/*:$ANDROID_JAR" \
   org.junit.runner.JUnitCore $CLASSES

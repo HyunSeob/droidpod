@@ -56,7 +56,7 @@ final class Alerts {
         if (!st.recentBackgroundKillNotice.isEmpty()) {
             return new Alert("bg_kill:" + st.recentBackgroundKillNotice,
                     text.get(UiStrings.Key.ALERT_BG_KILL_TITLE),
-                    UiStrings.XmlLoader.localizeBgKillNotice(st.recentBackgroundKillNotice, text));
+                    UiStrings.bgKillNotice(st.recentBackgroundKillNotice, text));
         }
         return null;
     }

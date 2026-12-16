@@ -165,7 +165,18 @@ interface UiStrings {
         return XmlLoader.INSTANCE;
     }
 
-    /** Loads a single Android {@code strings.xml} file on a plain JVM. */
+    /** The text for a BridgeState.BG_KILL_* value. */
+    static String bgKillNotice(String raw, UiStrings s) {
+        if (BridgeState.BG_KILL_LOW_MEMORY.equals(raw)) return s.get(Key.NOTICE_BG_KILL_LOW_MEMORY);
+        if (BridgeState.BG_KILL_GENERIC.equals(raw)) return s.get(Key.NOTICE_BG_KILL_GENERIC);
+        return raw;
+    }
+
+    /**
+     * Loads a single Android {@code strings.xml} file on a plain JVM. A phone
+     * has no such file, so the app must not touch this class: that fails there
+     * as soon as the class loads.
+     */
     final class XmlLoader implements UiStrings {
         static final UiStrings INSTANCE = load(locateDefaultXml());
 
@@ -315,16 +326,6 @@ interface UiStrings {
             if (items == null && fallback != null) return fallback.plural(key, quantity, args);
             String pattern = (quantity == 1 && items.containsKey("one")) ? items.get("one") : items.get("other");
             return args == null || args.length == 0 ? pattern : String.format(Locale.US, pattern, args);
-        }
-
-        static String localizeBgKillNotice(String raw, UiStrings s) {
-            if (BridgeState.BG_KILL_LOW_MEMORY.equals(raw)) {
-                return s.get(Key.NOTICE_BG_KILL_LOW_MEMORY);
-            }
-            if (BridgeState.BG_KILL_GENERIC.equals(raw)) {
-                return s.get(Key.NOTICE_BG_KILL_GENERIC);
-            }
-            return raw;
         }
     }
 }

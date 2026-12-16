@@ -224,6 +224,37 @@ public class GuardAppsTest {
         assertTrue(listed(listener).contains(WORK));
     }
 
+    @Test
+    public void aNotificationsIconAloneDoesNotStopAScreenshot() throws Exception {
+        TestApp.allow(true, false, true, true);
+        NotificationBridgeService.instance.onNotificationPosted(posted(WORK, 1, "Acme Chat", "Payroll is late again"));
+        save(list().protect(WORK));
+        A11y a = new A11y();
+        // How Android 17 describes the icon, and how earlier versions do.
+        for (String desc : new String[] {"Acme Chat notification: ", "Acme Chat notification: Payroll is late again"}) {
+            a.clear().window(AccessibilityWindowInfo.TYPE_SYSTEM, "Status bar", new Rect(0, 0, 320, 24),
+                    systemUi("android.widget.FrameLayout", 320, 24).add(
+                            systemUi("android.widget.ImageView", 20, 24).desc(desc)));
+            a.service.guardPixels();
+
+            // Anything that could show the text still stops it: a bigger picture, or a view that may draw its own.
+            for (Node other : new Node[] {
+                    systemUi("android.widget.ImageView", 300, 24).desc(desc),
+                    systemUi("android.widget.ImageView", 24, 200).desc(desc),
+                    systemUi("android.view.View", 20, 24).desc(desc),
+                    systemUi("android.widget.TextView", 20, 24).text("Payroll is late again")}) {
+                a.clear().window(AccessibilityWindowInfo.TYPE_SYSTEM, "Shade", new Rect(0, 0, 320, 470),
+                        systemUi("android.widget.FrameLayout", 320, 470).add(
+                                systemUi("android.widget.ImageView", 20, 24).desc(desc), other));
+                refuses(a.service::guardPixels, "blocked_notification");
+            }
+        }
+    }
+
+    private static Node systemUi(String cls, int width, int height) {
+        return Node.of(SYSTEM_UI, cls, 0, 0, width, height);
+    }
+
     /** A notification that looks at what is hidden at the moment its own content is read. */
     private static final class Watching extends StatusBarNotification {
         private final Set<String> seen;

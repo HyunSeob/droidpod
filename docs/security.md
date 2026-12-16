@@ -107,10 +107,10 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   protecting one would block the whole phone. A protected app also shows up outside its own windows, and the
   guard follows it there as far as it can tell: text of its notifications is left out of the tree of the
   notification shade, the lock screen and heads-up banners (`hidden_protected` counts the rows), and a
-  screenshot is refused while such a notification is visible (`blocked_notification`), and while a widget or
-  another view of the app, or a large preview named after it such as its card on the recents screen, is
-  showing (`blocked_app`). A screen that holds too much to check all of it is not captured either
-  (`screenshot_failed`).
+  screenshot is refused while the text of such a notification is visible (`blocked_notification`; its icon
+  in the status bar alone does not count), and while a widget or another view of the app, or a large preview
+  named after it such as its card on the recents screen, is showing (`blocked_app`). A screen that holds too
+  much to check all of it is not captured either (`screenshot_failed`).
   Notifications are recognized by their text, which needs notification access, so a notification with a
   fully custom layout can slip through, and so can one that arrives while Android has DroidPod's
   notification listener disconnected, such as right after an update.

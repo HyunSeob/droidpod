@@ -1009,6 +1009,19 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return pkg != null && SYSTEM_UI.contentEquals(pkg) && GuardText.matches(s, hidden);
     }
 
+    /**
+     * Whether n is a small picture, such as a notification's icon in the status
+     * bar. Android describes that icon with the app's name, and older versions
+     * also with what the notification says, but none of it is in the picture.
+     */
+    private boolean isIcon(AccessibilityNodeInfo n) {
+        CharSequence cls = n.getClassName();
+        if (cls == null || !"android.widget.ImageView".contentEquals(cls)) return false;
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        return GuardText.isIconSized(r.width(), r.height(), getResources().getDisplayMetrics().density);
+    }
+
     private static final long APP_NAMES_TTL_MS = 60_000;
 
     /** The names of the installed apps that one list covers, and when they were read. */
@@ -1062,6 +1075,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * Refuses a screenshot that would show a protected app from outside its
      * own windows. The tree leaves such content out node by node; pixels
      * cannot be cut out of a picture as reliably, so the picture is not taken.
+     * A notification counts while its text can be seen, not for its icon alone.
      */
     public void guardPixels() throws BridgeException {
         List<AccessibilityWindowInfo> ws = windowsSafe();
@@ -1084,7 +1098,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             walk(root, n -> {
                 String text = isPasswordNode(n) ? "" : str(n.getText());
                 String desc = str(n.getContentDescription());
-                if (systemUi && (isProtectedText(n, text) || isProtectedText(n, desc))) {
+                if (systemUi && (isProtectedText(n, text) || isProtectedText(n, desc) && !isIcon(n))) {
                     found[0] = "blocked_notification";
                     return false;
                 }

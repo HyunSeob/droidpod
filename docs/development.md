@@ -76,43 +76,56 @@ KEYSTORE_PATH=/path/to/release.keystore KEYSTORE_PASS=... KEY_ALIAS=... KEY_PASS
 
 ## Versions and releases
 
-DroidPod uses `MAJOR.MINOR.PATCH`. While the major version is 0:
+DroidPod uses `MAJOR.MINOR.PATCH`. While the major version is 0, the minor number tells people to look before
+they update, and the patch number tells them they need not.
 
-| Bump | When |
-| --- | --- |
-| Minor (`0.7.x` → `0.8.0`) | A new tool, tool option or app feature; a change that can break a client or a saved script; a change to permissions, defaults or what the security model allows |
-| Patch (`0.8.0` → `0.8.1`) | Bug fixes, speed, translations and additions to the built-in protected app list, with nothing above |
+**Patch or minor.** Whoever opens a pull request that changes the app decides, by ticking a box in its
+description. Ask three questions. One yes makes it minor:
 
-When a release holds both kinds, it is a minor release. A change can break a client or a saved script when it
-renames, removes or changes the meaning of anything they read or send: tool names and arguments, result
-fields, error codes, the script API, the OAuth endpoints or the webhook payload. `1.0.0` comes when those are
-stable enough to promise, and after testing on more than a few devices.
+1. **New?** Can people do something they could not do before: a tool, an option, a setting, a screen, a script
+   function?
+2. **Breaking?** Could an agent, a saved script or a webhook receiver that works today stop working: a name or a
+   meaning changes, something is removed, something accepted is now refused? This covers tool names and arguments,
+   result fields, error codes, the script API, the OAuth endpoints and the webhook payload.
+3. **Different by default?** Does a default, a permission, or what DroidPod protects or allows change?
 
-**Releasing.** Merging to `main` releases nothing. Collect changes, then release when there is something worth
-asking people to install; release an urgent fix right away. Updates are manual for users: the app does not
+| Change | Choice | Why |
+| --- | --- | --- |
+| Certificates could not be issued over mobile data (#27) | Patch | It now does what the docs say |
+| Custom editors are accepted in `ime_fallback` (#41) | Patch | A case that should have worked |
+| Spanish translation (#28), more banking apps in the protected list (#20) | Patch | More of what is there |
+| A result gets one more field, or an error gets its own code | Patch | Nobody has to change anything |
+| The owner can choose the protected apps (#40) | Minor | New (1) |
+| A tool gets an option (#34) | Minor | New (1) |
+| `id` becomes `node_id`, unknown arguments are refused (#37) | Minor | Breaking (2) |
+| `wake` opens a lock screen that needs no PIN (#45) | Minor | Different by default (3) |
+
+When a pull request does both, or you are not sure, it is minor: a number that is too high does no harm. Docs,
+tests and CI alone need no choice. `1.0.0` is never picked automatically. It comes when the names in question 2
+are stable enough to promise, and after testing on more than a few devices.
+
+The `release-choice` check ([`release-choice.yml`](../.github/workflows/release-choice.yml)) fails until one box
+is ticked, and `main` takes no commit without it. It also fails a patch that changes the recorded tools, MCP
+resources or capabilities, Android permissions or SDK levels
+([`scripts/release-bump.py`](../scripts/release-bump.py)). It cannot tell whether the answer is right otherwise,
+so review the choice like the code.
+
+**Releasing.** Once a day, at 00:23 UTC (09:23 in Korea), [`release.yml`](../.github/workflows/release.yml)
+releases what was merged since the last release, and does nothing when the app has not changed. It is a patch
+release when every pull request in it is a patch, and a minor release otherwise. To see what comes next, or to
+release now:
+
+```bash
+git fetch origin --tags && python3 scripts/release-bump.py next --head origin/main
+gh workflow run release.yml                 # the same decision, right away
+gh workflow run release.yml -f bump=minor   # or patch, or major: your decision
+```
+
+The workflow sets the version in every file that holds it ([`scripts/bump-version.py`](../scripts/bump-version.py)),
+raises `versionCode`, tests, builds, and publishes to GitHub Releases and the MCP Registry. Do not change versions
+in a pull request. If a run fails halfway, the next one finishes that version first. The notes list the titles of
+merged pull requests, so write titles that a user can understand. Updates are manual for users: the app does not
 announce new versions.
-
-1. See what changed since the last release. `contract/` records what tools accept; result fields show up in the
-   golden files.
-
-   ```bash
-   git fetch origin --tags
-   last=$(git describe --tags --abbrev=0 origin/main)
-   git log --first-parent --oneline "$last..origin/main"
-   git diff "$last..origin/main" -- contract android-app/test-robolectric/golden
-   ```
-
-2. Pick the bump from the table and run the workflow, here or from the Actions tab:
-
-   ```bash
-   gh workflow run release.yml -f bump=minor
-   ```
-
-[`release.yml`](../.github/workflows/release.yml) sets the version in every file that holds it
-([`scripts/bump-version.py`](../scripts/bump-version.py)), raises `versionCode`, tests, builds, and publishes
-to GitHub Releases and the MCP Registry. Do not change versions in a pull request. If a run fails halfway, run
-it again: a version that is not fully published is published as it is, without another bump. The notes list
-merged pull requests and any commit made without one, so write titles that a user can understand.
 
 Fixes go into the next release only; older versions get no updates of their own.
 

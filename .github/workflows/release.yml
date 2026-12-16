@@ -1,29 +1,36 @@
-# Releases only when someone asks: run this workflow from the Actions tab or with
-# `gh workflow run release.yml -f bump=minor`. Merging to main releases nothing.
-# docs/development.md ("Versions and releases") says which bump to pick.
+# Releases once a day when something that ships has changed, and whenever someone
+# runs it: `gh workflow run release.yml`, or the Actions tab. Merging to main
+# releases nothing by itself.
 #
-# When the version in the files is already on both GitHub Releases and the
-# Official MCP Registry, the plan job applies the bump, raises the Android
-# versionCode, commits the version files to main, and passes that commit to the
-# build, GitHub Release and Official MCP Registry jobs. When it is not, the run
-# publishes that version without another bump, so a failed release can be run
-# again. Pushing a v* tag that matches the files also releases them.
+# The merged pull requests say whether each is a patch or a minor change, and
+# scripts/release-bump.py works out the version from that; a manual run can name
+# the bump instead. docs/development.md ("Versions and releases") has the rules.
+#
+# The plan job sets the new version, raises the Android versionCode, commits the
+# version files to main, and passes that commit to the build, GitHub Release and
+# Official MCP Registry jobs. A version that an earlier run set but did not
+# publish everywhere is published first. Pushing a v* tag that matches the files
+# also releases them.
 name: Release
 
 on:
+  schedule:
+    # 09:23 in Korea, so that a failed release is seen during the day.
+    - cron: "23 0 * * *"
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       bump:
-        description: "patch: fixes only. minor: new features, breaking or security changes. none: publish the version already in the files."
-        required: true
+        description: "auto: as the merged pull requests say. none: only publish the version already in the files."
+        default: auto
         type: choice
         options:
-          - none
+          - auto
           - patch
           - minor
           - major
+          - none
 
 permissions:
   contents: write
@@ -37,6 +44,10 @@ concurrency:
 jobs:
   plan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+      statuses: write
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
       version: ${{ steps.plan.outputs.version }}
@@ -52,8 +63,7 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          BUMP: ${{ inputs.bump }}
+          BUMP: ${{ inputs.bump || 'auto' }}
         run: |
           set -euo pipefail
 
@@ -75,49 +85,82 @@ jobs:
           check_published() {
             local v="$1"
             local t="v$1"
-            if gh release view "$t" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # A failed lookup must not pass for "not published".
+            local answer
+            if answer=$(gh release view "$t" --repo "$GITHUB_REPOSITORY" --json tagName 2>&1); then
               release=false
-            else
+            elif [[ "$answer" == *"release not found"* ]]; then
               release=true
+            else
+              echo "::error::Could not look up release $t: $answer"
+              exit 1
             fi
             local server_name encoded_name code
             server_name=$(python3 -c 'import json; print(json.load(open("server.json"))["name"])')
             encoded_name=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$server_name")
-            code=$(curl -s -o /dev/null -w '%{http_code}' -A "$GITHUB_REPOSITORY release workflow" \
-              "https://registry.modelcontextprotocol.io/v0.1/servers/${encoded_name}/versions/${v}")
-            if [ "$code" = 200 ]; then
-              mcp_registry=false
-            else
-              mcp_registry=true
-            fi
+            code=$(curl -s --retry 3 -o /dev/null -w '%{http_code}' -A "$GITHUB_REPOSITORY release workflow" \
+              "https://registry.modelcontextprotocol.io/v0.1/servers/${encoded_name}/versions/${v}" || true)
+            case "$code" in
+              200) mcp_registry=false ;;
+              404) mcp_registry=true ;;
+              *)
+                echo "::error::Could not look up $v in the MCP Registry (HTTP $code)."
+                exit 1
+                ;;
+            esac
           }
 
           check_published "$version"
 
-          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF" != refs/tags/* && "$BUMP" != "none" ]]; then
-            if [[ "$release" == "true" || "$mcp_registry" == "true" ]]; then
-              echo "::notice::$tag is not published everywhere yet; publishing it instead of applying a $BUMP bump."
+          # What to set the version to: a bump kind, X.Y.Z, or nothing.
+          set_version=""
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            :
+          elif [[ "$release" == "false" && "$mcp_registry" == "true" ]]; then
+            echo "::notice::$tag is missing from the MCP Registry; publishing it there first."
+          elif [[ "$BUMP" == "auto" ]]; then
+            decision=$(python3 scripts/release-bump.py next --repo "$GITHUB_REPOSITORY" --json)
+            python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["base"], "->", d["bump"], "(" + d["version"] + ")"); [print("-", r) for r in d["reasons"]]' "$decision" \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+            wanted=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["version"])' "$decision")
+            if [[ "$wanted" != "$version" ]]; then
+              set_version="$wanted"
+            elif [[ "$release" == "true" ]]; then
+              echo "::notice::$tag was set by an earlier run and never released; releasing it now."
             else
-              bumped=$(python3 scripts/bump-version.py "$BUMP" --json)
-              new_version=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["version"])' "$bumped")
-              new_code=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["version_code"])' "$bumped")
-              git config user.name "github-actions[bot]"
-              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              git add -- \
-                android-app/AndroidManifest.xml \
-                tsfunnel/mcp.go \
-                server.json \
-                contract/mcp-initialize.json \
-                android-app/src/me/hyunseob/droidpod/MainActivity.java
-              git commit -m "Release DroidPod v${new_version} (Android version code ${new_code})"
-              git push origin HEAD:main
-              version="$new_version"
-              version_code="$new_code"
-              tag="v$new_version"
-              check_published "$version"
+              echo "::notice::Nothing to release since $tag."
             fi
-          elif [[ "$release" == "false" && "$mcp_registry" == "false" ]]; then
+          elif [[ "$release" == "true" ]]; then
+            echo "::notice::$tag is not released yet; releasing it instead of applying a $BUMP bump."
+          elif [[ "$BUMP" != "none" ]]; then
+            set_version="$BUMP"
+          else
             echo "::notice::$tag is already published; nothing to release."
+          fi
+
+          if [[ -n "$set_version" ]]; then
+            bumped=$(python3 scripts/bump-version.py "$set_version" --json)
+            version=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["version"])' "$bumped")
+            version_code=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["version_code"])' "$bumped")
+            tag="v$version"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- \
+              android-app/AndroidManifest.xml \
+              tsfunnel/mcp.go \
+              server.json \
+              contract/mcp-initialize.json \
+              android-app/src/me/hyunseob/droidpod/MainActivity.java
+            git commit -m "Release DroidPod v${version} (Android version code ${version_code})"
+            # main takes only commits that passed release-choice, and this one has
+            # no pull request to pass it in. Record the result on the commit itself,
+            # which has to be on GitHub first, then move main to it.
+            git push --force origin "HEAD:refs/heads/release/$tag"
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$(git rev-parse HEAD)" --silent \
+              -f state=success -f context=release-choice -f description="Version commit by release.yml"
+            git push origin HEAD:main
+            git push origin --delete "release/$tag"
+            check_published "$version"
           fi
 
           sha=$(git rev-parse HEAD)

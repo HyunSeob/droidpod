@@ -151,8 +151,11 @@ candidate, an ambiguous window or a missing session keeps the usual `no_focused_
   To submit an existing draft without editing, inspect the draft and tap the app's action button.
 - The editor must report its text and confirm the selection. An editor that does not say where its
   text starts, such as a Jetpack Compose field, must confirm that Select all covers the whole text.
-  If it reports no text, this check runs after the text is written, so a failure there is `unknown`,
-  and an empty `text` is refused with `ime_text_incomplete`.
+  If it reports no text, this check runs after the text is written. If the field was hiding text, the
+  new text can then be in the middle of it, and the result is `unknown`. An empty `text` is refused
+  with `ime_text_incomplete`.
+- In such an editor DroidPod waits about 150 ms after every step before it checks, because the editor
+  can answer before the app has accepted the step. A change the app makes later is not noticed.
 - The original and resulting text must each be shorter than 4096 UTF-16 code units. `append:true`
   moves to the verified end. The result reports `value_matches` and omits `value` and `value_before`.
   Successful edits return the tree unless `return_tree:false`. An unverified edit can return without

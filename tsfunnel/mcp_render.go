@@ -16,7 +16,7 @@ var errorHints = map[string]string{
 	"no_screenshot":                  "Take a phone_screenshot with this client before using coord_space \"screenshot\".",
 	"no_pinch_area":                  "Center the pinch further from the screen edges and keyboard, or target a larger container.",
 	"unsupported":                    "This action is not supported on this device's Android version.",
-	"ime_text_incomplete":            "The full text range is unavailable. Use a visible editable node or ask the user to edit locally.",
+	"ime_text_incomplete":            "The full text range cannot be checked. A field that already looks empty needs no clearing. Otherwise use a visible editable node or ask the user to edit locally.",
 	"ime_text_unavailable":           "The editor cannot provide text for verification. Use a visible editable node or ask the user to edit locally.",
 	"busy":                           "Another client or input is using the phone. Wait briefly (see retry_after_ms or phone_status), then retry.",
 	"stale_node":                     "Use a node_id from the screen attached to this result.",

@@ -36,18 +36,46 @@ public class DirectInputTest {
         boolean ignoreSelection, ignoreCommit;
         int nullAt;
         Runnable onRead, onCommit;
+        /** What the app makes of the text on its next frame; until then the editor repeats what it was sent. */
+        String accepted;
+        long frameAt;
+        /** Like Pickle's field: a cursor move in the same frame as Select all is undone on the next one. */
+        boolean undoesQuickMoves, undone;
+        long selectedAllAt;
 
         public SurroundingText read(int limit) {
             reads++;
             if (onRead != null) onRead.run();
             if (reads == nullAt) return null;
+            if (undone && SystemClock.uptimeMillis() >= selectedAllAt + 16) undoMove();
+            if (accepted != null && writes > 0 && SystemClock.uptimeMillis() >= frameAt) {
+                value = accepted;
+                accepted = null;
+                start = end = value.length();
+            }
             return new SurroundingText(value, start, end, offset);
         }
-        public void selectAll() { if (!ignoreSelection) select(value.length(), 0); }
-        public void select(int s, int e) { start = s; end = e; }
+        public void selectAll() {
+            if (ignoreSelection) return;
+            start = value.length();
+            end = 0;
+            selectedAllAt = SystemClock.uptimeMillis();
+        }
+        public void select(int s, int e) {
+            start = s;
+            end = e;
+            undone = undoesQuickMoves && SystemClock.uptimeMillis() < selectedAllAt + 16;
+        }
+        void undoMove() {
+            undone = false;
+            start = 0;
+            end = value.length();
+        }
         public void commit(String text) {
             writes++;
+            frameAt = SystemClock.uptimeMillis() + 50;
             if (ignoreCommit) return;
+            if (undone) undoMove();
             value = value.substring(0, Math.min(start, end)) + text + value.substring(Math.max(start, end));
             start = end = value.length();
             if (onCommit != null) onCommit.run();
@@ -385,6 +413,76 @@ public class DirectInputTest {
             assertEquals("the cursor is left at the end", TEXT.length(), connection.start);
             assertEquals(connection.start, connection.end);
             assertEquals(1, connection.submits);
+        }
+    }
+
+    /** A Compose field with a length limit, for example. */
+    @Test @Config(sdk = {33, 35}) public void textTheAppRefusesOnItsNextFrameIsNotAMatch() throws Exception {
+        for (String existing : new String[] {"", "original"}) {
+            connection = new FakeConnection();
+            connection.value = existing;
+            connection.start = connection.end = existing.length();
+            connection.offset = -1;
+            connection.accepted = TEXT.substring(0, 1);
+            bind(APP, InputType.TYPE_CLASS_TEXT, SEARCH);
+            JSONObject result = type();
+            assertEquals(result.toString(), "ime_unverified", result.optString("error_code"));
+            assertEquals("unknown", result.getString("outcome"));
+            assertFalse(result.getBoolean("value_matches"));
+            assertFalse(result.getBoolean("submit_sent"));
+            assertEquals(0, connection.submits);
+        }
+    }
+
+    @Test @Config(sdk = {33, 35}) public void quickStepsNeverReplaceTheTextToAppendTo() throws Exception {
+        connection.offset = -1;
+        connection.undoesQuickMoves = true;
+        request.put("append", true).put("submit", false);
+        assertEquals("sent", type().getString("outcome"));
+        assertEquals("original" + TEXT, connection.value);
+
+        // The same through ime_commit, for a field that refuses ACTION_SET_TEXT.
+        Node field = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus().text(connection.value);
+        a.clear().app("Editor", field);
+        a.service.captureScreen(new JSONObject());
+        shadowOf(field.info).setOnPerformActionListener((action, args) -> false);
+        connection.onCommit = () -> field.text(connection.value);
+        request.remove("ime_fallback");
+        request.put("node_id", 1001).put("text", "!");
+        JSONObject result = typeWithClock();
+        assertEquals(result.toString(), "ime_commit", result.optString("method"));
+        assertEquals("original" + TEXT + "!", connection.value);
+    }
+
+    @Test public void emptyEditorIsNotLeftWithItsTextSelected() throws Exception {
+        connection.value = "";
+        connection.start = connection.end = 0;
+        connection.offset = -1;
+        connection.undoesQuickMoves = true;
+        request.put("submit", false);
+        assertEquals("sent", type().getString("outcome"));
+        SystemClock.sleep(100);
+        assertEquals(TEXT.length(), connection.read(4096).getSelectionStart());
+        assertEquals(TEXT.length(), connection.read(4096).getSelectionEnd());
+    }
+
+    /** The node's own text proves the range here, also when both are empty. */
+    @Test public void nodeConnectionAcceptsAnUnknownStart() throws Exception {
+        Node field = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus().text(connection.value);
+        a.clear().app("Editor", field);
+        a.service.captureScreen(new JSONObject());
+        request.remove("ime_fallback");
+        request.put("node_id", 1001).put("submit", false);
+        shadowOf(field.info).setOnPerformActionListener((action, args) -> false);
+        connection.offset = -1;
+        connection.onCommit = () -> field.text(connection.value);
+        String[][] steps = {{"new", "false", "new"}, {"!", "true", "new!"}, {"", "false", ""}, {"", "false", ""}};
+        for (String[] step : steps) {
+            request.put("text", step[0]).put("append", Boolean.parseBoolean(step[1]));
+            JSONObject result = typeWithClock();
+            assertEquals(result.toString(), "ime_commit", result.optString("method"));
+            assertTrue(result.getBoolean("value_matches"));
+            assertEquals(step[2], connection.value);
         }
     }
 

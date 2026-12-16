@@ -38,10 +38,10 @@
   journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"long-click res_id=com.app:id\/send","error_code":"accessibility_disabled","took_ms":<took_ms>}
 > click {"x":540,"y":1200}
   answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The DroidPod accessibility service is not enabled on the phone."}
-  journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"click (540,1200)","error_code":"accessibility_disabled","took_ms":<took_ms>}
+  journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"click (540,1200) screen px","error_code":"accessibility_disabled","took_ms":<took_ms>}
 > click {}
   answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The DroidPod accessibility service is not enabled on the phone."}
-  journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"click (0,0)","error_code":"accessibility_disabled","took_ms":<took_ms>}
+  journal: {"tool":"phone_click","ts":<ts>,"outcome":"not_sent","summary":"click (0,0) screen px","error_code":"accessibility_disabled","took_ms":<took_ms>}
 > type {"text":"a secret message"}
   answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The DroidPod accessibility service is not enabled on the phone."}
   journal: {"tool":"phone_type","ts":<ts>,"outcome":"not_sent","summary":"set 16 chars","error_code":"accessibility_disabled","took_ms":<took_ms>}
@@ -62,7 +62,7 @@
   journal: {"tool":"phone_scroll","ts":<ts>,"outcome":"not_sent","summary":"up until \"Terms of service\"","error_code":"accessibility_disabled","took_ms":<took_ms>}
 > scroll {"x1":100,"y1":1500,"x2":100,"y2":300}
   answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The DroidPod accessibility service is not enabled on the phone."}
-  journal: {"tool":"phone_scroll","ts":<ts>,"outcome":"not_sent","summary":"swipe (100,1500)->(100,300)","error_code":"accessibility_disabled","took_ms":<took_ms>}
+  journal: {"tool":"phone_scroll","ts":<ts>,"outcome":"not_sent","summary":"swipe (100,1500)->(100,300) screen px","error_code":"accessibility_disabled","took_ms":<took_ms>}
 > global_action {"action":"back"}
   answers: {"outcome":"not_sent","error_code":"accessibility_disabled","error":"The DroidPod accessibility service is not enabled on the phone."}
   journal: {"tool":"phone_global_action","ts":<ts>,"outcome":"not_sent","summary":"back","error_code":"accessibility_disabled","took_ms":<took_ms>}

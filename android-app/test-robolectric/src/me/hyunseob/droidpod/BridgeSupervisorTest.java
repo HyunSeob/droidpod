@@ -215,6 +215,10 @@ public class BridgeSupervisorTest {
         Files.write(certFile.toPath(), "cert".getBytes(StandardCharsets.UTF_8));
         Files.write(mcpState.toPath(), "{\"clients\":{}}".getBytes(StandardCharsets.UTF_8));
         Files.write(mcpBackup.toPath(), "corrupt".getBytes(StandardCharsets.UTF_8));
+        File scripts = new File(stateDir, "scripts.json");
+        File activity = new File(stateDir, "mcp-activity.jsonl");
+        Files.write(scripts.toPath(), "{\"scripts\":[]}".getBytes(StandardCharsets.UTF_8));
+        Files.write(activity.toPath(), "{\"id\":1}\n".getBytes(StandardCharsets.UTF_8));
 
         TestApp.prefs().edit()
                 .putString(Prefs.KEY_AUTHKEY, "tskey-auth-stale")
@@ -233,6 +237,9 @@ public class BridgeSupervisorTest {
         }
         if (!mcpState.exists() || !mcpBackup.exists()) {
             throw new AssertionError("mcp-state.json files must be preserved on Tailscale reset");
+        }
+        if (!scripts.exists() || !activity.exists()) {
+            throw new AssertionError("saved scripts and the activity log must be preserved on Tailscale reset");
         }
         if (!TestApp.prefs().getString(Prefs.KEY_AUTHKEY, "").isEmpty()) {
             throw new AssertionError("saved auth key must be cleared on Tailscale reset");

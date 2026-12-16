@@ -27,7 +27,7 @@ ScrollView
           LinearLayout top=14
             LinearLayout
               Text "Tailscale node" color=#FFF1F3F5 size=14
-              Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions and paired clients stay saved." color=#FF9AA4B0 size=12 top=2
+              Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions, paired clients, saved scripts and recent activity stay saved." color=#FF9AA4B0 size=12 top=2
             Button "Reset" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout

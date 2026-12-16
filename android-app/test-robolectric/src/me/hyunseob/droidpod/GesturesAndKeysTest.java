@@ -1,0 +1,537 @@
+package me.hyunseob.droidpod;
+
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.graphics.PathMeasure;
+import android.graphics.Rect;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.view.KeyEvent;
+import android.view.accessibility.AccessibilityWindowInfo;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.SurroundingText;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import org.json.JSONObject;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowAccessibilityService;
+import org.robolectric.util.ReflectionHelpers;
+
+@RunWith(RobolectricTestRunner.class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class GesturesAndKeysTest {
+    private static final String APP = "example.canvas";
+    private A11y a;
+    private RpcDispatcher rpc;
+
+    private static final class KeyConnection implements ImeEditor.Connection {
+        final List<KeyEvent> events = new ArrayList<>();
+        int selectAlls;
+
+        public SurroundingText read(int limit) { return new SurroundingText("abc", 3, 3, 0); }
+        public void selectAll() { selectAlls++; }
+        public void select(int start, int end) {}
+        public void commit(String text) {}
+        public void submit(int action) {}
+        public void sendKey(KeyEvent event) { events.add(event); }
+    }
+
+    @Before public void setup() {
+        TestApp.reset();
+        A11y.reset();
+        a = new A11y();
+        PhoneAccessibilityService.instance = a.service;
+        rpc = new RpcDispatcher(a.service);
+    }
+
+    /** Runs one RPC on a worker thread and completes each dispatched gesture on demand. */
+    private JSONObject runWithGestures(String action, JSONObject params, int expectedDispatches,
+            boolean failSecondDispatch) throws Exception {
+        FutureTask<JSONObject> task = new FutureTask<>(
+                () -> rpc.dispatch(action, params, SystemClock.uptimeMillis() + 5000, "test", 0));
+        Thread t = new Thread(task);
+        t.start();
+        ShadowAccessibilityService shadow = shadowOf(a.service);
+        int completed = 0;
+        long end = System.currentTimeMillis() + 4000;
+        while (completed < expectedDispatches && System.currentTimeMillis() < end) {
+            List<ShadowAccessibilityService.GestureDispatch> list = shadow.getGesturesDispatched();
+            if (list.size() > completed) {
+                ShadowAccessibilityService.GestureDispatch d = list.get(completed);
+                completed++;
+                if (failSecondDispatch && completed == 1) {
+                    shadow.setCanDispatchGestures(false);
+                }
+                d.callback().onCompleted(d.description());
+            } else {
+                Thread.sleep(5);
+            }
+        }
+        return task.get(5, TimeUnit.SECONDS);
+    }
+
+    private static float[] pathEnd(GestureDescription.StrokeDescription s, boolean end) {
+        PathMeasure pm = new PathMeasure(s.getPath(), false);
+        float[] pos = new float[2];
+        if (pm.getLength() == 0f) {
+            android.graphics.RectF bounds = new android.graphics.RectF();
+            s.getPath().computeBounds(bounds, true);
+            pos[0] = bounds.left;
+            pos[1] = bounds.top;
+            return pos;
+        }
+        pm.getPosTan(end ? pm.getLength() : 0f, pos, null);
+        return pos;
+    }
+
+    @Test public void doubleClickDispatchesTwoTimedStrokesAndRejectsLongClickConflict() throws Exception {
+        Node btn = Node.of(APP, "Button", 40, 100, 140, 160).text("Photo").click();
+        a.app("Gallery", Node.of(APP, "FrameLayout", 0, 0, 320, 470).add(btn));
+        a.service.captureScreen(new JSONObject());
+
+        JSONObject conflict = rpc.dispatch("click", new JSONObject()
+                .put("x", 90).put("y", 130).put("long_click", true).put("double_click", true)
+                .put("return_tree", false), SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("not_sent", conflict.getString("outcome"));
+        assertEquals("invalid_args", conflict.getString("error_code"));
+
+        JSONObject res = runWithGestures("click", new JSONObject()
+                .put("text", "Photo").put("double_click", true).put("return_tree", false), 1, false);
+        assertEquals(res.toString(), "sent", res.getString("outcome"));
+        assertEquals("gesture_double_tap", res.getString("method"));
+        assertEquals(90, res.getInt("x"));
+        assertEquals(130, res.getInt("y"));
+
+        List<ShadowAccessibilityService.GestureDispatch> list = shadowOf(a.service).getGesturesDispatched();
+        assertEquals(1, list.size());
+        GestureDescription gd = list.get(0).description();
+        assertEquals(2, gd.getStrokeCount());
+        GestureDescription.StrokeDescription s1 = gd.getStroke(0);
+        GestureDescription.StrokeDescription s2 = gd.getStroke(1);
+        assertEquals(0L, s1.getStartTime());
+        assertEquals(60L, s1.getDuration());
+        // Gap between stroke 1 up (60ms) and stroke 2 down (140ms) is 80ms: inside [40ms, 300ms].
+        assertEquals(140L, s2.getStartTime());
+        assertEquals(60L, s2.getDuration());
+        assertEquals(90f, pathEnd(s1, false)[0], 0.5f);
+        assertEquals(130f, pathEnd(s1, false)[1], 0.5f);
+        assertEquals(90f, pathEnd(s2, false)[0], 0.5f);
+        assertEquals(130f, pathEnd(s2, false)[1], 0.5f);
+    }
+
+    @Test public void dragImmediateAndLongPressContinuedStroke() throws Exception {
+        Node item1 = Node.of(APP, "TextView", 20, 40, 280, 100).text("First");
+        Node item2 = Node.of(APP, "TextView", 20, 220, 280, 280).text("Third");
+        a.app("List", Node.of(APP, "RecyclerView", 0, 0, 320, 470).add(item1).add(item2));
+
+        // 1. Immediate drag (hold_ms = 0): single stroke.
+        JSONObject immediate = runWithGestures("drag", new JSONObject()
+                .put("x1", 50).put("y1", 70).put("x2", 250).put("y2", 70)
+                .put("hold_ms", 0).put("duration_ms", 250).put("return_tree", false), 1, false);
+        assertEquals(immediate.toString(), "sent", immediate.getString("outcome"));
+        assertEquals("gesture_drag", immediate.getString("method"));
+        assertEquals(0, immediate.getInt("hold_ms"));
+        List<ShadowAccessibilityService.GestureDispatch> list = shadowOf(a.service).getGesturesDispatched();
+        assertEquals(1, list.size());
+        GestureDescription.StrokeDescription moveOnly = list.get(0).description().getStroke(0);
+        assertFalse(moveOnly.willContinue());
+        assertEquals(250L, moveOnly.getDuration());
+        assertEquals(50f, pathEnd(moveOnly, false)[0], 0.5f);
+        assertEquals(250f, pathEnd(moveOnly, true)[0], 0.5f);
+
+        // 2. Default long-press drag by selectors: two chained dispatches via continueStroke.
+        shadowOf(a.service).getGesturesDispatched().clear();
+        JSONObject longDrag = runWithGestures("drag", new JSONObject()
+                .put("from", new JSONObject().put("text", "First"))
+                .put("to", new JSONObject().put("text", "Third"))
+                .put("return_tree", false), 2, false);
+        assertEquals(longDrag.toString(), "sent", longDrag.getString("outcome"));
+        assertEquals("gesture_long_drag", longDrag.getString("method"));
+        assertEquals(150, longDrag.getInt("x1"));
+        assertEquals(70, longDrag.getInt("y1"));
+        assertEquals(150, longDrag.getInt("x2"));
+        assertEquals(250, longDrag.getInt("y2"));
+        list = shadowOf(a.service).getGesturesDispatched();
+        assertEquals(2, list.size());
+        GestureDescription.StrokeDescription hold = list.get(0).description().getStroke(0);
+        GestureDescription.StrokeDescription move = list.get(1).description().getStroke(0);
+        assertTrue(hold.willContinue());
+        assertEquals(500L, hold.getDuration());
+        assertFalse(move.willContinue());
+        assertEquals(500L, move.getDuration());
+        assertEquals(150f, pathEnd(move, false)[0], 0.5f);
+        assertEquals(70f, pathEnd(move, false)[1], 0.5f);
+        assertEquals(150f, pathEnd(move, true)[0], 0.5f);
+        assertEquals(250f, pathEnd(move, true)[1], 0.5f);
+
+        // 3. If the continued move stroke is refused after hold landed, outcome MUST be unknown.
+        shadowOf(a.service).getGesturesDispatched().clear();
+        JSONObject cancelled = runWithGestures("drag", new JSONObject()
+                .put("x1", 50).put("y1", 70).put("x2", 50).put("y2", 250)
+                .put("hold_ms", 400).put("return_tree", false), 1, true);
+        assertEquals("unknown", cancelled.getString("outcome"));
+        assertEquals("gesture_cancelled", cancelled.getString("error_code"));
+    }
+
+    @Test public void dragRejectsInvalidInputsAndProtectedScreens() throws Exception {
+        a.app("Canvas", Node.of(APP, "View", 0, 0, 320, 470));
+        // Same start and end point.
+        JSONObject same = rpc.dispatch("drag", new JSONObject()
+                .put("x1", 100).put("y1", 100).put("x2", 100).put("y2", 100)
+                .put("return_tree", false), SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("not_sent", same.getString("outcome"));
+        assertEquals("invalid_args", same.getString("error_code"));
+
+        // Protected apps and DroidPod own UI are refused before gesture dispatch.
+        for (String pkg : new String[] {BridgeService.PACKAGE, "com.x8bit.bitwarden"}) {
+            a.clear().app("Protected", Node.of(pkg, "View", 0, 0, 320, 470));
+            JSONObject blocked = rpc.dispatch("drag", new JSONObject()
+                    .put("x1", 40).put("y1", 40).put("x2", 200).put("y2", 200)
+                    .put("return_tree", false), SystemClock.uptimeMillis() + 5000, "test", 0);
+            assertEquals("not_sent", blocked.getString("outcome"));
+            assertEquals(pkg.equals(BridgeService.PACKAGE) ? "protected_ui" : "blocked_app",
+                    blocked.getString("error_code"));
+        }
+        assertTrue(shadowOf(a.service).getGesturesDispatched().isEmpty());
+    }
+
+    @Test public void pinchZoomInAndZoomOutDispatchTwoFingerStrokes() throws Exception {
+        Node map = Node.of(APP, "MapView", 0, 0, 320, 470);
+        a.app("Maps", map);
+
+        // Zoom in (scale > 1): fingers move outward.
+        JSONObject zoomIn = runWithGestures("pinch", new JSONObject()
+                .put("scale", 2.0).put("return_tree", false), 1, false);
+        assertEquals(zoomIn.toString(), "sent", zoomIn.getString("outcome"));
+        assertEquals("zoom_in", zoomIn.getString("direction"));
+        GestureDescription gdIn = shadowOf(a.service).getGesturesDispatched().get(0).description();
+        assertEquals(2, gdIn.getStrokeCount());
+        float[] f1s = pathEnd(gdIn.getStroke(0), false), f1e = pathEnd(gdIn.getStroke(0), true);
+        float[] f2s = pathEnd(gdIn.getStroke(1), false), f2e = pathEnd(gdIn.getStroke(1), true);
+        double startDist = Math.hypot(f2s[0] - f1s[0], f2s[1] - f1s[1]);
+        double endDist = Math.hypot(f2e[0] - f1e[0], f2e[1] - f1e[1]);
+        assertTrue("zoom_in should spread fingers: " + startDist + " -> " + endDist, endDist > startDist);
+
+        // Zoom out (scale < 1): fingers move inward.
+        shadowOf(a.service).getGesturesDispatched().clear();
+        JSONObject zoomOut = runWithGestures("pinch", new JSONObject()
+                .put("scale", 0.5).put("return_tree", false), 1, false);
+        assertEquals(zoomOut.toString(), "sent", zoomOut.getString("outcome"));
+        assertEquals("zoom_out", zoomOut.getString("direction"));
+        GestureDescription gdOut = shadowOf(a.service).getGesturesDispatched().get(0).description();
+        assertEquals(2, gdOut.getStrokeCount());
+        f1s = pathEnd(gdOut.getStroke(0), false); f1e = pathEnd(gdOut.getStroke(0), true);
+        f2s = pathEnd(gdOut.getStroke(1), false); f2e = pathEnd(gdOut.getStroke(1), true);
+        assertTrue("zoom_out should pinch fingers together",
+                Math.hypot(f2e[0] - f1e[0], f2e[1] - f1e[1]) < Math.hypot(f2s[0] - f1s[0], f2s[1] - f1s[1]));
+
+        // scale == 1.0 is rejected, while small non-1.0 scales (1.02, 0.98) match the schema and succeed.
+        JSONObject badScale = rpc.dispatch("pinch", new JSONObject()
+                .put("scale", 1.0).put("return_tree", false), SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("invalid_args", badScale.getString("error_code"));
+        shadowOf(a.service).getGesturesDispatched().clear();
+        JSONObject smallIn = runWithGestures("pinch", new JSONObject()
+                .put("scale", 1.02).put("return_tree", false), 1, false);
+        assertEquals(smallIn.toString(), "sent", smallIn.getString("outcome"));
+        assertEquals("zoom_in", smallIn.getString("direction"));
+        shadowOf(a.service).getGesturesDispatched().clear();
+        JSONObject smallOut = runWithGestures("pinch", new JSONObject()
+                .put("scale", 0.98).put("return_tree", false), 1, false);
+        assertEquals(smallOut.toString(), "sent", smallOut.getString("outcome"));
+        assertEquals("zoom_out", smallOut.getString("direction"));
+        JSONObject corner = rpc.dispatch("pinch", new JSONObject()
+                .put("scale", 2.0).put("center_x", 5).put("center_y", 5).put("return_tree", false),
+                SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("no_pinch_area", corner.getString("error_code"));
+    }
+
+    @Test public void dragStopsBeforeMoveWhenPausedOrProtectedDuringHold() throws Exception {
+        for (boolean pauseCase : new boolean[] {true, false}) {
+            TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, false).commit();
+            a.clear().app("Canvas", Node.of(APP, "View", 0, 0, 320, 470));
+            shadowOf(a.service).getGesturesDispatched().clear();
+
+            FutureTask<JSONObject> task = new FutureTask<>(() -> rpc.dispatch("drag", new JSONObject()
+                    .put("x1", 50).put("y1", 70).put("x2", 50).put("y2", 250)
+                    .put("hold_ms", 400).put("return_tree", false),
+                    SystemClock.uptimeMillis() + 5000, "test", 0));
+            Thread t = new Thread(task);
+            t.start();
+            ShadowAccessibilityService shadow = shadowOf(a.service);
+            long end = System.currentTimeMillis() + 4000;
+            while (shadow.getGesturesDispatched().isEmpty() && System.currentTimeMillis() < end) {
+                Thread.sleep(5);
+            }
+            assertEquals(1, shadow.getGesturesDispatched().size());
+            if (pauseCase) {
+                TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, true).commit();
+            } else {
+                a.clear().app("Vault", Node.of("com.x8bit.bitwarden", "View", 0, 0, 320, 470));
+            }
+            ShadowAccessibilityService.GestureDispatch hold = shadow.getGesturesDispatched().get(0);
+            hold.callback().onCompleted(hold.description());
+
+            JSONObject res = task.get(5, TimeUnit.SECONDS);
+            assertEquals(res.toString(), "unknown", res.getString("outcome"));
+            assertEquals(pauseCase ? "paused" : "blocked_app", res.getString("error_code"));
+            // Second (move) stroke must NOT be dispatched.
+            assertEquals(1, shadow.getGesturesDispatched().size());
+        }
+    }
+
+    @Test public void pauseClearsCachedScreenshotsEvenWithoutInterveningRpc() throws Exception {
+        Node view = Node.of("com.app.one", "View", 0, 0, 320, 470);
+        a.app("AppOne", view);
+        Screenshot.ScreenContext ctx1 = new Screenshot.ScreenContext(320, 470, 0, "com.app.one", 1);
+        JSONObject pA = new JSONObject().put(RpcDispatcher.PARAM_CALLER_ID, "clientA");
+        Screenshot shotA = Screenshot.create(ctx1, pA, null);
+        ReflectionHelpers.callInstanceMethod(a.service, "recordScreenshot",
+                ReflectionHelpers.ClassParameter.from(JSONObject.class, pA),
+                ReflectionHelpers.ClassParameter.from(Screenshot.class, shotA));
+
+        BridgeService.setPaused(a.service, true);
+        BridgeService.setPaused(a.service, false);
+
+        JSONObject res = rpc.dispatch("click", new JSONObject()
+                .put(RpcDispatcher.PARAM_CALLER_ID, "clientA")
+                .put("x", 100).put("y", 100)
+                .put("coord_space", "screenshot").put("screenshot_id", shotA.id)
+                .put("return_tree", false), SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("not_sent", res.getString("outcome"));
+        assertEquals("no_screenshot", res.getString("error_code"));
+    }
+
+    @Test @Config(sdk = 33) public void screenshotRejectsContextChangeDuringAsyncCapture() throws Exception {
+        // Subclass PhoneAccessibilityService to switch the active app while takeScreenshot is in flight.
+        PhoneAccessibilityService svc = org.robolectric.Robolectric
+                .buildService(MidCaptureSwitchService.class).create().get();
+        MidCaptureSwitchService msvc = (MidCaptureSwitchService) svc;
+        msvc.setupWindows("com.app.one", "com.app.two");
+        PhoneAccessibilityService.instance = svc;
+        RpcDispatcher localRpc = new RpcDispatcher(svc);
+
+        JSONObject p = new JSONObject().put(RpcDispatcher.PARAM_CALLER_ID, "c1");
+        JSONObject res = localRpc.dispatch("screenshot", p, SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals(res.toString(), "stale_screenshot", res.optString("error_code"));
+        assertFalse(res.has("base64"));
+        // Stale capture must not have been recorded in the caller's screenshot cache.
+        assertNull(ReflectionHelpers.callInstanceMethod(svc, "lastScreenshotFor",
+                ReflectionHelpers.ClassParameter.from(JSONObject.class, p)));
+    }
+
+    public static final class MidCaptureSwitchService extends PhoneAccessibilityService {
+        private List<AccessibilityWindowInfo> afterWindows;
+        private android.view.accessibility.AccessibilityNodeInfo afterRoot;
+
+        void setupWindows(String beforePkg, String afterPkg) {
+            A11y before = new A11y();
+            before.app("Before", Node.of(beforePkg, "View", 0, 0, 320, 470));
+            shadowOf(this).setWindows(before.service.getWindows());
+            shadowOf(this).setRootInActiveWindow(before.service.getRootInActiveWindow());
+
+            A11y after = new A11y();
+            after.app("After", Node.of(afterPkg, "View", 0, 0, 320, 470));
+            afterWindows = after.service.getWindows();
+            afterRoot = after.service.getRootInActiveWindow();
+        }
+
+        @Override
+        android.graphics.Bitmap screenshotBitmap(ScreenshotResult screenshot, Screenshot shot) {
+            android.hardware.HardwareBuffer hb = screenshot.getHardwareBuffer();
+            if (hb != null) hb.close();
+            return android.graphics.Bitmap.createBitmap(320, 470, android.graphics.Bitmap.Config.ARGB_8888);
+        }
+
+        @Override
+        public void takeScreenshot(int displayId, java.util.concurrent.Executor executor,
+                TakeScreenshotCallback callback) {
+            shadowOf(this).setWindows(afterWindows);
+            shadowOf(this).setRootInActiveWindow(afterRoot);
+            super.takeScreenshot(displayId, executor, callback);
+        }
+    }
+
+    @Test public void perCallerScreenshotIsolationAndStaleAppCheck() throws Exception {
+        Node view = Node.of("com.app.one", "View", 0, 0, 320, 470);
+        a.app("AppOne", view);
+        Screenshot.ScreenContext ctx1 = new Screenshot.ScreenContext(320, 470, 0, "com.app.one", 1);
+        JSONObject pA = new JSONObject().put(RpcDispatcher.PARAM_CALLER_ID, "clientA");
+        JSONObject pB = new JSONObject().put(RpcDispatcher.PARAM_CALLER_ID, "clientB");
+        Screenshot shotA = Screenshot.create(ctx1, pA, null);
+        Screenshot shotB = Screenshot.create(ctx1, pB, null);
+        ReflectionHelpers.callInstanceMethod(a.service, "recordScreenshot",
+                ReflectionHelpers.ClassParameter.from(JSONObject.class, pA),
+                ReflectionHelpers.ClassParameter.from(Screenshot.class, shotA));
+        ReflectionHelpers.callInstanceMethod(a.service, "recordScreenshot",
+                ReflectionHelpers.ClassParameter.from(JSONObject.class, pB),
+                ReflectionHelpers.ClassParameter.from(Screenshot.class, shotB));
+
+        // Client A's screenshot still works even after Client B captured its own.
+        JSONObject clickA = runWithGestures("click", new JSONObject()
+                .put(RpcDispatcher.PARAM_CALLER_ID, "clientA")
+                .put("x", 100).put("y", 100)
+                .put("coord_space", "screenshot").put("screenshot_id", shotA.id)
+                .put("return_tree", false), 1, false);
+        assertEquals(clickA.toString(), "sent", clickA.getString("outcome"));
+
+        // Switching foreground app invalidates Client A's screenshot.
+        a.clear().app("AppTwo", Node.of("com.app.two", "View", 0, 0, 320, 470));
+        JSONObject stale = rpc.dispatch("click", new JSONObject()
+                .put(RpcDispatcher.PARAM_CALLER_ID, "clientA")
+                .put("x", 100).put("y", 100)
+                .put("coord_space", "screenshot").put("screenshot_id", shotA.id)
+                .put("return_tree", false), SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("not_sent", stale.getString("outcome"));
+        assertEquals("stale_screenshot", stale.getString("error_code"));
+    }
+
+    private void bindEditor(String pkg, int inputType, KeyConnection conn) {
+        EditorInfo info = new EditorInfo();
+        info.packageName = pkg;
+        info.inputType = inputType;
+        ReflectionHelpers.setField(a.service, "currentEditor", new ImeEditor(info, conn));
+    }
+
+    @Test @Config(sdk = {33, 35}) public void pressKeySendsEditorKeysAndGlobalDpad() throws Exception {
+        KeyConnection conn = new KeyConnection();
+        a.window(AccessibilityWindowInfo.TYPE_INPUT_METHOD, "Keyboard",
+                new Rect(0, 300, 320, 470), Node.of("ime", "Keyboard", 0, 300, 320, 470));
+        Node field = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus().text("hello");
+        a.app("Editor", field);
+        ReflectionHelpers.callInstanceMethod(field.info, "setSealed",
+                ReflectionHelpers.ClassParameter.from(boolean.class, true));
+        bindEditor(APP, InputType.TYPE_CLASS_TEXT, conn);
+
+        // Repeat backspace 3 times -> 6 KeyEvents (DOWN+UP x3).
+        JSONObject bs = rpc.dispatch("key", new JSONObject()
+                .put("key", "backspace").put("repeat", 3).put("return_tree", false),
+                SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals(bs.toString(), "sent", bs.getString("outcome"));
+        assertEquals("ime_key", bs.getString("method"));
+        assertEquals(3, bs.getInt("sent_count"));
+        assertEquals(6, conn.events.size());
+        assertEquals(KeyEvent.KEYCODE_DEL, conn.events.get(0).getKeyCode());
+        assertEquals(KeyEvent.ACTION_DOWN, conn.events.get(0).getAction());
+        assertEquals(KeyEvent.ACTION_UP, conn.events.get(1).getAction());
+
+        // select_all calls context menu action, rejects repeat > 1.
+        JSONObject badRepeat = rpc.dispatch("key", new JSONObject()
+                .put("key", "select_all").put("repeat", 2).put("return_tree", false),
+                SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("invalid_args", badRepeat.getString("error_code"));
+        JSONObject selAll = rpc.dispatch("key", new JSONObject()
+                .put("key", "select_all").put("return_tree", false),
+                SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("sent", selAll.getString("outcome"));
+        assertEquals("ime_context_action", selAll.getString("method"));
+        assertEquals(1, conn.selectAlls);
+
+        // Without an editor, dpad_down uses GLOBAL_ACTION_DPAD_DOWN, while backspace fails with no_focused_field.
+        ReflectionHelpers.setField(a.service, "currentEditor", null);
+        Node menu = Node.of(APP, "View", 0, 0, 320, 470);
+        a.clear().app("Menu", menu);
+        ReflectionHelpers.callInstanceMethod(menu.info, "setSealed",
+                ReflectionHelpers.ClassParameter.from(boolean.class, true));
+        JSONObject noField = rpc.dispatch("key", new JSONObject()
+                .put("key", "backspace").put("return_tree", false),
+                SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("not_sent", noField.getString("outcome"));
+        assertEquals("no_focused_field", noField.getString("error_code"));
+
+        JSONObject dpad = rpc.dispatch("key", new JSONObject()
+                .put("key", "dpad_down").put("return_tree", false),
+                SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals(dpad.toString(), "sent", dpad.getString("outcome"));
+        assertEquals("global_dpad", dpad.getString("method"));
+        assertTrue(shadowOf(a.service).getGlobalActionsPerformed()
+                .contains(AccessibilityService.GLOBAL_ACTION_DPAD_DOWN));
+    }
+
+    @Test @Config(sdk = 33) public void pressKeyBlocksPasswordAndProtectedApps() throws Exception {
+        KeyConnection conn = new KeyConnection();
+        Node pw = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus().password();
+        a.app("Login", pw);
+        ReflectionHelpers.callInstanceMethod(pw.info, "setSealed",
+                ReflectionHelpers.ClassParameter.from(boolean.class, true));
+        bindEditor(APP, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, conn);
+
+        JSONObject pwRes = rpc.dispatch("key", new JSONObject()
+                .put("key", "backspace").put("return_tree", false),
+                SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("not_sent", pwRes.getString("outcome"));
+        assertEquals("ime_password", pwRes.getString("error_code"));
+        assertTrue(conn.events.isEmpty());
+
+        // Custom password editor (no editable node in tree) must ALSO refuse D-pad keys.
+        Node canvas = Node.of(APP, "Canvas", 0, 0, 320, 470);
+        a.clear().app("CustomLogin", canvas);
+        ReflectionHelpers.callInstanceMethod(canvas.info, "setSealed",
+                ReflectionHelpers.ClassParameter.from(boolean.class, true));
+        bindEditor(APP, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, conn);
+        for (String k : new String[] {"dpad_center", "dpad_down", "enter"}) {
+            JSONObject dpadPw = rpc.dispatch("key", new JSONObject()
+                    .put("key", k).put("return_tree", false),
+                    SystemClock.uptimeMillis() + 5000, "test", 0);
+            assertEquals(k, "not_sent", dpadPw.getString("outcome"));
+            assertEquals(k, "ime_password", dpadPw.getString("error_code"));
+        }
+        assertTrue(conn.events.isEmpty());
+        assertTrue(shadowOf(a.service).getGlobalActionsPerformed().isEmpty());
+
+        // D-pad keys are also refused on DroidPod's own UI and Sensitive Apps.
+        ReflectionHelpers.setField(a.service, "currentEditor", null);
+        for (String pkg : new String[] {BridgeService.PACKAGE, "com.x8bit.bitwarden"}) {
+            a.clear().app("Protected", Node.of(pkg, "View", 0, 0, 320, 470));
+            JSONObject blocked = rpc.dispatch("key", new JSONObject()
+                    .put("key", "dpad_center").put("return_tree", false),
+                    SystemClock.uptimeMillis() + 5000, "test", 0);
+            assertEquals("not_sent", blocked.getString("outcome"));
+            assertEquals(pkg.equals(BridgeService.PACKAGE) ? "protected_ui" : "blocked_app",
+                    blocked.getString("error_code"));
+        }
+        assertTrue(shadowOf(a.service).getGlobalActionsPerformed().isEmpty());
+    }
+
+    @Test @Config(sdk = 32) public void pressKeyUnsupportedBeforeAndroid13() throws Exception {
+        a.app("Editor", Node.of(APP, "View", 0, 0, 320, 470));
+        JSONObject res = rpc.dispatch("key", new JSONObject()
+                .put("key", "enter").put("return_tree", false),
+                SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("not_sent", res.getString("outcome"));
+        assertEquals("unsupported", res.getString("error_code"));
+    }
+
+    @Test @Config(sdk = 33) public void globalActionsQuickSettingsAndDismissNotifications() throws Exception {
+        a.app("Home", Node.of(APP, "View", 0, 0, 320, 470));
+        JSONObject qs = rpc.dispatch("global_action", new JSONObject()
+                .put("action", "quick_settings").put("return_tree", false),
+                SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("sent", qs.getString("outcome"));
+        JSONObject dismiss = rpc.dispatch("global_action", new JSONObject()
+                .put("action", "dismiss_notifications").put("return_tree", false),
+                SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("sent", dismiss.getString("outcome"));
+        List<Integer> performed = shadowOf(a.service).getGlobalActionsPerformed();
+        assertTrue(performed.contains(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS));
+        assertTrue(performed.contains(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE));
+    }
+
+    @Test @Config(sdk = 30) public void dismissNotificationsUnsupportedOnApi30() throws Exception {
+        a.app("Home", Node.of(APP, "View", 0, 0, 320, 470));
+        JSONObject dismiss = rpc.dispatch("global_action", new JSONObject()
+                .put("action", "dismiss_notifications").put("return_tree", false),
+                SystemClock.uptimeMillis() + 5000, "test", 0);
+        assertEquals("not_sent", dismiss.getString("outcome"));
+        assertEquals("unsupported", dismiss.getString("error_code"));
+    }
+}

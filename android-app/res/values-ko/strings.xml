@@ -420,4 +420,45 @@
     <plurals name="activity_steps">
         <item quantity="other">%1$d단계</item>
     </plurals>
+
+    <!-- Updates of DroidPod itself -->
+    <string name="update_available_title">DroidPod %1$s 버전이 나왔습니다</string>
+    <string name="update_available_detail">지금 버전은 %1$s입니다. 업데이트는 약 40MB이며, 페어링, 설정, 권한은 그대로 유지됩니다. 연결된 에이전트는 1분쯤 끊깁니다.</string>
+    <string name="update_downloading">내려받는 중… %1$d%%</string>
+    <string name="update_installing">설치하는 중… DroidPod가 저절로 다시 시작됩니다.</string>
+    <string name="update_waiting">Android가 설치를 확인해 달라고 합니다.</string>
+    <string name="update_not_official">이 앱은 정식 릴리스와 서명이 달라 스스로 업데이트할 수 없습니다.</string>
+    <string name="update_error_download">내려받지 못했습니다. 연결을 확인하고 다시 시도하세요.</string>
+    <string name="update_error_no_apk">이 릴리스에는 아직 이 폰에 맞는 파일이 없습니다. 나중에 다시 시도하세요.</string>
+    <string name="update_error_verify">내려받은 파일이 진짜 DroidPod 새 버전이 아니어서 설치하지 않았습니다.</string>
+    <string name="update_error_storage">업데이트할 저장 공간이 부족합니다.</string>
+    <string name="update_error_declined">설치를 확인하지 않아 업데이트하지 않았습니다.</string>
+    <string name="update_error_cancelled">에이전트의 접근 권한이 끝나 에이전트가 시작한 업데이트를 멈췄습니다.</string>
+    <string name="update_error_install">Android가 업데이트를 설치하지 않았습니다. 지금 버전은 계속 작동합니다.</string>
+    <string name="update_status_checking">새 버전을 확인하는 중…</string>
+    <string name="update_status_failed">GitHub에 연결하지 못해 새 버전을 확인하지 못했습니다.</string>
+    <string name="update_status_current">최신 버전(%1$s)입니다. %2$s에 확인했습니다.</string>
+    <string name="update_status_never">지금 버전은 %1$s입니다. 아직 확인하지 않았습니다.</string>
+    <string name="action_update">업데이트</string>
+    <string name="action_continue">계속</string>
+    <string name="action_retry">다시 시도</string>
+    <string name="action_check_now">지금 확인</string>
+    <string name="action_release_page">릴리스 페이지</string>
+    <string name="settings_updates_title">업데이트</string>
+    <string name="update_version_label">DroidPod 버전</string>
+    <string name="update_checks_title">새 버전 확인</string>
+    <string name="update_checks_desc">하루에 한 번 GitHub에 최신 릴리스를 묻습니다. GitHub는 이 폰의 IP 주소만 볼 수 있습니다.</string>
+    <string name="update_agents_title">에이전트가 업데이트하도록 허용</string>
+    <string name="update_agents_desc">폰을 제어할 수 있는 에이전트가 새 버전 소식을 듣고 설치할 수 있습니다. 항상 최신 공식 릴리스만 설치되며, 다른 파일은 고를 수 없습니다.</string>
+    <string name="update_permission_title">업데이트 설치 권한</string>
+    <string name="update_permission_desc">Android에서 DroidPod의 앱 설치를 허용해야 합니다. DroidPod는 자신의 업데이트만 설치합니다.</string>
+    <string name="dialog_update_permission_message">처음 한 번은 Android에서 DroidPod의 앱 설치를 허용해야 합니다. DroidPod는 자신의 업데이트만 설치합니다. 다음 화면에서 허용한 뒤 돌아와 업데이트를 다시 누르세요.</string>
+    <string name="channel_updates_name">DroidPod 업데이트</string>
+    <string name="channel_updates_desc">DroidPod 새 버전과 업데이트 완료 알림</string>
+    <string name="update_available_body">DroidPod를 열어 업데이트하세요.</string>
+    <string name="update_done_title">DroidPod가 %1$s 버전으로 업데이트되었습니다</string>
+    <string name="update_done_body">페어링, 설정, 권한은 그대로 유지됩니다.</string>
+    <string name="update_confirm_title">DroidPod 업데이트를 확인하세요</string>
+    <string name="update_confirm_body">에이전트가 시작했으며 Android가 확인을 기다립니다. DroidPod를 열고 계속을 누르세요.</string>
+    <string name="activity_tool_update">DroidPod 업데이트</string>
 </resources>

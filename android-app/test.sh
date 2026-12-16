@@ -44,6 +44,7 @@ javac -encoding UTF-8 -Xlint:-options -d "$OUT" \
   "$PKG/StatusIssues.java" \
   "$PKG/TsEvents.java" \
   "$PKG/UiStrings.java" \
+  "$PKG/UpdateRules.java" \
   $(find "$DIR/test" -name "*.java")
 java -ea -Ddroidpod.res.dir="$DIR/res" -cp "$OUT" me.hyunseob.droidpod.Tests
 

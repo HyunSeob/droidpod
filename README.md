@@ -152,13 +152,16 @@ and can request a screenshot when it needs visual context.
   and password manager apps by default. Add your own bank, messenger or work apps under
   **Protected apps** on the Home tab. It cannot identify a banking website in a browser.
 - **Webhooks are optional.** Enabling one sends notification content to the destination you configure.
+- **Updates come from GitHub Releases.** DroidPod checks for a new version once a day and installs it
+  from the app, or when an agent with control access asks for it. It accepts only a newer DroidPod
+  signed with the same key. Both the check and updates by agents can be switched off in **Settings → Updates**.
 
 ## Documentation
 
 | Guide | Contents |
 | --- | --- |
-| [Setup and troubleshooting](docs/setup.md) | Permissions, Tailscale policy, client setup and Device Flow |
-| [MCP tools](docs/tools.md) | All 20 tools, selectors, list reading, scripts, screen trees, action results and safety checks |
+| [Setup and troubleshooting](docs/setup.md) | Permissions, Tailscale policy, client setup, Device Flow and updates |
+| [MCP tools](docs/tools.md) | All 21 tools, selectors, list reading, scripts, screen trees, action results and safety checks |
 | [Notification webhook](docs/webhook.md) | App filters, payloads and signature verification |
 | [Security and privacy](docs/security.md) | OAuth scopes, pairing, token lifetime and data protection |
 | [Development](docs/development.md) | Architecture, tests, APK builds, signing and releases |

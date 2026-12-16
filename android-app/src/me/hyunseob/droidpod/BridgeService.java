@@ -207,6 +207,7 @@ public class BridgeService extends Service {
             PhoneAccessibilityService.releaseScreenHold();
             PhoneAccessibilityService.hideOverlayNow();
             PhoneAccessibilityService.clearScreenshotsNow();
+            Updater.cancelAgentUpdate(null);
         }
         BridgeService svc = instance;
         if (svc != null) svc.postStatus();
@@ -270,11 +271,13 @@ public class BridgeService extends Service {
         registerPowerReceivers();
         startLocalRpcServer();
         supervisor.startTsFunnelSupervisor();
+        Updater.onServiceStart(this);
         // Periodically sync Tailscale health & battery/data restrictions in the
         // background so alerts surface even when the user hasn't opened the app.
         monitorScheduler.scheduleWithFixedDelay(() -> {
             if (!running) return;
             ControlClient.syncControl(getApplicationContext());
+            Updater.checkIfDue(getApplicationContext());
         }, 1, 5, TimeUnit.MINUTES);
         refreshAlertNotification(this);
     }
@@ -329,6 +332,9 @@ public class BridgeService extends Service {
             if (!sp.getBoolean(Prefs.KEY_SETUP_COMPLETED, false)) return;
 
             int reason = latest.getReason();
+            // Android 11 ends the app itself when the owner lets it install its updates.
+            String why = latest.getDescription();
+            if (why != null && why.startsWith("REQUEST_INSTALL_PACKAGES")) return;
             if (reason == ApplicationExitInfo.REASON_LOW_MEMORY) {
                 BridgeState.update(bs -> bs.recentBackgroundKillNotice = BridgeState.BG_KILL_LOW_MEMORY);
             } else if (reason == ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE
@@ -430,6 +436,9 @@ public class BridgeService extends Service {
                     JSONObject result = rpc.dispatch(action, params, SystemClock.uptimeMillis() + budget, callerName, leaseTtlMs);
                     resp.put("ok", true);
                     resp.put("result", result);
+                    // tsfunnel passes it on to the client, next to a result.
+                    JSONObject update = Updater.noticeJson(this);
+                    if (update != null) resp.put("update_notice", update);
                 } catch (Exception e) {
                     resp.put("ok", false);
                     resp.put("error_code", "bad_request");
@@ -472,10 +481,11 @@ public class BridgeService extends Service {
                     ALERT_CHANNEL_ID, getString(R.string.channel_alerts_name), NotificationManager.IMPORTANCE_DEFAULT);
             alerts.setDescription(getString(R.string.channel_alerts_desc));
             nm.createNotificationChannel(alerts);
+            Updater.createChannel(this, nm);
         }
     }
 
-    private static PendingIntent launchMainIntent(Context ctx) {
+    static PendingIntent launchMainIntent(Context ctx) {
         Intent open = new Intent(ctx, MainActivity.class);
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return PendingIntent.getActivity(ctx, 0, open,

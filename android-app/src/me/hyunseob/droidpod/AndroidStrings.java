@@ -149,6 +149,28 @@ final class AndroidStrings implements UiStrings {
             case ALERT_BG_KILL_TITLE: return R.string.alert_bg_kill_title;
             case NOTICE_BG_KILL_LOW_MEMORY: return R.string.notice_bg_kill_low_memory;
             case NOTICE_BG_KILL_GENERIC: return R.string.notice_bg_kill_generic;
+            case UPDATE_AVAILABLE_TITLE: return R.string.update_available_title;
+            case UPDATE_AVAILABLE_DETAIL: return R.string.update_available_detail;
+            case UPDATE_DOWNLOADING: return R.string.update_downloading;
+            case UPDATE_INSTALLING: return R.string.update_installing;
+            case UPDATE_WAITING: return R.string.update_waiting;
+            case UPDATE_NOT_OFFICIAL: return R.string.update_not_official;
+            case UPDATE_ERROR_DOWNLOAD: return R.string.update_error_download;
+            case UPDATE_ERROR_NO_APK: return R.string.update_error_no_apk;
+            case UPDATE_ERROR_VERIFY: return R.string.update_error_verify;
+            case UPDATE_ERROR_STORAGE: return R.string.update_error_storage;
+            case UPDATE_ERROR_DECLINED: return R.string.update_error_declined;
+            case UPDATE_ERROR_CANCELLED: return R.string.update_error_cancelled;
+            case UPDATE_ERROR_INSTALL: return R.string.update_error_install;
+            case UPDATE_STATUS_CHECKING: return R.string.update_status_checking;
+            case UPDATE_STATUS_FAILED: return R.string.update_status_failed;
+            case UPDATE_STATUS_CURRENT: return R.string.update_status_current;
+            case UPDATE_STATUS_NEVER: return R.string.update_status_never;
+            case ACTION_UPDATE: return R.string.action_update;
+            case ACTION_CONTINUE: return R.string.action_continue;
+            case ACTION_RETRY: return R.string.action_retry;
+            case ACTION_CHECK_NOW: return R.string.action_check_now;
+            case ACTION_RELEASE_PAGE: return R.string.action_release_page;
         }
         throw new IllegalArgumentException("Unhandled key: " + key);
     }

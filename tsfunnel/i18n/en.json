@@ -10,7 +10,7 @@
   "label_permissions": "Permissions",
   "scope_choose_label": "Access to grant",
   "scope_full_title": "Read and control",
-  "scope_full_desc": "Read the screen, installed apps and notifications, and tap, type, open apps, or reply.",
+  "scope_full_desc": "Read the screen, installed apps and notifications, and tap, type, open apps, reply, or update DroidPod.",
   "scope_read_title": "Read only",
   "scope_read_desc": "Read the screen, installed apps and notifications only; cannot tap, type, open apps, or reply.",
   "device_verify_warning": "Only approve a request you started. Check that the request code above matches the one in your agent.",

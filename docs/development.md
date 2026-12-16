@@ -89,8 +89,8 @@ fields, error codes, the script API, the OAuth endpoints or the webhook payload.
 stable enough to promise, and after testing on more than a few devices.
 
 **Releasing.** Merging to `main` releases nothing. Collect changes, then release when there is something worth
-asking people to install; release an urgent fix right away. Updates are manual for users: the app does not
-announce new versions.
+asking people to install; release an urgent fix right away. Phones look for a new release once a day and offer it
+to the owner and to paired agents, so a release starts spreading at once.
 
 1. See what changed since the last release. `contract/` records what tools accept; result fields show up in the
    golden files.
@@ -115,6 +115,17 @@ it again: a version that is not fully published is published as it is, without a
 merged pull requests and any commit made without one, so write titles that a user can understand.
 
 Fixes go into the next release only; older versions get no updates of their own.
+
+**What installed apps rely on.** `Updater` and `UpdateRules` in the app read releases without asking an API, so
+these must stay as they are, or phones already out there stop finding updates:
+
+- The newest full release is at `releases/latest` and its tag is `vX.Y.Z`.
+- It holds `droidpod-<tag>.apk`, `droidpod-<tag>-armeabi-v7a.apk` and `SHA256SUMS.txt`, which lists both.
+- `versionName` is the tag without `v`, and `versionCode` is higher than in every earlier release.
+- It is signed with the same key, whose certificate is `UpdateRules.RELEASE_CERT`. Android installs an update
+  only over the same signature, so without that key no installed copy can be updated: keep a backup of it.
+
+A copy signed with any other key, such as your own build, shows that it cannot update itself.
 
 **CI and signing.** [`ci.yml`](../.github/workflows/ci.yml) vets, tests and builds both `arm64-v8a` and
 `armeabi-v7a` APKs on every push and pull request to `main`. [`release.yml`](../.github/workflows/release.yml)

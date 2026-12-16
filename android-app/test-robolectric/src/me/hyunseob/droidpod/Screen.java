@@ -77,7 +77,7 @@ final class Screen {
 
     private String dump() {
         // The version is the only text on the screen that changes with a release.
-        return ScreenDump.of(activity).replace("DroidPod v" + version(), "DroidPod v<version>");
+        return ScreenDump.of(activity).replace(version(), "<version>");
     }
 
     /** Says what the test changes outside the app, in the transcript. */

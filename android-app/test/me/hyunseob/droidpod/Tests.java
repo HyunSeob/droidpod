@@ -11,6 +11,7 @@ public final class Tests {
         OperationLogTest.run();
         BridgeStateTest.run();
         RulesTest.run();
+        UpdateRulesTest.run();
         MainUiTest.run();
         SelectorTest.run();
         ListMergeTest.run();

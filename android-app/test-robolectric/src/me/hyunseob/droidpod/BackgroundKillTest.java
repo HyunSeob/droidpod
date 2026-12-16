@@ -1,6 +1,8 @@
 package me.hyunseob.droidpod;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.ActivityManager;
@@ -40,6 +42,14 @@ public class BackgroundKillTest {
         startAfter(ApplicationExitInfo.REASON_OTHER, "too many wakeups");
         assertEquals(BridgeState.BG_KILL_GENERIC, BridgeState.get().recentBackgroundKillNotice);
         assertEquals(ctx.getString(R.string.notice_bg_kill_generic), alert());
+    }
+
+    /** Android 11 ends the app when the owner allows it to install its updates. */
+    @Test
+    public void allowingUpdatesIsNotReportedAsAKill() {
+        startAfter(ApplicationExitInfo.REASON_OTHER, "REQUEST_INSTALL_PACKAGES changed.");
+        assertTrue(BridgeState.get().recentBackgroundKillNotice.isEmpty());
+        assertNull(alert());
     }
 
     /** The parts of onCreate that look back at the last process. */

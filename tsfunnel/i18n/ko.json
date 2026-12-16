@@ -10,7 +10,7 @@
   "label_permissions": "권한",
   "scope_choose_label": "허용할 권한",
   "scope_full_title": "읽기 및 제어",
-  "scope_full_desc": "화면·설치된 앱 목록·알림을 읽고 탭, 입력, 앱 열기, 답장까지 할 수 있습니다.",
+  "scope_full_desc": "화면·설치된 앱 목록·알림을 읽고 탭, 입력, 앱 열기, 답장, DroidPod 업데이트까지 할 수 있습니다.",
   "scope_read_title": "읽기 전용",
   "scope_read_desc": "화면·설치된 앱 목록·알림만 읽을 수 있으며 탭, 입력, 앱 열기, 답장은 차단됩니다.",
   "device_verify_warning": "직접 시작한 요청만 승인하세요. 위의 요청 코드가 에이전트에 표시된 코드와 일치하는지 확인하세요.",

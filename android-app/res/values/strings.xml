@@ -433,4 +433,45 @@
         <item quantity="one">%1$d step</item>
         <item quantity="other">%1$d steps</item>
     </plurals>
+
+    <!-- Updates of DroidPod itself -->
+    <string name="update_available_title">DroidPod %1$s is available</string>
+    <string name="update_available_detail">This phone has %1$s. The update is about 40 MB. Pairing, settings and permissions stay, and connected agents drop for about a minute.</string>
+    <string name="update_downloading">Downloading… %1$d%%</string>
+    <string name="update_installing">Installing… DroidPod restarts by itself.</string>
+    <string name="update_waiting">Android asks you to confirm the installation.</string>
+    <string name="update_not_official">This copy is not signed like the releases, so it cannot update itself.</string>
+    <string name="update_error_download">The download failed. Check the connection and try again.</string>
+    <string name="update_error_no_apk">This release has no file for this phone yet. Try again later.</string>
+    <string name="update_error_verify">The downloaded file is not a genuine newer DroidPod, so it was not installed.</string>
+    <string name="update_error_storage">There is not enough free space for the update.</string>
+    <string name="update_error_declined">The installation was not confirmed.</string>
+    <string name="update_error_cancelled">The update an agent had started was stopped, because its access ended.</string>
+    <string name="update_error_install">Android did not install the update. The current version keeps working.</string>
+    <string name="update_status_checking">Checking for a new version…</string>
+    <string name="update_status_failed">Could not reach GitHub to check for a new version.</string>
+    <string name="update_status_current">%1$s is the latest version. Checked %2$s.</string>
+    <string name="update_status_never">This phone has %1$s. No check yet.</string>
+    <string name="action_update">Update</string>
+    <string name="action_continue">Continue</string>
+    <string name="action_retry">Try again</string>
+    <string name="action_check_now">Check now</string>
+    <string name="action_release_page">Releases</string>
+    <string name="settings_updates_title">Updates</string>
+    <string name="update_version_label">DroidPod version</string>
+    <string name="update_checks_title">Look for new versions</string>
+    <string name="update_checks_desc">Asks GitHub once a day which release is the latest. GitHub sees this phone\'s IP address and nothing else about it.</string>
+    <string name="update_agents_title">Let agents update DroidPod</string>
+    <string name="update_agents_desc">An agent that may control the phone hears about a new version and can install it. It always gets the latest official release and cannot pick another file.</string>
+    <string name="update_permission_title">Permission to install updates</string>
+    <string name="update_permission_desc">Android has to let DroidPod install apps. DroidPod installs only its own updates.</string>
+    <string name="dialog_update_permission_message">Android has to let DroidPod install apps once. DroidPod installs only its own updates. Switch it on in the next screen, come back and tap Update again.</string>
+    <string name="channel_updates_name">DroidPod Updates</string>
+    <string name="channel_updates_desc">New versions of DroidPod and finished updates</string>
+    <string name="update_available_body">Open DroidPod to update it.</string>
+    <string name="update_done_title">DroidPod is now %1$s</string>
+    <string name="update_done_body">Pairing, settings and permissions were kept.</string>
+    <string name="update_confirm_title">Confirm the DroidPod update</string>
+    <string name="update_confirm_body">An agent started it, and Android wants your OK. Open DroidPod and tap Continue.</string>
+    <string name="activity_tool_update">Updated DroidPod</string>
 </resources>

@@ -36,10 +36,10 @@ final class RpcDispatcher {
     static final String PARAM_CALLER_ID = "_caller_id";
     private static final Set<String> MUTATING = new HashSet<>(Arrays.asList(
             "click", "type", "scroll", "drag", "pinch", "key", "global_action", "open_app", "open_url",
-            "reply_notification", "read_list"));
+            "reply_notification", "read_list", "update"));
     private static final Set<String> OVERLAY_ACTIONS = new HashSet<>(Arrays.asList(
             "get_tree", "screenshot", "wait", "click", "type", "scroll", "drag", "pinch", "key", "global_action",
-            "open_app", "open_url", "read_list"));
+            "open_app", "open_url", "read_list", "update"));
 
     /** Actions that capture or touch whatever is on screen right now. */
     private static final Set<String> SCREEN_INPUTS = new HashSet<>(Arrays.asList(
@@ -49,7 +49,7 @@ final class RpcDispatcher {
             "paused", "screen_off", "device_locked", "blocked_app", "protected_ui", "blocked_notification"));
     private static final Set<String> BLOCKED_SCHEMES = new HashSet<>(Arrays.asList(
             "intent", "android-app", "file", "content", "javascript", "data", "about", "blob"));
-    private static final Set<String> STATUS_KEYS = java.util.Collections.emptySet();
+    private static final Set<String> NO_KEYS = java.util.Collections.emptySet();
     private static final Set<String> LIST_APPS_KEYS = new HashSet<>(Arrays.asList("query"));
     private static final Set<String> OPEN_APP_KEYS = new HashSet<>(Arrays.asList("app", "return_tree", "settle"));
     private static final Set<String> OPEN_URL_KEYS = new HashSet<>(Arrays.asList("url", "allow_deep_link", "return_tree", "settle"));
@@ -117,6 +117,11 @@ final class RpcDispatcher {
         if (!inputLock.tryLock()) {
             return BridgeException.notSent("busy",
                     "Another input (phone_" + busyWith + ") is still running on the phone.").toJson(true);
+        }
+        if (Updater.installing()) {
+            inputLock.unlock();
+            return BridgeException.notSent(UpdateRules.RUNNING,
+                    "DroidPod is installing an update and is about to restart.").toJson(true);
         }
         JournalEntry entry = journalBegin(action, p);
         JSONObject result = null;
@@ -196,6 +201,20 @@ final class RpcDispatcher {
             }
         }
         return out;
+    }
+
+    /**
+     * Runs r while no input does. The updater marks the start of an install
+     * this way: the input before it can finish and report what it did, and
+     * the ones after it are turned away.
+     */
+    static void betweenInputs(Runnable r) {
+        inputLock.lock();
+        try {
+            r.run();
+        } finally {
+            inputLock.unlock();
+        }
     }
 
     private static JournalEntry journalBegin(String action, JSONObject p) {
@@ -327,7 +346,7 @@ final class RpcDispatcher {
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
 
         if ("status".equals(action)) {
-            PhoneAccessibilityService.rejectUnknownKeys(p, STATUS_KEYS, false, "phone_status", null);
+            PhoneAccessibilityService.rejectUnknownKeys(p, NO_KEYS, false, "phone_status", null);
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
             BridgeService.refreshPowerAndDataState(ctx);
             boolean accessibilityEnabled = ax != null;
@@ -370,6 +389,7 @@ final class RpcDispatcher {
                     accessibilityEnabled, notifListenerEnabled, batteryOptIgnored, postNotifsGranted);
             if (issues.length() > 0) out.put("issues", issues);
 
+            out.put("update", Updater.statusJson(ctx));
             out.put("last_actions", journalJson());
             out.put("model", Build.MODEL);
             out.put("android", Build.VERSION.RELEASE);
@@ -390,6 +410,13 @@ final class RpcDispatcher {
         if ("open_url".equals(action)) {
             PhoneAccessibilityService.rejectUnknownKeys(p, OPEN_URL_KEYS, true, "phone_open_url", null);
             return openUrl(p);
+        }
+
+        if ("update".equals(action)) {
+            PhoneAccessibilityService.rejectUnknownKeys(p, NO_KEYS, true, "phone_update", null);
+            // Leaves a second to answer in after a check that took all it could.
+            return Updater.fromAgent(ctx, p.optString(PARAM_CALLER_ID, ""),
+                    Math.max(1000L, deadline - SystemClock.uptimeMillis() - 1000L));
         }
 
         if ("get_notifications".equals(action) || "reply_notification".equals(action)) {

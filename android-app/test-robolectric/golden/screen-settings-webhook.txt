@@ -63,6 +63,25 @@ ScrollView
             Text "Change" color=#FF56D364 size=13 pad=10,8,2,8 disabled alpha=0.4 tappable
           Text "" color=#FF8B96A3 size=12 top=2
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
+          Text "Updates" color=#FFF1F3F5 size=16
+          LinearLayout top=14
+            LinearLayout
+              Text "DroidPod version" color=#FFF1F3F5 size=14
+              Text "This phone has <version>. No check yet." color=#FF9AA4B0 size=12 top=2
+            Button "Check now" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+          View bg=#FF2A3038 top=14
+          LinearLayout top=14
+            LinearLayout
+              Text "Look for new versions" color=#FFF1F3F5 size=14
+              Text "Asks GitHub once a day which release is the latest. GitHub sees this phone's IP address and nothing else about it." color=#FF9AA4B0 size=12 top=2
+            Switch "" color=#FFFFFFFF size=14 on desc="Look for new versions"
+          View bg=#FF2A3038 top=14
+          LinearLayout top=14
+            LinearLayout
+              Text "Let agents update DroidPod" color=#FFF1F3F5 size=14
+              Text "An agent that may control the phone hears about a new version and can install it. It always gets the latest official release and cannot pick another file." color=#FF9AA4B0 size=12 top=2
+            Switch "" color=#FFFFFFFF size=14 on desc="Let agents update DroidPod"
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout tappable
             Text "System checks" color=#FFF1F3F5 size=16
             Text "5/5 ready · Show" color=#FF56D364 size=13

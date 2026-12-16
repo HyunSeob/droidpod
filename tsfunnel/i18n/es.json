@@ -10,7 +10,7 @@
   "label_permissions": "Permisos",
   "scope_choose_label": "Acceso a conceder",
   "scope_full_title": "Leer y controlar",
-  "scope_full_desc": "Leer la pantalla, las apps instaladas y las notificaciones, y tocar, escribir, abrir apps o responder.",
+  "scope_full_desc": "Leer la pantalla, las apps instaladas y las notificaciones, y tocar, escribir, abrir apps, responder o actualizar DroidPod.",
   "scope_read_title": "Solo lectura",
   "scope_read_desc": "Solo leer la pantalla, las apps instaladas y las notificaciones; no puede tocar, escribir, abrir apps ni responder.",
   "device_verify_warning": "Aprueba solo una solicitud que hayas iniciado tú. Verifica que el código de solicitud de arriba coincida con el de tu agente.",

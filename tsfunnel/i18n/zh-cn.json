@@ -10,7 +10,7 @@
   "label_permissions": "权限",
   "scope_choose_label": "授予的权限",
   "scope_full_title": "读取和操控",
-  "scope_full_desc": "读取屏幕、已安装应用列表和通知，并可执行点按、输入、打开应用或回复。",
+  "scope_full_desc": "读取屏幕、已安装应用列表和通知，并可执行点按、输入、打开应用、回复或更新 DroidPod。",
   "scope_read_title": "仅读取",
   "scope_read_desc": "仅可读取屏幕、已安装应用列表和通知，不能点按、输入、打开应用或回复。",
   "device_verify_warning": "仅批准你本人发起的请求。请确认上方请求码与你的智能体中显示的一致。",

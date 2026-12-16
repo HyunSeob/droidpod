@@ -121,6 +121,19 @@ final class BridgeState {
     final long activityLastAt;
     /** The name of the client that made it. */
     final String activityLastClient;
+    /** The version of the latest release while it is newer than this one, or empty. */
+    final String updateLatest;
+    /** When GitHub last answered, in Unix milliseconds, or 0. */
+    final long updateCheckedAt;
+    final boolean updateChecking;
+    /** Whether the last check got no answer. */
+    final boolean updateCheckFailed;
+    /** What an update is doing: one of the states in {@link UpdateRules}. */
+    final String updatePhase;
+    /** How much of it has been downloaded, 0 to 100. */
+    final int updatePercent;
+    /** Why the last update ended without replacing the app: one of the codes in {@link UpdateRules}, or empty. */
+    final String updateError;
 
     private BridgeState(Editor e) {
         funnelReady = e.funnelReady;
@@ -156,6 +169,13 @@ final class BridgeState {
         savedScripts = e.savedScripts;
         activityLastAt = e.activityLastAt;
         activityLastClient = e.activityLastClient;
+        updateLatest = e.updateLatest;
+        updateCheckedAt = e.updateCheckedAt;
+        updateChecking = e.updateChecking;
+        updateCheckFailed = e.updateCheckFailed;
+        updatePhase = e.updatePhase;
+        updatePercent = e.updatePercent;
+        updateError = e.updateError;
     }
 
     /** A working copy that an {@link #update} changes before it becomes the next state. */
@@ -193,6 +213,13 @@ final class BridgeState {
         List<SavedScript> savedScripts = Collections.<SavedScript>emptyList();
         long activityLastAt = 0L;
         String activityLastClient = "";
+        String updateLatest = "";
+        long updateCheckedAt = 0L;
+        boolean updateChecking = false;
+        boolean updateCheckFailed = false;
+        String updatePhase = UpdateRules.IDLE;
+        int updatePercent = 0;
+        String updateError = "";
 
         private Editor() {
         }
@@ -231,6 +258,13 @@ final class BridgeState {
             savedScripts = s.savedScripts;
             activityLastAt = s.activityLastAt;
             activityLastClient = s.activityLastClient;
+            updateLatest = s.updateLatest;
+            updateCheckedAt = s.updateCheckedAt;
+            updateChecking = s.updateChecking;
+            updateCheckFailed = s.updateCheckFailed;
+            updatePhase = s.updatePhase;
+            updatePercent = s.updatePercent;
+            updateError = s.updateError;
         }
     }
 

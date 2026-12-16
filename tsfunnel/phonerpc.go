@@ -142,6 +142,7 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 		Result    json.RawMessage `json:"result"`
 		Error     string          `json:"error"`
 		ErrorCode string          `json:"error_code"`
+		Update    *updateNotice   `json:"update_notice"`
 	}
 	if err := json.Unmarshal(body, &rpcResp); err != nil {
 		return nil, &phoneError{outcomeUnknown, "bridge_bad_response", "phone bridge sent an unreadable answer"}
@@ -156,6 +157,7 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 		}
 		return nil, &phoneError{outcomeNotSent, rpcResp.ErrorCode, rpcResp.Error}
 	}
+	a.updates.set(rpcResp.Update)
 	return rpcResp.Result, nil
 }
 

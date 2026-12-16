@@ -126,6 +126,28 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   that asks for nothing (set to Swipe, while Extend Unlock holds the phone open, or right after your face or
   fingerprint unlocked it), and can lock the phone.
 
+**Updates**<a id="updates"></a>
+
+DroidPod can replace itself with a newer release, started by you in the app or by a client with control access.
+
+- **What may be installed.** Only the latest release of this repository, at an address built into the app.
+  Nothing a client, a link or another app sends can change the address, the version or the file. Before
+  Android's installer gets the file, DroidPod checks it against the release's checksums and requires its own
+  package name, a higher version code, the version the release names, and exactly the signing certificate of
+  the installed app. Android checks the certificate again. So neither a tampered download nor someone who
+  can publish a release, but does not hold the signing key, can install anything. The key is a secret of this
+  repository's release workflow, so you trust the repository with updates as you did with the first install.
+- **The permission to install apps.** Android has one switch for all app installs and none for "its own
+  updates only". DroidPod uses it for nothing else, and the file stays in its private storage, where no other
+  app can replace it. You can switch it off again after an update.
+- **Updates by agents.** On by default for clients with control access; **Settings → Updates** turns it off,
+  and only there. An agent can also operate Android's own screens for it, the install permission and the
+  question before an update: all it can reach that way is the update DroidPod has already checked. Pause,
+  Revoke and the switch stop an update a client started, until Android is installing it.
+- **What GitHub learns.** The daily check is one request for the address of the latest release. GitHub sees the
+  phone's IP address and that the app is DroidPod, not the installed version, the phone's model or any
+  identifier. Switch it off under **Settings → Updates** and DroidPod asks only when you or an agent start it.
+
 **What you should know before relying on it**
 
 - **Use a dedicated spare phone.** Everything outside the guard list (messages, mail, photos, browser
@@ -138,6 +160,7 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   `{"ok":true,"service":"droidpod"}`. Tailnet Only mode removes the public listener.
 - **TLS ends on the phone.** Tailscale's Funnel servers relay the encrypted stream and do not hold the
   certificate key. No DroidPod server exists; nothing is sent to the author.
+  New versions are looked up on GitHub (see [updates](#updates)).
 - **A webhook sends notification content off the phone,** to the URL you configured and nowhere else. It is
   off until you enter a URL. See [Notification webhook](webhook.md) for exactly what is sent.
 - **Tokens** live in the app's private storage, as SHA-256 hashes: the state file holds nothing that can be

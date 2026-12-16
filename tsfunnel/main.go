@@ -113,6 +113,8 @@ type App struct {
 	// activity is the owner's record of tool calls and access changes
 	// (mcp-activity.jsonl next to the state file).
 	activity *activityLog
+	// updates passes on that there is a newer DroidPod.
+	updates updateNotices
 	// approvals are script actions waiting for the owner (memory only).
 	approvals map[string]*approvalRequest
 	// csrfKey signs the forms of the owner pages; it lives as long as the

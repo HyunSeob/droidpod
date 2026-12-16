@@ -892,6 +892,14 @@
         "name": "phone_read_list"
       },
       {
+        "description": "Update the DroidPod app itself to its latest official release. Returns sent with from/to once the download starts, or up_to_date. DroidPod then installs it and restarts: the connection drops for about a minute, and phone_status.update shows the new version or an error_code. Call it between tasks, never during one. state waiting_for_confirmation: Android asks on the phone screen first.",
+        "inputSchema": {
+          "properties": {},
+          "type": "object"
+        },
+        "name": "phone_update"
+      },
+      {
         "description": "Run sync JS (ES5.1+, no async) in one call; `return` sets result. Globals: status, read (unwrapped JSON nodes[].node_id), find, readField, click, type (selector in target), scroll, drag, pinch, key, wait (return_tree:false; throws wait_timeout), globalAction, openApp, openUrl, apps, notifications, replyNotification, readList, sleep, log/console.log, output, args. Pass settle:\"fast\"|\"none\" for faster steps. Non-fatal errors throw catchable Error; timeout, pause, unknown outcome, action cap, and guards abort immediately. `outcome` tracks inputs only (not_sent on read-only success). On approval_url, share link and retry with approval_id. Read droidpod://script-api (or droidpod skill) for full signatures and patterns.",
         "inputSchema": {
           "properties": {

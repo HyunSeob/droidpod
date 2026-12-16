@@ -2,12 +2,12 @@
 
 # MCP tools
 
-20 tools and 2 on-demand MCP resources (`droidpod://guide` and `droidpod://script-api`, available via `resources/list` and `resources/read` over `/mcp` for both `phone:read` and `phone:control` tokens). Results are compact text: a one-line JSON verdict, then (for anything that shows the screen) one
+21 tools and 2 on-demand MCP resources (`droidpod://guide` and `droidpod://script-api`, available via `resources/list` and `resources/read` over `/mcp` for both `phone:read` and `phone:control` tokens). Results are compact text: a one-line JSON verdict, then (for anything that shows the screen) one
 line per node.
 
 | Tool | What it does |
 | --- | --- |
-| `phone_status` | Screen / lock / keyboard state (`credential_required` while only the user can unlock), `screen_size`, `foreground_package`, top windows, service health (`battery_optimization_ignored`, `post_notifications_granted`, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `last_actions` (the 5 most recent inputs with their outcome) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
+| `phone_status` | Screen / lock / keyboard state (`credential_required` while only the user can unlock), `screen_size`, `foreground_package`, top windows, service health (`battery_optimization_ignored`, `post_notifications_granted`, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `last_actions` (the 5 most recent inputs with their outcome), `update` (see [updating DroidPod](#updating-droidpod)) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
 | `phone_get_tree` | The current screen as a compact tree (`format: "json"` for one object per node). `only_interactive`, `max_nodes` |
 | `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG with optional `grid`, `grid_step`, `zoom` and `crop`. See [image coordinates](#image-coordinates). Android 11+ |
 | `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`), `package` and/or a node matching [selector](#selectors) keys (`desc`, `hint`, `text_regex`, `res_id`, `class`, `within`), then return the screen. Use instead of polling |
@@ -24,6 +24,7 @@ line per node.
 | `phone_notifications` | Notifications captured in real time, screen on or off; replyable ones carry a `reply_key` |
 | `phone_reply_notification` | Answer through a notification's inline reply without opening the app; `operation_id`, `allow_duplicate` |
 | `phone_read_list` | Collect the rows of a scrolling list in one call: read, scroll, merge, repeat. See [Reading a list](#reading-a-list) |
+| `phone_update` | Update the DroidPod app itself to its latest release. Takes no arguments. See [updating DroidPod](#updating-droidpod) |
 | `phone_script` | Run a short synchronous JavaScript on the phone in one call. See [Scripts](#scripts) |
 | `phone_run_script` | Run a saved script by `name`, with `args` |
 | `phone_scripts` | `list`, `get`, `save` or `delete` saved scripts |
@@ -325,6 +326,51 @@ owner's face or fingerprint has just unlocked it and the lock screen is still sh
 - `phone_global_action` `lock` turns the screen off and locks the phone. It returns `screen_on`, `is_locked`
   and `credential_required` as they are afterwards. With the screen lock set to None, the screen only turns
   off. An agent cannot undo a lock that needs a credential, so it should lock only on request.
+
+## Updating DroidPod
+
+DroidPod looks for a new release on GitHub once a day, unless the owner switched that off. While there is one
+that a client may install, the first successful result each client gets ends with a short note about it, at
+most once a day per client and version. `phone_status` and `phone_update` do not carry the note.
+
+`phone_status.update` holds:
+
+| Field | Meaning |
+| --- | --- |
+| `current` | The installed version |
+| `available`, `latest` | Whether a newer release is known, and which |
+| `state` | `idle`, `downloading` (with `progress_percent`), `installing` or `waiting_for_confirmation` |
+| `blocked_by` | Why `phone_update` would be refused now, as one of the codes below |
+| `error_code` | How the last update ended, if it did not install |
+| `checked_at` | When GitHub was last asked, in Unix milliseconds; `auto_check: false` while the daily check is off |
+
+`phone_update` asks GitHub again, then starts the download and answers at once: `sent` with `from` and `to`,
+or `not_sent` with `up_to_date: true`. It needs `phone:control`, and answers `busy` while another client is
+using the phone. Nothing in the call says which version or file to install: it is always the latest official
+release, and DroidPod checks it before Android installs it
+(see [updates](security.md#updates)). Other inputs are refused with `update_running` during the installation.
+
+DroidPod then restarts, so the connection drops for about a minute. Read `phone_status.update` afterwards:
+`current` is the new version, or `error_code` says what went wrong.
+
+- **Android 12 and newer** normally install the update without asking.
+- **Android 9 to 11** always ask on the phone's screen first: `state` is `waiting_for_confirmation`. The agent
+  can confirm there with `phone_click`, or leave it to the owner. The call that confirms often gets no answer,
+  because the app is replaced while it runs: check `phone_status` instead of repeating it. Calling
+  `phone_update` again brings the question back if it was left.
+
+| Code | Meaning |
+| --- | --- |
+| `update_agents_off` | The owner keeps updates to themselves (**Settings → Updates**) |
+| `update_permission_missing` | Android does not let DroidPod install its updates yet. The owner allows it once under **Settings → Updates** |
+| `update_not_official` | This copy is not signed with the release key, so no release can be installed over it |
+| `update_running` | An update is already in progress |
+| `update_check_failed` | GitHub did not answer |
+| `update_download_failed`, `update_no_apk`, `update_storage_full` | The file could not be fetched, the release has none for this phone, or there is no room for it |
+| `update_verify_failed` | The file is damaged, or not a newer DroidPod from the same signer. It was not installed |
+| `update_declined`, `update_cancelled`, `update_install_failed` | Someone declined Android's question, the client's access ended (pause, revoke, switch), or Android refused the file |
+
+The codes from `update_download_failed` on appear only in `phone_status.update.error_code`.
 
 ## Safety behaviors
 

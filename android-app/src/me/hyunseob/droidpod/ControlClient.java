@@ -163,6 +163,7 @@ final class ControlClient {
             throw new IOException("revoke failed (" + status + "): " + res.optString("error", "unknown"));
         }
         dropCachedClient(clientId);
+        Updater.cancelAgentUpdate(clientId);
         PhoneAccessibilityService.releaseScreenHold();
         PhoneAccessibilityService.hideOverlayNow();
         PhoneAccessibilityService.clearScreenshotsNow();
@@ -226,6 +227,7 @@ final class ControlClient {
             bs.clientNames = "";
             bs.connectedClients = Collections.emptyList();
         });
+        Updater.cancelAgentUpdate(null);
         PhoneAccessibilityService.releaseScreenHold();
         PhoneAccessibilityService.hideOverlayNow();
         PhoneAccessibilityService.clearScreenshotsNow();

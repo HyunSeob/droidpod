@@ -151,6 +151,28 @@ Tailnet Only mode: it is not a device of your tailnet.
 The hostname still appears in public Certificate Transparency logs in both modes, because the certificate
 is a public one.
 
+## Updating
+
+DroidPod looks for a new release on GitHub once a day. When there is one, a notification and a card on
+**Home** say so, and **Settings → Updates** has a **Check now** button.
+
+1. Tap **Update**. The first time, Android has to let DroidPod install apps: tap **Open Settings**, switch on
+   **Allow from this source**, go back and tap **Update** again. On Android 11 DroidPod restarts when you
+   flip that switch, and is back a few seconds later.
+2. DroidPod downloads the release, checks it and installs it. Android 9 to 11 ask you to confirm; newer
+   versions normally do not.
+3. DroidPod restarts by itself and a notification names the new version. Paired clients, settings, the
+   Tailscale sign-in and Android permissions stay; connected agents drop for about a minute.
+
+An agent with control access hears about the new version too and can install it with
+[`phone_update`](tools.md#updating-droidpod). Two switches under **Settings → Updates** turn off the daily
+check and updates by agents.
+
+**The first version that can do this has to be installed by hand**, over the version you have, like any
+later one if you prefer: download the APK from [Releases](https://github.com/HyunSeob/droidpod/releases) and
+open it. A copy you built yourself is signed with another key and cannot update itself; see
+[Build from source](development.md#build-from-source).
+
 ## Tested on
 
 | | |
@@ -159,7 +181,8 @@ is a public one.
 | **OS** | Android 17 (API 37), AOSP-based crDroid |
 | **How** | Every tool and protection exercised over the public Funnel endpoint with a scripted OAuth 2.0 + MCP client; both network modes switched back and forth; webhook deliveries received and signature-checked on another tailnet device |
 
-That is the only configuration verified by the project so far. A [community report](https://github.com/HyunSeob/droidpod/issues/6)
+That is the only phone verified by the project so far. Updating from inside the app was also tested on
+emulators running Android 9, 11 and 16. A [community report](https://github.com/HyunSeob/droidpod/issues/6)
 for DroidPod v0.7.1 on a moto g (2026) running Android 16 describes successful status checks, notification
 access and Calculator control over Public Funnel after setup issues. The reporter paired after manual
 registration, not through the hosted connector’s automatic registration flow.

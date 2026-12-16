@@ -48,7 +48,13 @@ final class MainUi {
         /** Ask Android for the battery optimization exemption. */
         REQUEST_BATTERY,
         /** Clear the notice that Android stopped the app in the background. */
-        DISMISS_KILL_NOTICE
+        DISMISS_KILL_NOTICE,
+        /** Ask GitHub now whether there is a newer release. */
+        CHECK_UPDATE,
+        /** Download and install the newer release. */
+        START_UPDATE,
+        /** Go back to Android's question about the installation. */
+        CONTINUE_UPDATE
     }
 
     /** A local Android permission or exemption that is currently missing. */
@@ -104,6 +110,11 @@ final class MainUi {
         boolean overlayOn;
         boolean webhookConfigured;
         boolean webhookTesting;
+        String appVersion;
+        /** Why the owner cannot install an update now: a code of {@link UpdateRules}, or empty. */
+        String updateBlocker;
+        /** BridgeState.updateCheckedAt in words. */
+        String updateCheckedTime;
         /** Localized strings; null falls back to English strings.xml (plain-JVM tests). */
         UiStrings strings;
     }
@@ -198,6 +209,22 @@ final class MainUi {
     boolean showChecks;
     String checksSummary;
     Tone checksTone;
+
+    // ---- Updates: the card on Home, and the line in Settings
+
+    boolean updateVisible;
+    String updateTitle;
+    String updateDetail;
+    Tone updateDetailTone;
+    /** Null while there is nothing to tap. */
+    String updateAction;
+    Action updateRun;
+    String updateStatus;
+    Tone updateStatusTone;
+    String updateStatusAction;
+    Action updateStatusRun;
+    /** Whether Android still has to be asked to let the app install its updates. */
+    boolean updatePermissionMissing;
 
     private MainUi() {
     }
@@ -487,7 +514,85 @@ final class MainUi {
         ui.checksSummary = s.get(ui.showChecks ? UiStrings.Key.CHECKS_SUMMARY_HIDE : UiStrings.Key.CHECKS_SUMMARY_SHOW,
                 done);
         ui.checksTone = done == 5 ? Tone.GREEN : Tone.AMBER;
+
+        ui.updates(in, s);
         return ui;
+    }
+
+    private void updates(Inputs in, UiStrings s) {
+        boolean official = !UpdateRules.NOT_OFFICIAL.equals(in.updateBlocker);
+        updatePermissionMissing = UpdateRules.PERMISSION_MISSING.equals(in.updateBlocker);
+        updateVisible = !st.updateLatest.isEmpty();
+        if (updateVisible) {
+            updateTitle = s.get(UiStrings.Key.UPDATE_AVAILABLE_TITLE, st.updateLatest);
+            updateDetailTone = Tone.DIM;
+            switch (st.updatePhase) {
+                case UpdateRules.DOWNLOADING:
+                    updateDetail = s.get(UiStrings.Key.UPDATE_DOWNLOADING, st.updatePercent);
+                    break;
+                case UpdateRules.INSTALLING:
+                    updateDetail = s.get(UiStrings.Key.UPDATE_INSTALLING);
+                    break;
+                case UpdateRules.CONFIRM:
+                    updateDetail = s.get(UiStrings.Key.UPDATE_WAITING);
+                    updateAction = s.get(UiStrings.Key.ACTION_CONTINUE);
+                    updateRun = new Action(Act.CONTINUE_UPDATE);
+                    break;
+                default:
+                    if (!official) {
+                        updateDetail = s.get(UiStrings.Key.UPDATE_NOT_OFFICIAL);
+                        updateAction = s.get(UiStrings.Key.ACTION_RELEASE_PAGE);
+                        updateRun = new Action(Act.OPEN_WEB, UpdateRules.LATEST);
+                    } else if (!st.updateError.isEmpty()) {
+                        updateDetail = updateErrorText(st.updateError, s);
+                        updateDetailTone = Tone.AMBER;
+                        updateAction = s.get(UiStrings.Key.ACTION_RETRY);
+                        updateRun = new Action(Act.START_UPDATE);
+                    } else {
+                        updateDetail = s.get(UiStrings.Key.UPDATE_AVAILABLE_DETAIL, in.appVersion);
+                        updateAction = s.get(UiStrings.Key.ACTION_UPDATE);
+                        updateRun = new Action(Act.START_UPDATE);
+                    }
+            }
+        }
+
+        updateStatusTone = Tone.DIM;
+        updateStatusAction = s.get(UiStrings.Key.ACTION_CHECK_NOW);
+        updateStatusRun = st.updateChecking ? null : new Action(Act.CHECK_UPDATE);
+        if (updateVisible) {
+            updateStatus = updateTitle + "\n" + updateDetail;
+            updateStatusTone = updateDetailTone;
+            if (updateAction != null) updateStatusAction = updateAction;
+            updateStatusRun = updateRun;
+        } else if (st.updateChecking) {
+            updateStatus = s.get(UiStrings.Key.UPDATE_STATUS_CHECKING);
+        } else if (st.updateCheckFailed) {
+            updateStatus = s.get(UiStrings.Key.UPDATE_STATUS_FAILED);
+            updateStatusTone = Tone.AMBER;
+        } else if (st.updateCheckedAt > 0L) {
+            updateStatus = s.get(UiStrings.Key.UPDATE_STATUS_CURRENT, in.appVersion, in.updateCheckedTime);
+        } else {
+            updateStatus = s.get(UiStrings.Key.UPDATE_STATUS_NEVER, in.appVersion);
+        }
+    }
+
+    private static String updateErrorText(String code, UiStrings s) {
+        switch (code) {
+            case UpdateRules.DOWNLOAD_FAILED:
+                return s.get(UiStrings.Key.UPDATE_ERROR_DOWNLOAD);
+            case UpdateRules.NO_APK:
+                return s.get(UiStrings.Key.UPDATE_ERROR_NO_APK);
+            case UpdateRules.VERIFY_FAILED:
+                return s.get(UiStrings.Key.UPDATE_ERROR_VERIFY);
+            case UpdateRules.STORAGE_FULL:
+                return s.get(UiStrings.Key.UPDATE_ERROR_STORAGE);
+            case UpdateRules.DECLINED:
+                return s.get(UiStrings.Key.UPDATE_ERROR_DECLINED);
+            case UpdateRules.CANCELLED:
+                return s.get(UiStrings.Key.UPDATE_ERROR_CANCELLED);
+            default:
+                return s.get(UiStrings.Key.UPDATE_ERROR_INSTALL);
+        }
     }
 
     private void banner(Tone banner, boolean spinning, Tone indicator, Tone title) {

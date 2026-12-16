@@ -74,6 +74,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 public class MainActivity extends Activity {
     // Palette tokens shared with tsfunnel/authorize.go (Canon utility standard).
@@ -154,6 +155,10 @@ public class MainActivity extends Activity {
     private Button warningActionBtn;
     private LinearLayout warningChecksList;
     private String lastMissingChecksSignature = "";
+    private LinearLayout updateCard;
+    private TextView updateTitle;
+    private TextView updateDetail;
+    private Button updateButton;
     private TextView codeText;
     private TextView copyCodeLink;
     private TextView regenCodeLink;
@@ -210,6 +215,11 @@ public class MainActivity extends Activity {
     private LinearLayout scriptsListBox;
     private TextView scriptsEmpty;
     private String lastScriptsSignature = "";
+    private TextView updateStatus;
+    private Button updateStatusButton;
+    private View updatePermissionRow;
+    /** Says why Android's "install unknown apps" screen comes next. */
+    private AlertDialog updatePermissionDialog;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -300,6 +310,7 @@ public class MainActivity extends Activity {
         if (activityDialog != null) activityDialog.dismiss();
         if (unprotectDialog != null) unprotectDialog.dismiss();
         if (guardAppsDialog != null) guardAppsDialog.dismiss();
+        if (updatePermissionDialog != null) updatePermissionDialog.dismiss();
         super.onDestroy();
         syncBackCallback(false);
     }
@@ -542,6 +553,26 @@ public class MainActivity extends Activity {
         warningChecksList.setVisibility(View.GONE);
         warningBanner.addView(warningChecksList, topMargin(8));
         container.addView(warningBanner, topMargin(12));
+
+        // Shown only while there is a newer release.
+        updateCard = card();
+        updateTitle = text("", 14, TEXT, true);
+        updateDetail = text("", 12, TEXT_DIM, false);
+        updateDetail.setLineSpacing(dp(2), 1f);
+        updateButton = button(getString(R.string.action_update), true);
+        LinearLayout updateCol = new LinearLayout(this);
+        updateCol.setOrientation(LinearLayout.VERTICAL);
+        updateCol.addView(updateTitle);
+        updateCol.addView(updateDetail, topMargin(2));
+        LinearLayout updateRow = new LinearLayout(this);
+        updateRow.setGravity(Gravity.CENTER_VERTICAL);
+        updateRow.addView(updateCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams ulp = wrap();
+        ulp.leftMargin = dp(12);
+        updateRow.addView(updateButton, ulp);
+        updateCard.addView(updateRow);
+        updateCard.setVisibility(View.GONE);
+        container.addView(updateCard, topMargin(12));
 
         // 3) Connect Card (Pairing Code + MCP URL)
         LinearLayout connectCard = card();
@@ -828,6 +859,7 @@ public class MainActivity extends Activity {
         container.addView(hookCard, topMargin(14));
 
         container.addView(buildScriptsCard(), topMargin(14));
+        container.addView(buildUpdatesCard(), topMargin(14));
 
         // 3) System Checks Card (collapsible)
         LinearLayout checksCard = card();
@@ -872,6 +904,48 @@ public class MainActivity extends Activity {
         container.addView(footer, topMargin(20));
 
         return container;
+    }
+
+    private LinearLayout buildUpdatesCard() {
+        LinearLayout card = card();
+        card.addView(text(getString(R.string.settings_updates_title), 16, TEXT, true));
+
+        updateStatus = text("", 12, TEXT_DIM, false);
+        updateStatus.setLineSpacing(dp(2), 1f);
+        updateStatusButton = button(getString(R.string.action_check_now), false);
+        card.addView(settingRow(getString(R.string.update_version_label), updateStatus, updateStatusButton),
+                topMargin(14));
+
+        // Shown only while the permission is missing. An agent's update needs it
+        // in advance: nobody may be there to give it then.
+        TextView permissionDesc = text(getString(R.string.update_permission_desc), 12, TEXT_DIM, false);
+        permissionDesc.setLineSpacing(dp(2), 1f);
+        Button allow = button(getString(R.string.action_allow), false);
+        allow.setOnClickListener(v -> openInstallPermission());
+        updatePermissionRow = settingRow(getString(R.string.update_permission_title), permissionDesc, allow);
+        card.addView(updatePermissionRow, topMargin(14));
+
+        addDivider(card, 14);
+        card.addView(switchRow(R.string.update_checks_title, R.string.update_checks_desc,
+                Prefs.updateChecksEnabled(this), on -> Prefs.setUpdateChecks(this, on)), topMargin(14));
+        addDivider(card, 14);
+        card.addView(switchRow(R.string.update_agents_title, R.string.update_agents_desc,
+                Prefs.agentUpdatesEnabled(this), on -> Prefs.setAgentUpdates(this, on)), topMargin(14));
+        return card;
+    }
+
+    private View switchRow(int title, int desc, boolean checked, Consumer<Boolean> changed) {
+        TextView detail = text(getString(desc), 12, TEXT_DIM, false);
+        detail.setLineSpacing(dp(2), 1f);
+        Switch toggle = new Switch(this);
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        toggle.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
+        toggle.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
+        toggle.setMinHeight(dp(48));
+        toggle.setContentDescription(getString(title));
+        toggle.setChecked(checked);
+        toggle.setOnCheckedChangeListener((v, on) -> changed.accept(on));
+        return settingRow(getString(title), detail, toggle);
     }
 
     private View buildRestrictedHint() {
@@ -935,6 +1009,9 @@ public class MainActivity extends Activity {
         in.overlayOn = Prefs.showOverlayEnabled(this);
         in.webhookConfigured = !Prefs.webhookUrl(this).isEmpty();
         in.webhookTesting = webhookTesting;
+        in.appVersion = Updater.currentVersion(this);
+        in.updateBlocker = Updater.blocker(this, false);
+        in.updateCheckedTime = in.st.updateCheckedAt > 0L ? formatDateTime(in.st.updateCheckedAt) : "";
         in.strings = AndroidStrings.of(this);
         return in;
     }
@@ -1002,6 +1079,15 @@ public class MainActivity extends Activity {
             renderMissingChecks(null);
         }
 
+        updateCard.setVisibility(ui.updateVisible ? View.VISIBLE : View.GONE);
+        if (ui.updateVisible) {
+            setText(updateTitle, ui.updateTitle);
+            setText(updateDetail, ui.updateDetail);
+            updateDetail.setTextColor(textOf(ui.updateDetailTone));
+            updateButton.setVisibility(ui.updateAction != null ? View.VISIBLE : View.GONE);
+            if (ui.updateAction != null) bindButton(updateButton, ui.updateAction, ui.updateRun);
+        }
+
         // Home Connect & Access cards
         setText(codeText, ui.codeText);
         if (ui.pairingLockText != null) {
@@ -1046,6 +1132,11 @@ public class MainActivity extends Activity {
         webhookStatus.setTextColor(textOf(ui.webhookLineTone));
         setEnabled(webhookTestButton, ui.webhookTestEnabled);
 
+        setText(updateStatus, ui.updateStatus);
+        updateStatus.setTextColor(textOf(ui.updateStatusTone));
+        bindButton(updateStatusButton, ui.updateStatusAction, ui.updateStatusRun);
+        updatePermissionRow.setVisibility(ui.updatePermissionMissing ? View.VISIBLE : View.GONE);
+
         checksListBox.setVisibility(ui.showChecks ? View.VISIBLE : View.GONE);
         setText(checksSummaryText, ui.checksSummary);
         checksSummaryText.setTextColor(textOf(ui.checksTone));
@@ -1072,6 +1163,14 @@ public class MainActivity extends Activity {
         bindStep(settingsSteps[4], ui.tsState, !ui.live,
                 ui.tsTitle, ui.tsDesc, ui.tsAction, ui.tsPrimary, tsRun, ui.tsSubDone, ui.tsSubProgress);
         renderScripts(ui.st);
+    }
+
+    /** Gives a button its label and what a tap does; without an action it stays visible but off. */
+    private void bindButton(Button button, String label, MainUi.Action action) {
+        Runnable run = runner(action);
+        setText(button, label);
+        setEnabled(button, run != null);
+        button.setOnClickListener(run == null ? null : v -> run.run());
     }
 
     /** What a tap on a button {@link MainUi} described does. Null when there is nothing to tap. */
@@ -1111,6 +1210,15 @@ public class MainActivity extends Activity {
                     BridgeService.dismissBackgroundKillNotice(this);
                     updateUi();
                 };
+            case CHECK_UPDATE:
+                return () -> {
+                    Updater.checkNow(this);
+                    updateUi();
+                };
+            case START_UPDATE:
+                return this::startUpdate;
+            case CONTINUE_UPDATE:
+                return Updater::showConfirmation;
             default:
                 throw new IllegalStateException("No handler for " + action.act);
         }
@@ -1167,12 +1275,8 @@ public class MainActivity extends Activity {
     }
 
     private String appVersionName() {
-        try {
-            String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            return TextUtils.isEmpty(v) ? "0.7.19" : v;
-        } catch (Exception e) {
-            return "0.7.19";
-        }
+        String v = Updater.currentVersion(this);
+        return v.isEmpty() ? "0.7.19" : v;
     }
 
     // ---- Actions ----------------------------------------------------------
@@ -1205,6 +1309,29 @@ public class MainActivity extends Activity {
     private void requestBatteryExemption() {
         open(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri()),
                 new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+    }
+
+    private void startUpdate() {
+        if (UpdateRules.PERMISSION_MISSING.equals(Updater.blocker(this, false))) {
+            updatePermissionDialog = new AlertDialog.Builder(this)
+                    .setTitle(R.string.update_permission_title)
+                    .setMessage(R.string.dialog_update_permission_message)
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .setPositiveButton(R.string.action_open_settings, (d, which) -> openInstallPermission())
+                    .show();
+            return;
+        }
+        try {
+            Updater.start(this, null);
+        } catch (BridgeException e) {
+            // One is running already, or the release is gone; the card says which.
+        }
+        updateUi();
+    }
+
+    private void openInstallPermission() {
+        open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri()),
+                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri()));
     }
 
     private void togglePause() {

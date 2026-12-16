@@ -430,4 +430,45 @@
         <item quantity="one">%1$d paso</item>
         <item quantity="other">%1$d pasos</item>
     </plurals>
+
+    <!-- Updates of DroidPod itself -->
+    <string name="update_available_title">DroidPod %1$s está disponible</string>
+    <string name="update_available_detail">Este teléfono tiene la %1$s. La actualización ocupa unos 40 MB. El emparejamiento, los ajustes y los permisos se conservan, y los agentes conectados se desconectan cerca de un minuto.</string>
+    <string name="update_downloading">Descargando… %1$d%%</string>
+    <string name="update_installing">Instalando… DroidPod se reinicia solo.</string>
+    <string name="update_waiting">Android te pide que confirmes la instalación.</string>
+    <string name="update_not_official">Esta copia no está firmada como las versiones publicadas, así que no puede actualizarse sola.</string>
+    <string name="update_error_download">Falló la descarga. Revisa la conexión e inténtalo de nuevo.</string>
+    <string name="update_error_no_apk">Esta versión aún no tiene un archivo para este teléfono. Inténtalo más tarde.</string>
+    <string name="update_error_verify">El archivo descargado no es una versión más nueva y auténtica de DroidPod, así que no se instaló.</string>
+    <string name="update_error_storage">No hay espacio libre suficiente para la actualización.</string>
+    <string name="update_error_declined">La instalación no se confirmó.</string>
+    <string name="update_error_cancelled">Se detuvo la actualización que inició un agente porque su acceso terminó.</string>
+    <string name="update_error_install">Android no instaló la actualización. La versión actual sigue funcionando.</string>
+    <string name="update_status_checking">Buscando una versión nueva…</string>
+    <string name="update_status_failed">No se pudo conectar con GitHub para buscar una versión nueva.</string>
+    <string name="update_status_current">La %1$s es la versión más reciente. Última comprobación: %2$s.</string>
+    <string name="update_status_never">Este teléfono tiene la %1$s. Aún no se ha comprobado.</string>
+    <string name="action_update">Actualizar</string>
+    <string name="action_continue">Continuar</string>
+    <string name="action_retry">Reintentar</string>
+    <string name="action_check_now">Comprobar ahora</string>
+    <string name="action_release_page">Versiones</string>
+    <string name="settings_updates_title">Actualizaciones</string>
+    <string name="update_version_label">Versión de DroidPod</string>
+    <string name="update_checks_title">Buscar versiones nuevas</string>
+    <string name="update_checks_desc">Pregunta a GitHub una vez al día cuál es la última versión. GitHub solo ve la dirección IP de este teléfono.</string>
+    <string name="update_agents_title">Permitir que los agentes actualicen DroidPod</string>
+    <string name="update_agents_desc">Un agente que puede controlar el teléfono se entera de una versión nueva y puede instalarla. Siempre es la última versión oficial; no puede elegir otro archivo.</string>
+    <string name="update_permission_title">Permiso para instalar actualizaciones</string>
+    <string name="update_permission_desc">Android tiene que permitir que DroidPod instale apps. DroidPod solo instala sus propias actualizaciones.</string>
+    <string name="dialog_update_permission_message">La primera vez, Android tiene que permitir que DroidPod instale apps. DroidPod solo instala sus propias actualizaciones. Actívalo en la siguiente pantalla, vuelve y toca Actualizar otra vez.</string>
+    <string name="channel_updates_name">Actualizaciones de DroidPod</string>
+    <string name="channel_updates_desc">Versiones nuevas de DroidPod y actualizaciones terminadas</string>
+    <string name="update_available_body">Abre DroidPod para actualizarlo.</string>
+    <string name="update_done_title">DroidPod ahora es la %1$s</string>
+    <string name="update_done_body">Se conservaron el emparejamiento, los ajustes y los permisos.</string>
+    <string name="update_confirm_title">Confirma la actualización de DroidPod</string>
+    <string name="update_confirm_body">La inició un agente y Android espera tu confirmación. Abre DroidPod y toca Continuar.</string>
+    <string name="activity_tool_update">Actualizó DroidPod</string>
 </resources>

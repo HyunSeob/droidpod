@@ -37,6 +37,11 @@
         "user_action": "Allow notifications for DroidPod under Settings > Apps > DroidPod > Notifications so the foreground service status stays visible."
       }
     ],
+    "update": {
+      "current": "<version>",
+      "available": false,
+      "state": "idle"
+    },
     "last_actions": [],
     "model": "robolectric",
     "android": "15",
@@ -97,6 +102,11 @@
         "user_action": "Finish Tailscale setup in the DroidPod app: MagicDNS is off"
       }
     ],
+    "update": {
+      "current": "<version>",
+      "available": false,
+      "state": "idle"
+    },
     "last_actions": [
       {
         "tool": "phone_click",
@@ -170,6 +180,11 @@
         "user_action": "The Tailscale node key expired. Open DroidPod to sign in again and disable key expiry in the Tailscale admin console."
       }
     ],
+    "update": {
+      "current": "<version>",
+      "available": false,
+      "state": "idle"
+    },
     "last_actions": [
       {
         "tool": "phone_click",

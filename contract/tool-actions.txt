@@ -27,6 +27,7 @@ phone_open_app | open_app | yes | control
 phone_open_url | open_url | yes | control
 phone_reply_notification | reply_notification | yes | none
 phone_read_list | read_list | yes | control
+phone_update | update | yes | control
 phone_script | - | no | control
 phone_run_script | - | no | control
 phone_scripts | - | no | none

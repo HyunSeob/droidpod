@@ -37,9 +37,12 @@ var toolActions = map[string]toolSpec{
 	"phone_open_url":           {"open_url", true, screenControl, false},
 	"phone_reply_notification": {"reply_notification", true, screenNone, false},
 	"phone_read_list":          {"read_list", true, screenControl, false},
-	"phone_script":             {"", false, screenControl, true},
-	"phone_run_script":         {"", false, screenControl, true},
-	"phone_scripts":            {"", false, screenNone, true},
+	// Touches no screen itself, but ends with a restart: whoever is using the
+	// phone holds the lease and keeps others from pulling it away.
+	"phone_update":     {"update", true, screenControl, false},
+	"phone_script":     {"", false, screenControl, true},
+	"phone_run_script": {"", false, screenControl, true},
+	"phone_scripts":    {"", false, screenNone, true},
 }
 
 // readOnlyTools is the tool list for a token without the control scope.
@@ -343,6 +346,11 @@ var mcpTools = []map[string]any{
 			"return_tree":    prop("boolean", "Default false."),
 			"settle":         settleProp,
 		}),
+	},
+	{
+		"name":        "phone_update",
+		"description": "Update the DroidPod app itself to its latest official release. Returns sent with from/to once the download starts, or up_to_date. DroidPod then installs it and restarts: the connection drops for about a minute, and phone_status.update shows the new version or an error_code. Call it between tasks, never during one. state waiting_for_confirmation: Android asks on the phone screen first.",
+		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
 		"name":        "phone_script",

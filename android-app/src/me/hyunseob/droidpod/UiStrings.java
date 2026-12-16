@@ -134,7 +134,29 @@ interface UiStrings {
         ALERT_KEY_EXPIRING_24H("alert_key_expiring_24h"),
         ALERT_BG_KILL_TITLE("alert_bg_kill_title"),
         NOTICE_BG_KILL_LOW_MEMORY("notice_bg_kill_low_memory"),
-        NOTICE_BG_KILL_GENERIC("notice_bg_kill_generic");
+        NOTICE_BG_KILL_GENERIC("notice_bg_kill_generic"),
+        UPDATE_AVAILABLE_TITLE("update_available_title"),
+        UPDATE_AVAILABLE_DETAIL("update_available_detail"),
+        UPDATE_DOWNLOADING("update_downloading"),
+        UPDATE_INSTALLING("update_installing"),
+        UPDATE_WAITING("update_waiting"),
+        UPDATE_NOT_OFFICIAL("update_not_official"),
+        UPDATE_ERROR_DOWNLOAD("update_error_download"),
+        UPDATE_ERROR_NO_APK("update_error_no_apk"),
+        UPDATE_ERROR_VERIFY("update_error_verify"),
+        UPDATE_ERROR_STORAGE("update_error_storage"),
+        UPDATE_ERROR_DECLINED("update_error_declined"),
+        UPDATE_ERROR_CANCELLED("update_error_cancelled"),
+        UPDATE_ERROR_INSTALL("update_error_install"),
+        UPDATE_STATUS_CHECKING("update_status_checking"),
+        UPDATE_STATUS_FAILED("update_status_failed"),
+        UPDATE_STATUS_CURRENT("update_status_current"),
+        UPDATE_STATUS_NEVER("update_status_never"),
+        ACTION_UPDATE("action_update"),
+        ACTION_CONTINUE("action_continue"),
+        ACTION_RETRY("action_retry"),
+        ACTION_CHECK_NOW("action_check_now"),
+        ACTION_RELEASE_PAGE("action_release_page");
 
         final String xmlName;
 

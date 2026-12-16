@@ -46,6 +46,17 @@ final class Prefs {
     /** Set when the user requests a Tailscale node reset; cleared only after tsnet state is deleted. */
     static final String KEY_PENDING_TS_RESET = "pending_ts_reset";
     static final String KEY_LAST_EXIT_TS = "last_seen_exit_ts";
+    /** Whether the app asks GitHub once a day for a newer release, on by default. */
+    static final String KEY_UPDATE_CHECKS = "update_checks";
+    /** Whether a paired client with control access may start an update, on by default. */
+    static final String KEY_AGENT_UPDATES = "agent_updates";
+    /** What the last check found: a version newer than the app had then, or empty. */
+    static final String KEY_UPDATE_LATEST = "update_latest";
+    static final String KEY_UPDATE_CHECKED_AT = "update_checked_at";
+    /** The version the user was last notified about, so each is announced once. */
+    static final String KEY_UPDATE_NOTIFIED = "update_notified";
+    /** The version that handed an update to Android's installer, so the next start can say that it worked. */
+    static final String KEY_UPDATE_FROM = "update_from";
     private static volatile Pattern pairingCodePattern;
     /** The saved webhook URL and signing secret, blanked out of DroidPod's own screen like the code. */
     private static volatile String[] webhookRedactions = new String[0];
@@ -181,6 +192,26 @@ final class Prefs {
     static void setKeepScreenOn(Context ctx, boolean enabled) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_KEEP_SCREEN_ON, enabled).apply();
         if (!enabled) PhoneAccessibilityService.releaseScreenHold();
+    }
+
+    static boolean updateChecksEnabled(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_UPDATE_CHECKS, true);
+    }
+
+    static void setUpdateChecks(Context ctx, boolean enabled) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_UPDATE_CHECKS, enabled).apply();
+        Log.i(TAG, "update_checks=" + enabled);
+    }
+
+    static boolean agentUpdatesEnabled(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_AGENT_UPDATES, true);
+    }
+
+    /** Only the app's own screen calls this, so no client can give itself the right. */
+    static void setAgentUpdates(Context ctx, boolean enabled) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_AGENT_UPDATES, enabled).commit();
+        Log.i(TAG, "agent_updates=" + enabled);
+        if (!enabled) Updater.cancelAgentUpdate(null);
     }
 
     public static String webhookUrl(Context ctx) {

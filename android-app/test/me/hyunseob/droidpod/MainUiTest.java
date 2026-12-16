@@ -9,6 +9,7 @@ final class MainUiTest {
         tailscaleStep();
         setup();
         cards();
+        updates();
         connectionNames();
         localized();
         BridgeState.update(bs -> reset(bs));
@@ -36,6 +37,13 @@ final class MainUiTest {
         bs.pairingLockedUntilElapsed = 0L;
         bs.webhookLast = "";
         bs.webhookLastOk = true;
+        bs.updateLatest = "";
+        bs.updateCheckedAt = 0L;
+        bs.updateChecking = false;
+        bs.updateCheckFailed = false;
+        bs.updatePhase = UpdateRules.IDLE;
+        bs.updatePercent = 0;
+        bs.updateError = "";
     }
 
     /** A phone with every permission granted, in the state setup prepares. */
@@ -56,6 +64,9 @@ final class MainUiTest {
         in.elapsedNow = 100_000L;
         in.nowSeconds = NOW;
         in.pairingCode = "123456";
+        in.appVersion = "0.7.19";
+        in.updateBlocker = "";
+        in.updateCheckedTime = "noon";
         return in;
     }
 
@@ -285,6 +296,54 @@ final class MainUiTest {
         Check.that(!MainUi.of(in).canRevoke, "nobody with access: nothing to revoke");
         in = inputs(bs -> bs.ownerSessionCount = -1);
         Check.that(!MainUi.of(in).canRevoke, "unknown counts offer nothing either");
+    }
+
+    private static void updates() {
+        MainUi ui = MainUi.of(inputs(bs -> { }));
+        Check.that(!ui.updateVisible, "no new version: no card on Home");
+        Check.eq("This phone has 0.7.19. No check yet.", ui.updateStatus, "before the first check");
+        Check.eq(MainUi.Act.CHECK_UPDATE, ui.updateStatusRun.act, "which the owner can start");
+        ui = MainUi.of(inputs(bs -> bs.updateChecking = true));
+        Check.eq(null, ui.updateStatusRun, "one check at a time");
+        ui = MainUi.of(inputs(bs -> bs.updateCheckedAt = 1L));
+        Check.eq("0.7.19 is the latest version. Checked noon.", ui.updateStatus, "nothing newer");
+        ui = MainUi.of(inputs(bs -> { bs.updateCheckedAt = 1L; bs.updateCheckFailed = true; }));
+        Check.eq(MainUi.Tone.AMBER, ui.updateStatusTone, "a failed check does not pass for an answer");
+
+        ui = MainUi.of(inputs(bs -> bs.updateLatest = "0.8.0"));
+        Check.that(ui.updateVisible, "a new version is shown on Home");
+        Check.eq("DroidPod 0.8.0 is available", ui.updateTitle, "by its number");
+        Check.eq(MainUi.Act.START_UPDATE, ui.updateRun.act, "with a button that installs it");
+        Check.eq(MainUi.Act.START_UPDATE, ui.updateStatusRun.act, "in Settings too");
+
+        ui = MainUi.of(inputs(bs -> {
+            bs.updateLatest = "0.8.0";
+            bs.updatePhase = UpdateRules.DOWNLOADING;
+            bs.updatePercent = 42;
+        }));
+        Check.eq("Downloading… 42%", ui.updateDetail, "progress");
+        Check.eq(null, ui.updateRun, "nothing to tap while it runs");
+        Check.eq(null, ui.updateStatusRun, "in Settings neither");
+        ui = MainUi.of(inputs(bs -> { bs.updateLatest = "0.8.0"; bs.updatePhase = UpdateRules.CONFIRM; }));
+        Check.eq(MainUi.Act.CONTINUE_UPDATE, ui.updateRun.act, "Android's question can be brought back");
+
+        for (String code : new String[] {UpdateRules.DOWNLOAD_FAILED, UpdateRules.NO_APK, UpdateRules.VERIFY_FAILED,
+                UpdateRules.STORAGE_FULL, UpdateRules.DECLINED, UpdateRules.CANCELLED, UpdateRules.INSTALL_FAILED}) {
+            ui = MainUi.of(inputs(bs -> { bs.updateLatest = "0.8.0"; bs.updateError = code; }));
+            Check.eq(MainUi.Tone.AMBER, ui.updateDetailTone, code + " stands out");
+            Check.eq("Try again", ui.updateAction, code + " can be tried again");
+        }
+
+        MainUi.Inputs in = inputs(bs -> bs.updateLatest = "0.8.0");
+        in.updateBlocker = UpdateRules.PERMISSION_MISSING;
+        ui = MainUi.of(in);
+        Check.that(ui.updatePermissionMissing, "Settings offers the missing permission");
+        Check.eq(MainUi.Act.START_UPDATE, ui.updateRun.act, "and Update asks for it");
+        in.updateBlocker = UpdateRules.NOT_OFFICIAL;
+        ui = MainUi.of(in);
+        Check.that(!ui.updatePermissionMissing, "a copy that cannot update needs no permission");
+        Check.eq(MainUi.Act.OPEN_WEB, ui.updateRun.act, "only the release page is offered");
+        Check.eq("https://github.com/HyunSeob/droidpod/releases/latest", ui.updateRun.url, "which is a fixed address");
     }
 
     private static void localized() {

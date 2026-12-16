@@ -79,6 +79,10 @@ Match the app, sender and conversation in `phone_notifications`. If the user ask
 - Reuse that ID only for the same reply (reusing it for another message fails with `operation_id_conflict`). On `notification_changed` or `notification_gone`, refresh notifications and verify the conversation again. Do not override `duplicate_suspected` automatically.
 - An app acknowledgement means the notification changed. It does not prove the recipient read the message. Never send again just because acknowledgement is missing.
 
+## Update DroidPod
+
+A result can end with a note from DroidPod that a new version is out; `phone_status.update` says the same. Finish the current task first, then call `phone_update` (no arguments) and tell the user. The connection drops for about a minute: call `phone_status` again and compare `update.current`, or read `update.error_code`. On `waiting_for_confirmation`, Android asks on the phone screen: read it with `phone_get_tree` and confirm, or ask the user to. On `update_permission_missing`, ask the user to tap **Allow** in the DroidPod app under **Settings → Updates**.
+
 ## Recover without duplicating actions
 
 | Outcome | Next step |

@@ -101,8 +101,9 @@ final class Bridge {
         }
     }
 
-    /** Without the values that differ from run to run: times of day and durations. */
+    /** Without the values that differ from run to run or release to release: times, durations, the app's version. */
     static String stable(String json) {
-        return json.replaceAll("\"(ts|took_ms|tailscale_key_expiry_at)\":(\\s*)\\d+", "\"$1\":$2<$1>");
+        return json.replaceAll("\"(ts|took_ms|tailscale_key_expiry_at)\":(\\s*)\\d+", "\"$1\":$2<$1>")
+                .replaceAll("\"current\":(\\s*)\"[0-9.]+\"", "\"current\":$1\"<version>\"");
     }
 }

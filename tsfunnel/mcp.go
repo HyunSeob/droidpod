@@ -199,7 +199,10 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 		args, okArgs := rawArgs.(map[string]any)
 		// Every call that gets this far is in the activity log, however it ends.
 		ctx, record := a.startCall(ctx, name, args)
-		defer func() { record(answer) }()
+		defer func() {
+			record(answer)
+			a.addUpdateNotice(ctx, name, answer)
+		}()
 		spec, ok := toolActions[name]
 		if !ok {
 			return map[string]any{

@@ -146,7 +146,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
             String pkg = event.getPackageName() == null ? null : event.getPackageName().toString();
-            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != null) lastPackage = pkg;
+            // The activity that opens the lock screen is gone in a moment; it is not an app anybody is in.
+            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != null
+                    && !LockScreenActivity.class.getName().equals(str(event.getClassName()))) {
+                lastPackage = pkg;
+            }
             // A protected secondary window can appear without changing the foreground package.
             screenHold.checkWindow(pkg);
         }
@@ -661,10 +665,30 @@ public class PhoneAccessibilityService extends AccessibilityService {
      */
     boolean openLockScreen() {
         if (LockScreen.dismiss(this)) return true;
-        if (LockScreen.needsCredential(this)) return false;
+        if (!canSwipeLockScreen()) return !LockScreen.isShowing(this);
         int[] size = screenSize();
         swipe(size[0] / 2, size[1] * 4 / 5, size[0] / 2, size[1] / 5, 250);
         return LockScreen.waitGone(this, 1000);
+    }
+
+    /**
+     * Whether a swipe would reach a lock screen that asks for nothing, and
+     * nothing else. Android calls the lock screen showing while an incoming
+     * call or an alarm covers it, and a swipe could answer that one; only the
+     * windows tell. It hides every other app window.
+     */
+    private boolean canSwipeLockScreen() {
+        refreshCache();
+        try {
+            recheckScreen();
+        } catch (BridgeException refused) {
+            return false;
+        }
+        List<AccessibilityWindowInfo> ws = windowsSafe();
+        for (AccessibilityWindowInfo w : ws) {
+            if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) return false;
+        }
+        return !ws.isEmpty() && LockScreen.isShowing(this) && !LockScreen.needsCredential(this);
     }
 
     private int displayRotation() {
@@ -2172,6 +2196,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             "The drag stopped before moving because the phone state changed (" + stop
                                     + "); the initial press already landed.");
                     if (!GUARD_STOPS.contains(stop)) ex.withScreen();
+                    if ("device_locked".equals(stop)) {
+                        ex.put("credential_required", LockScreen.needsCredential(PhoneAccessibilityService.this));
+                    }
                     abortError.set(ex);
                     result.set(Gesture.CANCELLED);
                     latch.countDown();
@@ -3488,6 +3515,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (GUARD_STOPS.contains(stoppedBy)) {
             out.put("error_code", stoppedBy);
             out.put("error", message != null ? message : "Stopped by a protection on the phone: " + stoppedBy + ".");
+        }
+        if ("device_locked".equals(stoppedBy) && instance != null) {
+            out.put("credential_required", LockScreen.needsCredential(instance));
         }
     }
 

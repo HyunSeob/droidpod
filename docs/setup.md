@@ -173,7 +173,8 @@ Things to expect elsewhere:
 - **Waking the screen** from a background service works on the tested ROM; some devices refuse it, in
   which case tools answer `wake_failed`.
 - **Opening a lock screen that needs no PIN.** MIUI / HyperOS and others can keep apps from showing over the
-  lock screen. DroidPod then swipes up instead; if neither works, the tools answer `device_locked`.
+  lock screen. DroidPod then swipes up instead, unless something covers the lock screen (a call, an alarm)
+  or a protected app was in use when the phone locked. If neither works, the tools answer `device_locked`.
 - **CPU architectures.** Releases include both `arm64-v8a` (`droidpod-<version>.apk`) and
   32-bit ARM `armeabi-v7a` (`droidpod-<version>-armeabi-v7a.apk`) APKs. The build script does not
   support x86 or x86_64.

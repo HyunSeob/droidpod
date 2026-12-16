@@ -492,7 +492,10 @@ final class RpcDispatcher {
                     "The screen is off and this device does not let a background service wake it.");
         }
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
-        if (!(ax != null ? ax.openLockScreen() : LockScreen.dismiss(ctx))) throw LockScreen.refusal(ctx);
+        boolean open = ax != null ? ax.openLockScreen() : LockScreen.dismiss(ctx);
+        // That can take seconds, and the owner may have paused DroidPod meanwhile.
+        if (Prefs.isPaused(ctx)) throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
+        if (!open) throw LockScreen.refusal(ctx);
     }
 
     /** Resolves a package name or display name to one launchable package, never guessing between several. */

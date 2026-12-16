@@ -315,7 +315,8 @@ return {total: total, count: items.length};
 ## The lock screen
 
 DroidPod never enters a PIN, pattern or password, and stores none. It opens a lock screen only when Android
-asks for no credential: the screen lock is set to Swipe, or Extend Unlock is holding the phone open.
+asks for no credential: the screen lock is set to Swipe, Extend Unlock is holding the phone open, or the
+owner's face or fingerprint has just unlocked it and the lock screen is still showing.
 
 - `phone_global_action` `wake`, `phone_open_app` and `phone_open_url` turn the screen on and open such a lock
   screen. Other inputs do not: they answer `not_sent` / `device_locked`.

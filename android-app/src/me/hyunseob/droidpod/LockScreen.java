@@ -2,7 +2,6 @@ package me.hyunseob.droidpod;
 
 import android.app.KeyguardManager;
 import android.content.Context;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -34,10 +33,16 @@ final class LockScreen {
         return km != null && km.isKeyguardLocked();
     }
 
-    /** Whether only the owner can open the phone now. A set PIN alone does not say so: Extend Unlock may waive it. */
+    /**
+     * Whether only the owner can open the phone now. A set PIN alone does not
+     * say so: Extend Unlock may waive it. A SIM card that waits for its PIN
+     * does, but Android counts it as part of the lock screen, not of the device.
+     */
     static boolean needsCredential(Context ctx) {
         KeyguardManager km = keyguard(ctx);
-        return km != null && km.isDeviceLocked();
+        if (km == null) return false;
+        return km.isDeviceLocked()
+                || (km.isKeyguardLocked() && km.isKeyguardSecure() && !km.isDeviceSecure());
     }
 
     static void describe(Context ctx, JSONObject out) throws JSONException {
@@ -57,19 +62,24 @@ final class LockScreen {
     static boolean dismiss(Context ctx) {
         if (!isShowing(ctx)) return true;
         if (needsCredential(ctx)) return false;
+        LockScreenActivity.Request request = new LockScreenActivity.Request();
         try {
-            CountDownLatch closed = LockScreenActivity.open(ctx);
+            LockScreenActivity.open(ctx, request);
             long end = deadline(DISMISS_MS);
-            // It closes by itself once Android has answered, either way.
+            // It closes by itself once Android has answered, either way. After a
+            // yes, the lock screen may take a moment longer to go.
             while (isShowing(ctx) && System.nanoTime() < end) {
-                if (closed.await(POLL_MS, TimeUnit.MILLISECONDS)) break;
+                if (request.closed.await(POLL_MS, TimeUnit.MILLISECONDS) && !(request.granted && pause())) break;
             }
             // Until it is gone, the foreground app would read as DroidPod.
-            closed.await(CLOSE_MS, TimeUnit.MILLISECONDS);
+            request.closed.await(CLOSE_MS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (RuntimeException refused) {
             // No such activity may be started from here; the caller reports what is showing.
+        } finally {
+            // One that Android brings up after this must not open anything.
+            LockScreenActivity.withdraw(request);
         }
         return !isShowing(ctx);
     }

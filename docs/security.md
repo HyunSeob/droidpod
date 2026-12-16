@@ -123,7 +123,8 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   and never `intent:`, `file:` or `content:` URLs.
 - **The lock screen holds.** DroidPod stores no PIN, pattern or password and never enters one, so a phone that
   asks for a credential stays locked until you open it. A client with control access can open a lock screen
-  that asks for nothing (set to Swipe, or while Extend Unlock holds the phone open), and can lock the phone.
+  that asks for nothing (set to Swipe, while Extend Unlock holds the phone open, or right after your face or
+  fingerprint unlocked it), and can lock the phone.
 
 **What you should know before relying on it**
 

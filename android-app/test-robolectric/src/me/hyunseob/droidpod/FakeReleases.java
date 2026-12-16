@@ -18,6 +18,8 @@ final class FakeReleases implements Updater.Net {
     final Map<String, byte[]> files = new HashMap<>();
     /** Every address that was asked for. */
     final List<String> asked = new ArrayList<>();
+    /** Runs while the app waits to hear which release is the latest. */
+    Runnable whileAsked = () -> { };
     /** Runs while the APK is being sent, after its first bytes. */
     Runnable midway = () -> { };
     /** Runs once the APK has been sent and stored. */
@@ -35,6 +37,7 @@ final class FakeReleases implements Updater.Net {
     @Override
     public synchronized String latestRelease() throws IOException {
         asked.add(UpdateRules.LATEST);
+        whileAsked.run();
         if (location == null) throw new IOException("offline");
         return location;
     }

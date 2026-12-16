@@ -50,6 +50,7 @@ var errorHints = map[string]string{
 	"update_running":                 "DroidPod is being updated. Wait about a minute, then read phone_status.update. If its state is waiting_for_confirmation, Android is asking on the phone screen: confirm there, or ask the user to.",
 	"update_check_failed":            "Nothing was installed. The phone could not reach GitHub; try again later.",
 	"update_permission_missing":      "Android does not let DroidPod install its updates yet. Ask the user to open the DroidPod app > Settings > Updates and tap Allow, then call phone_update.",
+	"update_cancelled":               "Nothing was installed. The owner paused DroidPod or took this access away while the call ran. Do not start the update again unless the user asks for it.",
 	"update_agents_off":              "Nothing was installed. The owner keeps updates to themselves: let the user know that they can update in the DroidPod app.",
 	"update_not_official":            "Nothing was installed. This copy does not come from the official releases, so the user has to update it the way they installed it.",
 	"paused":                         "DroidPod is paused on the phone. Ask the user to tap Resume in the DroidPod app.",

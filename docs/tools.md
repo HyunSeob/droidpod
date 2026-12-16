@@ -370,7 +370,8 @@ DroidPod then restarts, so the connection drops for about a minute. Read `phone_
 | `update_verify_failed` | The file is damaged, or not a newer DroidPod from the same signer. It was not installed |
 | `update_declined`, `update_cancelled`, `update_install_failed` | Someone declined Android's question, the client's access ended (pause, revoke, switch), or Android refused the file |
 
-The codes from `update_download_failed` on appear only in `phone_status.update.error_code`.
+The codes from `update_download_failed` on appear in `phone_status.update.error_code`. `update_cancelled` is also
+the answer of a `phone_update` whose access ended while it asked GitHub.
 
 ## Safety behaviors
 

@@ -114,6 +114,19 @@ final class Updater {
         }
     }
 
+    /**
+     * A client's call that still waits for GitHub. There is no job yet that
+     * taking its access away could stop, so this is what remembers it.
+     */
+    private static final class Asking {
+        final String clientId;
+        boolean cancelled;
+
+        Asking(String clientId) {
+            this.clientId = clientId;
+        }
+    }
+
     private static volatile Net net = new GitHub();
     /** Checks and downloads, one at a time. */
     static final ExecutorService updatePool = Executors.newSingleThreadExecutor(r -> {
@@ -124,6 +137,8 @@ final class Updater {
     private static final Object LOCK = new Object();
     /** The update in progress, or null. */
     private static volatile Job job;
+    /** Guarded by LOCK. Null unless a client's call is asking GitHub. */
+    private static Asking asking;
     private static volatile long lastTryElapsed = -1L;
 
     private Updater() {
@@ -300,15 +315,31 @@ final class Updater {
     /** phone_update: looks for a newer release and starts installing it. It takes no argument that says which. */
     static JSONObject fromAgent(Context context, String clientId, long budgetMs) throws Exception {
         Context ctx = context.getApplicationContext();
+        Asking me = new Asking(clientId);
+        // Comes before the checks below: what is taken away after them finds it here.
+        synchronized (LOCK) {
+            asking = me;
+        }
+        try {
+            return askAndStart(ctx, me, budgetMs);
+        } finally {
+            synchronized (LOCK) {
+                if (asking == me) asking = null;
+            }
+        }
+    }
+
+    private static JSONObject askAndStart(Context ctx, Asking me, long budgetMs) throws Exception {
+        if (Prefs.isPaused(ctx)) throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
+        String blocked = blocker(ctx, true);
+        // Without the permission it can still be said that there is nothing to install.
+        if (!blocked.isEmpty() && !UpdateRules.PERMISSION_MISSING.equals(blocked)) throw refusal(blocked);
         if (job != null) {
             // Someone may have closed Android's question; this brings it back.
             showConfirmation();
             throw BridgeException.notSent(UpdateRules.RUNNING, "An update is already in progress.")
                     .put("update", statusJson(ctx));
         }
-        String blocked = blocker(ctx, true);
-        // Without the permission it can still be said that there is nothing to install.
-        if (!blocked.isEmpty() && !UpdateRules.PERMISSION_MISSING.equals(blocked)) throw refusal(blocked);
         boolean answered = false;
         try {
             answered = updatePool.submit(() -> check(ctx)).get(budgetMs, TimeUnit.MILLISECONDS);
@@ -324,7 +355,7 @@ final class Updater {
         if (latest.isEmpty()) {
             return new JSONObject().put("outcome", BridgeException.NOT_SENT).put("up_to_date", true).put("current", current);
         }
-        start(ctx, clientId);
+        start(ctx, me);
         return new JSONObject().put("outcome", BridgeException.SENT)
                 .put("from", current).put("to", latest).put("state", UpdateRules.DOWNLOADING);
     }
@@ -338,13 +369,23 @@ final class Updater {
                 : "Android does not let DroidPod install apps yet.");
     }
 
-    /** Starts the update to the version last found. clientId is null when the owner asks for it. */
-    static void start(Context context, String clientId) throws BridgeException {
-        Context ctx = context.getApplicationContext();
-        String blocked = blocker(ctx, clientId != null);
-        if (!blocked.isEmpty()) throw refusal(blocked);
+    /** The owner's "Update": starts the update to the version last found. */
+    static void start(Context context) throws BridgeException {
+        start(context.getApplicationContext(), (Asking) null);
+    }
+
+    /** by is the client's call that asks for it, or null when the owner does. */
+    private static void start(Context ctx, Asking by) throws BridgeException {
+        String clientId = by == null ? null : by.clientId;
+        String blocked = blocker(ctx, by != null);
         Job next;
         synchronized (LOCK) {
+            // Told before the reason it was taken away, which the client may not know about.
+            if (by != null && by.cancelled) {
+                throw BridgeException.notSent(UpdateRules.CANCELLED,
+                        "The owner paused DroidPod or took this access away in the meantime.");
+            }
+            if (!blocked.isEmpty()) throw refusal(blocked);
             String version = BridgeState.get().updateLatest;
             if (job != null || version.isEmpty()) {
                 throw BridgeException.notSent(UpdateRules.RUNNING, "An update is already in progress, or there is none.");
@@ -367,6 +408,10 @@ final class Updater {
      * clients have under way. clientId null means any client.
      */
     static void cancelAgentUpdate(String clientId) {
+        synchronized (LOCK) {
+            if (asking != null && (clientId == null || clientId.equals(asking.clientId))) asking.cancelled = true;
+        }
+        // Read after that: a job that starts meanwhile is either seen here, or sees it.
         Job j = job;
         if (j == null || j.clientId == null || (clientId != null && !clientId.equals(j.clientId))) return;
         j.cancelled = true;

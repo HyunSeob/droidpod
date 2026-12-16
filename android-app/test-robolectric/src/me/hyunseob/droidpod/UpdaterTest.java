@@ -134,13 +134,13 @@ public class UpdaterTest {
     @Test
     public void theOwnerInstallsTheNewVersion() throws Exception {
         check();
-        Updater.start(ctx, null);
+        Updater.start(ctx);
         TestApp.settle();
         assertHandedOver();
         assertEquals("the file is gone once the installer has its copy", 0, downloads().length);
         assertEquals(Updater.currentVersion(ctx), TestApp.prefs().getString(Prefs.KEY_UPDATE_FROM, ""));
         try {
-            Updater.start(ctx, null);
+            Updater.start(ctx);
             throw new AssertionError("two updates at once");
         } catch (BridgeException e) {
             assertEquals(UpdateRules.RUNNING, e.code);
@@ -206,7 +206,7 @@ public class UpdaterTest {
         own.signingInfo = signedWith(new Signature(new byte[] {1, 2, 3}));
         check();
         github.asked.clear();
-        assertEquals(UpdateRules.NOT_OFFICIAL, refusal(null));
+        assertEquals(UpdateRules.NOT_OFFICIAL, refusal());
         assertTrue(github.asked.isEmpty());
         assertNull("agents hear of nothing they cannot do", Updater.noticeJson(ctx));
     }
@@ -215,7 +215,7 @@ public class UpdaterTest {
     public void androidHasToAllowItFirst() {
         check();
         packages.setCanRequestPackageInstalls(false);
-        assertEquals(UpdateRules.PERMISSION_MISSING, refusal(null));
+        assertEquals(UpdateRules.PERMISSION_MISSING, refusal());
         assertEquals(UpdateRules.PERMISSION_MISSING, Updater.noticeJson(ctx).optString("blocked_by"));
     }
 
@@ -224,7 +224,7 @@ public class UpdaterTest {
     @Test
     public void theOwnerConfirmsWhereAndroidAsks() throws Exception {
         check();
-        Updater.start(ctx, null);
+        Updater.start(ctx);
         TestApp.settle();
         androidAsks();
         assertEquals(UpdateRules.CONFIRM, BridgeState.get().updatePhase);
@@ -236,7 +236,7 @@ public class UpdaterTest {
         assertEquals(UpdateRules.DECLINED, BridgeState.get().updateError);
         assertEquals(UpdateRules.IDLE, BridgeState.get().updatePhase);
         assertEquals("", TestApp.prefs().getString(Prefs.KEY_UPDATE_FROM, ""));
-        Updater.start(ctx, null);
+        Updater.start(ctx);
         TestApp.settle();
         assertEquals("it can be tried again", UpdateRules.INSTALLING, BridgeState.get().updatePhase);
         answer(PackageInstaller.STATUS_FAILURE_INCOMPATIBLE);
@@ -246,7 +246,7 @@ public class UpdaterTest {
     @Test
     public void anAnswerAboutAnotherSessionChangesNothing() throws Exception {
         check();
-        Updater.start(ctx, null);
+        Updater.start(ctx);
         TestApp.settle();
         Updater.onInstallStatus(ctx, new Intent()
                 .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
@@ -299,53 +299,107 @@ public class UpdaterTest {
         assertEquals(UpdateRules.AGENTS_OFF, call().optString("error_code"));
         assertTrue(github.asked.isEmpty());
         assertNull(Updater.noticeJson(ctx));
-        Updater.start(ctx, null);
+        Updater.start(ctx);
         TestApp.settle();
         assertEquals("the owner still can", UpdateRules.INSTALLING, BridgeState.get().updatePhase);
     }
 
     @Test
-    public void takingAccessAwayStopsAnAgentsUpdate() throws Exception {
-        Runnable[] takesItAway = {
-            () -> BridgeService.setPaused(ctx, true),
-            () -> Prefs.setAgentUpdates(ctx, false),
-            () -> Updater.cancelAgentUpdate(null),
-            () -> Updater.cancelAgentUpdate("client-1"),
-        };
-        for (Runnable r : takesItAway) {
-            github.midway = r;
-            call();
-            TestApp.settle();
-            assertEquals(UpdateRules.CANCELLED, BridgeState.get().updateError);
-            assertEquals(0, sessions().size());
+    public void pausingOrTheSwitchStopsAnAgentsUpdate() throws Exception {
+        stopsAtEveryStage("pause", () -> BridgeService.setPaused(ctx, true));
+        stopsAtEveryStage("pause and resume at once", () -> {
+            BridgeService.setPaused(ctx, true);
             BridgeService.setPaused(ctx, false);
-            Prefs.setAgentUpdates(ctx, true);
-            // Also after the last byte has arrived.
-            github.midway = () -> { };
-            github.afterwards = r;
-            call();
-            TestApp.settle();
-            assertEquals(UpdateRules.CANCELLED, BridgeState.get().updateError);
-            assertEquals(0, sessions().size());
-            BridgeService.setPaused(ctx, false);
-            Prefs.setAgentUpdates(ctx, true);
-            // Also while Android waits for an answer.
-            github.afterwards = () -> { };
-            call();
-            TestApp.settle();
-            androidAsks();
-            assertEquals("Confirm the DroidPod update", notification());
-            r.run();
-            assertEquals(UpdateRules.CANCELLED, BridgeState.get().updateError);
-            assertEquals(0, sessions().size());
-            assertNull(notification());
-            BridgeService.setPaused(ctx, false);
-            Prefs.setAgentUpdates(ctx, true);
+        });
+        stopsAtEveryStage("switch", () -> Prefs.setAgentUpdates(ctx, false));
+    }
+
+    @Test
+    public void revokingStopsAnAgentsUpdate() throws Exception {
+        try (FakeTsfunnel tsfunnel = new FakeTsfunnel()) {
+            Object[][] answers = {
+                {200, "{\"ok\":true}"},
+                // Revoked, but not written to disk.
+                {500, "{\"ok\":false,\"error\":\"persist_failed\"}"},
+                {404, "{\"ok\":false,\"error\":\"client_not_found\"}"},
+            };
+            for (Object[] a : answers) {
+                tsfunnel.answer("/control/revoke", (Integer) a[0], (String) a[1]);
+                tsfunnel.answer("/control/revoke_all", (Integer) a[0], (String) a[1]);
+                stopsAtEveryStage("revoke, " + a[0], () -> quietly(() -> ControlClient.revokeClient("client-1")));
+                stopsAtEveryStage("revoke all, " + a[0], () -> quietly(ControlClient::revokeAll));
+            }
         }
+    }
+
+    private void stopsAtEveryStage(String how, Runnable takesAccessAway) throws Exception {
+        // While GitHub is asked for the latest release, so before there is an update to stop.
+        github.asked.clear();
+        github.whileAsked = takesAccessAway;
+        assertEquals(how, UpdateRules.CANCELLED, call().optString("error_code"));
+        TestApp.settle();
+        assertEquals(how, UpdateRules.IDLE, BridgeState.get().updatePhase);
+        assertEquals(how + ": nothing was fetched", 1, github.asked.size());
+        giveAccessBack();
+
+        github.midway = takesAccessAway;
+        wasCancelled(how + " during the download");
+
+        github.afterwards = takesAccessAway;
+        wasCancelled(how + " after the last byte");
+
+        call();
+        TestApp.settle();
+        androidAsks();
+        assertEquals("Confirm the DroidPod update", notification());
+        takesAccessAway.run();
+        assertEquals(how, UpdateRules.CANCELLED, BridgeState.get().updateError);
+        assertEquals(how, 0, sessions().size());
+        assertNull(notification());
+        giveAccessBack();
+    }
+
+    private void wasCancelled(String how) throws Exception {
+        call();
+        TestApp.settle();
+        assertEquals(how, UpdateRules.CANCELLED, BridgeState.get().updateError);
+        assertEquals(how, 0, sessions().size());
+        giveAccessBack();
+    }
+
+    private void giveAccessBack() {
+        github.whileAsked = () -> { };
+        github.midway = () -> { };
+        github.afterwards = () -> { };
+        BridgeService.setPaused(ctx, false);
+        Prefs.setAgentUpdates(ctx, true);
+    }
+
+    private static void quietly(java.util.concurrent.Callable<?> c) {
+        try {
+            c.call();
+        } catch (Exception e) {
+            // The owner sees an error; the client is cut off all the same.
+        }
+    }
+
+    /** With the switch off, a client cannot even bring the owner's question to the front. */
+    @Test
+    public void withTheSwitchOffAnAgentCannotReopenTheOwnersQuestion() throws Exception {
+        Prefs.setAgentUpdates(ctx, false);
+        check();
+        Updater.start(ctx);
+        TestApp.settle();
+        androidAsks();
+        while (shadowOf(TestApp.app()).getNextStartedActivity() != null) { }
+        assertEquals(UpdateRules.AGENTS_OFF, call().optString("error_code"));
+        assertNull(shadowOf(TestApp.app()).getNextStartedActivity());
+        assertEquals("the owner's update is still there", UpdateRules.CONFIRM, BridgeState.get().updatePhase);
     }
 
     @Test
     public void anotherClientsOrTheOwnersUpdateGoesOn() throws Exception {
+        github.whileAsked = () -> Updater.cancelAgentUpdate("client-2");
         github.midway = () -> Updater.cancelAgentUpdate("client-2");
         call();
         TestApp.settle();
@@ -353,7 +407,7 @@ public class UpdaterTest {
         answer(PackageInstaller.STATUS_FAILURE);
 
         github.midway = () -> BridgeService.setPaused(ctx, true);
-        Updater.start(ctx, null);
+        Updater.start(ctx);
         TestApp.settle();
         assertEquals("pausing is about agents", UpdateRules.INSTALLING, BridgeState.get().updatePhase);
     }
@@ -370,7 +424,7 @@ public class UpdaterTest {
         }));
         input.start();
         await(inputRuns);
-        Updater.start(ctx, null);
+        Updater.start(ctx);
         waitFor(() -> !sessions().isEmpty());
         assertEquals("the install waits for the input", UpdateRules.DOWNLOADING, BridgeState.get().updatePhase);
         assertFalse(Updater.installing());
@@ -431,9 +485,9 @@ public class UpdaterTest {
                 new JSONObject().put(RpcDispatcher.PARAM_CALLER_ID, "client-1").toString());
     }
 
-    private String refusal(String clientId) {
+    private String refusal() {
         try {
-            Updater.start(ctx, clientId);
+            Updater.start(ctx);
             throw new AssertionError("the update started");
         } catch (BridgeException e) {
             return e.code;
@@ -443,7 +497,7 @@ public class UpdaterTest {
     /** Starts the owner's update, which must not reach the installer, and says why it ended. */
     private String updateFails() throws Exception {
         check();
-        Updater.start(ctx, null);
+        Updater.start(ctx);
         TestApp.settle();
         assertEquals("a session was left behind", 0, sessions().size());
         assertEquals("a file was left behind", 0, downloads().length);

@@ -1322,7 +1322,7 @@ public class MainActivity extends Activity {
             return;
         }
         try {
-            Updater.start(this, null);
+            Updater.start(this);
         } catch (BridgeException e) {
             // One is running already, or the release is gone; the card says which.
         }

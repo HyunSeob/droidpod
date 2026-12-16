@@ -498,8 +498,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     /**
-     * Window bounds plus a BFS sample of visible node bounds and child counts
-     * in the active window, paired with the last structural event timestamp.
+     * Window bounds plus a BFS sample of the bounds and child counts of visible
+     * nodes, and of those that hold some ({@link Visibility#opens}), in the
+     * active window, paired with the last structural event timestamp.
      * Bottom sheets and modal dialogs often keep a full-screen Window while
      * animating an inner container's translationY; sampling the active tree
      * detects those slides even when no accessibility events fire during the
@@ -529,7 +530,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 hash = 31 * hash + cc;
                 for (int i = 0; i < cc && visited + q.size() < LAYOUT_SAMPLE_NODES; i++) {
                     AccessibilityNodeInfo c = n.getChild(i);
-                    if (c != null && c.isVisibleToUser()) q.add(c);
+                    if (c != null && (c.isVisibleToUser() || Visibility.opens(n, c))) q.add(c);
                 }
             }
             sb.append("r:").append(root.getWindowId()).append(':').append(visited).append(':').append(hash);
@@ -1560,7 +1561,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean visit(AccessibilityNodeInfo n);
     }
 
-    /** Document-order walk over the visible nodes under root. */
+    /** Document-order walk over root and the visible nodes under it ({@link Visibility}). */
     private static void walk(AccessibilityNodeInfo root, Visitor v) {
         walk(root, v, Long.MAX_VALUE);
     }
@@ -1585,11 +1586,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
         ArrayDeque<AccessibilityNodeInfo> stack = new ArrayDeque<>();
         stack.push(root);
         int visited = 0;
+        // Nodes that are not visible themselves, counted apart so that they never take the place of visible ones.
+        int opened = 0;
         long deadline = Math.min(now() + CAPTURE_BUDGET_MS, limit);
         while (!stack.isEmpty() && visited < MAX_VISIT && now() < deadline) {
             AccessibilityNodeInfo n = stack.pop();
-            visited++;
-            if (!v.visit(n)) return false;
+            if (n == root || n.isVisibleToUser()) {
+                visited++;
+                if (!v.visit(n)) return false;
+            }
             for (int i = n.getChildCount() - 1; i >= 0; i--) {
                 AccessibilityNodeInfo c = n.getChild(i);
                 if (c == null) {
@@ -1599,11 +1604,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     if (leftOut != null && c.isVisibleToUser() && !leftOut.visit(c)) return false;
                 } else if (c.isVisibleToUser()) {
                     stack.push(c);
+                } else if (Visibility.opens(n, c) && ++opened <= MAX_VISIT) {
+                    stack.push(c);
                 }
             }
         }
-        if (!stack.isEmpty() && leftOut != null) leftOut.visit(null);
-        return complete && stack.isEmpty();
+        boolean cut = !stack.isEmpty() || opened > MAX_VISIT;
+        if (cut && leftOut != null) leftOut.visit(null);
+        return complete && !cut;
     }
 
     /** Text and description a node shows, minus placeholders and passwords. */
@@ -1631,7 +1639,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 cur.getBoundsInScreen(b);
                 if ((long) b.width() * b.height() > half) return null;
             }
-            if (longClick ? cur.isLongClickable() : cur.isClickable()) return cur;
+            // Not a holder that is passed through on the way to visible nodes: it is never a target itself.
+            if (cur.isVisibleToUser() && (longClick ? cur.isLongClickable() : cur.isClickable())) return cur;
             cur = cur.getParent();
         }
         return null;
@@ -1785,7 +1794,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         for (int up = 0; up < 16 && cur != null; up++) {
             if (isListLike(cur)) return rowIn(cur, path);
             if (cur.getParent() == null) break;
-            path.add(cur);
+            // The same nodes visibleChildren lists: holders it passes through are no rows.
+            if (cur.isVisibleToUser()) path.add(cur);
             cur = cur.getParent();
         }
         for (int i = 1; i < path.size(); i++) {
@@ -3571,13 +3581,26 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return rows;
     }
 
+    /**
+     * The visible children of n, in order. One that is not visible but holds
+     * visible nodes ({@link Visibility#opens}) is replaced by those.
+     */
     private static List<AccessibilityNodeInfo> visibleChildren(AccessibilityNodeInfo n) {
         List<AccessibilityNodeInfo> out = new ArrayList<>();
+        addVisibleChildren(n, out, 0);
+        return out;
+    }
+
+    private static void addVisibleChildren(AccessibilityNodeInfo n, List<AccessibilityNodeInfo> out, int depth) {
         for (int i = 0; i < n.getChildCount(); i++) {
             AccessibilityNodeInfo c = n.getChild(i);
-            if (c != null && c.isVisibleToUser() && !isProtectedNode(c)) out.add(c);
+            if (c == null || isProtectedNode(c)) continue;
+            if (c.isVisibleToUser()) {
+                out.add(c);
+            } else if (depth < LIST_WRAPPER_DEPTH && Visibility.opens(n, c)) {
+                addVisibleChildren(c, out, depth + 1);
+            }
         }
-        return out;
     }
 
     /** How many wrapper levels read_list opens on its way from the list to its rows. */

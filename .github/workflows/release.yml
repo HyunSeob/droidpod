@@ -1,37 +1,35 @@
-# Releases on every code change merged to main, or when the manifest/server
-# files name an unreleased version. When main advances with release-relevant
-# changes under android-app/src/, android-app/res/, AndroidManifest.xml,
-# build.sh, tsfunnel/ (excluding *_test.go), server.json, or LICENSE, and the
-# current version is already published on both GitHub Releases and the Official
-# MCP Registry, the plan job bumps the patch version and Android versionCode,
-# commits the version files to main, and passes that commit SHA to the build,
-# GitHub Release, and Official MCP Registry jobs. Docs/CI/test-only pushes are
-# skipped unless the version was bumped manually or triggered via
-# workflow_dispatch.
+# Releases only when someone asks: run this workflow from the Actions tab or with
+# `gh workflow run release.yml -f bump=minor`. Merging to main releases nothing.
+# docs/development.md ("Versions and releases") says which bump to pick.
+#
+# When the version in the files is already on both GitHub Releases and the
+# Official MCP Registry, the plan job applies the bump, raises the Android
+# versionCode, commits the version files to main, and passes that commit to the
+# build, GitHub Release and Official MCP Registry jobs. When it is not, the run
+# publishes that version without another bump, so a failed release can be run
+# again. Pushing a v* tag that matches the files also releases them.
 name: Release
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       bump:
-        description: "Version bump when current version is already released"
-        required: false
-        default: "patch"
+        description: "patch: fixes only. minor: new features, breaking or security changes. none: publish the version already in the files."
+        required: true
         type: choice
         options:
+          - none
           - patch
           - minor
           - major
-          - none
 
 permissions:
   contents: write
 
-# Serialize release runs so concurrent merges to main are never bumped against
-# the same base version or Android versionCode.
+# Serialize release runs so two of them are never bumped against the same base
+# version or Android versionCode.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -55,8 +53,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
-          DISPATCH_BUMP: ${{ inputs.bump || 'patch' }}
-          HEAD_COMMIT_MSG: ${{ github.event.head_commit.message }}
+          BUMP: ${{ inputs.bump }}
         run: |
           set -euo pipefail
 
@@ -97,39 +94,11 @@ jobs:
 
           check_published "$version"
 
-          # Auto-bump only when the current version is already published everywhere.
-          if [[ "$release" == "false" && "$mcp_registry" == "false" && "$GITHUB_REF" != refs/tags/* ]]; then
-            bump_kind=""
-            if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-              if [[ "$DISPATCH_BUMP" != "none" ]]; then
-                bump_kind="$DISPATCH_BUMP"
-              fi
-            elif [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
-              if [[ "$HEAD_COMMIT_MSG" == *"[skip release]"* ]]; then
-                echo "Skipping auto-bump due to [skip release] in commit message."
-              else
-                if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-                  changed=$(git diff --name-only "$tag" HEAD)
-                else
-                  changed=$(git diff --name-only HEAD~1 HEAD)
-                fi
-                echo "Changed files since $tag:"
-                echo "$changed"
-                release_changed=$(printf '%s\n' "$changed" \
-                  | grep -Ev '^tsfunnel/.*_test\.go$' \
-                  | grep -E '^(android-app/(src/|res/|AndroidManifest\.xml$|build\.sh$)|tsfunnel/|server\.json$|LICENSE)' || true)
-                if [[ -n "$release_changed" ]]; then
-                  echo "Release-relevant changes:"
-                  echo "$release_changed"
-                  bump_kind="patch"
-                else
-                  echo "No release-relevant changes since $tag; skipping auto-bump."
-                fi
-              fi
-            fi
-
-            if [[ -n "$bump_kind" ]]; then
-              bumped=$(python3 scripts/bump-version.py "$bump_kind" --json)
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF" != refs/tags/* && "$BUMP" != "none" ]]; then
+            if [[ "$release" == "true" || "$mcp_registry" == "true" ]]; then
+              echo "::notice::$tag is not published everywhere yet; publishing it instead of applying a $BUMP bump."
+            else
+              bumped=$(python3 scripts/bump-version.py "$BUMP" --json)
               new_version=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["version"])' "$bumped")
               new_code=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["version_code"])' "$bumped")
               git config user.name "github-actions[bot]"
@@ -147,6 +116,8 @@ jobs:
               tag="v$new_version"
               check_published "$version"
             fi
+          elif [[ "$release" == "false" && "$mcp_registry" == "false" ]]; then
+            echo "::notice::$tag is already published; nothing to release."
           fi
 
           sha=$(git rev-parse HEAD)
@@ -171,6 +142,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.sha }}
+          # History and tags, for the list of commits in the release notes.
+          fetch-depth: 0
 
       - name: Check version consistency and translations
         run: |
@@ -312,6 +285,20 @@ jobs:
             echo
             echo "Verify the download with \`sha256sum -c --ignore-missing SHA256SUMS.txt\`."
           } > dist/notes.md
+
+      # GitHub's generated notes list pull requests only.
+      - name: Add commits without a pull request to the notes
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude "$TAG" HEAD)
+          direct=$(git log --first-parent --format='* %s (%h)' "$prev..HEAD" \
+            | grep -Ev '^\* (Release DroidPod v|Merge pull request #)|\(#[0-9]+\) \([0-9a-f]+\)$' || true)
+          if [ -n "$direct" ]; then
+            printf '\n## Changes without a pull request\n%s\n' "$direct" >> dist/notes.md
+          fi
+          cat dist/notes.md
 
       - uses: actions/upload-artifact@v7
         with:

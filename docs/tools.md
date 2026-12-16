@@ -7,7 +7,7 @@ line per node.
 
 | Tool | What it does |
 | --- | --- |
-| `phone_status` | Screen / lock / keyboard state, `screen_size`, `foreground_package`, top windows, service health (`battery_optimization_ignored`, `post_notifications_granted`, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `screenshot_consent` (`granted`/`not_granted`, Android 10 and older only), `last_actions` (the 5 most recent inputs with their outcome) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
+| `phone_status` | Screen / lock / keyboard state (`credential_required` while only the user can unlock), `screen_size`, `foreground_package`, top windows, service health (`battery_optimization_ignored`, `post_notifications_granted`, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `screenshot_consent` (`granted`/`not_granted`, Android 10 and older only), `last_actions` (the 5 most recent inputs with their outcome) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
 | `phone_get_tree` | The current screen as a compact tree (`format: "json"` for one object per node). `only_interactive`, `max_nodes` |
 | `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG with optional `grid`, `grid_step`, `zoom` and `crop`. See [image coordinates](#image-coordinates). Android 11+ |
 | `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`), `package` and/or a node matching [selector](#selectors) keys (`desc`, `hint`, `text_regex`, `res_id`, `class`, `within`), then return the screen. Use instead of polling |
@@ -17,7 +17,7 @@ line per node.
 | `phone_drag` | Press, optionally hold (`hold_ms`, default 500 ms for long-press drags; `0` for immediate slider/canvas drags), and drag between nodes, selectors, or screen/[image coordinates](#image-coordinates); `return_screenshot` |
 | `phone_pinch` | Two-finger pinch zoom (`scale > 1` zooms in, `scale < 1` zooms out) centered on `node_id`, `center_x`/`center_y` or usable screen center; `return_screenshot` |
 | `phone_key` | Send a special key (Android 13+): editor keys (`enter`, `backspace`, `delete`, `tab`, `escape`, `move_home`, `move_end`, `page_up`, `page_down`, `select_all`) or D-pad navigation (`dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `dpad_center`); `repeat` |
-| `phone_global_action` | `back`, `home`, `recents`, `notifications`, `quick_settings`, `dismiss_notifications` (Android 12+), `wake` |
+| `phone_global_action` | `back`, `home`, `recents`, `notifications`, `quick_settings`, `dismiss_notifications` (Android 12+), `wake`, `lock`. See [the lock screen](#the-lock-screen) |
 | `phone_list_apps` | Installed launchable apps, optionally filtered by `query` |
 | `phone_open_app` | Launch by package or display name; `launched` reports whether it reached the foreground |
 | `phone_open_url` | Open an `http(s)` URL (app schemes need `allow_deep_link: true`; `intent:`, `file:`, `content:` are refused) |
@@ -315,11 +315,25 @@ return {total: total, count: items.length};
   rest of its JSON-RPC batch at once: the script ends with `revoked` and the remaining batch items answer
   JSON-RPC error `-32001`.
 
+## The lock screen
+
+DroidPod never enters a PIN, pattern or password, and stores none. It opens a lock screen only when Android
+asks for no credential: the screen lock is set to Swipe, Extend Unlock is holding the phone open, or the
+owner's face or fingerprint has just unlocked it and the lock screen is still showing.
+
+- `phone_global_action` `wake`, `phone_open_app` and `phone_open_url` turn the screen on and open such a lock
+  screen. Other inputs do not: they answer `not_sent` / `device_locked`.
+- `phone_status`, `wake`, `lock` and the `device_locked` error say which case it is. `is_locked` means that a
+  lock screen is showing, and `credential_required` that only the user can open it.
+- `phone_global_action` `lock` turns the screen off and locks the phone. It returns `screen_on`, `is_locked`
+  and `credential_required` as they are afterwards. With the screen lock set to None, the screen only turns
+  off. An agent cannot undo a lock that needs a credential, so it should lock only on request.
+
 ## Safety behaviors
 
 - **Click:** several distinct targets for one `text` → `ambiguous_selector` with `candidates[]` instead of
   a guess. A coordinate tap under a heads-up notification, the status bar or another overlay → `obscured`.
-  Locked phone → `device_locked`.
+  Locked phone → `device_locked` (see [the lock screen](#the-lock-screen)).
 - **Type:** by default, use a focused field, `node_id` or `target`. Otherwise expect `no_focused_field`
   with candidates. See [editors missing from the tree](#editors-missing-from-the-tree) for the optional
   fallback. Node edits replace text and report previous nonblank text as `value_before` except for passwords.

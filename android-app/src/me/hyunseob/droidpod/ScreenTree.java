@@ -168,13 +168,19 @@ final class ScreenTree {
 
     // ---------------------------------------------------------------- which nodes become lines
 
-    /** Breadth-first, so a visit cap thins every subtree instead of dropping the last ones. */
+    /**
+     * Breadth-first, so a visit cap thins every subtree instead of dropping the last ones.
+     * A node that is not visible but may hold visible ones ({@link Visibility#opens}) keeps its
+     * place as an empty N: without a size or a label it never becomes a line, and what is in it
+     * stays where it is on screen.
+     */
     static N buildTree(AccessibilityNodeInfo root, boolean[] truncated, int[] hidden) {
         long deadline = SystemClock.uptimeMillis() + PhoneAccessibilityService.CAPTURE_BUDGET_MS;
         N top = describe(root);
         ArrayDeque<Object[]> queue = new ArrayDeque<>();
         queue.add(new Object[] {top, 0});
         int visited = 1;
+        int opened = 0;
         while (!queue.isEmpty()) {
             Object[] item = queue.poll();
             N n = (N) item[0];
@@ -191,14 +197,23 @@ final class ScreenTree {
                     return top;
                 }
                 AccessibilityNodeInfo c = n.node.getChild(i);
-                if (c == null || !c.isVisibleToUser()) continue;
-                visited++;
-                if (PhoneAccessibilityService.isProtectedNode(c)) {
-                    // The count is of Sensitive App Guard's doing only.
-                    if (!PhoneAccessibilityService.isActivityLogNode(c)) hidden[0]++;
+                if (c == null) continue;
+                boolean visible = c.isVisibleToUser();
+                if (!visible && !Visibility.opens(n.node, c)) continue;
+                if (visible) {
+                    visited++;
+                } else if (++opened > PhoneAccessibilityService.MAX_VISIT) {
+                    // Counted apart, so that these never take the place of visible nodes.
+                    truncated[0] = true;
                     continue;
                 }
-                N k = describe(c);
+                if (PhoneAccessibilityService.isProtectedNode(c)) {
+                    // The count is of Sensitive App Guard's doing only.
+                    if (visible && !PhoneAccessibilityService.isActivityLogNode(c)) hidden[0]++;
+                    continue;
+                }
+                N k = visible ? describe(c) : new N();
+                k.node = c;
                 if (k.hidden) hidden[0]++;
                 n.kids.add(k);
                 queue.add(new Object[] {k, depth + 1});

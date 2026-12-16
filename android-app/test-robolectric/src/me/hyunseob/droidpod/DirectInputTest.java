@@ -193,6 +193,31 @@ public class DirectInputTest {
         assertEquals(0, connection.reads);
     }
 
+    @Test public void aPasswordFieldInsideAComposeHolderStopsTheFallback() throws Exception {
+        for (boolean password : new boolean[] {false, true}) {
+            windows(true, false);
+            Node field = Node.of(APP, "Canvas", 0, 10, 120, 40);
+            if (password) field.password();
+            Node root = Node.of(APP, "Canvas", 0, 0, 320, 300).add(
+                    Node.of(APP, "androidx.compose.ui.viewinterop.ViewFactoryHolder", 0, 0, 320, 300).invisible()
+                            .add(field));
+            a.clear();
+            a.window(AccessibilityWindowInfo.TYPE_INPUT_METHOD, "Keyboard",
+                    new Rect(0, 300, 320, 480), Node.of("ime", "Keyboard", 0, 300, 320, 480));
+            a.app("Login", root);
+            ReflectionHelpers.callInstanceMethod(root.info, "setSealed",
+                    ReflectionHelpers.ClassParameter.from(boolean.class, true));
+            if (password) {
+                int writes = connection.writes + connection.submits;
+                JSONObject result = type();
+                assertEquals(result.toString(), "no_focused_field", result.optString("error_code"));
+                assertEquals(writes, connection.writes + connection.submits);
+            } else {
+                assertEquals("ime_direct", type().optString("method"));
+            }
+        }
+    }
+
     @Test public void explicitNodeStillPrefersSetText() throws Exception {
         Node field = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus().text("before");
         a.clear().app("Editor", field);

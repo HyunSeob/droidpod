@@ -74,7 +74,49 @@ that file. To sign with your own key:
 KEYSTORE_PATH=/path/to/release.keystore KEYSTORE_PASS=... KEY_ALIAS=... KEY_PASS=... ./build.sh
 ```
 
-**CI and releases.** [`ci.yml`](../.github/workflows/ci.yml) vets, tests and builds both `arm64-v8a` and
+## Versions and releases
+
+DroidPod uses `MAJOR.MINOR.PATCH`. While the major version is 0:
+
+| Bump | When |
+| --- | --- |
+| Minor (`0.7.x` → `0.8.0`) | A new tool, tool option or app feature; a change that can break a client or a saved script; a change to permissions, defaults or what the security model allows |
+| Patch (`0.8.0` → `0.8.1`) | Bug fixes, speed, translations and additions to the built-in protected app list, with nothing above |
+
+When a release holds both kinds, it is a minor release. A change can break a client or a saved script when it
+renames, removes or changes the meaning of anything they read or send: tool names and arguments, result
+fields, error codes, the script API, the OAuth endpoints or the webhook payload. `1.0.0` comes when those are
+stable enough to promise, and after testing on more than a few devices.
+
+**Releasing.** Merging to `main` releases nothing. Collect changes, then release when there is something worth
+asking people to install; release an urgent fix right away. Updates are manual for users: the app does not
+announce new versions.
+
+1. See what changed since the last release. `contract/` records what tools accept; result fields show up in the
+   golden files.
+
+   ```bash
+   git fetch origin --tags
+   last=$(git describe --tags --abbrev=0 origin/main)
+   git log --first-parent --oneline "$last..origin/main"
+   git diff "$last..origin/main" -- contract android-app/test-robolectric/golden
+   ```
+
+2. Pick the bump from the table and run the workflow, here or from the Actions tab:
+
+   ```bash
+   gh workflow run release.yml -f bump=minor
+   ```
+
+[`release.yml`](../.github/workflows/release.yml) sets the version in every file that holds it
+([`scripts/bump-version.py`](../scripts/bump-version.py)), raises `versionCode`, tests, builds, and publishes
+to GitHub Releases and the MCP Registry. Do not change versions in a pull request. If a run fails halfway, run
+it again: a version that is not fully published is published as it is, without another bump. The notes list
+merged pull requests and any commit made without one, so write titles that a user can understand.
+
+Fixes go into the next release only; older versions get no updates of their own.
+
+**CI and signing.** [`ci.yml`](../.github/workflows/ci.yml) vets, tests and builds both `arm64-v8a` and
 `armeabi-v7a` APKs on every push and pull request to `main`. [`release.yml`](../.github/workflows/release.yml)
 publishes both APKs with `SHA256SUMS.txt`. With the repository secrets `ANDROID_KEYSTORE_B64` (the keystore,
 base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` it ships

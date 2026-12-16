@@ -44,5 +44,10 @@ final class GuardTextTest {
         Check.that(GuardText.isPreviewSized(1000L * 500L, screen), "a wide widget is a preview");
         Check.that(!GuardText.isPreviewSized(220L * 260L, screen), "an icon with its label is not a preview");
         Check.that(!GuardText.isPreviewSized(100, 0), "an unknown screen size matches nothing");
+
+        Check.that(GuardText.isIconSized(56, 70, 2.75f), "a status bar icon is an icon");
+        Check.that(GuardText.isIconSized(132, 132, 2.75f), "up to 48 dp");
+        Check.that(!GuardText.isIconSized(133, 60, 2.75f), "too wide for an icon");
+        Check.that(!GuardText.isIconSized(60, 133, 2.75f), "too tall for an icon");
     }
 }

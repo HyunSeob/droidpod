@@ -56,7 +56,7 @@
   opens: android.intent.action.VIEW http://example.com
 == the same with the phone locked
 > open_url {"url":"https://example.com"}
-  answers: {"outcome":"not_sent","error_code":"device_locked","error":"The phone is locked."}
+  answers: {"outcome":"not_sent","error_code":"device_locked","error":"The phone is locked.","credential_required":true}
   journal: {"tool":"phone_open_url","ts":<ts>,"outcome":"not_sent","summary":"https:\/\/example.com","error_code":"device_locked","took_ms":<took_ms>}
 > open_url {"url":"example.com"}
   answers: {"outcome":"not_sent","error_code":"invalid_url","error":"The URL needs a scheme, such as https:\/\/."}

@@ -103,7 +103,8 @@ directly or update DroidPod if you want read-only access).
 
 After pairing, tap **Copy first prompt** and paste it into the paired agent. It asks the agent
 to call `phone_status` and suggest three tasks. The agent can wake the display on supported
-devices, but you must unlock a locked phone yourself. With control access, unlock the phone and ask
+devices and open a lock screen that needs no PIN, but you must enter a PIN, pattern or password
+yourself. With control access, unlock the phone and ask
 *"Open Calculator on my phone, calculate 123 × 456 and read back the result."* Expect **56,088**.
 
 Once everything works, consider starring [DroidPod on GitHub](https://github.com/HyunSeob/droidpod) if you find it useful.
@@ -171,6 +172,9 @@ Things to expect elsewhere:
   lists them per manufacturer.
 - **Waking the screen** from a background service works on the tested ROM; some devices refuse it, in
   which case tools answer `wake_failed`.
+- **Opening a lock screen that needs no PIN.** MIUI / HyperOS and others can keep apps from showing over the
+  lock screen. DroidPod then swipes up instead, unless something covers the lock screen (a call, an alarm)
+  or a protected app was in use when the phone locked. If neither works, the tools answer `device_locked`.
 - **CPU architectures.** Releases include both `arm64-v8a` (`droidpod-<version>.apk`) and
   32-bit ARM `armeabi-v7a` (`droidpod-<version>-armeabi-v7a.apk`) APKs. The build script does not
   support x86 or x86_64.

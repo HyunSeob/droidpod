@@ -910,12 +910,12 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		}
 
 	case "global_action":
-		_, ok, msg := checkEnum(m, "action", "back", "home", "recents", "notifications", "quick_settings", "dismiss_notifications", "wake")
+		_, ok, msg := checkEnum(m, "action", "back", "home", "recents", "notifications", "quick_settings", "dismiss_notifications", "wake", "lock")
 		if msg != "" {
 			return msg
 		}
 		if !ok {
-			return "action must be one of back, home, recents, notifications, quick_settings, dismiss_notifications, wake."
+			return "action must be one of back, home, recents, notifications, quick_settings, dismiss_notifications, wake, lock."
 		}
 		if _, _, msg := checkBool(m, "return_tree"); msg != "" {
 			return msg

@@ -19,7 +19,7 @@ Limits: code <= 32 KiB, timeout 30s default (1s–60s), 30 delivered inputs (120
 | `pinch(scale\|opts, opts)` | `pinch(2.0, {node_id\|center_x/center_y?, duration_ms?, coord_space?, screenshot_id?, return_tree?, settle?})` | `scale` 0.1–10.0 (`!= 1.0`). `return_screenshot` is rejected inside scripts. |
 | `key(name, opts)` | `key("backspace", {repeat?, return_tree?, settle?})` | Android 13+ special keys (`repeat` 1–20; `select_all` cannot repeat). |
 | `wait(text\|sel, opts)` | `wait("text" \| selector, {timeout_ms?, exact?, text_gone?, package?, return_tree?, settle?})` | Defaults to `return_tree: false` (unlike MCP `phone_wait`'s `true`). **Throws `wait_timeout`** if the condition does not hold within `timeout_ms` (default 5000, max 10000). |
-| `globalAction(name, opts)` | `globalAction("back"\|"home"\|"recents"\|"notifications"\|"quick_settings"\|"dismiss_notifications"\|"wake", {return_tree?, settle?})` | Same as `phone_global_action`. |
+| `globalAction(name, opts)` | `globalAction("back"\|"home"\|"recents"\|"notifications"\|"quick_settings"\|"dismiss_notifications"\|"wake"\|"lock", {return_tree?, settle?})` | Same as `phone_global_action`. |
 | `openApp(app, opts)` | `openApp("Chrome", {return_tree?, settle?})` | Same as `phone_open_app`. |
 | `openUrl(url, opts)` | `openUrl("https://...", {allow_deep_link?, return_tree?, settle?})` | Same as `phone_open_url`. Refuses DroidPod's own host (`protected_ui`). |
 | `apps(query)` | `apps("maps")` or `apps({query:"maps"})` | Same as `phone_list_apps`. |

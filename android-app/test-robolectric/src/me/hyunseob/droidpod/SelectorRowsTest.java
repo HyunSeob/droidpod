@@ -244,9 +244,13 @@ public class SelectorRowsTest {
         Node container = view(p, "android.view.View", 0, 0, 320, 3000).id("container");
         for (int i = 0; i < 12; i++) {
             int top = i * 60;
-            Node row = view(p, "android.view.View", 0, top, 320, top + 60).add(
-                    view(p, "TextView", 10, top + 10, 300, top + 50).text("Result " + i));
-            if (top + 60 > 470) row.invisible();
+            Node text = view(p, "TextView", 10, top + 10, 300, top + 50).text("Result " + i);
+            Node row = view(p, "android.view.View", 0, top, 320, top + 60).add(text);
+            if (top + 60 > 470) {
+                // A web page says of each node below the screen that it is not visible.
+                row.invisible();
+                text.invisible();
+            }
             container.add(row);
         }
         Node doc = view(p, "android.view.View", 0, 0, 320, 3000).add(container);

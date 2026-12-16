@@ -6,6 +6,7 @@ import android.graphics.Rect;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /** One view as another app would report it to the accessibility service; a test builds a screen out of these. */
@@ -103,6 +104,12 @@ final class Node {
 
     Node invisible() {
         info.setVisibleToUser(false);
+        return this;
+    }
+
+    /** A node Compose made, which always offers its semantics id as extra data. */
+    Node compose() {
+        info.setAvailableExtraData(Collections.singletonList("androidx.compose.ui.semantics.id"));
         return this;
     }
 

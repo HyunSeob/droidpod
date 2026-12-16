@@ -502,6 +502,29 @@ public class GesturesAndKeysTest {
         assertTrue(shadowOf(a.service).getGlobalActionsPerformed().isEmpty());
     }
 
+    @Test @Config(sdk = 33) public void pressKeySeesAPasswordFieldInsideAComposeHolder() throws Exception {
+        for (boolean password : new boolean[] {false, true}) {
+            KeyConnection conn = new KeyConnection();
+            Node field = Node.of(APP, "Canvas", 0, 0, 320, 100);
+            if (password) field.password();
+            Node root = Node.of(APP, "Canvas", 0, 0, 320, 470).add(
+                    Node.of(APP, "androidx.compose.ui.viewinterop.ViewFactoryHolder", 0, 0, 320, 470).invisible()
+                            .add(field));
+            a.clear();
+            a.window(AccessibilityWindowInfo.TYPE_INPUT_METHOD, "Keyboard",
+                    new Rect(0, 300, 320, 470), Node.of("ime", "Keyboard", 0, 300, 320, 470));
+            a.app("Login", root);
+            ReflectionHelpers.callInstanceMethod(root.info, "setSealed",
+                    ReflectionHelpers.ClassParameter.from(boolean.class, true));
+            bindEditor(APP, InputType.TYPE_CLASS_TEXT, conn);
+            JSONObject res = rpc.dispatch("key", new JSONObject()
+                    .put("key", "backspace").put("return_tree", false),
+                    SystemClock.uptimeMillis() + 5000, "test", 0);
+            assertEquals(res.toString(), password ? "not_sent" : "sent", res.getString("outcome"));
+            assertEquals(password, conn.events.isEmpty());
+        }
+    }
+
     @Test @Config(sdk = 32) public void pressKeyUnsupportedBeforeAndroid13() throws Exception {
         a.app("Editor", Node.of(APP, "View", 0, 0, 320, 470));
         JSONObject res = rpc.dispatch("key", new JSONObject()

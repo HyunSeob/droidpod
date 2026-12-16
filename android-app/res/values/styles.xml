@@ -5,6 +5,13 @@
         <item name="android:alertDialogTheme">@style/Dialog</item>
     </style>
 
+    <!-- An activity that draws nothing and does not animate (LockScreenActivity). -->
+    <style name="SeeThrough" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+
     <!-- A dialog on the app's own surface instead of the system's gray one. The colors are the tokens of DESIGN.md. -->
     <style name="Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
         <item name="android:colorBackgroundFloating">#1C2026</item>

@@ -1,7 +1,6 @@
 package me.hyunseob.droidpod;
 
 import android.Manifest;
-import android.app.KeyguardManager;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
@@ -331,7 +330,6 @@ final class RpcDispatcher {
         if ("status".equals(action)) {
             PhoneAccessibilityService.rejectUnknownKeys(p, STATUS_KEYS, false, "phone_status", null);
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
-            KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
             BridgeService.refreshPowerAndDataState(ctx);
             boolean accessibilityEnabled = ax != null;
             boolean notifListenerEnabled = NotificationBridgeService.instance != null;
@@ -355,7 +353,7 @@ final class RpcDispatcher {
             out.put("background_data_restricted", st.backgroundDataRestricted);
             out.put("post_notifications_granted", postNotifsGranted);
             out.put("screen_on", pm != null && pm.isInteractive());
-            out.put("is_locked", km != null && km.isKeyguardLocked());
+            LockScreen.describe(ctx, out);
             if (ax != null) {
                 ax.fillStatus(out);
             } else {
@@ -513,16 +511,17 @@ final class RpcDispatcher {
         return out;
     }
 
-    /** Launching into a dark or locked screen does nothing an agent could use. */
+    /** Launching into a dark or locked screen does nothing an agent could use. Opens what opens without a PIN. */
     private void requireUsableScreen() throws BridgeException {
         if (!PhoneAccessibilityService.wakeScreen(ctx)) {
             throw BridgeException.notSent("wake_failed",
                     "The screen is off and this device does not let a background service wake it.");
         }
-        KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
-        if (km != null && km.isKeyguardLocked()) {
-            throw BridgeException.notSent("device_locked", "The phone is locked.");
-        }
+        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+        boolean open = ax != null ? ax.openLockScreen() : LockScreen.dismiss(ctx);
+        // That can take seconds, and the owner may have paused DroidPod meanwhile.
+        if (Prefs.isPaused(ctx)) throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
+        if (!open) throw LockScreen.refusal(ctx);
     }
 
     /** Resolves a package name or display name to one launchable package, never guessing between several. */

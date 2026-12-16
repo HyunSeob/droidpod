@@ -88,4 +88,12 @@ final class GuardText {
     static boolean isPreviewSized(long nodeArea, long screenArea) {
         return screenArea > 0 && nodeArea * 8 >= screenArea;
     }
+
+    /** The smallest touch target Android recommends, in dp. Status bar icons stay below it at any font size. */
+    private static final int ICON_DP = 48;
+
+    /** True when a picture is too small to show what a notification says, as the icons in the status bar are. */
+    static boolean isIconSized(int width, int height, float density) {
+        return Math.max(width, height) <= ICON_DP * density;
+    }
 }

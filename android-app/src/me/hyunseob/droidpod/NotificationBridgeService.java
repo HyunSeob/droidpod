@@ -457,7 +457,7 @@ public class NotificationBridgeService extends NotificationListenerService {
                 JSONObject first = new JSONObject(claim.result);
                 // The reply did go out, so that is still the answer. Who it went
                 // to is not, once the owner has protected the app.
-                if (Prefs.sensitiveGuardEnabled(this) && Prefs.sensitiveApps(this).covers(first.optString("package"))) {
+                if (isProtected(first.optString("package"))) {
                     first.remove("title");
                     first.remove("room");
                 }
@@ -481,6 +481,10 @@ public class NotificationBridgeService extends NotificationListenerService {
         }
     }
 
+    private boolean isProtected(String pkg) {
+        return Prefs.sensitiveGuardEnabled(this) && Prefs.sensitiveApps(this).covers(pkg);
+    }
+
     private JSONObject doReply(JSONObject p) throws Exception {
         String replyKey = p.optString("reply_key", "");
         String message = p.optString("message", "");
@@ -502,7 +506,7 @@ public class NotificationBridgeService extends NotificationListenerService {
             replyTargets.remove(sbnKey);
             throw BridgeException.notSent("notification_gone", "That notification is no longer active.");
         }
-        if (Prefs.sensitiveGuardEnabled(this) && Prefs.sensitiveApps(this).covers(sbn.getPackageName())) {
+        if (isProtected(sbn.getPackageName())) {
             throw BridgeException.blockedApp(sbn.getPackageName());
         }
         ReplyTarget target = targetOf(sbn);
@@ -563,8 +567,10 @@ public class NotificationBridgeService extends NotificationListenerService {
             JSONObject out = new JSONObject();
             out.put("outcome", BridgeException.SENT);
             out.put("package", target.packageName);
-            if (!target.title.isEmpty()) out.put("title", target.title);
-            if (!target.room.isEmpty()) out.put("room", target.room);
+            // Asked again: the owner may have protected the app during the wait.
+            boolean named = !isProtected(target.packageName);
+            if (named && !target.title.isEmpty()) out.put("title", target.title);
+            if (named && !target.room.isEmpty()) out.put("room", target.room);
             out.put("app_acknowledged", acked);
             if (acked) out.put("ack_signal", ackSignal);
             return out;

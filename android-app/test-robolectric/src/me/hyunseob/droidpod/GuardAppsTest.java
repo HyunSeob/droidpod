@@ -9,6 +9,8 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.app.AlertDialog;
 import android.app.Notification;
+import android.app.PendingIntent;
+import android.app.RemoteInput;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -158,6 +160,25 @@ public class GuardAppsTest {
     }
 
     @Test
+    public void screenTooFullToCheckIsNotCaptured() throws Exception {
+        save(list().protect(WORK));
+        A11y a = new A11y();
+        a.app("Home", crowd(PhoneAccessibilityService.MAX_VISIT - 1));
+        a.service.guardPixels();
+        // The app's widget sits in a view that comes after the last one looked at.
+        a.clear().app("Home", crowd(PhoneAccessibilityService.MAX_VISIT).add(
+                view("com.example.home", 40, 90).add(view(WORK, 40, 90).text("Payroll"))));
+        refuses(a.service::guardPixels, "screenshot_failed");
+    }
+
+    /** A window's content with this many views in it, itself not counted. */
+    private static Node crowd(int views) {
+        Node root = view("com.example.home", 0, 470);
+        for (int i = 0; i < views; i++) root.add(view("com.example.home", 0, 40));
+        return root;
+    }
+
+    @Test
     public void recentsCardOfAnAppAddedASecondAgoIsNotCaptured() throws Exception {
         install(WORK, "Acme Chat");
         install(VAULT, "Bitwarden");
@@ -261,6 +282,39 @@ public class GuardAppsTest {
         assertFalse(again.toString(), again.has("title") || again.has("room"));
     }
 
+    @Test
+    public void replyDoesNotNameAConversationProtectedWhileItWaits() throws Exception {
+        TestApp.allow(true, false, true, true);
+        NotificationBridgeService listener = NotificationBridgeService.instance;
+        PendingIntent send = PendingIntent.getBroadcast(TestApp.app(), 0, new Intent("com.acme.REPLY"), PendingIntent.FLAG_MUTABLE);
+        Notification n = new Notification.Builder(TestApp.app(), "c").setContentTitle("Payroll").setSubText("HR")
+                .setContentText("Are you coming?")
+                .addAction(new Notification.Action.Builder(null, "Reply", send)
+                        .addRemoteInput(new RemoteInput.Builder("text").build()).build()).build();
+        for (boolean protect : new boolean[] {false, true}) {
+            StatusBarNotification sbn = posted(WORK, protect ? 2 : 1, n);
+            shadowOf(listener).addActiveNotification(sbn);
+            Object target = ReflectionHelpers.callStaticMethod(NotificationBridgeService.class, "targetOf",
+                    ReflectionHelpers.ClassParameter.from(StatusBarNotification.class, sbn));
+            String key = ReflectionHelpers.callStaticMethod(NotificationBridgeService.class, "replyKey",
+                    ReflectionHelpers.ClassParameter.from(String.class, sbn.getKey()),
+                    ReflectionHelpers.ClassParameter.from(target.getClass(), target));
+            // The reply is out and waits for the app; only then does the owner act.
+            Thread owner = new Thread(() -> {
+                while (ReflectionHelpers.getField(listener, "ackLatch") == null) Thread.yield();
+                if (protect) save(list().protect(WORK));
+                listener.onNotificationRemoved(sbn);
+            });
+            owner.start();
+            JSONObject out = listener.reply(new JSONObject().put("reply_key", key)
+                    .put("message", "On my way").put("allow_duplicate", true), "claude");
+            owner.join();
+            assertEquals(out.toString(), "sent", out.optString("outcome"));
+            assertEquals(out.toString(), protect ? "" : "Payroll", out.optString("title"));
+            assertEquals(out.toString(), protect ? "" : "HR", out.optString("room"));
+        }
+    }
+
     private static String sha8(String s) {
         return ReflectionHelpers.callStaticMethod(NotificationBridgeService.class, "sha8",
                 ReflectionHelpers.ClassParameter.from(String.class, s));
@@ -312,8 +366,10 @@ public class GuardAppsTest {
         tap(rows, "Bitwarden");
         s.then("asked");
         assertEquals("Stop protecting Bitwarden?", shadowOf(log.dialog()).getTitle().toString());
+        assertTrue("says which app of that name", shadowOf(log.dialog()).getMessage().toString().endsWith("\n\n" + VAULT));
         s.dismissDialog();
         assertTrue(list().covers(VAULT));
+        assertNull(ReflectionHelpers.getField(s.activity, "unprotectDialog"));
         assertTrue(text(rows).startsWith("[x] Bitwarden"));
 
         tap(rows, "Bitwarden");
@@ -420,7 +476,8 @@ public class GuardAppsTest {
         });
         save(list().protect("com.acme.*").protect("com.other.bank"));
         Transcript log = new Transcript();
-        ListView rows = open(Screen.launch(log), log);
+        Screen s = Screen.launch(log);
+        ListView rows = open(s, log);
 
         TextView prefix = icon(rows, "com.acme.*");
         assertEquals("*", prefix.getText().toString());
@@ -444,6 +501,7 @@ public class GuardAppsTest {
         TestApp.settle();
         ExecutorService reader = ReflectionHelpers.getField(rows.getAdapter(), "iconReader");
         assertTrue("closing the list stops the reading", reader.isShutdown());
+        assertNull("and lets go of the icons", ReflectionHelpers.getField(s.activity, "guardAppsDialog"));
     }
 
     @Test
@@ -519,7 +577,11 @@ public class GuardAppsTest {
     }
 
     private static StatusBarNotification posted(String pkg, int id, String title, String text) {
-        Notification n = new Notification.Builder(TestApp.app(), "c").setContentTitle(title).setContentText(text).build();
+        return posted(pkg, id,
+                new Notification.Builder(TestApp.app(), "c").setContentTitle(title).setContentText(text).build());
+    }
+
+    private static StatusBarNotification posted(String pkg, int id, Notification n) {
         return new StatusBarNotification(pkg, pkg, id, null, 10100 + id, 1, 0, n,
                 UserHandle.getUserHandleForUid(Process.myUid()), 1_765_500_000_000L + id);
     }

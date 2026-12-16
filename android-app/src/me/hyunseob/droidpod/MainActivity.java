@@ -1445,12 +1445,16 @@ public class MainActivity extends Activity {
         dialog.show();
         if (Build.VERSION.SDK_INT >= 30) endAboveKeyboard(dialog.getWindow());
         guardAppsDialog = dialog;
+        // A closed dialog must not stay behind with all the icons it read.
+        dialog.setOnDismissListener(d -> {
+            if (list.getAdapter() != null) ((GuardAppAdapter) list.getAdapter()).close();
+            if (guardAppsDialog == d) guardAppsDialog = null;
+        });
         new Thread(() -> {
             GuardAppList apps = GuardAppList.load(this);
             runOnUiThread(() -> {
                 if (!dialog.isShowing()) return;
                 GuardAppAdapter rows = new GuardAppAdapter(apps, list);
-                dialog.setOnDismissListener(d -> rows.close());
                 list.setAdapter(rows);
                 list.setOnItemClickListener((parent, v, position, id) -> {
                     GuardAppList.Row row = rows.getItem(position);
@@ -1511,12 +1515,18 @@ public class MainActivity extends Activity {
         SensitiveApps list = Prefs.sensitiveApps(this);
         boolean on = list.has(row.entry);
         if (on && SensitiveApps.isBuiltIn(row.entry)) {
+            String message = getString(R.string.dialog_unprotect_app_message);
+            // Two apps can have the same name.
+            if (row.label != null) message += "\n\n" + row.entry;
             unprotectDialog = askDanger(new AlertDialog.Builder(this)
                     .setTitle(getString(R.string.dialog_unprotect_app_title, row.title()))
-                    .setMessage(R.string.dialog_unprotect_app_message)
+                    .setMessage(message)
                     .setNegativeButton(R.string.action_cancel, null)
                     .setPositiveButton(R.string.action_unprotect, (d, w) -> saveGuardApps(
                             Prefs.sensitiveApps(this).unprotect(row.entry), changed)));
+            unprotectDialog.setOnDismissListener(d -> {
+                if (unprotectDialog == d) unprotectDialog = null;
+            });
             return;
         }
         saveGuardApps(on ? list.unprotect(row.entry) : list.protect(row.entry), changed);

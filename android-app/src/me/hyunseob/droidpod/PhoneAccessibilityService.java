@@ -1094,6 +1094,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 }
                 return true;
             }, Long.MAX_VALUE, n -> {
+                if (n == null) {
+                    found[0] = "unchecked";
+                    return false;
+                }
                 // A view the protected app itself put there, whatever it is
                 // called and however small: a widget, an autofill suggestion.
                 if (isActivityLogNode(n)) return true;
@@ -1105,6 +1109,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 throw BridgeException.guarded("blocked_notification",
                         "A notification from an app protected by Sensitive App Guard is on screen,"
                                 + " so the screen is not captured.");
+            }
+            if ("unchecked".equals(found[0])) {
+                throw BridgeException.failed("screenshot_failed",
+                        "This screen holds too much to check all of it for protected apps, so it is not"
+                                + " captured. phone_get_tree still reads it.");
             }
             if (found[0] != null) throw BridgeException.blockedApp(found[1]);
         }
@@ -1566,7 +1575,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return walk(root, v, limit, null);
     }
 
-    /** @param leftOut is shown each visible node the walk leaves out (see {@link #isProtectedNode}), or null */
+    /**
+     * @param leftOut is shown each visible node the walk leaves out (see {@link #isProtectedNode}), and
+     *     null when the walk reaches a limit before it has seen everything; or null
+     */
     private static boolean walk(AccessibilityNodeInfo root, Visitor v, long limit, Visitor leftOut) {
         if (root == null || isProtectedNode(root)) return false;
         boolean complete = true;
@@ -1590,6 +1602,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 }
             }
         }
+        if (!stack.isEmpty() && leftOut != null) leftOut.visit(null);
         return complete && stack.isEmpty();
     }
 

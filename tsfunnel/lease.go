@@ -81,6 +81,26 @@ type leaseSnapshot struct {
 	ExpiresInMs *int64 `json:"expires_in_ms,omitempty"`
 }
 
+func (s *leaseSnapshot) toMap() map[string]any {
+	if s == nil {
+		return nil
+	}
+	m := map[string]any{
+		"owner":     s.Owner,
+		"in_flight": s.InFlight,
+	}
+	if s.Mine != nil {
+		m["mine"] = *s.Mine
+	}
+	if s.ActiveTool != "" {
+		m["active_tool"] = s.ActiveTool
+	}
+	if s.ExpiresInMs != nil {
+		m["expires_in_ms"] = *s.ExpiresInMs
+	}
+	return m
+}
+
 // screenLease serializes multi-step phone screen sessions across OAuth clients.
 // One client holds the screen from its first screen tool until its idle TTL
 // expires; another client calling a screen tool in the meantime is rejected

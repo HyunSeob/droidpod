@@ -50,7 +50,7 @@ func writeOwnerPage(w http.ResponseWriter, status int, cat *catalog, heading, bo
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	w.WriteHeader(status)
 	page := ownerHeadHTML(cat, cat.T("owner_page_title")) + consentBrandMark + "<h1>" + esc(heading) + "</h1></div>\n" + body +
 		"\n<div class=\"foot\">" + esc(cat.T("footer_owner")) + "</div>\n</main></body></html>"
@@ -95,9 +95,12 @@ func (a *App) readOwnerForm(w http.ResponseWriter, r *http.Request) (url.Values,
 // attempt limit as the consent page, and starts a session when it matches.
 // It returns the status and message to show when it does not.
 func (a *App) ownerLogin(w http.ResponseWriter, r *http.Request, cat *catalog, code string) (int, string) {
+	gen := a.authGen.Load()
 	switch res, wait := a.checkPairingCode(code); res {
 	case pairingOK:
-		a.issueOwnerSession(w, r, "owner page")
+		if !a.unlessRevoked(gen, func() { a.issueOwnerSession(w, r, "owner page") }) {
+			return http.StatusUnauthorized, ""
+		}
 		log.Printf("[Owner] signed in on an owner page")
 		return 0, ""
 	case pairingLocked:
@@ -424,6 +427,7 @@ func (a *App) decide(cat *catalog, req *approvalRequest, form url.Values) (flash
 		}
 	}
 	log.Printf("[Owner] script request %s decided: %s (client=%s)", req.Kind, status, req.ClientID)
+	a.recordDecision(req, status, form.Get("policy"))
 	return cat.T("approve_status_" + status), ""
 }
 

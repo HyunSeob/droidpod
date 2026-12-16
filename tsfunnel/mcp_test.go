@@ -107,15 +107,15 @@ func TestToolsListCoversAllSeventeenTools(t *testing.T) {
 			t.Errorf("tool %q has no object input schema", name)
 		}
 	}
-	if len(tools) != 17 || len(listed) != 17 {
-		t.Fatalf("got %d tools (%d distinct), want 17", len(tools), len(listed))
+	if len(tools) != 20 || len(listed) != 20 {
+		t.Fatalf("got %d tools (%d distinct), want 20", len(tools), len(listed))
 	}
 	for name := range toolActions {
 		if !listed[name] {
 			t.Errorf("tool %q can be called but is not listed", name)
 		}
 	}
-	for _, name := range []string{"phone_wait", "phone_open_url", "phone_read_list", "phone_script", "phone_run_script", "phone_scripts"} {
+	for _, name := range []string{"phone_wait", "phone_open_url", "phone_read_list", "phone_drag", "phone_pinch", "phone_key", "phone_script", "phone_run_script", "phone_scripts"} {
 		if !listed[name] {
 			t.Errorf("new tool %q is missing", name)
 		}
@@ -418,7 +418,7 @@ func screenFixture(format string) map[string]any {
 		},
 	}
 	if format == "json" {
-		sc["nodes"] = []any{map[string]any{"id": 7001, "cls": "TextView", "text": "Wi-Fi", "bounds": []int{0, 300, 1080, 450}}}
+		sc["nodes"] = []any{map[string]any{"node_id": 7001, "class": "TextView", "text": "Wi-Fi", "bounds": []int{0, 300, 1080, 450}}}
 	} else {
 		sc["tree"] = "[7001] LinearLayout \"Wi-Fi | Home\" click [0,300,1080,450]\n[7002] RecyclerView #list scroll [0,200,1080,2400]"
 	}
@@ -471,7 +471,7 @@ func TestJSONScreenStaysJSON(t *testing.T) {
 	}
 	screen, _ := decode(t, text)["screen"].(map[string]any)
 	nodes, _ := screen["nodes"].([]any)
-	if len(nodes) != 1 || nodes[0].(map[string]any)["id"] != float64(7001) {
+	if len(nodes) != 1 || nodes[0].(map[string]any)["node_id"] != float64(7001) {
 		t.Fatalf("nodes were not passed through: %s", text)
 	}
 }
@@ -549,14 +549,20 @@ func TestGuardRefusalsCarryHints(t *testing.T) {
 		app := newBridgeApp(t, func(req bridgeRequest) any {
 			return map[string]any{"outcome": "not_sent", "error_code": code, "error": "refused"}
 		})
-		for _, tool := range []string{"phone_get_tree", "phone_open_app"} {
-			text, isError := callTool(t, app, context.Background(), tool, map[string]any{"app": "com.x8bit.bitwarden"})
+		for _, tc := range []struct {
+			tool string
+			args map[string]any
+		}{
+			{"phone_get_tree", nil},
+			{"phone_open_app", map[string]any{"app": "com.x8bit.bitwarden"}},
+		} {
+			text, isError := callTool(t, app, context.Background(), tc.tool, tc.args)
 			m := decode(t, text)
 			if !isError || m["outcome"] != outcomeNotSent || m["error_code"] != code {
-				t.Errorf("%s / %s: got isError=%v %s", tool, code, isError, text)
+				t.Errorf("%s / %s: got isError=%v %s", tc.tool, code, isError, text)
 			}
 			if hint, _ := m["hint"].(string); !strings.Contains(hint, want) {
-				t.Errorf("%s / %s: hint %q should mention %q", tool, code, hint, want)
+				t.Errorf("%s / %s: hint %q should mention %q", tc.tool, code, hint, want)
 			}
 		}
 	}
@@ -643,5 +649,349 @@ func TestServerVersion(t *testing.T) {
 	}
 	if registry.Version != serverVersion {
 		t.Errorf("server.json version = %q, want %s", registry.Version, serverVersion)
+	}
+}
+
+// A JSON-RPC notification (no "id", or any "notifications/..." method) gets
+// no answer at all, so the HTTP layer replies 202 with an empty body. An
+// error with "id": null breaks strict MCP clients.
+func TestNotificationsGetNoAnswer(t *testing.T) {
+	called := false
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		called = true
+		return map[string]any{"ok": true}
+	})
+	for _, msg := range []map[string]any{
+		{"jsonrpc": "2.0", "method": "notifications/roots/list_changed"},
+		{"jsonrpc": "2.0", "method": "notifications/initialized"},
+		{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": map[string]any{"requestId": 3}},
+		{"jsonrpc": "2.0", "method": "notifications/progress", "id": nil},
+		{"jsonrpc": "2.0", "method": "something/unknown"},
+		{"jsonrpc": "2.0", "method": "tools/call", "params": map[string]any{"name": "phone_status"}},
+	} {
+		if resp := app.handleRPC(context.Background(), msg); resp != nil {
+			t.Errorf("%v: answered %v, want no answer", msg["method"], resp)
+		}
+	}
+	if called {
+		t.Error("a tools/call sent as a notification reached the phone")
+	}
+	// A request with an id still gets its error.
+	resp := app.handleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 7, "method": "something/unknown"})
+	if resp == nil || resp["error"] == nil || resp["id"] != 7 {
+		t.Errorf("unknown method with an id: %v, want a -32601 error", resp)
+	}
+}
+
+// A message with no method is no notification: it is answered -32600. An
+// MCP notification sent with an id is a request and gets an empty result.
+func TestRPCValidationIsSeparateFromNotifications(t *testing.T) {
+	called := false
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		called = true
+		return map[string]any{"ok": true}
+	})
+	rpcCode := func(resp map[string]any) any {
+		e, _ := resp["error"].(map[string]any)
+		return e["code"]
+	}
+	for _, msg := range []map[string]any{
+		{},
+		{"jsonrpc": "2.0"},
+		{"jsonrpc": "1.0", "method": "ping"},
+		{"jsonrpc": "1.0", "id": 1, "method": "ping"},
+		{"jsonrpc": "2.0", "id": 3},
+		{"jsonrpc": "2.0", "id": 4, "method": ""},
+		{"jsonrpc": "2.0", "id": 5, "method": 12},
+		{"jsonrpc": "2.0", "id": map[string]any{"x": 1}, "method": "ping"},
+	} {
+		if isNotification(msg) {
+			t.Errorf("%v counted as a notification", msg)
+		}
+		resp := app.handleRPC(context.Background(), msg)
+		if resp == nil || rpcCode(resp) != -32600 {
+			t.Errorf("%v: answered %v, want -32600", msg, resp)
+		}
+	}
+	if resp := app.handleRPC(context.Background(), map[string]any{}); resp["id"] != nil {
+		t.Errorf("{} answered with id %v, want null", resp["id"])
+	}
+	if resp := app.handleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 3}); resp["id"] != 3 {
+		t.Errorf("request without a method answered with id %v, want 3", resp["id"])
+	}
+
+	withID := map[string]any{"jsonrpc": "2.0", "id": 9, "method": "notifications/roots/list_changed"}
+	if isNotification(withID) {
+		t.Error("a notifications/* method with an id counted as a notification")
+	}
+	resp := app.handleRPC(context.Background(), withID)
+	if resp == nil || resp["id"] != 9 || resp["error"] != nil {
+		t.Errorf("notifications/* with an id: %v, want an empty result", resp)
+	}
+	if r, ok := resp["result"].(map[string]any); !ok || len(r) != 0 {
+		t.Errorf("result = %v, want {}", resp["result"])
+	}
+
+	plain := map[string]any{"jsonrpc": "2.0", "method": "notifications/roots/list_changed"}
+	if !isNotification(plain) || app.handleRPC(context.Background(), plain) != nil {
+		t.Error("a notification without an id was answered")
+	}
+	if called {
+		t.Error("an invalid request or a notification reached the phone")
+	}
+}
+
+func TestScreenshotGrid(t *testing.T) {
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		if req.Action != "screenshot" || req.Params["grid"] != true {
+			t.Errorf("missing grid: %v", req)
+		}
+		return map[string]any{"base64": "QUJD", "image_width": 540, "grid": true, "grid_step": 50}
+	})
+	resp := app.handleRPC(context.Background(), map[string]any{"id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "phone_screenshot", "arguments": map[string]any{"grid": true}}})
+	content := resp["result"].(map[string]any)["content"].([]map[string]any)
+	meta := decode(t, content[1]["text"].(string))
+	if content[0]["data"] != "QUJD" || meta["grid"] != true || meta["grid_step"] != float64(50) {
+		t.Fatalf("grid result: %v", content)
+	}
+}
+
+func TestScreenshotZoom(t *testing.T) {
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		crop, ok := req.Params["crop"].(map[string]any)
+		if req.Action != "screenshot" || !ok || crop["coord_space"] != "screenshot" || crop["x"] != float64(12) || req.Params["grid_step"] != float64(10) {
+			t.Errorf("unexpected crop request: %v", req)
+		}
+		return map[string]any{"base64": "QUJD", "screenshot_id": "zoom", "image_width": 600, "image_height": 300, "screen_width": 1080, "screen_height": 2400,
+			"grid": true, "grid_step": 10, "crop": map[string]any{"x": 24, "y": 64, "width": 200, "height": 100, "coord_space": "screen"}}
+	})
+	args := map[string]any{"grid_step": 10, "max_width": 600, "crop": map[string]any{"x": 12, "y": 32, "width": 100, "height": 50, "coord_space": "screenshot"}}
+	resp := app.handleRPC(context.Background(), map[string]any{"id": 1, "method": "tools/call", "params": map[string]any{"name": "phone_screenshot", "arguments": args}})
+	content := resp["result"].(map[string]any)["content"].([]map[string]any)
+	meta := decode(t, content[1]["text"].(string))
+	crop, ok := meta["crop"].(map[string]any)
+	if !ok || meta["screenshot_id"] != "zoom" || crop["x"] != float64(24) || crop["coord_space"] != "screen" || meta["grid_step"] != float64(10) || meta["image_height"] != float64(300) || meta["screen_width"] != float64(1080) || !strings.Contains(meta["note"].(string), "top-left") {
+		t.Errorf("incorrect zoom metadata: %v", meta)
+	}
+}
+
+func TestUnknownOutcomeHintPreservesReplyLookup(t *testing.T) {
+	for _, code := range []string{"in_flight", "paused", "ime_text_unavailable"} {
+		result := map[string]any{"outcome": outcomeUnknown}
+		addHint(result, code)
+		want := unknownHint
+		if code == "in_flight" {
+			want = errorHints[code]
+		}
+		if result["hint"] != want {
+			t.Errorf("%s: got %v, want %s", code, result["hint"], want)
+		}
+	}
+}
+
+func TestImageGesturesForwardCaptureID(t *testing.T) {
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		if req.Params["coord_space"] != "screenshot" || req.Params["screenshot_id"] != "image-2" {
+			t.Errorf("missing image reference: %v", req)
+		}
+		return map[string]any{"outcome": outcomeNotSent, "error_code": "stale_screenshot"}
+	})
+	for tool, args := range map[string]map[string]any{
+		"phone_click":  {"x": 450, "y": 170},
+		"phone_scroll": {"x1": 194, "y1": 941, "x2": 358, "y2": 941},
+		"phone_drag":   {"x1": 100, "y1": 200, "x2": 300, "y2": 400},
+		"phone_pinch":  {"scale": 2.0, "center_x": 360, "center_y": 800},
+	} {
+		args["coord_space"], args["screenshot_id"] = "screenshot", "image-2"
+		body, _ := callTool(t, app, context.Background(), tool, args)
+		if !strings.Contains(body, "stale_screenshot") || !strings.Contains(body, "phone_screenshot") {
+			t.Errorf("%s: %s", tool, body)
+		}
+	}
+}
+
+func TestClickReturnsFreshScreenshotUnderSameLease(t *testing.T) {
+	b := &scriptBridge{}
+	var app *App
+	app = newBridgeApp(t, func(req bridgeRequest) any {
+		b.record(req)
+		if req.CallerID != fullCaller.ClientID || req.LeaseTTLMs == 0 {
+			t.Errorf("lost caller or lease: %v", req)
+		}
+		if req.Action == "click" {
+			return map[string]any{"outcome": outcomeSent, "method": "gesture_xy", "x": 314, "screen": compactScreen("board")}
+		}
+		if req.Action != "screenshot" || len(req.Params) != 0 {
+			t.Errorf("capture reused click arguments: %v", req)
+		}
+		if lease := app.lease.snapshot(req.CallerID); lease == nil || !lease.InFlight {
+			t.Errorf("lease no longer held during screenshot: %v", lease)
+		}
+		return map[string]any{"base64": "QUJD", "image_width": 540, "screenshot_id": "new"}
+	})
+	ctx := withCaller(context.Background(), fullCaller)
+	msg := map[string]any{"id": 4, "method": "tools/call", "params": map[string]any{"name": "phone_click", "arguments": map[string]any{
+		"x": 157, "y": 38, "coord_space": "screenshot", "screenshot_id": "old", "return_screenshot": true}}}
+	result := app.handleRPC(ctx, msg)["result"].(map[string]any)
+	content := result["content"].([]map[string]any)
+	if len(content) != 2 || content[0]["data"] != "QUJD" || result["isError"] == true || strings.Join(b.list(), ",") != "click,screenshot" {
+		t.Fatalf("result: %v, calls: %v", result, b.list())
+	}
+	body := content[1]["text"].(string)
+	meta := decode(t, strings.SplitN(body, "\n", 2)[0])
+	if meta["outcome"] != outcomeSent || meta["x"] != float64(314) || meta["screenshot"].(map[string]any)["screenshot_id"] != "new" ||
+		!strings.Contains(body, "board") || strings.Contains(body, "QUJD") {
+		t.Fatal(body)
+	}
+}
+
+func TestClickCaptureFailureNeverRetriesOrReclassifiesClick(t *testing.T) {
+	for _, code := range []string{"blocked_app", "protected_ui", "blocked_notification", "unsupported", "screenshot_failed", "paused", "revoked", "malformed"} {
+		t.Run(code, func(t *testing.T) {
+			var app *App
+			b := &scriptBridge{}
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			app = newBridgeApp(t, func(req bridgeRequest) any {
+				b.record(req)
+				if req.Action == "click" {
+					return map[string]any{"outcome": outcomeSent, "method": "gesture_xy", "screen": compactScreen("old tree")}
+				}
+				switch code {
+				case "paused":
+					app.setPaused(true)
+				case "revoked":
+					cancel(errAccessRevoked)
+				case "malformed":
+					return map[string]any{}
+				default:
+					return map[string]any{"error_code": code, "outcome": outcomeNotSent, "base64": "SECRET"}
+				}
+				return map[string]any{"base64": "SECRET", "screenshot_id": "private"}
+			})
+			body, bad := callTool(t, app, ctx, "phone_click", map[string]any{"x": 5, "y": 10, "return_screenshot": true})
+			out := decode(t, strings.SplitN(body, "\n", 2)[0])
+			want := code
+			if code == "malformed" {
+				want = "screenshot_failed"
+			}
+			if bad || out["outcome"] != outcomeSent || out["screenshot_error"] != want || out["screenshot"] != nil || strings.Contains(body, "SECRET") ||
+				!strings.Contains(body, "Do not repeat") || strings.Join(b.list(), ",") != "click,screenshot" {
+				t.Fatalf("result: %v, calls: %v", body, b.list())
+			}
+			if (code == "paused" || code == "revoked") && strings.Contains(body, "old tree") {
+				t.Fatal(body)
+			}
+		})
+	}
+}
+
+func TestClickOnlyCapturesOnExplicitOptInAndConfirmedDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		option     any
+		outcome    string
+		wantClicks int
+	}{
+		{"invalid", "true", outcomeNotSent, 0}, {"off", false, outcomeSent, 1}, {"omitted", nil, outcomeSent, 1},
+		{"unknown", true, outcomeUnknown, 1}, {"refused", true, outcomeNotSent, 1}, {"protected", true, outcomeSent, 1}, {"pause", true, outcomeSent, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var app *App
+			b := &scriptBridge{}
+			app = newBridgeApp(t, func(req bridgeRequest) any {
+				b.record(req)
+				m := map[string]any{"outcome": tc.outcome}
+				if tc.name == "protected" {
+					m["screen"] = map[string]any{"error": "blocked_app"}
+				}
+				if tc.name == "pause" {
+					app.setPaused(true)
+				}
+				return m
+			})
+			args := map[string]any{"x": 2, "y": 5}
+			if tc.option != nil {
+				args["return_screenshot"] = tc.option
+			}
+			body, _ := callTool(t, app, context.Background(), "phone_click", args)
+			out := decode(t, strings.SplitN(body, "\n", 2)[0])
+			if out["outcome"] != tc.outcome || b.count("click") != tc.wantClicks || b.count("screenshot") != 0 {
+				t.Fatalf("%s calls=%v", body, b.list())
+			}
+		})
+	}
+}
+
+func TestScriptCannotRequestImageInsideClick(t *testing.T) {
+	app, b := newScriptApp(t, nil)
+	for _, code := range []string{
+		`click("OK",{return_screenshot:true})`,
+		`drag({x1:10,y1:20,x2:50,y2:80,return_screenshot:true})`,
+		`pinch(2.0,{return_screenshot:true})`,
+	} {
+		out := runTestScript(t, app, fullCaller, code, nil)
+		if out["error_code"] != "invalid_args" || b.count("click")+b.count("drag")+b.count("pinch")+b.count("screenshot") != 0 {
+			t.Fatalf("%s: out=%v calls=%v", code, out, b.list())
+		}
+	}
+}
+
+func TestDragAndPinchReturnScreenshotAndRejectReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		tool   string
+		action string
+		args   map[string]any
+	}{
+		{"phone_drag", "drag", map[string]any{"x1": 10, "y1": 20, "x2": 80, "y2": 120, "return_screenshot": true}},
+		{"phone_pinch", "pinch", map[string]any{"scale": 2.0, "return_screenshot": true}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			b := &scriptBridge{}
+			app := newBridgeApp(t, func(req bridgeRequest) any {
+				b.record(req)
+				if req.Action == tc.action {
+					return map[string]any{"outcome": outcomeSent, "method": "gesture_" + tc.action}
+				}
+				return map[string]any{"base64": "QUJD", "image_width": 720, "screenshot_id": "after-" + tc.action, "rotation": 90, "package": "com.maps"}
+			})
+			// Read-only caller is refused before touching the phone.
+			roCtx := withCaller(context.Background(), readCaller)
+			body, isErr := callTool(t, app, roCtx, tc.tool, tc.args)
+			if !isErr || !strings.Contains(body, "insufficient_scope") || len(b.list()) != 0 {
+				t.Fatalf("read-only %s: err=%v body=%s calls=%v", tc.tool, isErr, body, b.list())
+			}
+			// Control caller gets the action + fresh screenshot with rotation/package metadata.
+			ctx := withCaller(context.Background(), fullCaller)
+			resp := app.handleRPC(ctx, map[string]any{"id": 9, "method": "tools/call",
+				"params": map[string]any{"name": tc.tool, "arguments": tc.args}})
+			res := resp["result"].(map[string]any)
+			content := res["content"].([]map[string]any)
+			if len(content) != 2 || content[0]["data"] != "QUJD" || strings.Join(b.list(), ",") != tc.action+",screenshot" {
+				t.Fatalf("%s: res=%v calls=%v", tc.tool, res, b.list())
+			}
+			meta := decode(t, content[1]["text"].(string))
+			shot := meta["screenshot"].(map[string]any)
+			if shot["screenshot_id"] != "after-"+tc.action || shot["rotation"] != float64(90) || shot["package"] != "com.maps" {
+				t.Fatalf("%s shot meta: %v", tc.tool, shot)
+			}
+		})
+	}
+}
+
+func TestPhoneKeyRequiresControlScope(t *testing.T) {
+	b := &scriptBridge{}
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		b.record(req)
+		return map[string]any{"outcome": outcomeSent, "key": req.Params["key"], "method": "ime_key", "sent_count": 1}
+	})
+	body, isErr := callTool(t, app, withCaller(context.Background(), readCaller), "phone_key", map[string]any{"key": "enter"})
+	if !isErr || !strings.Contains(body, "insufficient_scope") || len(b.list()) != 0 {
+		t.Fatalf("read-only phone_key: err=%v body=%s calls=%v", isErr, body, b.list())
+	}
+	body, isErr = callTool(t, app, withCaller(context.Background(), fullCaller), "phone_key", map[string]any{"key": "backspace", "repeat": 3})
+	if isErr || b.count("key") != 1 || !strings.Contains(body, `"outcome":"sent"`) {
+		t.Fatalf("control phone_key: err=%v body=%s calls=%v", isErr, body, b.list())
 	}
 }

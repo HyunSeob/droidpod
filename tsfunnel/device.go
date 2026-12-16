@@ -148,6 +148,7 @@ func (a *App) handleVerify(w http.ResponseWriter, r *http.Request) {
 	invalid := func() {
 		devicePage(w, 400, cat, cat.T("device_err_unavailable_title"), esc(cat.T("device_err_unavailable_body")))
 	}
+	gen := a.authGen.Load()
 	a.mu.Lock()
 	a.expireDevicesLocked(a.now())
 	var key string
@@ -200,10 +201,18 @@ func (a *App) handleVerify(w http.ResponseWriter, r *http.Request) {
 		g.scope = granted
 	}
 	g.approved, g.denied = !deny, deny
+	granted := g.scope
 	a.mu.Unlock()
-	if !deny && form.Get("remember_owner") == "1" {
-		// See handleAuthorize: only on the owner's explicit opt-in.
-		a.issueOwnerSession(w, r, "device")
+	if !deny && !a.unlessRevoked(gen, func() {
+		if form.Get("remember_owner") == "1" {
+			// See handleAuthorize: only on the owner's explicit opt-in.
+			a.issueOwnerSession(w, r, "device")
+		}
+		a.recordPaired(d.ClientID, d.ClientName, granted)
+	}) {
+		// Revoke All took the approval back.
+		invalid()
+		return
 	}
 	if deny {
 		devicePage(w, 200, cat, cat.T("device_declined_title"), "<p>"+esc(cat.T("device_declined_body"))+"</p>")

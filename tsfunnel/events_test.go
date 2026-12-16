@@ -139,6 +139,7 @@ func TestUserLogfPassesOnTheSignInLinkOnly(t *testing.T) {
 func TestRouteAndMethodLabels(t *testing.T) {
 	for in, want := range map[string]string{
 		"/mcp": "/mcp", "/": "/", "/oauth/token": "/oauth/token",
+		"/favicon.ico": "/favicon.ico", "/icon.png": "/icon.png", "/apple-touch-icon.png": "/apple-touch-icon.png",
 		"/x\nMCP_URL=https://evil.example": "(other)", "/mcp/": "(other)",
 	} {
 		if got := routeLabel(in); got != want {

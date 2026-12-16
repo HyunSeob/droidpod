@@ -35,6 +35,7 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"ok":         true,
 		"standalone": true,
 		"mcpUrl":     a.baseURL(r) + "/mcp",
+		"resources":  mcpResourceURIs(),
 	}
 	if err != nil {
 		out["bridgeReady"] = false
@@ -53,6 +54,8 @@ func (a *App) handleResourceMetadata(w http.ResponseWriter, r *http.Request) {
 	base := a.baseURL(r)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"resource":                 base + "/mcp",
+		"resource_name":            serverTitle,
+		"resource_documentation":   serverWebsiteURL,
 		"authorization_servers":    []string{base},
 		"bearer_methods_supported": []string{"header"},
 		"scopes_supported":         []string{"phone:read", "phone:control"},
@@ -64,6 +67,7 @@ func (a *App) handleServerMetadata(w http.ResponseWriter, r *http.Request) {
 	base := a.baseURL(r)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issuer":                                base,
+		"service_documentation":                 serverWebsiteURL,
 		"device_authorization_endpoint":         base + "/oauth/device",
 		"authorization_endpoint":                base + "/oauth/authorize",
 		"token_endpoint":                        base + "/oauth/token",
@@ -285,7 +289,7 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 	}
 	// Revoke All, or Revoke on this client, cancels the request where it
 	// stands: a script in it stops, and no further batch item runs.
-	ctx, untrack := a.trackRun(withCaller(r.Context(), caller), caller.ClientID)
+	ctx, untrack := a.trackRun(withBaseURL(withCaller(r.Context(), caller), a.baseURL(r)), caller.ClientID)
 	defer untrack()
 	if a.callerRevoked(caller) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
@@ -298,12 +302,18 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 			writeJSON(w, http.StatusBadRequest, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": err.Error()}})
 			return
 		}
+		if len(batch) == 0 {
+			writeJSON(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32600, "message": "Invalid Request: empty batch"}})
+			return
+		}
 		var resps []map[string]any
 		for _, item := range batch {
 			// The token is checked again before every item: one checked
 			// before the loop would let a long batch outlive Revoke.
 			if ctx.Err() != nil || a.callerRevoked(caller) {
-				resps = append(resps, revokedRPCError(item["id"]))
+				if !isNotification(item) {
+					resps = append(resps, revokedRPCError(item["id"]))
+				}
 				continue
 			}
 			if resp := a.handleRPC(ctx, item); resp != nil {

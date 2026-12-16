@@ -102,6 +102,8 @@ func userLogf(format string, args ...any) {
 func routeLabel(path string) string {
 	switch path {
 	case "/", "/health", "/mcp",
+		"/favicon.ico", "/favicon.png", "/icon.png", "/favicon.svg", "/icon.svg",
+		"/apple-touch-icon.png", "/apple-touch-icon-precomposed.png",
 		"/oauth/device", "/oauth/verify", "/oauth/register", "/oauth/authorize", "/oauth/token",
 		"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp",
 		"/.well-known/oauth-authorization-server", "/.well-known/openid-configuration":

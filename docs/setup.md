@@ -4,18 +4,18 @@
 
 ## Quick start
 
-You need Android 9 or newer and a free [Tailscale](https://tailscale.com) account.
-The release APK requires a 64-bit ARM version of Android (`arm64-v8a`). For 32-bit ARM
-(`armeabi-v7a`), [build the APK from source](development.md#build-from-source).
+You need an ARM phone (64-bit `arm64-v8a` or 32-bit `armeabi-v7a`) running Android 9 or newer
+and a free [Tailscale](https://tailscale.com) account.
 A spare phone is strongly recommended; see [Security and privacy](security.md).
 
 ### 1. Install the APK
 
 > **Upgrading from v0.5.0?** Install v0.6.0 or later for security fixes.
 
-Download `droidpod-<version>.apk` from [Releases](https://github.com/HyunSeob/droidpod/releases) (check it
-against `SHA256SUMS.txt`), or [build it yourself](development.md#build-from-source), and install it. Android will ask you
-to allow installs from your browser or file manager.
+Download `droidpod-<version>.apk` (64-bit ARM, `arm64-v8a`, for most phones) or
+`droidpod-<version>-armeabi-v7a.apk` (32-bit ARM) from [Releases](https://github.com/HyunSeob/droidpod/releases)
+(check it against `SHA256SUMS.txt`), or [build it yourself](development.md#build-from-source), and install it.
+Android will ask you to allow installs from your browser or file manager.
 
 ### 2. Allow restricted settings (Android 13+)
 
@@ -118,7 +118,8 @@ Once everything works, consider starring [DroidPod on GitHub](https://github.com
 - **“Could not pick an IPv6 address: no IP available.”** Check whether the phone appeared in the
   Tailscale admin console. If not, retry sign-in before changing any Funnel settings. If the error
   persists, open **Settings → Network → Reset** in DroidPod to clear local Tailscale sign-in state
-  and cached certificates without clearing Android permissions or paired clients (if the device
+  and cached certificates without clearing Android permissions, paired clients, saved scripts or
+  recent activity (if the device
   already appears in the Tailscale admin console, remove it there first to avoid a `-1` hostname
   suffix). Avoid Android’s **Clear storage**, which also revokes Accessibility and Notification
   access.
@@ -170,8 +171,9 @@ Things to expect elsewhere:
   lists them per manufacturer.
 - **Waking the screen** from a background service works on the tested ROM; some devices refuse it, in
   which case tools answer `wake_failed`.
-- **CPU architectures.** Releases include only the `arm64-v8a` APK. CI also builds and checks an
-  `armeabi-v7a` APK for 32-bit ARM. The build script does not support x86 or x86_64.
+- **CPU architectures.** Releases include both `arm64-v8a` (`droidpod-<version>.apk`) and
+  32-bit ARM `armeabi-v7a` (`droidpod-<version>-armeabi-v7a.apk`) APKs. The build script does not
+  support x86 or x86_64.
 - **Older Android.** The minimum is Android 9; screenshots need Android 11, and reading a field's IME action
   needs Android 13. Versions below 17 have not been tested by the project.
 
@@ -181,6 +183,8 @@ Reports from other devices, good or bad, are very welcome.
 
 - A field whose input type is `VISIBLE_PASSWORD` is masked too, which also hides a few non-secret fields
   that use it to disable autocorrect.
+- Recent activity records calls that reached the MCP handler. Requests refused before that (while paused, or
+  with an invalid token) are not listed.
 - `last_actions`, `operation_id` results and the 60 s duplicate guard live in memory and reset when the app
   process restarts.
 - Client registration is open (as dynamic registration requires). At most 50 registrations that never
@@ -188,4 +192,7 @@ Reports from other devices, good or bad, are very welcome.
   without pairing may have to register again. Paired clients are never dropped, and only they count as
   connected.
 - Webhook deliveries are not retried, and the last-delivery status line is not kept across app restarts.
-- Sensitive App Guard works by package name. It does not recognize a bank's website in a browser.
+- Sensitive App Guard works by package name. It does not recognize a bank's website in a browser. Apps of a
+  work profile are not in the **Protected apps** list; type their package name there instead.
+- Changes to the **Protected apps** list stay on the phone and, like the rest of DroidPod's data, are not
+  backed up. Make them again after moving to another phone or clearing the app's storage.

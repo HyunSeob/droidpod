@@ -56,6 +56,8 @@ type controlStatus struct {
 	// (/approve). Revoke All signs them out too, so the app offers
 	// it while any is left even with no client connected.
 	OwnerSessionCount int `json:"owner_session_count"`
+	// Activity is the latest tool call; the log itself is /control/activity.
+	Activity activitySummary `json:"activity"`
 }
 
 type controlPairing struct {
@@ -67,10 +69,13 @@ type controlPairing struct {
 
 func (a *App) isPaused() bool { return a.paused.Load() }
 
-func (a *App) setPaused(paused bool) {
-	if a.paused.Swap(paused) != paused {
-		log.Printf("[Control] paused=%v", paused)
+// setPaused sets the kill switch and reports whether that changed it.
+func (a *App) setPaused(paused bool) bool {
+	if a.paused.Swap(paused) == paused {
+		return false
 	}
+	log.Printf("[Control] paused=%v", paused)
+	return true
 }
 
 // connectedLocked returns the ids of the clients that hold at least one
@@ -84,6 +89,8 @@ func (a *App) connectedLocked() map[string]bool {
 }
 
 func (a *App) controlStatus() controlStatus {
+	// Before a.mu: the log may be busy writing, and Revoke needs a.mu.
+	activity := a.activity.summary()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	st := controlStatus{
@@ -92,6 +99,7 @@ func (a *App) controlStatus() controlStatus {
 		Clients:         []controlClient{},
 		Paused:          a.isPaused(),
 		Webhook:         a.webhooks.snapshot(),
+		Activity:        activity,
 	}
 	if wd := a.watchdog.Load(); wd != nil {
 		st.Tailscale = wd.snapshot()
@@ -154,6 +162,7 @@ func (a *App) revokeAll() (clients, tokens int, err error) {
 	if a.lease != nil {
 		a.lease.clear()
 	}
+	a.recordEvent(activityAllRevoked, "", "", "", "")
 	return clients, tokens, err
 }
 
@@ -166,7 +175,7 @@ func (a *App) revokeClient(clientID string) (found bool, tokens int, err error) 
 			delete(a.approvals, id)
 		}
 	}
-	_, hadClient := a.state.Clients[clientID]
+	client, hadClient := a.state.Clients[clientID]
 	delete(a.state.Clients, clientID)
 	for tok, rec := range a.state.Tokens {
 		if rec.ClientID == clientID {
@@ -195,6 +204,9 @@ func (a *App) revokeClient(clientID string) (found bool, tokens int, err error) 
 	a.cancelRuns(clientID)
 	if a.lease != nil {
 		a.lease.clearOwner(clientID)
+	}
+	if found {
+		a.recordEvent(activityClientRevoked, clientID, client.ClientName, "", "")
 	}
 	return found, tokens, err
 }
@@ -275,7 +287,15 @@ func (a *App) controlHandler() http.Handler {
 			writeControlJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "paused (boolean) is required"})
 			return
 		}
-		a.setPaused(*body.Paused)
+		// The app repeats its setting on every poll that finds it different,
+		// and hands it to a new process at launch; only a change is recorded.
+		if changed := a.setPaused(*body.Paused); changed {
+			kind := activityResumed
+			if *body.Paused {
+				kind = activityPaused
+			}
+			a.recordEvent(kind, "", "", "", "")
+		}
 		writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "paused": a.isPaused()})
 	})
 	mux.HandleFunc("/control/pairing_unlock", func(w http.ResponseWriter, r *http.Request) {
@@ -284,6 +304,7 @@ func (a *App) controlHandler() http.Handler {
 			return
 		}
 		failures := a.unlockPairing()
+		a.recordEvent(activityPairingUnlocked, "", "", "", "")
 		log.Printf("[Control] pairing unlocked (wrong codes cleared: %d)", failures)
 		writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "cleared_failures": failures})
 	})
@@ -292,6 +313,8 @@ func (a *App) controlHandler() http.Handler {
 	mux.HandleFunc("/control/script-update", a.controlScriptUpdate)
 	mux.HandleFunc("/control/script-delete", a.controlScriptDelete)
 	mux.HandleFunc("/control/script-get", a.controlScriptGet)
+	mux.HandleFunc("/control/activity", a.controlActivity)
+	mux.HandleFunc("/control/activity-clear", a.controlActivityClear)
 	mux.HandleFunc("/control/network", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeControlJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
@@ -409,11 +432,15 @@ func (a *App) controlScriptPolicy(w http.ResponseWriter, r *http.Request) {
 		writeControlJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "unknown_policy"})
 		return
 	}
+	prev := a.scriptPolicy()
 	pol, err := a.setScriptPolicy(body.Policy, body.ClearTemp)
 	log.Printf("[Control] script policy=%s clear_temp=%v", pol.Policy, body.ClearTemp)
 	if err != nil {
 		writeControlJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "persist_failed"})
 		return
+	}
+	if pol.Policy != prev.Policy || pol.EffectivePolicy != prev.EffectivePolicy {
+		a.recordEvent(activityScriptPolicy, "", "", "", pol.Policy)
 	}
 	writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "script_policy": pol.Policy,
 		"effective_script_policy": pol.EffectivePolicy, "temp_policy_until": pol.TempPolicyUntil})
@@ -449,10 +476,25 @@ func (a *App) controlScriptUpdate(w http.ResponseWriter, r *http.Request) {
 		writeControlJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "code_hash_required"})
 		return
 	}
+	prev, _ := a.scripts.get(body.Name)
 	s, err := a.scripts.setFlagsIfHash(body.Name, body.CodeHash, body.Approved, body.Enabled)
 	if err != nil {
 		writeScriptStoreError(w, err)
 		return
+	}
+	if prev != nil && s.Approved != prev.Approved {
+		kind := activityScriptWithdrawn
+		if s.Approved {
+			kind = activityScriptApproved
+		}
+		a.recordEvent(kind, "", "", s.Name, "")
+	}
+	if prev != nil && s.Enabled != prev.Enabled {
+		kind := activityScriptDisabled
+		if s.Enabled {
+			kind = activityScriptEnabled
+		}
+		a.recordEvent(kind, "", "", s.Name, "")
 	}
 	writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "script": s.summary()})
 }
@@ -475,6 +517,7 @@ func (a *App) controlScriptDelete(w http.ResponseWriter, r *http.Request) {
 		writeScriptStoreError(w, err)
 		return
 	}
+	a.recordEvent(activityScriptDeleted, "", "", body.Name, "")
 	log.Printf("[Control] deleted a saved script")
 	writeControlJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

@@ -110,6 +110,9 @@ type App struct {
 	lease    *screenLease
 	// scripts are the saved scripts (scripts.json next to the state file).
 	scripts *scriptStore
+	// activity is the owner's record of tool calls and access changes
+	// (mcp-activity.jsonl next to the state file).
+	activity *activityLog
 	// approvals are script actions waiting for the owner (memory only).
 	approvals map[string]*approvalRequest
 	// csrfKey signs the forms of the owner pages; it lives as long as the
@@ -251,6 +254,7 @@ func newApp(stateDir, localRPCURL, localSecret string) *App {
 	a.authGen.Store(1)
 	_, _ = rand.Read(a.csrfKey)
 	a.scripts = newScriptStore(filepath.Join(stateDir, scriptsFileName), func() time.Time { return a.now() })
+	a.activity = newActivityLog(filepath.Join(stateDir, activityFileName), func() time.Time { return a.now() })
 	a.pairingCode = a.fetchPairingCode
 	a.webhooks = newWebhookSender(a.isPaused)
 	a.lease = newScreenLease(func() time.Time { return a.now() })
@@ -325,6 +329,15 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/", "/health":
 		a.handleHealth(w, r)
+		return
+	case "/favicon.ico":
+		serveIcon(w, r, "image/x-icon", droidpodFaviconICO)
+		return
+	case "/favicon.png", "/icon.png", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png":
+		serveIcon(w, r, "image/png", droidpodIconPNG)
+		return
+	case "/favicon.svg", "/icon.svg":
+		serveIcon(w, r, "image/svg+xml", droidpodIconSVG)
 		return
 	case "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp":
 		a.handleResourceMetadata(w, r)

@@ -67,17 +67,25 @@ func TestScreenLeaseControlBlocksOtherClientAndExpires(t *testing.T) {
 		t.Errorf("busy result missing hint: %s", text)
 	}
 
-	for _, readTool := range []string{"phone_get_tree", "phone_screenshot", "phone_wait"} {
-		rText, rErr := callTool(t, app, ctxB, readTool, nil)
+	readCalls := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"phone_get_tree", nil},
+		{"phone_screenshot", nil},
+		{"phone_wait", map[string]any{"text": "Done"}},
+	}
+	for _, rc := range readCalls {
+		rText, rErr := callTool(t, app, ctxB, rc.tool, rc.args)
 		if !rErr {
-			t.Fatalf("Bot B %s should be rejected while Bot A holds lease: %s", readTool, rText)
+			t.Fatalf("Bot B %s should be rejected while Bot A holds lease: %s", rc.tool, rText)
 		}
 		rm := decode(t, rText)
 		if rm["error_code"] != "busy" || rm["busy_by"] != "Bot A" {
-			t.Errorf("Bot B %s unexpected payload: %s", readTool, rText)
+			t.Errorf("Bot B %s unexpected payload: %s", rc.tool, rText)
 		}
 		if _, hasOutcome := rm["outcome"]; hasOutcome {
-			t.Errorf("non-mutating tool %s should not carry outcome: %s", readTool, rText)
+			t.Errorf("non-mutating tool %s should not carry outcome: %s", rc.tool, rText)
 		}
 	}
 	if calls.Load() != beforeCalls {
@@ -85,9 +93,17 @@ func TestScreenLeaseControlBlocksOtherClientAndExpires(t *testing.T) {
 	}
 
 	// Non-screen tools still succeed for Bot B while Bot A holds the screen.
-	for _, tool := range []string{"phone_list_apps", "phone_notifications", "phone_reply_notification"} {
-		if nText, nErr := callTool(t, app, ctxB, tool, nil); nErr {
-			t.Fatalf("non-screen tool %s failed for Bot B: %s", tool, nText)
+	nonScreenCalls := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"phone_list_apps", nil},
+		{"phone_notifications", nil},
+		{"phone_reply_notification", map[string]any{"reply_key": "k~1", "message": "hi"}},
+	}
+	for _, nc := range nonScreenCalls {
+		if nText, nErr := callTool(t, app, ctxB, nc.tool, nc.args); nErr {
+			t.Fatalf("non-screen tool %s failed for Bot B: %s", nc.tool, nText)
 		}
 	}
 

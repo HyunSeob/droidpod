@@ -149,10 +149,14 @@ candidate, an ambiguous window or a missing session keeps the usual `no_focused_
 - `method: "ime_direct"` requires one active, input-focused app window matching the keyboard's editor.
   It accepts ordinary text editors only. It rejects passwords and requires a text argument.
   To submit an existing draft without editing, inspect the draft and tap the app's action button.
-- The editor must report its text and confirm the selection. The original and resulting text must
-  each be shorter than 4096 UTF-16 code units. `append:true` moves to the verified end. The result
-  reports `value_matches` and omits `value` and `value_before`. Successful edits return the tree
-  unless `return_tree:false`. An unverified edit can return without a tree.
+- The editor must report its text and confirm the selection. An editor that does not say where its
+  text starts, such as a Jetpack Compose field, must confirm that Select all covers the whole text.
+  If it reports no text, this check runs after the text is written, so a failure there is `unknown`,
+  and an empty `text` is refused with `ime_text_incomplete`.
+- The original and resulting text must each be shorter than 4096 UTF-16 code units. `append:true`
+  moves to the verified end. The result reports `value_matches` and omits `value` and `value_before`.
+  Successful edits return the tree unless `return_tree:false`. An unverified edit can return without
+  a tree.
 - `submit:true` requires an exact match and an enabled single-line Search, Go, Send or Done action.
   `submit_sent` reports dispatch only. Even with `submit_effect:"none_observed"`, a dispatched
   action may have succeeded. On `unknown`, inspect the field with `phone_screenshot` before any

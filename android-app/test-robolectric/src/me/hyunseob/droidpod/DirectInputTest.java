@@ -333,7 +333,7 @@ public class DirectInputTest {
     @Test public void incompleteTextAndLostSelection() throws Exception {
         connection.nullAt = 1;
         refused("ime_text_unavailable");
-        connection.offset = -1;
+        connection.offset = -2;
         refused("ime_text_incomplete");
         connection.offset = 10;
         refused("ime_text_incomplete");
@@ -341,6 +341,90 @@ public class DirectInputTest {
         connection.ignoreSelection = true;
         assertEquals("unknown", type().getString("outcome"));
         assertEquals(0, connection.writes + connection.submits);
+    }
+
+    /** What Android answers for an editor without getSurroundingText, such as a Compose field. */
+    @Test @Config(sdk = {33, 35}) public void unknownStartIsSettledBySelectingAll() throws Exception {
+        connection.offset = -1;
+        JSONObject replaced = type();
+        assertEquals(replaced.toString(), "sent", replaced.optString("outcome"));
+        assertTrue(replaced.getBoolean("value_matches"));
+        assertTrue(replaced.getBoolean("submit_sent"));
+        assertEquals(TEXT, connection.value);
+        connection.select(1, 1);
+        request.put("append", true).put("submit", false).put("text", "!");
+        assertEquals("sent", type().getString("outcome"));
+        assertEquals(TEXT + "!", connection.value);
+        request.put("append", false).put("text", "");
+        assertEquals("sent", type().getString("outcome"));
+        assertEquals("", connection.value);
+    }
+
+    @Test public void unknownStartWithoutSelectAllWritesNothing() throws Exception {
+        connection.offset = -1;
+        connection.ignoreSelection = true;
+        JSONObject result = type();
+        assertEquals("ime_unverified", result.getString("error_code"));
+        assertEquals("unknown", result.getString("outcome"));
+        assertEquals("original", connection.value);
+        assertEquals(0, connection.writes + connection.submits);
+    }
+
+    @Test @Config(sdk = {33, 35}) public void emptyEditorWithUnknownStartIsCheckedAfterWriting() throws Exception {
+        for (boolean append : new boolean[] {false, true}) {
+            connection = new FakeConnection();
+            connection.value = "";
+            connection.start = connection.end = 0;
+            connection.offset = -1;
+            bind(APP, InputType.TYPE_CLASS_TEXT, SEARCH);
+            request.put("append", append);
+            JSONObject result = type();
+            assertEquals(result.toString(), "sent", result.optString("outcome"));
+            assertTrue(result.getBoolean("value_matches"));
+            assertEquals(TEXT, connection.value);
+            assertEquals("the cursor is left at the end", TEXT.length(), connection.start);
+            assertEquals(connection.start, connection.end);
+            assertEquals(1, connection.submits);
+        }
+    }
+
+    @Test public void textHiddenByAnEmptyAnswerIsNeverReportedAsAMatch() throws Exception {
+        connection.value = "";
+        connection.start = connection.end = 0;
+        connection.offset = -1;
+        // Nothing to write and nothing to check it with: refuse before touching the editor.
+        request.put("text", "").put("submit", false);
+        refused("ime_text_incomplete");
+        assertEquals(1, connection.reads);
+        request.put("text", TEXT).put("submit", true);
+
+        // The editor shows only the line at the cursor and ignores Select all.
+        connection.ignoreSelection = true;
+        unverifiedWithoutSubmit();
+
+        // Select all works and shows text the first answer left out.
+        connection = new FakeConnection();
+        connection.value = "";
+        connection.start = connection.end = 0;
+        connection.offset = -1;
+        bind(APP, InputType.TYPE_CLASS_TEXT, SEARCH);
+        connection.onRead = () -> {
+            if (connection.writes == 1 && connection.start != connection.end) {
+                connection.value = "hidden" + TEXT;
+                connection.selectAll();
+            }
+        };
+        unverifiedWithoutSubmit();
+    }
+
+    private void unverifiedWithoutSubmit() throws Exception {
+        JSONObject result = type();
+        assertEquals(result.toString(), "ime_unverified", result.optString("error_code"));
+        assertEquals("unknown", result.getString("outcome"));
+        assertTrue(result.isNull("value_matches"));
+        assertFalse(result.getBoolean("submit_sent"));
+        assertEquals(1, connection.writes);
+        assertEquals(0, connection.submits);
     }
 
     @Test public void samePackageRestartAndPauseStopTheEdit() throws Exception {

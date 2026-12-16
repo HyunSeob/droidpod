@@ -185,6 +185,35 @@ public class ScreenTreeTest {
         Golden.check("tree-cap", log.text());
     }
 
+    /** What one client did is not for another to read, with the guard on or off. */
+    @Test
+    public void theActivityLogIsLeftOut() throws Exception {
+        // find waits for a screen that has just changed; the clock here only moves when told to.
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(5));
+        String own = BridgeService.PACKAGE;
+        A11y a = new A11y();
+        a.app("DroidPod", view(own, "FrameLayout", 0, 0, 320, 470).add(
+                view(own, "TextView", 0, 0, 320, 40).text("Recent activity"),
+                view(own, "LinearLayout", 0, 40, 320, 400).id(own + ":id/activity_log").add(
+                        view(own, "ListView", 0, 40, 320, 400).scroll().add(
+                                view(own, "TextView", 0, 40, 320, 80).text("Other Agent tapped"))),
+                view(own, "TextView", 0, 400, 160, 440).text("Last: Other Agent").id(own + ":id/activity_log")));
+        for (boolean guard : new boolean[] {true, false}) {
+            TestApp.prefs().edit().putBoolean("sensitive_guard", guard).commit();
+            for (String params : new String[] {"{}", "{\"format\":\"json\",\"only_interactive\":false}"}) {
+                String seen = a.capture(params);
+                org.junit.Assert.assertTrue(seen, seen.contains("Recent activity"));
+                org.junit.Assert.assertFalse(seen, seen.contains("Other Agent") || seen.contains("hidden_protected"));
+            }
+            org.junit.Assert.assertEquals(0, a.service.find(new JSONObject("{\"text\":\"Other Agent tapped\"}")).getInt("count"));
+        }
+        // The same id in another app is that app's own business.
+        a.clear();
+        a.app("Chat", view(CHAT, "FrameLayout", 0, 0, 320, 470).add(
+                view(CHAT, "TextView", 0, 0, 320, 40).text("Alice").id(own + ":id/activity_log")));
+        org.junit.Assert.assertTrue(a.capture("{}").contains("Alice"));
+    }
+
     @Test
     public void whatIsLeftOut() throws Exception {
         Transcript log = new Transcript();

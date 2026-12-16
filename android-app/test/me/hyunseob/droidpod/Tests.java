@@ -7,6 +7,7 @@ public final class Tests {
         SafeUrlsTest.run();
         SetupExtrasTest.run();
         GuardTextTest.run();
+        SensitiveAppsTest.run();
         OperationLogTest.run();
         BridgeStateTest.run();
         RulesTest.run();

@@ -11,8 +11,9 @@ other side and the file agree again.
 | `events.txt` | every event line tsfunnel prints for the app, and whether the app acts on it | `tsfunnel/contract_test.go`, the app's `ContractTest` |
 | `mcp-initialize.json` | the answer to MCP `initialize`, as a client receives it | `tsfunnel/contract_test.go` |
 | `mcp-tools.json` | the answer to MCP `tools/list`: names, descriptions and schemas | `tsfunnel/contract_test.go` |
+| `mcp-resources.json` | the answer to MCP `resources/list`: on-demand guide and script API URIs | `tsfunnel/contract_test.go` |
 
-The two JSON files are recorded output. To record them again after a change
+The three JSON files are recorded output. To record them again after a change
 that is meant to be seen by clients:
 
     cd tsfunnel && CONTRACT_UPDATE=1 go test -run TestMCP ./...

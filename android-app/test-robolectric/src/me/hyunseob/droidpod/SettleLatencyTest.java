@@ -1,0 +1,439 @@
+package me.hyunseob.droidpod;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Rect;
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.shadows.ShadowSystemClock;
+
+/**
+ * Settle latency, structural stability under continuous content churn, settle
+ * mode controls (normal / fast / none), open_url return_tree:false, and cursor
+ * glide / recheckScreen invariants.
+ */
+@RunWith(RobolectricTestRunner.class)
+public class SettleLatencyTest {
+    private static final String APP = "com.example.live";
+    private Thread ticker;
+    private volatile boolean ticking;
+    private volatile Runnable onTick;
+
+    @Before
+    public void freshInstall() {
+        TestApp.reset();
+        A11y.reset();
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
+        onTick = null;
+        // Keep ShadowSystemClock advancing 1:1 with wall time (matching a real
+        // device) so Thread.sleep(ms) and SystemClock.uptimeMillis() agree.
+        ticking = true;
+        ticker = new Thread(() -> {
+            long lastNs = System.nanoTime();
+            while (ticking) {
+                try {
+                    Thread.sleep(10);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                long nowNs = System.nanoTime();
+                long deltaMs = (nowNs - lastNs) / 1_000_000L;
+                if (deltaMs > 0) {
+                    lastNs += deltaMs * 1_000_000L;
+                    ShadowSystemClock.advanceBy(Duration.ofMillis(deltaMs));
+                }
+                Runnable hook = onTick;
+                if (hook != null) hook.run();
+            }
+        });
+        ticker.setDaemon(true);
+        ticker.start();
+    }
+
+    @After
+    public void stopTicker() throws Exception {
+        onTick = null;
+        ticking = false;
+        ticker.join(1000);
+    }
+
+    private static Node buttonScreen(String label, int top) {
+        Node btn = Node.of(APP, "android.widget.Button", 20, top, 200, top + 60).click().text(label);
+        return Node.of(APP, "android.widget.FrameLayout", 0, 0, 320, 470).add(btn);
+    }
+
+    private static AccessibilityEvent contentEvent() {
+        AccessibilityEvent ev = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+        ev.setPackageName(APP);
+        ev.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT);
+        return ev;
+    }
+
+    private static AccessibilityEvent paneAppearedEvent() {
+        AccessibilityEvent ev = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+        ev.setPackageName(APP);
+        ev.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED);
+        return ev;
+    }
+
+    @Test
+    public void continuousContentChurnExitsAtStructuralStabilityInsteadOfFullBudget() throws Exception {
+        A11y a = new A11y();
+        a.app("Live", buttonScreen("Start", 100));
+        // Emit content-only updates every 25ms (like a timer/spinner/live feed).
+        onTick = () -> a.service.onAccessibilityEvent(contentEvent());
+
+        long t0 = SystemClock.uptimeMillis();
+        JSONObject out = new JSONObject();
+        a.service.finishAction(out, a.service.snapshot(), t0, new JSONObject());
+        long normalElapsed = SystemClock.uptimeMillis() - t0;
+        assertTrue("normal mode returns screen", out.has("screen"));
+        assertTrue("normal mode under churn should exit well below 1.4s (was " + normalElapsed + "ms)",
+                normalElapsed < 900);
+
+        long t1 = SystemClock.uptimeMillis();
+        JSONObject fastOut = new JSONObject();
+        a.service.finishAction(fastOut, a.service.snapshot(), t1, new JSONObject("{\"settle\":\"fast\"}"));
+        long fastElapsed = SystemClock.uptimeMillis() - t1;
+        assertTrue("fast mode returns screen", fastOut.has("screen"));
+        assertTrue("fast mode under churn should exit quickly (was " + fastElapsed + "ms)",
+                fastElapsed < 500);
+        assertTrue("fast mode (" + fastElapsed + "ms) should be faster than normal (" + normalElapsed + "ms)",
+                fastElapsed < normalElapsed);
+
+        long t2 = SystemClock.uptimeMillis();
+        JSONObject noneOut = new JSONObject();
+        a.service.finishAction(noneOut, a.service.snapshot(), t2, new JSONObject("{\"settle\":\"none\"}"));
+        long noneElapsed = SystemClock.uptimeMillis() - t2;
+        assertTrue("none mode returns screen", noneOut.has("screen"));
+        assertTrue("none mode should not wait (was " + noneElapsed + "ms)", noneElapsed < 100);
+    }
+
+    @Test
+    public void steadyScreenUnderContentChurnDoesNotStallTo1600ms() throws Exception {
+        A11y a = new A11y();
+        a.app("Live", buttonScreen("Timer 00:01", 100));
+        onTick = () -> a.service.onAccessibilityEvent(contentEvent());
+        // Ensure at least one content event is already recent.
+        a.service.onAccessibilityEvent(contentEvent());
+
+        long t0 = SystemClock.uptimeMillis();
+        JSONObject normal = a.service.getTree(new JSONObject());
+        long normalElapsed = SystemClock.uptimeMillis() - t0;
+        assertTrue(normal.has("screen"));
+        assertTrue("normal get_tree under content churn should not stall (was " + normalElapsed + "ms)",
+                normalElapsed < 400);
+
+        long t1 = SystemClock.uptimeMillis();
+        JSONObject fast = a.service.getTree(new JSONObject("{\"settle\":\"fast\"}"));
+        long fastElapsed = SystemClock.uptimeMillis() - t1;
+        assertTrue(fast.has("screen"));
+        assertTrue("fast get_tree ignores content-only churn (was " + fastElapsed + "ms)", fastElapsed < 100);
+
+        long t2 = SystemClock.uptimeMillis();
+        JSONObject none = a.service.getTree(new JSONObject("{\"settle\":\"none\"}"));
+        long noneElapsed = SystemClock.uptimeMillis() - t2;
+        assertTrue(none.has("screen"));
+        assertTrue("none get_tree skips steadyScreen (was " + noneElapsed + "ms)", noneElapsed < 100);
+    }
+
+    @Test
+    public void movingWindowAndPaneTransitionStillWaitUntilSettled() throws Exception {
+        A11y a = new A11y();
+        Node root = buttonScreen("Sheet", 100);
+        // Start with the active window sliding in from off-screen (left = -40).
+        AccessibilityWindowInfo win = a.window(
+                AccessibilityWindowInfo.TYPE_APPLICATION, "Live", new Rect(-40, 0, 280, 470), root);
+        shadowOf(win).setActive(true);
+        shadowOf(win).setFocused(true);
+        shadowOf(a.service).setRootInActiveWindow(root.info);
+
+        long startAt = SystemClock.uptimeMillis();
+        AtomicBoolean settled = new AtomicBoolean(false);
+        onTick = () -> {
+            if (!settled.get() && SystemClock.uptimeMillis() - startAt >= 300) {
+                shadowOf(win).setBoundsInScreen(new Rect(0, 0, 320, 470));
+                a.service.onAccessibilityEvent(paneAppearedEvent());
+                settled.set(true);
+            }
+        };
+
+        JSONObject out = new JSONObject();
+        a.service.finishAction(out, a.service.snapshot(), startAt, new JSONObject());
+        long elapsed = SystemClock.uptimeMillis() - startAt;
+        assertTrue("must wait until window finishes sliding in", settled.get());
+        assertTrue("must wait past pane appearance quiet window (was " + elapsed + "ms)", elapsed >= 450);
+        assertTrue(out.has("screen"));
+    }
+
+    @Test
+    public void returnTreeFalseWithExplicitSettleWaitsWithoutCapturingTree() throws Exception {
+        A11y a = new A11y();
+        Node btn = Node.of(APP, "android.widget.Button", 20, 100, 200, 160).click().text("Next");
+        shadowOf(btn.info).setOnPerformActionListener((action, args) -> action == AccessibilityNodeInfo.ACTION_CLICK);
+        a.app("Live", Node.of(APP, "android.widget.FrameLayout", 0, 0, 320, 470).add(btn));
+
+        long t0 = SystemClock.uptimeMillis();
+        JSONObject noSettle = a.service.click(new JSONObject("{\"text\":\"Next\",\"return_tree\":false}"));
+        long noSettleMs = SystemClock.uptimeMillis() - t0;
+        assertEquals(BridgeException.SENT, noSettle.getString("outcome"));
+        assertFalse(noSettle.has("screen"));
+        assertTrue("return_tree:false without settle returns immediately (was " + noSettleMs + "ms)",
+                noSettleMs < 100);
+
+        long t1 = SystemClock.uptimeMillis();
+        JSONObject fastSettle = a.service.click(
+                new JSONObject("{\"text\":\"Next\",\"return_tree\":false,\"settle\":\"fast\"}"));
+        long fastSettleMs = SystemClock.uptimeMillis() - t1;
+        assertEquals(BridgeException.SENT, fastSettle.getString("outcome"));
+        assertFalse("explicit settle with return_tree:false still skips tree", fastSettle.has("screen"));
+        assertTrue("explicit settle:fast waits at least quiet period (was " + fastSettleMs + "ms)",
+                fastSettleMs >= 90);
+        assertTrue("explicit settle:fast stays bounded (was " + fastSettleMs + "ms)", fastSettleMs < 500);
+    }
+
+    @Test
+    public void openUrlWithReturnTreeFalseSkipsWaitForChange() throws Exception {
+        // Register a browser handler for https:// so openUrl dispatches cleanly.
+        ComponentName browser = new ComponentName("com.example.browser", "com.example.browser.Main");
+        shadowOf(TestApp.app().getPackageManager()).addActivityIfNotPresent(browser);
+        IntentFilter filter = new IntentFilter(Intent.ACTION_VIEW);
+        filter.addCategory(Intent.CATEGORY_DEFAULT);
+        filter.addCategory(Intent.CATEGORY_BROWSABLE);
+        filter.addDataScheme("https");
+        shadowOf(TestApp.app().getPackageManager()).addIntentFilterForActivity(browser, filter);
+
+        A11y a = new A11y();
+        a.app("Browser", Node.of("com.example.browser", "android.widget.FrameLayout", 0, 0, 320, 470));
+        PhoneAccessibilityService.instance = a.service;
+        RpcDispatcher rpc = new RpcDispatcher(TestApp.app());
+
+        long t0 = SystemClock.uptimeMillis();
+        JSONObject r = rpc.dispatch("open_url",
+                new JSONObject("{\"url\":\"https://example.com\",\"return_tree\":false}"),
+                t0 + 10_000, "test", 0);
+        long elapsed = SystemClock.uptimeMillis() - t0;
+        assertEquals(r.toString(), BridgeException.SENT, r.optString("outcome"));
+        assertFalse(r.has("screen"));
+        assertTrue("open_url return_tree:false must not block 2.5s in waitForChange (was " + elapsed + "ms)",
+                elapsed < 200);
+
+        long t1 = SystemClock.uptimeMillis();
+        JSONObject none = rpc.dispatch("open_url",
+                new JSONObject("{\"url\":\"https://example.com\",\"settle\":\"none\"}"),
+                t1 + 10_000, "test", 0);
+        long noneElapsed = SystemClock.uptimeMillis() - t1;
+        assertEquals(none.toString(), BridgeException.SENT, none.optString("outcome"));
+        assertTrue("open_url settle:none still returns tree", none.has("screen"));
+        assertTrue("open_url settle:none must skip waitForChange (was " + noneElapsed + "ms)",
+                noneElapsed < 200);
+    }
+
+    @Test
+    public void scrollAlreadyFoundSkipsRedundantSettle() throws Exception {
+        A11y a = new A11y();
+        Node list = Node.of(APP, "android.widget.RecyclerView", 0, 0, 320, 470).scroll();
+        list.add(Node.of(APP, "android.widget.TextView", 10, 40, 200, 80).text("Already Here"));
+        a.app("Live", Node.of(APP, "android.widget.FrameLayout", 0, 0, 320, 470).add(list));
+
+        long t0 = SystemClock.uptimeMillis();
+        JSONObject r = a.service.scroll(
+                new JSONObject("{\"until_text\":\"Already Here\"}"), t0 + 10_000);
+        long elapsed = SystemClock.uptimeMillis() - t0;
+        assertEquals(0, r.getInt("scrolls"));
+        assertTrue(r.getBoolean("found"));
+        assertTrue(r.has("screen"));
+        assertTrue("scroll with 0 scrolls should not pay settle wait (was " + elapsed + "ms)", elapsed < 100);
+    }
+
+    @Test
+    public void invalidSettleRejectedBeforeSideEffect() throws Exception {
+        A11y a = new A11y();
+        AtomicInteger clicks = new AtomicInteger();
+        Node btn = Node.of(APP, "android.widget.Button", 20, 100, 200, 160).click().text("Go");
+        shadowOf(btn.info).setOnPerformActionListener((action, args) -> {
+            clicks.incrementAndGet();
+            return true;
+        });
+        a.app("Live", Node.of(APP, "android.widget.FrameLayout", 0, 0, 320, 470).add(btn));
+        PhoneAccessibilityService.instance = a.service;
+        RpcDispatcher rpc = new RpcDispatcher(TestApp.app());
+
+        for (String action : new String[] {"click", "type", "scroll", "global_action", "open_app", "open_url", "read_list"}) {
+            JSONObject p = new JSONObject().put("settle", "turbo");
+            if ("click".equals(action)) p.put("text", "Go");
+            if ("type".equals(action)) p.put("text", "hi");
+            if ("global_action".equals(action)) p.put("action", "back");
+            if ("open_app".equals(action)) p.put("app", "Shop");
+            if ("open_url".equals(action)) p.put("url", "https://example.com");
+            JSONObject r = rpc.dispatch(action, p, SystemClock.uptimeMillis() + 5000, "test", 0);
+            assertEquals(action + ": " + r, "invalid_args", r.optString("error_code"));
+            assertEquals(action + ": " + r, BridgeException.NOT_SENT, r.optString("outcome"));
+        }
+        assertEquals("invalid settle must never send the click", 0, clicks.get());
+
+        for (String action : new String[] {"get_tree", "find", "wait"}) {
+            JSONObject p = new JSONObject().put("settle", 42);
+            if ("find".equals(action) || "wait".equals(action)) p.put("text", "Go");
+            JSONObject r = rpc.dispatch(action, p, SystemClock.uptimeMillis() + 5000, "test", 0);
+            assertEquals(action + ": " + r, "invalid_args", r.optString("error_code"));
+        }
+    }
+
+    @Test
+    public void glideDurationCurveSnapsShortMovesAndStaysBelowCap() {
+        assertEquals(0L, AgentOverlay.glideDurationMs(0f));
+        assertEquals(0L, AgentOverlay.glideDurationMs(11.9f));
+        assertEquals(65L, AgentOverlay.glideDurationMs(12f));
+        assertEquals(65L, AgentOverlay.glideDurationMs(80f));
+        long mid = AgentOverlay.glideDurationMs(300f);
+        assertTrue("mid-distance glide should be ~98ms, got " + mid, mid >= 90L && mid <= 110L);
+        assertEquals(175L, AgentOverlay.glideDurationMs(2000f));
+        assertTrue("GLIDE_CAP_MS must stay within 300ms UI promise", AgentOverlay.GLIDE_CAP_MS <= 300L);
+        assertTrue("max glide must stay within GLIDE_CAP_MS",
+                AgentOverlay.glideDurationMs(5000f) <= AgentOverlay.GLIDE_CAP_MS);
+    }
+
+    @Test
+    public void clickRechecksPauseAndGuardBeforeDispatchAcrossAllSettleModes() throws Exception {
+        A11y a = new A11y();
+        AtomicInteger clicks = new AtomicInteger();
+        Node btn = Node.of(APP, "android.widget.Button", 20, 100, 200, 160).click().text("Pay");
+        shadowOf(btn.info).setOnPerformActionListener((action, args) -> {
+            clicks.incrementAndGet();
+            return true;
+        });
+        a.app("Live", Node.of(APP, "android.widget.FrameLayout", 0, 0, 320, 470).add(btn));
+
+        // Simulate DroidPod being paused after initial RPC dispatch but before
+        // input delivery: click() must refuse in normal, fast and none modes.
+        TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, true).commit();
+        for (String mode : new String[] {"normal", "fast", "none"}) {
+            try {
+                a.service.click(new JSONObject().put("text", "Pay").put("settle", mode));
+                fail("click(settle=" + mode + ") must refuse when paused before delivery");
+            } catch (BridgeException e) {
+                assertEquals(mode, "paused", e.code);
+                assertEquals(mode, BridgeException.NOT_SENT, e.outcome);
+            }
+        }
+        assertEquals("no click may be delivered while paused", 0, clicks.get());
+
+        // Same when a protected app window appears before input delivery.
+        TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, false)
+                .putBoolean(Prefs.KEY_SENSITIVE_GUARD, true).commit();
+        a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Vault", new Rect(0, 300, 320, 470),
+                Node.of("com.x8bit.bitwarden", "android.widget.FrameLayout", 0, 300, 320, 470));
+        for (String mode : new String[] {"normal", "fast", "none"}) {
+            try {
+                a.service.click(new JSONObject().put("text", "Pay").put("settle", mode));
+                fail("click(settle=" + mode + ") must refuse when protected app is on screen");
+            } catch (BridgeException e) {
+                assertEquals(mode, "blocked_app", e.code);
+                assertEquals(mode, BridgeException.NOT_SENT, e.outcome);
+            }
+        }
+        assertEquals("no click may be delivered over a protected app", 0, clicks.get());
+    }
+
+    @Test
+    public void scrollNoneDoesNotFalselyReportReachedEndWhenActionSucceeded() throws Exception {
+        A11y a = new A11y();
+        Node list = Node.of(APP, "android.widget.RecyclerView", 0, 0, 320, 470).scroll();
+        list.info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        list.add(Node.of(APP, "android.widget.TextView", 10, 40, 200, 80).text("Row 1"));
+        // Action returns true (scroll accepted), but the list hasn't re-laid out yet on the same frame.
+        shadowOf(list.info).setOnPerformActionListener((action, args) -> true);
+        a.app("Live", Node.of(APP, "android.widget.FrameLayout", 0, 0, 320, 470).add(list));
+
+        JSONObject r = a.service.scroll(
+                new JSONObject("{\"direction\":\"down\",\"settle\":\"none\"}"),
+                SystemClock.uptimeMillis() + 10_000);
+        assertEquals(BridgeException.SENT, r.getString("outcome"));
+        assertEquals(1, r.getInt("scrolls"));
+        assertFalse("single scroll with settle:none must not infer reached_end from unsettled fingerprint",
+                r.optBoolean("reached_end", false));
+    }
+
+    @Test
+    public void slowActionInFastModeStillGetsPostActionLayoutConfirmation() throws Exception {
+        A11y a = new A11y();
+        Node root = buttonScreen("Menu", 100);
+        AccessibilityWindowInfo win = a.window(
+                AccessibilityWindowInfo.TYPE_APPLICATION, "Live", new Rect(-40, 0, 280, 470), root);
+        shadowOf(win).setActive(true);
+        shadowOf(win).setFocused(true);
+        shadowOf(a.service).setRootInActiveWindow(root.info);
+
+        // Simulate an action that started 750ms ago (e.g. a 700ms long press) and
+        // whose popup finishes sliding onto screen 100ms after the action finished.
+        long finishedAt = SystemClock.uptimeMillis();
+        long actionAt = finishedAt - 750;
+        AtomicBoolean landed = new AtomicBoolean(false);
+        onTick = () -> {
+            if (!landed.get() && SystemClock.uptimeMillis() - finishedAt >= 100) {
+                shadowOf(win).setBoundsInScreen(new Rect(0, 0, 320, 470));
+                landed.set(true);
+            }
+        };
+
+        JSONObject out = new JSONObject();
+        a.service.finishAction(out, a.service.snapshot(), actionAt, new JSONObject("{\"settle\":\"fast\"}"));
+        assertTrue("fast settle must still wait for post-action layout confirmation even when actionAt >= 700ms old",
+                landed.get());
+        assertTrue(out.has("screen"));
+    }
+
+    @Test
+    public void waitForReturnTreeFalseWithExplicitSettleRunsSteadyScreen() throws Exception {
+        A11y a = new A11y();
+        Node root = buttonScreen("Done", 100);
+        AccessibilityWindowInfo win = a.window(
+                AccessibilityWindowInfo.TYPE_APPLICATION, "Live", new Rect(-40, 0, 280, 470), root);
+        shadowOf(win).setActive(true);
+        shadowOf(win).setFocused(true);
+        shadowOf(a.service).setRootInActiveWindow(root.info);
+
+        long t0 = SystemClock.uptimeMillis();
+        // Without explicit settle, return_tree:false skips steadyScreen and returns immediately.
+        JSONObject plain = a.service.waitFor(
+                new JSONObject("{\"text\":\"Done\",\"return_tree\":false}"), t0 + 10_000);
+        long plainMs = SystemClock.uptimeMillis() - t0;
+        assertTrue(plain.getBoolean("matched"));
+        assertFalse(plain.has("screen"));
+        assertTrue("return_tree:false without settle skips steadyScreen (was " + plainMs + "ms)", plainMs < 100);
+
+        // With explicit settle:"fast", return_tree:false still waits for the sliding window to settle.
+        long t1 = SystemClock.uptimeMillis();
+        AtomicBoolean settled = new AtomicBoolean(false);
+        onTick = () -> {
+            if (!settled.get() && SystemClock.uptimeMillis() - t1 >= 120) {
+                shadowOf(win).setBoundsInScreen(new Rect(0, 0, 320, 470));
+                settled.set(true);
+            }
+        };
+        JSONObject withSettle = a.service.waitFor(
+                new JSONObject("{\"text\":\"Done\",\"return_tree\":false,\"settle\":\"fast\"}"), t1 + 10_000);
+        assertTrue(withSettle.getBoolean("matched"));
+        assertFalse("explicit settle with return_tree:false still omits screen", withSettle.has("screen"));
+        assertTrue("explicit settle:fast must wait for sliding window to settle", settled.get());
+    }
+}

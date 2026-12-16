@@ -67,7 +67,7 @@ button:disabled{opacity:.48;cursor:default}
   </select>
 </header>
 <h1 data-i18n="install_h1">Give your agent a phone.</h1>
-<p data-i18n="install_lead">Use a spare Android 9+ phone with an arm64 processor and a Tailscale account.</p>
+<p data-i18n="install_lead">Use a spare Android 9+ ARM phone and a Tailscale account.</p>
 <div class="columns">
 <section>
 <aside><img src="assets/install-qr.png" width="144" height="144" alt="QR code for this install page" data-i18n-alt="install_qr_alt"><div><strong data-i18n="install_qr_title">Scan on Android</strong><p data-i18n="install_qr_body">Install on the phone your agent will use. Keep this page open on your computer.</p></div></aside>
@@ -75,7 +75,8 @@ button:disabled{opacity:.48;cursor:default}
 <a id="download" href="https://github.com/HyunSeob/droidpod/releases/latest" data-i18n="install_download_fallback">View release on GitHub</a>
 <p id="info"><span id="info-prefix" data-i18n="install_info_fallback">Choose the .apk file under Assets. </span><a href="https://github.com/HyunSeob/droidpod/releases/latest" data-i18n="install_release_notes">Release notes &amp; checksums</a></p>
 <ol>
-<li><strong data-i18n="install_step1_title">Open the APK</strong><p data-i18n="install_step1_body">Allow installs from your browser if prompted. Tap Install, then open DroidPod.</p></li>
+<li><strong data-i18n="install_step1_title">Open the APK</strong><p data-i18n="install_step1_body">Allow installs from your browser if prompted. Tap Install, then open DroidPod.</p>
+<details id="arm32-help"><summary data-i18n="install_arm32_summary">App won’t install? (32-bit phone)</summary><p id="arm32-body">Older 32-bit ARM phones need the <code>armeabi-v7a</code> APK from <a href="https://github.com/HyunSeob/droidpod/releases/latest">GitHub Releases</a>.</p></details></li>
 <li><strong data-i18n="install_step2_title">Finish the five checks</strong><p data-i18n="install_step2_body">Grant access in the app and sign in to Tailscale. Keep Public Funnel for cloud agents like Muse or Grok Bot. Wait for Live.</p>
 <details><summary data-i18n="install_restricted_summary">Android blocked a setting?</summary><p data-i18n="install_restricted_body">Try enabling Accessibility once. Go back to App info → ⋮ → Allow restricted settings, then retry the blocked step.</p></details></li>
 </ol>
@@ -117,7 +118,7 @@ const byId = id => document.getElementById(id);
 const device = byId('device'), tailnet = byId('tailnet'), address = byId('address');
 const setup = byId('setup'), urlButton = byId('url'), generated = byId('generated');
 const message = byId('message'), review = byId('review');
-const download = byId('download'), infoPrefix = byId('info-prefix'), connectIntro = byId('connect-intro');
+const download = byId('download'), infoPrefix = byId('info-prefix'), arm32Body = byId('arm32-body'), connectIntro = byId('connect-intro');
 let releaseInfo = null;
 
 function makeEl(tag, text) {
@@ -135,7 +136,68 @@ function renderConnectIntro() {
   });
 }
 
+function renderArm32() {
+  if (releaseInfo && releaseInfo.arm32) {
+    const linkText = I18n.t('install_arm32_link', { size: releaseInfo.arm32.sizeMb })
+      || ('Download armeabi-v7a (' + releaseInfo.arm32.sizeMb + ' MB)');
+    const makeLink = () => {
+      const a = makeEl('a', linkText);
+      a.href = releaseInfo.arm32.url;
+      return a;
+    };
+    if (I18n.t('install_arm32_direct')) {
+      I18n.formatNodes(arm32Body, 'install_arm32_direct', {
+        abi: () => makeEl('code', 'armeabi-v7a'),
+        link: makeLink
+      });
+    } else {
+      arm32Body.replaceChildren(
+        document.createTextNode('Older 32-bit ARM phones need the '),
+        makeEl('code', 'armeabi-v7a'),
+        document.createTextNode(' build: '),
+        makeLink(),
+        document.createTextNode('.')
+      );
+    }
+    return;
+  }
+  if (releaseInfo) {
+    const sourceText = I18n.t('install_arm32_source_link') || 'build it from source';
+    const makeSourceLink = () => {
+      const a = makeEl('a', sourceText);
+      a.href = 'https://github.com/HyunSeob/droidpod/blob/main/docs/development.md#build-from-source';
+      return a;
+    };
+    if (I18n.t('install_arm32_unavailable')) {
+      I18n.formatNodes(arm32Body, 'install_arm32_unavailable', {
+        version: releaseInfo.tag,
+        abi: () => makeEl('code', 'armeabi-v7a'),
+        link: makeSourceLink
+      });
+    } else {
+      arm32Body.replaceChildren(
+        document.createTextNode(releaseInfo.tag + ' does not include an '),
+        makeEl('code', 'armeabi-v7a'),
+        document.createTextNode(' APK yet. You can '),
+        makeSourceLink(),
+        document.createTextNode('.')
+      );
+    }
+    return;
+  }
+  if (!I18n.t('install_arm32_fallback')) return;
+  I18n.formatNodes(arm32Body, 'install_arm32_fallback', {
+    abi: () => makeEl('code', 'armeabi-v7a'),
+    link: () => {
+      const a = makeEl('a', 'GitHub Releases');
+      a.href = 'https://github.com/HyunSeob/droidpod/releases/latest';
+      return a;
+    }
+  });
+}
+
 function renderDownload() {
+  renderArm32();
   if (!releaseInfo) return;
   download.href = releaseInfo.url;
   download.textContent = I18n.t('install_download_version', { version: releaseInfo.tag })
@@ -193,7 +255,12 @@ I18n.init({
   baseStrings: {
     install_connect_intro: 'Once DroidPod shows Live, copy the first two parts of the MCP hostname. For {host}, enter {device} and {tailnet}. Include any suffix like -1.',
     install_download_version: 'Download APK · {version}',
-    install_info_size: '{size} MB · '
+    install_info_size: '{size} MB · ',
+    install_arm32_fallback: 'Older 32-bit ARM phones need the {abi} APK from {link}.',
+    install_arm32_direct: 'Older 32-bit ARM phones need the {abi} build: {link}.',
+    install_arm32_link: 'Download armeabi-v7a ({size} MB)',
+    install_arm32_unavailable: '{version} does not include an {abi} APK yet. You can {link}.',
+    install_arm32_source_link: 'build it from source'
   },
   onChange: () => {
     renderConnectIntro();
@@ -203,18 +270,26 @@ I18n.init({
 });
 
 // Keep the release page usable without JavaScript or when GitHub rate limits requests.
+const RELEASE_DOWNLOAD_PREFIX = 'https://github.com/HyunSeob/droidpod/releases/download/';
 if (download.href.startsWith('https://github.com/')) {
   fetch('https://api.github.com/repos/HyunSeob/droidpod/releases/latest')
     .then(response => response.json())
     .then(release => {
-      if (release.tag_name === 'v0.5.0') return;
+      if (!release || !Array.isArray(release.assets) || release.tag_name === 'v0.5.0') return;
+      const isTrustedUrl = asset => asset && typeof asset.browser_download_url === 'string'
+        && asset.browser_download_url.startsWith(RELEASE_DOWNLOAD_PREFIX);
       const apk = release.assets.find(asset => /^droidpod-v[0-9.]+\.apk$/.test(asset.name));
-      if (!apk || !apk.browser_download_url.startsWith('https://github.com/HyunSeob/droidpod/releases/download/')) return;
+      if (!isTrustedUrl(apk)) return;
+      const arm32 = release.assets.find(asset => /^droidpod-v[0-9.]+-armeabi-v7a\.apk$/.test(asset.name));
       byId('version-note').hidden = true;
       releaseInfo = {
         tag: release.tag_name,
         url: apk.browser_download_url,
-        sizeMb: (apk.size / 1048576).toFixed(1)
+        sizeMb: (apk.size / 1048576).toFixed(1),
+        arm32: isTrustedUrl(arm32) ? {
+          url: arm32.browser_download_url,
+          sizeMb: (arm32.size / 1048576).toFixed(1)
+        } : null
       };
       renderDownload();
     }).catch(() => {});

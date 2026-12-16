@@ -112,8 +112,10 @@ final class LegacyScreenCapture {
         synchronized (LOCK) {
             gen = ++generation;
             consentGeneration = gen;
+            // BridgeState moves in the same block as the session, so the UI
+            // can never disagree with the real state (review item 3).
+            BridgeState.update(bs -> bs.legacyConsentPending = true);
         }
-        BridgeState.update(bs -> bs.legacyConsentPending = true);
         return gen;
     }
 
@@ -123,8 +125,8 @@ final class LegacyScreenCapture {
         synchronized (LOCK) {
             if (gen != 0 && gen != consentGeneration) return;
             consentGeneration = 0;
+            BridgeState.update(bs -> bs.legacyConsentPending = false);
         }
-        BridgeState.update(bs -> bs.legacyConsentPending = false);
     }
 
     /**
@@ -139,8 +141,8 @@ final class LegacyScreenCapture {
         Context app = ctx.getApplicationContext();
         synchronized (LOCK) {
             consentGeneration = 0;
+            BridgeState.update(bs -> bs.legacyConsentPending = false);
         }
-        BridgeState.update(bs -> bs.legacyConsentPending = false);
         if (resultCode != Activity.RESULT_OK || data == null || Prefs.isPaused(app)) {
             release(app);
             return false;
@@ -198,11 +200,11 @@ final class LegacyScreenCapture {
                 }
                 projection = p;
                 thread = t;
+                // Ready flips with the session, under the same lock. Pending
+                // was cleared at the top; a newer dialog may own it by now,
+                // so it is not cleared again here.
+                BridgeState.update(bs -> bs.legacyScreenshotReady = true);
             }
-            BridgeState.update(bs -> {
-                bs.legacyScreenshotReady = true;
-                bs.legacyConsentPending = false;
-            });
             return true;
         } catch (Exception e) {
             releaseSession(app, gen);
@@ -338,21 +340,31 @@ final class LegacyScreenCapture {
         if (rowPadding % pixelStride != 0) {
             throw BridgeException.failed("screenshot_failed", "Captured frame row padding is unaligned");
         }
-        int paddedWidth = width + rowPadding / pixelStride;
         if (buffer.remaining() < rowStride * (height - 1) + pixelStride * width) {
             throw BridgeException.failed("screenshot_failed", "Captured frame buffer is too small");
         }
-        Bitmap padded = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888);
+        // The last row may carry no padding, so the buffer can be shorter
+        // than rowStride * height and copyPixelsFromBuffer would throw.
+        // Copy row by row into a tight bitmap instead.
+        Bitmap out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         try {
-            padded.copyPixelsFromBuffer(buffer);
-            if (rowPadding == 0) {
-                Bitmap out = padded;
-                padded = null;
-                return out;
+            ByteBuffer rows = ByteBuffer.allocate(pixelStride * width * height);
+            ByteBuffer src = buffer.duplicate();
+            int base = src.position();
+            for (int y = 0; y < height; y++) {
+                src.position(base + y * rowStride);
+                src.limit(base + y * rowStride + pixelStride * width);
+                rows.put(src);
             }
-            return Bitmap.createBitmap(padded, 0, 0, width, height);
+            rows.rewind();
+            out.copyPixelsFromBuffer(rows);
+            Bitmap result = out;
+            out = null;
+            return result;
+        } catch (RuntimeException e) {
+            throw BridgeException.failed("screenshot_failed", "Captured frame could not be read");
         } finally {
-            if (padded != null) padded.recycle();
+            if (out != null) out.recycle();
         }
     }
 
@@ -369,9 +381,9 @@ final class LegacyScreenCapture {
         synchronized (LOCK) {
             gen = ++generation;
             activeGeneration = 0;
+            BridgeState.update(bs -> bs.legacyScreenshotReady = false);
         }
         stopProjectionAndService(ctx, gen);
-        BridgeState.update(bs -> bs.legacyScreenshotReady = false);
     }
 
     /** Releases only if {@code gen} is still the live session. */
@@ -381,9 +393,9 @@ final class LegacyScreenCapture {
             if (gen != generation) return;
             generation++;
             activeGeneration = 0;
+            BridgeState.update(bs -> bs.legacyScreenshotReady = false);
         }
         stopProjectionAndService(ctx, gen);
-        BridgeState.update(bs -> bs.legacyScreenshotReady = false);
     }
 
     /**

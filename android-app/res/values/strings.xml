@@ -162,6 +162,18 @@
 
     <string name="guard_title">Protect sensitive apps</string>
     <string name="guard_desc">Blocks banking, 2FA authenticators, password managers, and wallets</string>
+    <string name="guard_apps_title">Protected apps</string>
+    <string name="guard_apps_built_in">Built-in list</string>
+    <string name="guard_apps_added">%1$d added</string>
+    <string name="guard_apps_removed">%1$d removed</string>
+    <string name="guard_apps_search_hint">Search, or type com.example.*</string>
+    <string name="guard_apps_none_found">No apps found</string>
+    <string name="guard_apps_not_installed">Not found on this phone</string>
+    <plurals name="guard_apps_covers">
+        <item quantity="one">Covers %1$d installed app</item>
+        <item quantity="other">Covers %1$d installed apps</item>
+    </plurals>
+    <string name="guard_apps_refused">Can\'t be protected: %1$s is on every screen</string>
     <string name="keep_screen_on_title">Keep screen on while controlling</string>
     <string name="keep_screen_on_detail">Keeps an unlocked screen on for up to 30 seconds after each control action. Reading does not extend it. Pause releases it immediately.</string>
     <string name="overlay_title">Control indicator</string>
@@ -175,7 +187,7 @@
     <string name="settings_hostname_label">Tailscale hostname</string>
     <string name="action_save_and_restart">Save &amp; Restart</string>
     <string name="settings_reset_tailscale_title">Tailscale node</string>
-    <string name="settings_reset_tailscale_desc">Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions and paired clients stay saved.</string>
+    <string name="settings_reset_tailscale_desc">Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions, paired clients, saved scripts and recent activity stay saved.</string>
 
     <!-- Settings: Notification Webhook -->
     <string name="settings_webhook_title">Notification webhook</string>
@@ -264,8 +276,11 @@
     <string name="dialog_revoke_client_message">This client loses access right away. To connect again, it has to be approved with the pairing code.</string>
     <string name="dialog_revoke_all_title">Revoke all access?</string>
     <string name="dialog_revoke_all_message">Every connected client loses access right away, every browser signed in to the script approval pages is signed out, and running scripts stop. To connect again, a client has to be approved with the pairing code.</string>
+    <string name="dialog_unprotect_app_title">Stop protecting %1$s?</string>
+    <string name="dialog_unprotect_app_message">Connected agents will be able to open, read and control this app, and to read its notifications.</string>
+    <string name="action_unprotect">Stop protecting</string>
     <string name="dialog_reset_tailscale_title">Reset Tailscale node?</string>
-    <string name="dialog_reset_tailscale_message">This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions and paired clients stay saved (use Revoke All to disconnect them). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1).</string>
+    <string name="dialog_reset_tailscale_message">This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions, paired clients, saved scripts and recent activity stay saved (use Revoke All to disconnect clients). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1).</string>
     <string name="dialog_incoming_title">Apply Tailscale settings?</string>
     <string name="dialog_incoming_intro">Something outside the app (adb, or another app on this phone) asked to change DroidPod\'s Tailscale settings:</string>
     <string name="dialog_incoming_hostname">• Hostname: %1$s</string>
@@ -362,4 +377,71 @@
         <item quantity="other">Expires in %1$d days. Disable key expiry in the Tailscale admin console.</item>
     </plurals>
     <string name="alert_bg_kill_title">DroidPod was stopped by Android</string>
+
+    <!-- Recent Activity -->
+    <string name="activity_title">Recent activity</string>
+    <string name="activity_desc">See which agent did what on this phone</string>
+    <string name="activity_last">Last: %1$s · %2$s</string>
+    <string name="action_view">View</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_close">Close</string>
+    <string name="activity_empty">No activity yet.</string>
+    <string name="activity_loading">Loading…</string>
+    <string name="activity_note">Kept on this phone only. Screen content, typed text, notifications, app names and links are never recorded.</string>
+    <string name="activity_with_script">%1$s: %2$s</string>
+    <string name="activity_repeated">%1$s ×%2$d</string>
+    <string name="activity_tool_status">Checked phone status</string>
+    <string name="activity_tool_get_tree">Read the screen</string>
+    <string name="activity_tool_screenshot">Took a screenshot</string>
+    <string name="activity_tool_wait">Waited for the screen</string>
+    <string name="activity_tool_list_apps">Listed installed apps</string>
+    <string name="activity_tool_notifications">Read notifications</string>
+    <string name="activity_tool_click">Tapped the screen</string>
+    <string name="activity_tool_type">Entered text</string>
+    <string name="activity_tool_scroll">Scrolled</string>
+    <string name="activity_tool_drag">Dragged on screen</string>
+    <string name="activity_tool_pinch">Pinch-zoomed</string>
+    <string name="activity_tool_key">Pressed a special key</string>
+    <string name="activity_tool_global_action">Pressed a system button</string>
+    <string name="activity_tool_open_app">Opened an app</string>
+    <string name="activity_tool_open_url">Opened a link</string>
+    <string name="activity_tool_reply_notification">Replied to a notification</string>
+    <string name="activity_tool_read_list">Read a list</string>
+    <string name="activity_tool_run_script">Ran a script</string>
+    <string name="activity_tool_save_script">Saved a script</string>
+    <string name="activity_tool_delete_script">Deleted a script</string>
+    <string name="activity_tool_read_scripts">Viewed saved scripts</string>
+    <string name="activity_tool_unknown">Called an unknown tool</string>
+    <string name="activity_event_paired">Client paired with full control</string>
+    <string name="activity_event_paired_read">Client paired as read-only</string>
+    <string name="activity_event_pairing_failed">Wrong pairing code entered</string>
+    <string name="activity_event_pairing_locked">Pairing locked after wrong codes</string>
+    <string name="activity_event_pairing_unlocked">Pairing unlocked</string>
+    <string name="activity_event_owner_signed_in">Browser signed in to approve scripts</string>
+    <string name="activity_event_client_revoked">Client access revoked</string>
+    <string name="activity_event_all_revoked">All access revoked</string>
+    <string name="activity_event_paused">DroidPod paused</string>
+    <string name="activity_event_resumed">DroidPod resumed</string>
+    <string name="activity_event_script_approved">Script approved</string>
+    <string name="activity_event_script_denied">Script request declined</string>
+    <string name="activity_event_script_withdrawn">Script approval withdrawn</string>
+    <string name="activity_event_script_enabled">Script switched on</string>
+    <string name="activity_event_script_disabled">Script switched off</string>
+    <string name="activity_event_script_deleted">Script deleted</string>
+    <string name="activity_event_script_policy">Script policy set to %1$s</string>
+    <string name="activity_event_other">Access setting changed</string>
+    <string name="activity_policy_temp_full">Full access for a limited time</string>
+    <string name="activity_result_done">Done</string>
+    <string name="activity_result_not_sent">Not sent</string>
+    <string name="activity_result_failed">Failed</string>
+    <string name="activity_result_sent_failed">Failed after sending input</string>
+    <string name="activity_result_unknown">Result unknown</string>
+    <string name="dialog_clear_activity_title">Clear recent activity?</string>
+    <string name="dialog_clear_activity_message">This deletes the whole record from this phone. It cannot be undone. Connected clients are not affected.</string>
+    <string name="toast_activity_cleared">Recent activity cleared.</string>
+    <string name="toast_activity_clear_failed">Could not clear the activity. Try again.</string>
+    <plurals name="activity_steps">
+        <item quantity="one">%1$d step</item>
+        <item quantity="other">%1$d steps</item>
+    </plurals>
 </resources>

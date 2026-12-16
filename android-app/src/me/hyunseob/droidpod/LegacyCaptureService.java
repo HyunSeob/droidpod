@@ -100,9 +100,9 @@ public class LegacyCaptureService extends Service {
         // but only our own session's: a newer consent may already own it.
         if (startedGeneration != 0) {
             LegacyScreenCapture.releaseSession(this, startedGeneration);
-        } else {
-            LegacyScreenCapture.release(this);
         }
+        // startedGeneration == 0: this instance never owned a session, so
+        // there is nothing of ours to release; a newer session may be live.
         super.onDestroy();
     }
 

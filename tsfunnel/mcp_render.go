@@ -10,6 +10,14 @@ import (
 
 // errorHints tell the agent what to do next for each error_code.
 var errorHints = map[string]string{
+	"ime_password":                   "Direct input is disabled for passwords. Ask the user to enter it locally.",
+	"ime_unsupported":                "Use a matching editable node or ask the user to edit locally.",
+	"stale_screenshot":               "Take a fresh phone_screenshot and use its image coordinates.",
+	"no_screenshot":                  "Take a phone_screenshot with this client before using coord_space \"screenshot\".",
+	"no_pinch_area":                  "Center the pinch further from the screen edges and keyboard, or target a larger container.",
+	"unsupported":                    "This action is not supported on this device's Android version.",
+	"ime_text_incomplete":            "The full text range cannot be checked. A field that already looks empty needs no clearing. Otherwise use a visible editable node or ask the user to edit locally.",
+	"ime_text_unavailable":           "The editor cannot provide text for verification. Use a visible editable node or ask the user to edit locally.",
 	"busy":                           "Another client or input is using the phone. Wait briefly (see retry_after_ms or phone_status), then retry.",
 	"stale_node":                     "Use a node_id from the screen attached to this result.",
 	"ambiguous_selector":             "Pick one of candidates[].node_id and call again with node_id.",
@@ -19,7 +27,7 @@ var errorHints = map[string]string{
 	"device_locked":                  "DroidPod cannot unlock the phone. Ask the user to unlock it.",
 	"screen_off":                     "Call phone_global_action with action \"wake\" first.",
 	"wake_failed":                    "Ask the user to turn the screen on.",
-	"no_focused_field":               "Pass one of candidates[].node_id as node_id, or click the field first.",
+	"no_focused_field":               "Tap the intended field. Use a candidate node_id only if it identifies that field.",
 	"no_ime_action":                  "Click the app's send or search button instead of submit.",
 	"node_disabled":                  "The control is disabled; something else on screen must be completed first.",
 	"notification_changed":           "Call phone_notifications again and use the new reply_key.",
@@ -41,6 +49,8 @@ var errorHints = map[string]string{
 	"protected_ui":                   "Leave this screen with phone_global_action home or phone_open_app. Its tree can still be read with phone_get_tree; the pairing code is never included.",
 	"paused":                         "DroidPod is paused on the phone. Ask the user to tap Resume in the DroidPod app.",
 	"screenshot_consent":             "On Android 10 and older, screenshots need the user's consent in the DroidPod app. Ask the user to open DroidPod on the phone and tap Enable screenshots, then retry. While that consent dialog is showing, remote reads and inputs are refused (protected_ui) until the user answers it.",
+	"invalid_args":                   "Nothing was sent. Fix the invalid, unknown or conflicting arguments and retry (see droidpod://guide or droidpod://script-api).",
+	"wait_timeout":                   "The condition did not hold within timeout_ms. Check the screen or screen_summary for dialogs or an unexpected screen.",
 }
 
 // hiddenProtectedNote explains rows that are missing from a tree: content of a
@@ -53,14 +63,47 @@ const blockedScreenNote = "this screen belongs to an app protected by Sensitive 
 
 const unknownHint = "The input may have been delivered. Check the screen and phone_status.last_actions before retrying."
 
+// noScreenHints replace the errorHints that point at an attached screen,
+// for a result that carries none (return_tree:false, a script step).
+var noScreenHints = map[string]string{
+	"no_match":   "Read the screen (phone_get_tree, or read() in a script) for the exact text, or scroll with until_text.",
+	"stale_node": "Read the screen again (phone_get_tree, or read() / find() in a script) and use a node_id from it.",
+}
+
+// hintFor is the hint for code in a result m (which may be nil).
+func hintFor(code string, m map[string]any) string {
+	if h, ok := noScreenHints[code]; ok && !hasScreen(m) {
+		return h
+	}
+	return errorHints[code]
+}
+
+func hasScreen(m map[string]any) bool {
+	if _, ok := m["screen"]; ok {
+		return true
+	}
+	_, ok := m["screen_summary"]
+	return ok
+}
+
 func addHint(m map[string]any, code string) {
 	if _, has := m["hint"]; has {
 		return
 	}
-	if h, ok := errorHints[code]; ok {
-		m["hint"] = h
-	} else if m["outcome"] == outcomeUnknown {
+	if code == "ime_unverified" && m["outcome"] == outcomeUnknown {
+		m["hint"] = "Text or selection may have changed. Inspect the field with phone_screenshot before any retry. Repeating append can duplicate text."
+	} else if m["outcome"] == outcomeUnknown && code != "in_flight" {
 		m["hint"] = unknownHint
+	} else if h := hintFor(code, m); h != "" {
+		if m["outcome"] == outcomeSent {
+			switch {
+			case strings.HasPrefix(h, "Nothing was sent. "):
+				h = "Earlier inputs were sent; check the screen before retrying. " + strings.TrimPrefix(h, "Nothing was sent. ")
+			case strings.HasPrefix(h, "Nothing ran. "):
+				h = "Earlier inputs were sent; check the screen before retrying. " + strings.TrimPrefix(h, "Nothing ran. ")
+			}
+		}
+		m["hint"] = h
 	}
 }
 
@@ -78,7 +121,7 @@ func compactJSON(v any) []byte {
 
 var (
 	leadKeys = []string{"outcome", "error_code", "error", "hint"}
-	tailKeys = []string{"candidates", "screen"}
+	tailKeys = []string{"candidates", "screen", "screen_summary"}
 )
 
 // marshalResult writes the verdict first and the bulky parts last.
@@ -201,6 +244,10 @@ func renderToolResult(raw json.RawMessage) (string, bool) {
 		}
 		return string(raw), false
 	}
+	return renderResultMap(m)
+}
+
+func renderResultMap(m map[string]any) (string, bool) {
 	isError := false
 	if code, _ := m["error_code"].(string); code != "" {
 		isError = true

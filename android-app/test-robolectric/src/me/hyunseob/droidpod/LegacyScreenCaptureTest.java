@@ -27,6 +27,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowService;
+import org.robolectric.util.ReflectionHelpers;
 
 /** Legacy (SDK &lt; 30) MediaProjection screenshot facade, with a fake frame source. */
 @RunWith(RobolectricTestRunner.class)
@@ -200,7 +201,7 @@ public class LegacyScreenCaptureTest {
         assertFalse(BridgeState.get().legacyConsentPending);
         // release() must not stopService the legacy service on API 30+.
         LegacyScreenCapture.release(TestApp.app());
-        assertNull(shadowOf(TestApp.app()).getNextStartedService());
+        assertNull(shadowOf(TestApp.app()).getNextStoppedService());
         try {
             LegacyScreenCapture.capture(TestApp.app(), guards);
             fail("expected refusal on modern SDK");
@@ -236,6 +237,102 @@ public class LegacyScreenCaptureTest {
                 activity.getString(R.string.legacy_screenshot_enable)));
     }
 
+
+    @Test
+    @Config(sdk = 29)
+    public void legacyScreenshotSucceedsAndIdsArePerCaller() throws Exception {
+        TestApp.reset();
+        A11y.reset();
+        A11y a = new A11y();
+        PhoneAccessibilityService.instance = a.service;
+        a.app("Canvas", Node.of("example.canvas", "View", 0, 0, 320, 470));
+        LegacyScreenCapture.setBackendForTest(ctx ->
+                Bitmap.createBitmap(320, 470, Bitmap.Config.ARGB_8888));
+        JSONObject first = a.service.takeLegacyScreenshotBase64(
+                new JSONObject().put(RpcDispatcher.PARAM_CALLER_ID, "caller-a"));
+        JSONObject second = a.service.takeLegacyScreenshotBase64(
+                new JSONObject().put(RpcDispatcher.PARAM_CALLER_ID, "caller-b"));
+        assertTrue(first.has("base64"));
+        assertTrue(second.has("base64"));
+        assertFalse(first.getString("screenshot_id")
+                .equals(second.getString("screenshot_id")));
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void legacyScreenshotGuardRefusal() throws Exception {
+        TestApp.reset();
+        A11y.reset();
+        A11y a = new A11y();
+        PhoneAccessibilityService.instance = a.service;
+        a.app("DroidPod", Node.of(BridgeService.PACKAGE, "View", 0, 0, 320, 470));
+        LegacyScreenCapture.setBackendForTest(ctx ->
+                Bitmap.createBitmap(320, 470, Bitmap.Config.ARGB_8888));
+        try {
+            a.service.takeLegacyScreenshotBase64(new JSONObject());
+            fail("expected protected_ui");
+        } catch (BridgeException e) {
+            assertEquals("protected_ui", e.code);
+        }
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void releaseWhileConsentCompletingLeavesReadyFalse() throws Exception {
+        LegacyScreenCapture.beginConsent();
+        boolean[] ok = {true};
+        Thread t = new Thread(() -> ok[0] = LegacyScreenCapture.onConsentResult(
+                TestApp.app(), Activity.RESULT_OK, new Intent()));
+        t.start();
+        // Wait until the capture service start is recorded; the consent
+        // thread is then parked on the foreground latch.
+        long deadline = System.currentTimeMillis() + 5000;
+        while (shadowOf(TestApp.app()).getNextStartedService() == null) {
+            assertTrue(System.currentTimeMillis() < deadline);
+            Thread.sleep(10);
+        }
+        LegacyScreenCapture.release(TestApp.app());
+        // Creating the service counts the foreground latch down.
+        Robolectric.buildService(LegacyCaptureService.class).create();
+        t.join(5000);
+        assertFalse(t.isAlive());
+        assertFalse(ok[0]);
+        assertFalse(BridgeState.get().legacyScreenshotReady);
+        assertFalse(LegacyScreenCapture.ready());
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void callDuringConsentDoesNotShowOverlay() throws Exception {
+        TestApp.reset();
+        A11y.reset();
+        A11y a = new A11y();
+        PhoneAccessibilityService.instance = a.service;
+        a.app("Canvas", Node.of("example.canvas", "View", 0, 0, 320, 470));
+        AgentOverlay overlay = new AgentOverlay(a.service);
+        ReflectionHelpers.setField(a.service, "overlay", overlay);
+        overlay.onActionStart("Claude", "click");
+        assertTrue(ReflectionHelpers.getField(overlay, "shownHint"));
+        long gen = LegacyScreenCapture.beginConsent();
+        JSONObject out = new RpcDispatcher(a.service).dispatch("click",
+                new JSONObject().put("x", 1).put("y", 1),
+                android.os.SystemClock.uptimeMillis() + 5000, "Claude", 0);
+        assertEquals("protected_ui", out.optString("error_code"));
+        assertFalse(ReflectionHelpers.getField(overlay, "shownHint"));
+        LegacyScreenCapture.cancelConsent(gen);
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void mainActivityDisablesLegacyButtonWhilePaused() {
+        TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, true).commit();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).create().get();
+        Button b = findButton(activity.getWindow().getDecorView(),
+                activity.getString(R.string.legacy_screenshot_enable));
+        assertNotNull(b);
+        assertFalse(b.isEnabled());
+    }
+
     private static Button findButton(View root, String text) {
         if (root instanceof Button && text.contentEquals(((Button) root).getText())) {
             return (Button) root;
@@ -264,6 +361,11 @@ public class LegacyScreenCaptureTest {
         assertEquals(2, out.getHeight());
         out.recycle();
         // No padding: rowStride == pixelStride * width.
+        // Padding on every row but the last: buffer is rowStride*(h-1)+tight row.
+        Bitmap lastRowTight = LegacyScreenCapture.bitmapFromPlane(
+                ByteBuffer.allocate(12 + 8), 4, 12, 2, 2);
+        assertEquals(2, lastRowTight.getWidth());
+        lastRowTight.recycle();
         Bitmap tight = LegacyScreenCapture.bitmapFromPlane(
                 ByteBuffer.allocate(8 * 2), 4, 8, 2, 2);
         assertEquals(2, tight.getWidth());

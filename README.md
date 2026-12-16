@@ -10,7 +10,7 @@
   <a href="https://github.com/HyunSeob/droidpod/actions/workflows/ci.yml"><img src="https://github.com/HyunSeob/droidpod/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/HyunSeob/droidpod/releases"><img src="https://img.shields.io/github/v/release/HyunSeob/droidpod?sort=semver" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/Android-9%2B%20%C2%B7%20arm64-3DDC84" alt="Android 9+ arm64">
+  <img src="https://img.shields.io/badge/Android-9%2B%20%C2%B7%20arm64%20%2F%20armeabi--v7a-3DDC84" alt="Android 9+ arm64 and armeabi-v7a">
   <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20OAuth%202.0-8A2BE2" alt="MCP Streamable HTTP + OAuth 2.0">
 </p>
 
@@ -57,7 +57,7 @@ and turn off your computer.
 
 ## Quick start
 
-Use a **spare arm64 phone running Android 9 or newer**, a [Tailscale account](https://tailscale.com)
+Use a **spare ARM phone (64-bit or 32-bit) running Android 9 or newer**, a [Tailscale account](https://tailscale.com)
 and a client that supports remote MCP over Streamable HTTP with OAuth.
 
 > **Early release.** So far, device testing covers one POCO X3 Pro running Android 17.
@@ -146,8 +146,11 @@ and can request a screenshot when it needs visual context.
   or change the system timeout.
 - **Stop access from the phone.** **Pause** blocks requests across restarts.
   **Revoke All** removes paired clients and invalidates their tokens.
+- **See what agents did.** **Recent activity** on the Home tab lists tool calls, results and access
+  changes, without screen content, typed text, app names or links. The record stays on the phone.
 - **Know the guard’s limits.** Sensitive App Guard blocks known banking, authentication
-  and password manager apps by default. It cannot identify a banking website in a browser.
+  and password manager apps by default. Add your own bank, messenger or work apps under
+  **Protected apps** on the Home tab. It cannot identify a banking website in a browser.
 - **Webhooks are optional.** Enabling one sends notification content to the destination you configure.
 
 ## Documentation
@@ -155,7 +158,7 @@ and can request a screenshot when it needs visual context.
 | Guide | Contents |
 | --- | --- |
 | [Setup and troubleshooting](docs/setup.md) | Permissions, Tailscale policy, client setup and Device Flow |
-| [MCP tools](docs/tools.md) | All 17 tools, selectors, list reading, scripts, screen trees, action results and safety checks |
+| [MCP tools](docs/tools.md) | All 20 tools, selectors, list reading, scripts, screen trees, action results and safety checks |
 | [Notification webhook](docs/webhook.md) | App filters, payloads and signature verification |
 | [Security and privacy](docs/security.md) | OAuth scopes, pairing, token lifetime and data protection |
 | [Development](docs/development.md) | Architecture, tests, APK builds, signing and releases |

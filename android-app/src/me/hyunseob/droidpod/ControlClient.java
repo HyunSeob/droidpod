@@ -152,7 +152,7 @@ final class ControlClient {
      *
      * @return true if the client was revoked, false if it was already gone
      */
-    public static boolean revokeClient(String clientId) throws Exception {
+    public static boolean revokeClient(Context ctx, String clientId) throws Exception {
         JSONObject res = controlCall("POST", "/control/revoke", new JSONObject().put("client_id", clientId), 4000);
         int status = res.optInt("http_status", 0);
         if (status == 404) {
@@ -165,6 +165,7 @@ final class ControlClient {
         dropCachedClient(clientId);
         PhoneAccessibilityService.releaseScreenHold();
         PhoneAccessibilityService.hideOverlayNow();
+        if (ctx != null) LegacyScreenCapture.release(ctx);
         PhoneAccessibilityService.clearScreenshotsNow();
         return true;
     }
@@ -215,7 +216,7 @@ final class ControlClient {
      *
      * @return how many connected clients lost access
      */
-    public static int revokeAll() throws Exception {
+    public static int revokeAll(Context ctx) throws Exception {
         JSONObject res = control("POST", "/control/revoke_all", new JSONObject());
         if (!res.optBoolean("ok", false)) {
             throw new IOException("revoke_all failed: " + res.optString("error", "unknown"));
@@ -228,6 +229,7 @@ final class ControlClient {
         });
         PhoneAccessibilityService.releaseScreenHold();
         PhoneAccessibilityService.hideOverlayNow();
+        if (ctx != null) LegacyScreenCapture.release(ctx);
         PhoneAccessibilityService.clearScreenshotsNow();
         return res.optInt("revoked_clients", 0);
     }

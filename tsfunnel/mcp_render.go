@@ -48,6 +48,7 @@ var errorHints = map[string]string{
 	"blocked_notification":           "A notification from an app protected by Sensitive App Guard is showing (notification shade, lock screen or a banner), so no screenshot is taken. phone_get_tree still reads this screen with that notification left out. Close the shade or wait for the banner to go, then retry.",
 	"protected_ui":                   "Leave this screen with phone_global_action home or phone_open_app. Its tree can still be read with phone_get_tree; the pairing code is never included.",
 	"paused":                         "DroidPod is paused on the phone. Ask the user to tap Resume in the DroidPod app.",
+	"screenshot_consent":             "On Android 10 and older, screenshots need the user's consent in the DroidPod app. Ask the user to open DroidPod on the phone and tap Enable screenshots, then retry. While that consent dialog is showing, remote reads and inputs are refused (protected_ui) until the user answers it.",
 	"invalid_args":                   "Nothing was sent. Fix the invalid, unknown or conflicting arguments and retry (see droidpod://guide or droidpod://script-api).",
 	"wait_timeout":                   "The condition did not hold within timeout_ms. Check the screen or screen_summary for dialogs or an unexpected screen.",
 }

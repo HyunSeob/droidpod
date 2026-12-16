@@ -13,6 +13,7 @@ import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -27,6 +28,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -106,6 +108,7 @@ public class MainActivity extends Activity {
     private static final int MAX_CONTENT_DP = 600;
 
     private static final int REQ_NOTIFICATIONS = 1001;
+    private static final int REQ_LEGACY_SCREENSHOT = 1002;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private int refreshTick;
@@ -177,6 +180,8 @@ public class MainActivity extends Activity {
     private Switch guardSwitch;
     private TextView guardAppsText;
     private Switch overlaySwitch;
+    private Button legacyScreenshotButton;
+    private long legacyConsentGen;
 
     // Settings views
     private TextView modeFunnelSeg;
@@ -296,6 +301,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        // A consent dialog that dies with this activity must not leave the
+        // pending flag stuck (a configuration change keeps the dialog, and
+        // its result, alive — only a real finish cancels).
+        if (isFinishing()) LegacyScreenCapture.cancelConsent(legacyConsentGen);
         if (pendingSetupDialog != null) pendingSetupDialog.dismiss();
         if (activityDialog != null) activityDialog.dismiss();
         if (unprotectDialog != null) unprotectDialog.dismiss();
@@ -675,6 +684,19 @@ public class MainActivity extends Activity {
         accessCard.addView(settingRow(getString(R.string.guard_apps_title), guardAppsText, changeGuardApps),
                 topMargin(10));
 
+        if (LegacyScreenCapture.isLegacy()) {
+            // Android 10 and older: screenshots need MediaProjection consent,
+            // granted here by the user — never triggered remotely.
+            addDivider(accessCard, 14);
+            TextView legacyDesc = text(getString(R.string.legacy_screenshot_desc),
+                    12, TEXT_DIM, false);
+            legacyDesc.setLineSpacing(dp(2), 1f);
+            legacyScreenshotButton = button(getString(R.string.legacy_screenshot_enable), true);
+            legacyScreenshotButton.setOnClickListener(v -> requestLegacyScreenshotConsent());
+            accessCard.addView(settingRow(getString(R.string.legacy_screenshot_title),
+                    legacyDesc, legacyScreenshotButton), topMargin(14));
+        }
+
         addDivider(accessCard, 14);
 
         TextView overlayDesc = text(getString(R.string.overlay_desc),
@@ -1035,6 +1057,20 @@ public class MainActivity extends Activity {
         if (overlaySwitch.isChecked() != ui.overlayOn) {
             overlaySwitch.setChecked(ui.overlayOn);
         }
+        if (legacyScreenshotButton != null) {
+            BridgeState bs = ui.st;
+            if (bs.legacyScreenshotReady) {
+                setText(legacyScreenshotButton, getString(R.string.legacy_screenshot_enabled));
+                setEnabled(legacyScreenshotButton, false);
+            } else if (bs.legacyConsentPending) {
+                setText(legacyScreenshotButton, getString(R.string.legacy_screenshot_waiting));
+                setEnabled(legacyScreenshotButton, false);
+            } else {
+                setText(legacyScreenshotButton, getString(R.string.legacy_screenshot_enable));
+                // Paused: consent would only be refused after the dialog.
+                setEnabled(legacyScreenshotButton, !ui.paused);
+            }
+        }
 
         // ---- Settings views
         styleModeSegment(modeFunnelSeg, !ui.tailnetOnly);
@@ -1379,7 +1415,8 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String message;
             try {
-                boolean revoked = ControlClient.revokeClient(c.clientId);
+                boolean revoked = ControlClient.revokeClient(this, c.clientId);
+                LegacyScreenCapture.release(this);
                 message = getString(revoked ? R.string.toast_client_revoked : R.string.toast_client_already_revoked,
                         c.clientName);
             } catch (Exception e) {
@@ -2127,7 +2164,8 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String message;
             try {
-                int revoked = ControlClient.revokeAll();
+                int revoked = ControlClient.revokeAll(this);
+                LegacyScreenCapture.release(this);
                 message = getResources().getQuantityString(R.plurals.toast_revoked_all, revoked, revoked);
             } catch (Exception e) {
                 message = getString(R.string.toast_revoke_unreachable);
@@ -2314,6 +2352,40 @@ public class MainActivity extends Activity {
             if (b != null) b.setFilterTouchesWhenObscured(true);
         }
         pendingSetupDialog = dialog;
+    }
+
+    private void requestLegacyScreenshotConsent() {
+        if (!LegacyScreenCapture.isLegacy() || LegacyScreenCapture.ready()) return;
+        MediaProjectionManager mgr =
+                (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        if (mgr == null) return;
+        long gen = LegacyScreenCapture.beginConsent();
+        legacyConsentGen = gen;
+        // The system dialog must not have the agent overlay drawn over it.
+        PhoneAccessibilityService.hideOverlayNow();
+        updateUi();
+        try {
+            startActivityForResult(mgr.createScreenCaptureIntent(), REQ_LEGACY_SCREENSHOT);
+        } catch (Exception e) {
+            // The dialog never showed; pending must not stick.
+            LegacyScreenCapture.cancelConsent(gen);
+            updateUi();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_LEGACY_SCREENSHOT) return;
+        // Starting the capture service can take a moment; keep it off the UI thread.
+        new Thread(() -> {
+            boolean ok = LegacyScreenCapture.onConsentResult(this, resultCode, data);
+            runOnUiThread(() -> {
+                Toast.makeText(this, ok ? R.string.toast_legacy_screenshot_on
+                        : R.string.toast_legacy_screenshot_off, Toast.LENGTH_LONG).show();
+                updateUi();
+            });
+        }, "droidpod-legacy-consent").start();
     }
 
     @Override

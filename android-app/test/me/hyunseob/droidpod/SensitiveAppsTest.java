@@ -13,7 +13,17 @@ final class SensitiveAppsTest {
     private static void builtIn() {
         SensitiveApps list = SensitiveApps.of("");
         for (String pkg : new String[] {"com.venmo", "com.x8bit.bitwarden", "com.kbstar", "com.kbstar.kbbank",
-                "keepass2android.keepass2android", "com.eg.android.AlipayGphone"}) {
+                "keepass2android.keepass2android", "com.eg.android.AlipayGphone",
+                // Korea: identity verification, payments, cards, banks and tax
+                "com.sktelecom.tauth", "kr.go.mobileid", "com.sci.siren24.ipin",
+                "com.kjbank.smart.airbank", "com.dreammirae.nh.android", "com.softforum.xecureanysign",
+                "com.naverfin.payapp", "com.nhnent.payapp", "com.mysmilepay.app", "com.lotte.lpay",
+                "com.elevenst.skpay", "kvp.jjy.MispAndroid320", "com.finnq.f1",
+                "com.shcard.smartpay", "com.shinhancard.localpayplatform", "com.hanaskcard.paycla",
+                "com.hyundaicard.appcard", "kr.co.samsungcard.mpocket", "com.lcacApp",
+                "kr.co.busanbank.mbp", "com.wr.biz.sb", "com.truefriend.smartnewa",
+                "com.kftc.payinfo.android", "kr.go.nts.android", "kr.go.wetax.android",
+                "kr.or.giro.android"}) {
             Check.that(list.covers(pkg), "protected from the start: " + pkg);
             Check.that(SensitiveApps.isBuiltIn(pkg), "built in: " + pkg);
         }

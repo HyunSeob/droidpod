@@ -46,6 +46,13 @@ final class SensitiveApps {
         "com.bitwarden.authenticator",
         "com.twofasapp",
         "com.okta.android.auth",
+        // Korea: identity verification, certificates and OTP
+        "com.sktelecom.tauth",
+        "kr.go.mobileid",
+        "com.sci.siren24.ipin",
+        "com.kjbank.smart.airbank",
+        "com.dreammirae.nh.android",
+        "com.softforum.xecureanysign",
     };
 
     private static final String[] WALLETS_PAYMENTS_BANKING = {
@@ -78,6 +85,29 @@ final class SensitiveApps {
         "com.wf.wellsfargomobile",
         "com.infonow.bofa",
         "com.citi.citimobile",
+        // Korea: payments and wallets
+        "com.naverfin.payapp",
+        "com.nhnent.payapp",
+        "com.mysmilepay.app",
+        "com.lotte.lpay",
+        "com.elevenst.skpay",
+        "kvp.jjy.MispAndroid320",
+        "com.finnq.f1",
+        // Korea: card companies
+        "com.shcard.smartpay",
+        "com.shinhancard.localpayplatform",
+        "com.hanaskcard.paycla",
+        "com.hyundaicard.appcard",
+        "kr.co.samsungcard.mpocket",
+        "com.lcacApp",
+        // Korea: banks, securities, account aggregation and tax
+        "kr.co.busanbank.mbp",
+        "com.wr.biz.sb",
+        "com.truefriend.smartnewa",
+        "com.kftc.payinfo.android",
+        "kr.go.nts.android",
+        "kr.go.wetax.android",
+        "kr.or.giro.android",
         // China: payments
         "com.eg.android.AlipayGphone",
         "com.unionpay",

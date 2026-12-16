@@ -177,17 +177,38 @@ open it. A copy you built yourself is signed with another key and cannot update 
 
 ## Tested on
 
+DroidPod has run on devices from Samsung, Xiaomi, Motorola and OnePlus, with Android 10, 13, 15, 16 and 17.
+They include vendor systems (One UI, ColorOS), custom ROMs and a 32-bit phone.
+
+### By the project
+
 | | |
 | --- | --- |
 | **Device** | POCO X3 Pro |
 | **OS** | Android 17 (API 37), AOSP-based crDroid |
 | **How** | Every tool and protection exercised over the public Funnel endpoint with a scripted OAuth 2.0 + MCP client; both network modes switched back and forth; webhook deliveries received and signature-checked on another tailnet device |
 
-That is the only phone verified by the project so far. Updating from inside the app was also tested on
-emulators running Android 9, 11 and 16. A [community report](https://github.com/HyunSeob/droidpod/issues/6)
-for DroidPod v0.7.1 on a moto g (2026) running Android 16 describes successful status checks, notification
-access and Calculator control over Public Funnel after setup issues. The reporter paired after manual
-registration, not through the hosted connector’s automatic registration flow.
+Updating from inside the app was also tested on emulators running Android 9, 11 and 16.
+
+### By users
+
+| Device | OS | DroidPod | What was reported |
+| --- | --- | --- | --- |
+| Galaxy S26 | Android 16, One UI 8.0 | v0.7.3 | Setup, HTTPS certificate and Public Funnel on mobile data alone ([#26](https://github.com/HyunSeob/droidpod/issues/26)) |
+| Galaxy S25 series (SM-S936N) | Android 17, One UI | v0.7.18 | Tailnet Only and screen reading. A web page inside a Compose screen came back empty, since fixed in [#49](https://github.com/HyunSeob/droidpod/pull/49) ([#43](https://github.com/HyunSeob/droidpod/issues/43)) |
+| Galaxy S24 Ultra | Not stated | v0.7.1 | Setup and both network modes. Pairing stopped in the client's own connector ([#14](https://github.com/HyunSeob/droidpod/issues/14)) |
+| Galaxy A32 (SM-A325N) | Android 13, One UI 5 | v0.7.19 | Opening apps and links, screen reading, typing, keys, screenshots and scripts over Public Funnel ([#38](https://github.com/HyunSeob/droidpod/issues/38), [#50](https://github.com/HyunSeob/droidpod/issues/50)) |
+| Galaxy Note9 (SM-N960N) | Android 10 | v0.7.17 | Screen reading, taps and typing. Submitting text did not work ([#42](https://github.com/HyunSeob/droidpod/issues/42)) |
+| Galaxy M02s (SM-M025F) | Android 10, 32-bit | Own builds | Setup, Public Funnel, pairing and status ([#3](https://github.com/HyunSeob/droidpod/pull/3)); screenshots ([#22](https://github.com/HyunSeob/droidpod/pull/22)) |
+| Xiaomi 2311DRK48G | Android 16 | v0.7.1 | Taps by an agent ([#10](https://github.com/HyunSeob/droidpod/issues/10)) |
+| MI PAD 4 (tablet) | Android 15, custom ROM | v0.7.19 | Switching apps and screen reading over Public Funnel ([#50](https://github.com/HyunSeob/droidpod/issues/50)) |
+| Redmi 9 | Android 17, LineageOS | v0.7.1 | Setup and Public Funnel. Pairing failed at first and worked later ([#21](https://github.com/HyunSeob/droidpod/issues/21)) |
+| moto g (2026) | Android 16 | v0.7.1 | Status, opening apps and links, screen reading, notification access and Calculator control over Public Funnel, paired after manual registration ([#6](https://github.com/HyunSeob/droidpod/issues/6)) |
+| OnePlus Ace (PJX110) | Android 16, ColorOS | Not stated | App control. WeChat and Bilibili gave an empty screen tree, so an agent needs screenshots there ([#11](https://github.com/HyunSeob/droidpod/issues/11), [#29](https://github.com/HyunSeob/droidpod/issues/29)) |
+
+The project has not repeated these reports. Each row lists only what its reporter tried.
+
+There are no reports for Android 12 and 14 yet, and Android 9 and 11 have only run on emulators.
 
 Things to expect elsewhere:
 
@@ -195,7 +216,7 @@ Things to expect elsewhere:
   aggressively than AOSP. Besides the in-app battery step you may need the vendor's own switches
   (autostart, "no restrictions", locking the app in recents). [dontkillmyapp.com](https://dontkillmyapp.com)
   lists them per manufacturer.
-- **Waking the screen** from a background service works on the tested ROM; some devices refuse it, in
+- **Waking the screen** from a background service works on the project's phone; some devices refuse it, in
   which case tools answer `wake_failed`.
 - **Opening a lock screen that needs no PIN.** MIUI / HyperOS and others can keep apps from showing over the
   lock screen. DroidPod then swipes up instead, unless something covers the lock screen (a call, an alarm)
@@ -203,10 +224,10 @@ Things to expect elsewhere:
 - **CPU architectures.** Releases include both `arm64-v8a` (`droidpod-<version>.apk`) and
   32-bit ARM `armeabi-v7a` (`droidpod-<version>-armeabi-v7a.apk`) APKs. The build script does not
   support x86 or x86_64.
-- **Older Android.** The minimum is Android 9; screenshots need Android 11, and reading a field's IME action
-  needs Android 13. Versions below 17 have not been tested by the project.
+- **Older Android.** The minimum is Android 9. On Android 10 and older, screenshots work only after you tap
+  **Enable screenshots** in the app. `phone_key` and reading a field's IME action need Android 13.
 
-Reports from other devices, good or bad, are very welcome.
+Reports from other devices, good or bad, are very welcome, above all for Android 9, 11, 12 and 14.
 
 ## Known limitations
 

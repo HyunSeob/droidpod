@@ -33,7 +33,7 @@ Every moving part lives inside one Android APK (`me.hyunseob.droidpod`): an embe
   - `tsfunnel/authorize.go` — browser OAuth consent page where the user enters the 6-digit pairing code to approve an MCP client.
   - GitHub `README.md` branding header/icon and refreshed screenshots (`docs/screenshots/`) for public MIT open-source launch.
 - **Physical scene:** Frequently viewed on a spare Android phone sitting on a desk or charger in daylight or dim rooms, often held with one hand while reading the 6-digit pairing code into a laptop or another phone's browser.
-- **Recovery reality:** Sideloaded APK on Android 9+ (minSdk 28, targetSdk 36, verified on POCO X3 Pro / Android 17 API 37). Must guide users cleanly through Android's "Allow restricted settings" hurdle and Tailscale admin console steps.
+- **Recovery reality:** Sideloaded APK on Android 9+ (minSdk 28, targetSdk 36; see `docs/setup.md`, "Tested on", for devices). Must guide users cleanly through Android's "Allow restricted settings" hurdle and Tailscale admin console steps.
 
 ## Capabilities and Constraints
 
@@ -57,7 +57,7 @@ Every moving part lives inside one Android APK (`me.hyunseob.droidpod`): an embe
 ## Evidence on Hand
 
 - Released `v0.7.1` Android APK (version code 7) + Go `tsfunnel` server. GitHub Actions CI runs `go vet`, `go test -race`, the plain-JVM app tests (`android-app/test.sh`), and the Robolectric screen and service tests (`android-app/test-robolectric.sh`).
-- Verified on one physical device only (`POCO X3 Pro`, Android 17 / API 37).
+- Verified by the project on one physical device (`POCO X3 Pro`, Android 17 / API 37). Users have reported on more devices, with Android 10, 13, 15, 16 and 17: `docs/setup.md`, "Tested on".
 - Shipped: adaptive launcher icon (`@mipmap/ic_launcher`, `ic_launcher_round`, including the Android 13+ monochrome themed-icon layer `@drawable/ic_launcher_monochrome`); README branding and a GitHub Pages landing page with an install and connect flow (`docs/index.html`, `docs/install.html`); separated first-run Setup vs headless-appliance `Home` / `Settings` IA.
 - Reference screenshots live in `docs/screenshots/`.
 - No fabricated user counts, testimonials, or unverified device compatibility claims.

@@ -60,8 +60,9 @@ and turn off your computer.
 Use a **spare ARM phone (64-bit or 32-bit) running Android 9 or newer**, a [Tailscale account](https://tailscale.com)
 and a client that supports remote MCP over Streamable HTTP with OAuth.
 
-> **Early release.** So far, device testing covers one POCO X3 Pro running Android 17.
-> Review [what an agent can access](#security-and-privacy) before pairing.
+> **Runs on** Samsung, Xiaomi, Motorola and OnePlus devices with Android 10, 13, 15, 16 and 17, as tested by
+> the project and its users ([device list](docs/setup.md#tested-on)). DroidPod is still an early release:
+> review [what an agent can access](#security-and-privacy) before pairing.
 
 <p align="center">
   <a href="https://hyunseob.github.io/droidpod/install.html"><img src="docs/assets/install-qr.png" width="164" alt="Scan on Android to install DroidPod"></a><br>
@@ -170,10 +171,10 @@ and can request a screenshot when it needs visual context.
 
 ## Known limitations
 
-- On Android 10 and older, screenshots use MediaProjection: enable them once in the DroidPod app (Enable screenshots); a remote client cannot trigger the consent dialog, and pausing or revoking access turns screenshots off again. Android versions below 17 are untested.
+- On Android 10 and older, screenshots use MediaProjection: enable them once in the DroidPod app (Enable screenshots); a remote client cannot trigger the consent dialog, and pausing or revoking access turns screenshots off again.
 - DroidPod cannot enter your PIN, pattern or password. It opens only a lock screen that needs none.
   Waking the display depends on the device.
-- Android versions below 17 are untested.
+- Android 12 and 14 have no device reports yet. Android 9 and 11 have only been tried on emulators.
 - Some manufacturers restrict background services even after battery optimization is disabled.
 - Webhook deliveries are not retried.
 

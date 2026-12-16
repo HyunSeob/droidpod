@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"time"
 )
 
 const serverVersion = "0.7.19"
@@ -50,6 +51,32 @@ func leaseBusyResult(id any, mutating bool, c *leaseConflict) map[string]any {
 	}
 	addHint(m, "busy")
 	return textResult(id, marshalResult(m), true)
+}
+
+// releaseBudget is how long phone_release waits for the phone to take down its
+// control indicator. The screen is given up whether or not the phone answers:
+// both the indicator and the display hold also end on their own.
+const releaseBudget = 3 * time.Second
+
+// handleRelease gives up the caller's screen lease before it expires, so
+// another client can start at once.
+func (a *App) handleRelease(ctx context.Context, id any, caller rpcCaller) map[string]any {
+	reason := releaseNotHeld
+	if a.lease != nil {
+		var finish func() bool
+		if finish, reason = a.lease.beginRelease(caller.ClientID, "phone_release"); finish != nil {
+			ctx, cancel := context.WithTimeout(ctx, releaseBudget)
+			defer cancel()
+			if _, err := a.callPhoneRPCBudget(ctx, "release", nil, caller, 0, releaseBudget.Milliseconds()); err != nil {
+				log.Printf("[MCP] the phone was not told that the screen is free: %v", err)
+			}
+			if finish() {
+				return textResult(id, marshalResult(map[string]any{"released": true}), false)
+			}
+			reason = releaseInFlight
+		}
+	}
+	return textResult(id, marshalResult(map[string]any{"released": false, "reason": reason}), false)
 }
 
 func injectScreenLease(raw json.RawMessage, snap *leaseSnapshot) json.RawMessage {
@@ -235,6 +262,9 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 		}
 		if pe := validateToolArgs(name, args); pe != nil {
 			return errorResult(id, spec.mutating, pe)
+		}
+		if name == "phone_release" {
+			return a.handleRelease(ctx, id, caller)
 		}
 		var leaseTTLMs int64
 		if a.lease != nil && hasCaller && spec.screen != screenNone {

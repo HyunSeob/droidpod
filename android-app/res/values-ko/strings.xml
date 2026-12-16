@@ -382,6 +382,7 @@
     <string name="activity_tool_global_action">시스템 버튼 누르기</string>
     <string name="activity_tool_open_app">앱 열기</string>
     <string name="activity_tool_open_url">링크 열기</string>
+    <string name="activity_tool_release">화면 사용 종료</string>
     <string name="activity_tool_reply_notification">알림에 답장</string>
     <string name="activity_tool_read_list">목록 읽기</string>
     <string name="activity_tool_run_script">스크립트 실행</string>

@@ -724,7 +724,7 @@
         "name": "phone_list_apps"
       },
       {
-        "description": "Launch app by package or display name and wait (reports launched). Refuses device_locked, ambiguous_app, blocked_app.",
+        "description": "Launch app by package or display name, wait until it is in front (launched) and return its settled tree, so no phone_wait or phone_get_tree is needed after it. Refuses device_locked, ambiguous_app, blocked_app.",
         "inputSchema": {
           "properties": {
             "app": {
@@ -742,6 +742,10 @@
                 "none"
               ],
               "type": "string"
+            },
+            "timeout_ms": {
+              "description": "Longest wait for the app. Default 8000 (max 10000).",
+              "type": "integer"
             }
           },
           "required": [
@@ -752,7 +756,7 @@
         "name": "phone_open_app"
       },
       {
-        "description": "Open http(s) URL. App schemes need allow_deep_link:true; intent:/file:/content: and DroidPod's own host are refused.",
+        "description": "Open http(s) URL and return the settled tree. If the link ends in an app, pass wait_package: it may pass through a browser first, and the call then waits for that app (launched), so no phone_wait or phone_get_tree is needed after it. App schemes need allow_deep_link:true; intent:/file:/content: and DroidPod's own host are refused.",
         "inputSchema": {
           "properties": {
             "allow_deep_link": {
@@ -771,7 +775,15 @@
               ],
               "type": "string"
             },
+            "timeout_ms": {
+              "description": "Longest wait for wait_package. Default 8000 (max 10000).",
+              "type": "integer"
+            },
             "url": {
+              "type": "string"
+            },
+            "wait_package": {
+              "description": "Package of the app the link should end in.",
               "type": "string"
             }
           },
@@ -781,6 +793,14 @@
           "type": "object"
         },
         "name": "phone_open_url"
+      },
+      {
+        "description": "Give up the phone screen when the task is done, so another connected client can use it at once instead of after 30 s without a call. Not needed between steps.",
+        "inputSchema": {
+          "properties": {},
+          "type": "object"
+        },
+        "name": "phone_release"
       },
       {
         "description": "Recent notifications (works screen-off; omits Sensitive App Guard apps). Replyable items carry reply_key.",

@@ -29,8 +29,9 @@ var (
 		"wait":               keySet("text", "text_gone", "exact", "package", "desc", "hint", "text_regex", "res_id", "class", "within", "timeout_ms", "return_tree", "settle"),
 		"global_action":      keySet("action", "return_tree", "settle"),
 		"list_apps":          keySet("query"),
-		"open_app":           keySet("app", "return_tree", "settle"),
-		"open_url":           keySet("url", "allow_deep_link", "return_tree", "settle"),
+		"open_app":           keySet("app", "timeout_ms", "return_tree", "settle"),
+		"open_url":           keySet("url", "allow_deep_link", "wait_package", "timeout_ms", "return_tree", "settle"),
+		"release":            keySet(),
 		"get_notifications":  keySet("package_filter", "limit", "only_replyable"),
 		"reply_notification": keySet("reply_key", "message", "operation_id", "allow_duplicate"),
 		"read_list":          keySet("direction", "max_scrolls", "max_items", "within", "item_res_id", "stop_on_text", "exact", "stop_regex", "group_selector", "return_tree", "settle"),
@@ -935,6 +936,11 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		if !ok || strings.TrimSpace(app) == "" {
 			return "app is required."
 		}
+		if n, ok, msg := checkInt(m, "timeout_ms"); msg != "" {
+			return msg
+		} else if ok && n < 0 {
+			return "timeout_ms must be 0 or more."
+		}
 		if _, _, msg := checkBool(m, "return_tree"); msg != "" {
 			return msg
 		}
@@ -949,6 +955,20 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		}
 		if _, _, msg := checkBool(m, "allow_deep_link"); msg != "" {
 			return msg
+		}
+		pkg, hasPkg, msg := checkString(m, "wait_package")
+		if msg != "" {
+			return msg
+		}
+		if hasPkg && strings.TrimSpace(pkg) == "" {
+			return "wait_package is blank."
+		}
+		if n, ok, msg := checkInt(m, "timeout_ms"); msg != "" {
+			return msg
+		} else if ok && n < 0 {
+			return "timeout_ms must be 0 or more."
+		} else if ok && !hasPkg {
+			return "timeout_ms needs wait_package."
 		}
 		if _, _, msg := checkBool(m, "return_tree"); msg != "" {
 			return msg

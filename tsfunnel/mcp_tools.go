@@ -7,6 +7,7 @@ const mcpInstructions = "DroidPod drives a real Android phone. " +
 	"`node_id` is valid only for the latest tree (`stale_node` otherwise). " +
 	"Selectors use `{text,desc,hint,text_regex,res_id,class,within,index}` (nested under `target` in `phone_type`); unknown/conflicting args fail with `invalid_args`. " +
 	"Prefer `phone_wait` over polling, `phone_read_list` for lists, `phone_reply_notification` with a unique `operation_id`, and `phone_script`/`phone_run_script` for multi-step flows (on `approval_url`, share link and retry with `approval_id`). " +
+	"Once done with the screen, call `phone_release`. " +
 	"For workflows and full script API, load the `droidpod` skill (if available) or read MCP resources `droidpod://guide` and `droidpod://script-api`."
 
 type toolSpec struct {
@@ -35,6 +36,7 @@ var toolActions = map[string]toolSpec{
 	"phone_global_action":      {"global_action", true, screenControl, false},
 	"phone_open_app":           {"open_app", true, screenControl, false},
 	"phone_open_url":           {"open_url", true, screenControl, false},
+	"phone_release":            {"release", false, screenNone, false},
 	"phone_reply_notification": {"reply_notification", true, screenNone, false},
 	"phone_read_list":          {"read_list", true, screenControl, false},
 	// Touches no screen itself, but ends with a restart: whoever is using the
@@ -294,22 +296,30 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_open_app",
-		"description": "Launch app by package or display name and wait (reports launched). Refuses device_locked, ambiguous_app, blocked_app.",
+		"description": "Launch app by package or display name, wait until it is in front (launched) and return its settled tree, so no phone_wait or phone_get_tree is needed after it. Refuses device_locked, ambiguous_app, blocked_app.",
 		"inputSchema": schema([]string{"app"}, map[string]any{
 			"app":         prop("string", ""),
+			"timeout_ms":  prop("integer", "Longest wait for the app. Default 8000 (max 10000)."),
 			"return_tree": returnTreeProp,
 			"settle":      settleProp,
 		}),
 	},
 	{
 		"name":        "phone_open_url",
-		"description": "Open http(s) URL. App schemes need allow_deep_link:true; intent:/file:/content: and DroidPod's own host are refused.",
+		"description": "Open http(s) URL and return the settled tree. If the link ends in an app, pass wait_package: it may pass through a browser first, and the call then waits for that app (launched), so no phone_wait or phone_get_tree is needed after it. App schemes need allow_deep_link:true; intent:/file:/content: and DroidPod's own host are refused.",
 		"inputSchema": schema([]string{"url"}, map[string]any{
 			"url":             prop("string", ""),
 			"allow_deep_link": prop("boolean", ""),
+			"wait_package":    prop("string", "Package of the app the link should end in."),
+			"timeout_ms":      prop("integer", "Longest wait for wait_package. Default 8000 (max 10000)."),
 			"return_tree":     returnTreeProp,
 			"settle":          settleProp,
 		}),
+	},
+	{
+		"name":        "phone_release",
+		"description": "Give up the phone screen when the task is done, so another connected client can use it at once instead of after 30 s without a call. Not needed between steps.",
+		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
 		"name":        "phone_notifications",

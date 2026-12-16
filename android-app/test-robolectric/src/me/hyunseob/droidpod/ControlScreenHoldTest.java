@@ -94,6 +94,17 @@ public class ControlScreenHoldTest {
     }
 
     @Test
+    public void aReleaseLetsTheDisplaySleepAndTheNextInputHoldsItAgain() throws Exception {
+        call("global_action", 30_000);
+        assertTrue(held());
+        JSONObject result = rpc.dispatch("release", new JSONObject(), SystemClock.uptimeMillis() + 3_000, "client", 0);
+        assertTrue(result.toString(), result.getBoolean("released"));
+        assertFalse(held());
+        call("global_action", 30_000);
+        assertTrue(held());
+    }
+
+    @Test
     public void cancellationDuringAnInputCannotBeUndoneByItsCompletion() throws Exception {
         service.duringControl = () -> {
             assertTrue(held());

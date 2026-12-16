@@ -87,6 +87,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final long TREE_RESERVE_MS = 1500;
     private static final long SCROLL_LOOP_BUDGET_MS = 12000;
     private static final long WAIT_MAX_MS = 10000;
+    /** How long a new screen of the same app has to stay before it counts as where a link ended. */
+    private static final long GIVE_WAY_MS = 700;
 
     private static final int IDS_PER_GEN = 1000;
     private static final int GEN_MOD = 100000;
@@ -202,6 +204,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
     public void hideOverlay() {
         AgentOverlay ov = overlay;
         if (ov != null) ov.hideNow();
+    }
+
+    /** The client gave the screen up: the indicator fades and the display may sleep again. */
+    void endControl() {
+        screenHold.cancel();
+        overlayActionEnd(1);
     }
 
     static void releaseScreenHold() {
@@ -400,7 +408,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
-    private static Integer strictInt(JSONObject p, String key, boolean input) throws BridgeException {
+    static Integer strictInt(JSONObject p, String key, boolean input) throws BridgeException {
         if (!hasValue(p, key)) return null;
         Object v = p.opt(key);
         if (v instanceof Number) {
@@ -1309,6 +1317,29 @@ public class PhoneAccessibilityService extends AccessibilityService {
             Snapshot s = snapshot();
             if (!s.sameWindow(before) || !eq(s.fgPkg, before.fgPkg)) return true;
             if (now() >= end) return false;
+            sleep(Math.min(60, Math.max(1, end - now())));
+        }
+    }
+
+    /**
+     * For a link opened while pkg, the app it should end in, was in front
+     * already: polls until another app has taken over, so that pkg being in
+     * front afterwards means it came back. Ends early when the link opened
+     * another screen of pkg itself and nothing followed. While apps change
+     * places no app window is listed and {@link #foregroundPackage} still
+     * names the old one, so a moment without a root says nothing.
+     */
+    void waitToGiveWay(String pkg, Snapshot before, long maxMs) {
+        long end = now() + maxMs;
+        long movedAt = 0;
+        while (true) {
+            Snapshot s = snapshot();
+            if (!s.rootPkg.isEmpty()) {
+                if (s.fgPkg != null && !pkg.equals(s.fgPkg)) return;
+                if (movedAt == 0 && !s.sameWindow(before)) movedAt = now();
+            }
+            if (movedAt != 0 && now() - movedAt >= GIVE_WAY_MS) return;
+            if (now() >= end) return;
             sleep(Math.min(60, Math.max(1, end - now())));
         }
     }

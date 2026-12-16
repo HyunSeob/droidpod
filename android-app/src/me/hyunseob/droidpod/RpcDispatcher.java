@@ -51,8 +51,20 @@ final class RpcDispatcher {
             "intent", "android-app", "file", "content", "javascript", "data", "about", "blob"));
     private static final Set<String> NO_KEYS = java.util.Collections.emptySet();
     private static final Set<String> LIST_APPS_KEYS = new HashSet<>(Arrays.asList("query"));
-    private static final Set<String> OPEN_APP_KEYS = new HashSet<>(Arrays.asList("app", "return_tree", "settle"));
-    private static final Set<String> OPEN_URL_KEYS = new HashSet<>(Arrays.asList("url", "allow_deep_link", "return_tree", "settle"));
+    private static final Set<String> OPEN_APP_KEYS = new HashSet<>(Arrays.asList(
+            "app", "timeout_ms", "return_tree", "settle"));
+    private static final Set<String> OPEN_URL_KEYS = new HashSet<>(Arrays.asList(
+            "url", "allow_deep_link", "wait_package", "timeout_ms", "return_tree", "settle"));
+    private static final Set<String> RELEASE_KEYS = java.util.Collections.emptySet();
+    /**
+     * How long open_app and open_url wait for an app to come up. A cold start
+     * or a link that passes through a browser takes more than 5 s on a slow
+     * phone. The wait ends as soon as the app is there.
+     */
+    private static final long OPEN_WAIT_MS = 8000;
+    private static final long OPEN_WAIT_MAX_MS = 10000;
+    /** Kept back from the RPC deadline for settling on the new screen and reading it. */
+    private static final long OPEN_RESERVE_MS = 3300;
     private static final Set<String> NOTIFICATIONS_KEYS = new HashSet<>(Arrays.asList(
             "package_filter", "limit", "only_replyable"));
     private static final int JOURNAL_SIZE = 5;
@@ -430,12 +442,19 @@ final class RpcDispatcher {
 
         if ("open_app".equals(action)) {
             PhoneAccessibilityService.rejectUnknownKeys(p, OPEN_APP_KEYS, true, "phone_open_app", null);
-            return openApp(p);
+            return openApp(p, deadline);
         }
 
         if ("open_url".equals(action)) {
             PhoneAccessibilityService.rejectUnknownKeys(p, OPEN_URL_KEYS, true, "phone_open_url", null);
-            return openUrl(p);
+            return openUrl(p, deadline);
+        }
+
+        if ("release".equals(action)) {
+            // The client gave the screen up (phone_release); tsfunnel holds the lease itself.
+            PhoneAccessibilityService.rejectUnknownKeys(p, RELEASE_KEYS, false, "phone_release", null);
+            if (ax != null) ax.endControl();
+            return new JSONObject().put("released", true);
         }
 
         if ("update".equals(action)) {
@@ -586,8 +605,19 @@ final class RpcDispatcher {
         return pool.keySet().iterator().next();
     }
 
-    private JSONObject openApp(JSONObject p) throws Exception {
+    /** When to stop waiting for an app to come up, as an uptime. */
+    private static long openWaitEnd(Integer timeoutMs, long deadline) {
+        long timeout = timeoutMs == null ? OPEN_WAIT_MS : Math.max(0, Math.min(timeoutMs, OPEN_WAIT_MAX_MS));
+        return Math.min(SystemClock.uptimeMillis() + timeout, deadline - OPEN_RESERVE_MS);
+    }
+
+    private static long until(long end) {
+        return Math.max(0, end - SystemClock.uptimeMillis());
+    }
+
+    private JSONObject openApp(JSONObject p, long deadline) throws Exception {
         PhoneAccessibilityService.parseSettle(p, true);
+        Integer timeoutMs = PhoneAccessibilityService.strictInt(p, "timeout_ms", true);
         String appQuery = p.optString("app", "");
         if (appQuery.trim().isEmpty()) throw BridgeException.notSent("invalid_args", "app is required.");
         boolean guard = Prefs.sensitiveGuardEnabled(ctx);
@@ -620,16 +650,24 @@ final class RpcDispatcher {
         out.put("package", targetPkg);
         if (ax != null) {
             // startActivity only queues the launch; say whether the app really came up.
-            out.put("launched", ax.waitForForeground(targetPkg, 4000));
+            out.put("launched", ax.waitForForeground(targetPkg, until(openWaitEnd(timeoutMs, deadline))));
             ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
         }
         return out;
     }
 
-    private JSONObject openUrl(JSONObject p) throws Exception {
+    private JSONObject openUrl(JSONObject p, long deadline) throws Exception {
         PhoneAccessibilityService.SettleMode settleMode = PhoneAccessibilityService.parseSettle(p, true);
+        Integer timeoutMs = PhoneAccessibilityService.strictInt(p, "timeout_ms", true);
         String url = p.optString("url", "").trim();
         if (url.isEmpty()) throw BridgeException.notSent("invalid_args", "url is required.");
+        String waitPkg = p.isNull("wait_package") ? null : p.optString("wait_package").trim();
+        if (waitPkg != null && waitPkg.isEmpty()) {
+            throw BridgeException.notSent("invalid_args", "wait_package is blank.");
+        }
+        if (timeoutMs != null && waitPkg == null) {
+            throw BridgeException.notSent("invalid_args", "timeout_ms needs wait_package.");
+        }
         // Uri.parse, never Intent.parseUri: an intent: URL could name any
         // component and carry arbitrary extras.
         Uri uri = Uri.parse(url).normalizeScheme();
@@ -668,6 +706,15 @@ final class RpcDispatcher {
                 throw BridgeException.blockedApp(handler.activityInfo.packageName);
             }
         }
+        if (waitPkg != null) {
+            // Refused like open_app refuses it, so the wait never tells when a protected app is up.
+            if (Prefs.sensitiveGuardEnabled(ctx) && Prefs.sensitiveApps(ctx).covers(waitPkg)) {
+                throw BridgeException.blockedApp(waitPkg);
+            }
+            if (!isInstalled(waitPkg)) {
+                throw BridgeException.notSent("app_not_found", "wait_package " + waitPkg + " is not installed.");
+            }
+        }
         requireUsableScreen();
 
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
@@ -686,12 +733,28 @@ final class RpcDispatcher {
             boolean wantTree = p.optBoolean("return_tree", true);
             boolean waitChange = (wantTree || PhoneAccessibilityService.hasExplicitSettle(p))
                     && settleMode != PhoneAccessibilityService.SettleMode.NONE;
-            if (waitChange) {
-                ax.waitForChange(before, settleMode == PhoneAccessibilityService.SettleMode.FAST ? 1200 : 2500);
+            long changeMs = settleMode == PhoneAccessibilityService.SettleMode.FAST ? 1200 : 2500;
+            if (waitPkg != null) {
+                long end = openWaitEnd(timeoutMs, deadline);
+                // An app that was in front already may give way to a browser and
+                // come back, so its being in front says nothing yet.
+                if (waitPkg.equals(before.fgPkg)) ax.waitToGiveWay(waitPkg, before, Math.min(changeMs, until(end)));
+                out.put("launched", ax.waitForForeground(waitPkg, until(end)));
+            } else if (waitChange) {
+                ax.waitForChange(before, changeMs);
             }
             ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
         }
         return out;
+    }
+
+    private boolean isInstalled(String pkg) {
+        try {
+            ctx.getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
     }
 
     private boolean postNotificationsGranted() {

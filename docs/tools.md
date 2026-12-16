@@ -2,7 +2,7 @@
 
 # MCP tools
 
-21 tools and 2 on-demand MCP resources (`droidpod://guide` and `droidpod://script-api`, available via `resources/list` and `resources/read` over `/mcp` for both `phone:read` and `phone:control` tokens). Results are compact text: a one-line JSON verdict, then (for anything that shows the screen) one
+22 tools and 2 on-demand MCP resources (`droidpod://guide` and `droidpod://script-api`, available via `resources/list` and `resources/read` over `/mcp` for both `phone:read` and `phone:control` tokens). Results are compact text: a one-line JSON verdict, then (for anything that shows the screen) one
 line per node.
 
 | Tool | What it does |
@@ -19,8 +19,9 @@ line per node.
 | `phone_key` | Send a special key (Android 13+): editor keys (`enter`, `backspace`, `delete`, `tab`, `escape`, `move_home`, `move_end`, `page_up`, `page_down`, `select_all`) or D-pad navigation (`dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `dpad_center`); `repeat` |
 | `phone_global_action` | `back`, `home`, `recents`, `notifications`, `quick_settings`, `dismiss_notifications` (Android 12+), `wake`, `lock`. See [the lock screen](#the-lock-screen) |
 | `phone_list_apps` | Installed launchable apps, optionally filtered by `query` |
-| `phone_open_app` | Launch by package or display name; `launched` reports whether it reached the foreground |
-| `phone_open_url` | Open an `http(s)` URL (app schemes need `allow_deep_link: true`; `intent:`, `file:`, `content:` are refused) |
+| `phone_open_app` | Launch by package or display name and wait for it, up to `timeout_ms` (default 8 s, max 10 s); `launched` reports whether it reached the foreground |
+| `phone_open_url` | Open an `http(s)` URL (app schemes need `allow_deep_link: true`; `intent:`, `file:`, `content:` are refused). `wait_package` names the app the link should end in. See [Opening apps and links](#opening-apps-and-links) |
+| `phone_release` | Give up the screen when the task is done. See [One client at a time](#one-client-at-a-time) |
 | `phone_notifications` | Notifications captured in real time, screen on or off; replyable ones carry a `reply_key` |
 | `phone_reply_notification` | Answer through a notification's inline reply without opening the app; `operation_id`, `allow_duplicate` |
 | `phone_read_list` | Collect the rows of a scrolling list in one call: read, scroll, merge, repeat. See [Reading a list](#reading-a-list) |
@@ -43,6 +44,28 @@ Every tool that changes something on the phone returns one of three outcomes:
 | `unknown` | May have been delivered (cancelled gesture, slow app, lost connection) | Inspect the screen or `phone_status.last_actions` first. Never resend blindly |
 
 Only one input runs at a time; a concurrent one gets `not_sent` / `busy` at once instead of queueing behind it.
+
+## Opening apps and links
+
+`phone_open_app` and `phone_open_url` return the screen they led to, so neither `phone_wait` nor
+`phone_get_tree` is needed after them.
+
+A link to an app often opens the browser first, which then hands over to the app. `phone_open_url` cannot
+know that, and returns on the first screen that settles. Name the app the link should end in and the call
+waits for it instead: `{"url": "https://open.kakao.com/o/…", "wait_package": "com.kakao.talk"}`. `launched`
+then says whether that app came to the front within `timeout_ms` (default 8 s, max 10 s). The wait ends as
+soon as it does. If `launched` is `false`, the attached screen shows what came up instead.
+
+## One client at a time
+
+A client that uses the screen keeps it for 30 seconds after its last call (10 seconds if it only read the
+screen), so that it can think between steps. Until then another client's screen tools answer `busy` with
+`retry_after_ms`. Notifications, `phone_status` and `phone_list_apps` stay available to everyone.
+
+`phone_release` gives the screen up at once: call it after the last step of a task, not between steps. It
+also takes down the control indicator and lets the display sleep again. It answers `released: true`, or
+`released: false` with a `reason`: `not_held` (nothing to give up) or `in_flight` (another call of the same
+client is still running).
 
 ## The screen tree
 

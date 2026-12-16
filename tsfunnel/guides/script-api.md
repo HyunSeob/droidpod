@@ -20,8 +20,8 @@ Limits: code <= 32 KiB, timeout 30s default (1s–60s), 30 delivered inputs (120
 | `key(name, opts)` | `key("backspace", {repeat?, return_tree?, settle?})` | Android 13+ special keys (`repeat` 1–20; `select_all` cannot repeat). |
 | `wait(text\|sel, opts)` | `wait("text" \| selector, {timeout_ms?, exact?, text_gone?, package?, return_tree?, settle?})` | Defaults to `return_tree: false` (unlike MCP `phone_wait`'s `true`). **Throws `wait_timeout`** if the condition does not hold within `timeout_ms` (default 5000, max 10000). |
 | `globalAction(name, opts)` | `globalAction("back"\|"home"\|"recents"\|"notifications"\|"quick_settings"\|"dismiss_notifications"\|"wake"\|"lock", {return_tree?, settle?})` | Same as `phone_global_action`. |
-| `openApp(app, opts)` | `openApp("Chrome", {return_tree?, settle?})` | Same as `phone_open_app`. |
-| `openUrl(url, opts)` | `openUrl("https://...", {allow_deep_link?, return_tree?, settle?})` | Same as `phone_open_url`. Refuses DroidPod's own host (`protected_ui`). |
+| `openApp(app, opts)` | `openApp("Chrome", {timeout_ms?, return_tree?, settle?})` | Same as `phone_open_app`: waits for the app (`timeout_ms` default 8000, max 10000) and reports `launched`. |
+| `openUrl(url, opts)` | `openUrl("https://...", {allow_deep_link?, wait_package?, timeout_ms?, return_tree?, settle?})` | Same as `phone_open_url`. With `wait_package`, waits for the app the link ends in and reports `launched`. Refuses DroidPod's own host (`protected_ui`). |
 | `apps(query)` | `apps("maps")` or `apps({query:"maps"})` | Same as `phone_list_apps`. |
 | `notifications(opts)` | `notifications({package_filter?, limit?, only_replyable?})` | Same as `phone_notifications`. `opts` must be an object when passed. |
 | `replyNotification(opts)` | `replyNotification({reply_key, message, operation_id?, allow_duplicate?})` | Same as `phone_reply_notification`. |

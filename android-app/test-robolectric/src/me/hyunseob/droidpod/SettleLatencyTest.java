@@ -247,6 +247,166 @@ public class SettleLatencyTest {
                 noneElapsed < 200);
     }
 
+    private static final String BROWSER = "com.example.browser";
+    private static final String CHAT = "com.example.chat";
+
+    /** A phone whose https links open in a browser, with a chat app next to it. */
+    private RpcDispatcher linkPhone(A11y a) throws Exception {
+        ComponentName browser = new ComponentName(BROWSER, BROWSER + ".Main");
+        shadowOf(TestApp.app().getPackageManager()).addActivityIfNotPresent(browser);
+        IntentFilter view = new IntentFilter(Intent.ACTION_VIEW);
+        view.addCategory(Intent.CATEGORY_DEFAULT);
+        view.addCategory(Intent.CATEGORY_BROWSABLE);
+        view.addDataScheme("https");
+        shadowOf(TestApp.app().getPackageManager()).addIntentFilterForActivity(browser, view);
+        ComponentName chat = new ComponentName(CHAT, CHAT + ".Main");
+        shadowOf(TestApp.app().getPackageManager()).addActivityIfNotPresent(chat);
+        IntentFilter main = new IntentFilter(Intent.ACTION_MAIN);
+        main.addCategory(Intent.CATEGORY_LAUNCHER);
+        shadowOf(TestApp.app().getPackageManager()).addIntentFilterForActivity(chat, main);
+        PhoneAccessibilityService.instance = a.service;
+        return new RpcDispatcher(TestApp.app());
+    }
+
+    /** Puts pkg in a window of its own on the screen, or nothing at all, as between two apps. */
+    private static void show(A11y a, String pkg) {
+        a.clear();
+        if (pkg == null) return;
+        a.app(pkg, Node.of(pkg, "android.widget.FrameLayout", 0, 0, 320, 470));
+    }
+
+    /** From now on, shows each package once its time (ms from now) has come. */
+    private void timeline(A11y a, Object... steps) {
+        long start = SystemClock.uptimeMillis();
+        AtomicInteger next = new AtomicInteger();
+        onTick = () -> {
+            int i = next.get();
+            if (i >= steps.length || SystemClock.uptimeMillis() - start < (Integer) steps[i]) return;
+            show(a, (String) steps[i + 1]);
+            next.set(i + 2);
+        };
+    }
+
+    private static JSONObject send(RpcDispatcher rpc, String action, String params, long budgetMs) throws Exception {
+        return rpc.dispatch(action, new JSONObject(params), SystemClock.uptimeMillis() + budgetMs, "test", 0);
+    }
+
+    @Test
+    public void openUrlWaitsPastTheBrowserForTheAppTheLinkEndsIn() throws Exception {
+        A11y a = new A11y();
+        RpcDispatcher rpc = linkPhone(a);
+        String url = "\"url\":\"https://chat.example.com/room\"";
+
+        show(a, APP);
+        timeline(a, 150, BROWSER, 1800, CHAT);
+        JSONObject plain = send(rpc, "open_url", "{" + url + "}", 15_000);
+        assertEquals("without wait_package the browser is where it stops", BROWSER,
+                plain.getJSONObject("screen").getString("package"));
+        assertFalse(plain.has("launched"));
+
+        show(a, APP);
+        timeline(a, 150, BROWSER, 1800, CHAT);
+        long t0 = SystemClock.uptimeMillis();
+        JSONObject waited = send(rpc, "open_url", "{" + url + ",\"wait_package\":\"" + CHAT + "\"}", 15_000);
+        long elapsed = SystemClock.uptimeMillis() - t0;
+        assertTrue(waited.toString(), waited.getBoolean("launched"));
+        assertEquals(CHAT, waited.getJSONObject("screen").getString("package"));
+        assertTrue("ends soon after the app is there (was " + elapsed + "ms)", elapsed >= 1800 && elapsed < 3500);
+
+        // The wait is the point of wait_package, so no tree and no settling leave it in place.
+        show(a, APP);
+        timeline(a, 150, BROWSER, 900, CHAT);
+        JSONObject bare = send(rpc, "open_url",
+                "{" + url + ",\"wait_package\":\"" + CHAT + "\",\"return_tree\":false,\"settle\":\"none\"}", 15_000);
+        assertTrue(bare.toString(), bare.getBoolean("launched"));
+        assertFalse(bare.has("screen"));
+    }
+
+    @Test
+    public void openUrlFromTheAppItselfWaitsUntilTheBrowserIsGoneAgain() throws Exception {
+        A11y a = new A11y();
+        RpcDispatcher rpc = linkPhone(a);
+        String link = "{\"url\":\"https://chat.example.com/room\",\"wait_package\":\"" + CHAT + "\"";
+        for (String rest : new String[] {"}", ",\"return_tree\":false}", ",\"settle\":\"none\"}"}) {
+            show(a, CHAT);
+            // Between two apps no app window is listed for a moment.
+            timeline(a, 100, null, 400, BROWSER, 1200, null, 1300, CHAT);
+            long t0 = SystemClock.uptimeMillis();
+            JSONObject r = send(rpc, "open_url", link + rest, 15_000);
+            long elapsed = SystemClock.uptimeMillis() - t0;
+            assertTrue(r.toString(), r.getBoolean("launched"));
+            if (r.has("screen")) assertEquals(CHAT, r.getJSONObject("screen").getString("package"));
+            assertTrue(rest + " must not take the app it started from for the answer (was " + elapsed + "ms)",
+                    elapsed >= 1300);
+        }
+    }
+
+    @Test
+    public void openUrlFromTheAppItselfEndsSoonWhenTheAppHandlesTheLink() throws Exception {
+        A11y a = new A11y();
+        RpcDispatcher rpc = linkPhone(a);
+        String params = "{\"url\":\"https://chat.example.com/room\",\"wait_package\":\"" + CHAT
+                + "\",\"return_tree\":false}";
+        show(a, CHAT);
+        timeline(a, 150, CHAT);
+        long t0 = SystemClock.uptimeMillis();
+        JSONObject moved = send(rpc, "open_url", params, 15_000);
+        long elapsed = SystemClock.uptimeMillis() - t0;
+        assertTrue(moved.toString(), moved.getBoolean("launched"));
+        assertTrue("another screen of the same app (was " + elapsed + "ms)", elapsed >= 800 && elapsed < 1500);
+
+        onTick = null;
+        t0 = SystemClock.uptimeMillis();
+        JSONObject still = send(rpc, "open_url", params, 15_000);
+        elapsed = SystemClock.uptimeMillis() - t0;
+        assertTrue(still.toString(), still.getBoolean("launched"));
+        assertTrue("the very same screen (was " + elapsed + "ms)", elapsed >= 2400 && elapsed < 3000);
+    }
+
+    @Test
+    public void openWaitsEndOnTimeoutAndBeforeTheDeadline() throws Exception {
+        A11y a = new A11y();
+        RpcDispatcher rpc = linkPhone(a);
+        show(a, APP);
+        String link = "{\"url\":\"https://chat.example.com/room\",\"wait_package\":\"" + CHAT + "\"";
+        String[][] calls = {
+            {"open_url", link + ",\"timeout_ms\":300,\"settle\":\"none\"}", "15000"},
+            {"open_app", "{\"app\":\"" + CHAT + "\",\"timeout_ms\":300,\"settle\":\"none\"}", "15000"},
+            // Little is left of the script this step runs in.
+            {"open_url", link + ",\"settle\":\"none\"}", "3600"},
+            {"open_app", "{\"app\":\"" + CHAT + "\",\"settle\":\"none\"}", "3600"},
+        };
+        for (String[] call : calls) {
+            long t0 = SystemClock.uptimeMillis();
+            JSONObject r = send(rpc, call[0], call[1], Long.parseLong(call[2]));
+            long elapsed = SystemClock.uptimeMillis() - t0;
+            assertEquals(call[1] + ": " + r, BridgeException.SENT, r.optString("outcome"));
+            assertFalse(call[1], r.getBoolean("launched"));
+            assertEquals(APP, r.getJSONObject("screen").getString("package"));
+            assertTrue(call[1] + " took " + elapsed + "ms", elapsed >= 250 && elapsed < 900);
+        }
+    }
+
+    @Test
+    public void openUrlRefusesAWaitItCannotKeepBeforeOpeningTheLink() throws Exception {
+        A11y a = new A11y();
+        RpcDispatcher rpc = linkPhone(a);
+        show(a, APP);
+        String[][] refused = {
+            {"\"wait_package\":\"  \"", "invalid_args"},
+            {"\"timeout_ms\":500", "invalid_args"},
+            {"\"wait_package\":\"" + CHAT + "\",\"timeout_ms\":\"soon\"", "invalid_args"},
+            {"\"wait_package\":\"com.example.missing\"", "app_not_found"},
+            {"\"wait_package\":\"com.x8bit.bitwarden\"", "blocked_app"},
+        };
+        for (String[] c : refused) {
+            JSONObject r = send(rpc, "open_url", "{\"url\":\"https://chat.example.com/room\"," + c[0] + "}", 15_000);
+            assertEquals(c[0] + ": " + r, c[1], r.optString("error_code"));
+            assertEquals(c[0] + ": " + r, BridgeException.NOT_SENT, r.optString("outcome"));
+        }
+        assertEquals("nothing was opened", null, shadowOf(TestApp.app()).getNextStartedActivity());
+    }
+
     @Test
     public void scrollAlreadyFoundSkipsRedundantSettle() throws Exception {
         A11y a = new A11y();

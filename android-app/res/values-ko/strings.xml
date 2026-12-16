@@ -42,6 +42,14 @@
     <string name="setup_continue_without_all">일부 권한 없이 계속 →</string>
 
     <!-- Tailscale Step -->
+    <string name="mode_origin">Headscale 원본 서버</string>
+    <string name="origin_login">Headscale 로그인이 필요합니다</string>
+    <string name="origin_login_detail">설정에 표시된 Headscale 서버에 이 휴대전화를 등록하세요.</string>
+    <string name="origin_start_error">Headscale에 연결할 수 없습니다. 설정에서 서버를 확인하고 다시 등록하세요.</string>
+    <string name="origin_connecting">Headscale에 연결하는 중…</string>
+    <string name="origin_ready">비공개 MCP 서버 준비됨</string>
+    <string name="origin_detail">%1$s · 외부 연결은 확인되지 않음</string>
+    <string name="settings_origin_hint">Headscale · %1$s\n외부 MCP 주소 · %2$s\n이 빌드는 비공개 서버를 사용합니다. HTTPS 터널은 별도로 확인하세요.</string>
     <string name="ts_step_title_funnel">Tailscale 및 Funnel</string>
     <string name="ts_step_title_tailnet">Tailscale (Tailnet 전용)</string>
     <string name="ts_step_login_desc">이 기기를 Tailscale tailnet에 추가하려면 로그인하세요. 로그인 오류가 나면(예: IPv6 주소 오류) 관리 콘솔을 확인하거나 설정에서 Tailscale 노드를 초기화하세요.</string>

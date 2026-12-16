@@ -7,6 +7,8 @@
 #   JAVA_HOME                         JDK 17 or newer
 #   TARGET_ABI                        arm64-v8a (default) or armeabi-v7a;
 #                                     must match the libtsfunnel.so build
+#   TS_CONTROL_URL, TS_PUBLIC_ORIGIN, TS_PROXY_IP
+#                                     set all three for a dedicated Headscale origin APK
 #   KEYSTORE_PATH, KEYSTORE_PASS,     release signing key; without KEYSTORE_PATH
 #   KEY_ALIAS, KEY_PASS               the APK is signed with a local debug key
 set -euo pipefail
@@ -129,6 +131,7 @@ fi
 
 rm -rf "$BUILD"
 mkdir -p "$BUILD/gen" "$BUILD/classes" "$BUILD/dex" "$BUILD/native/lib/$TARGET_ABI"
+java "$DIR/GenerateProfile.java" > "$BUILD/gen/BuildProfile.java"
 cp "$TSBIN" "$BUILD/native/lib/$TARGET_ABI/libtsfunnel.so"
 chmod 755 "$BUILD/native/lib/$TARGET_ABI/libtsfunnel.so"
 

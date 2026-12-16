@@ -42,6 +42,14 @@
     <string name="setup_continue_without_all">Continuar sin todos los permisos →</string>
 
     <!-- Tailscale Step (shared by Setup and Settings System Checks) -->
+    <string name="mode_origin">Origen de Headscale</string>
+    <string name="origin_login">Inicia sesión en Headscale</string>
+    <string name="origin_login_detail">Registra este teléfono en el servidor de Headscale indicado en Ajustes.</string>
+    <string name="origin_start_error">No se pudo conectar a Headscale. Comprueba el servidor en Ajustes y vuelve a registrarte.</string>
+    <string name="origin_connecting">Conectando con Headscale…</string>
+    <string name="origin_ready">Servidor MCP privado listo</string>
+    <string name="origin_detail">%1$s · Ruta externa sin verificar</string>
+    <string name="settings_origin_hint">Headscale · %1$s\nOrigen MCP externo · %2$s\nEsta versión usa un servidor privado. Verifica el túnel HTTPS por separado.</string>
     <string name="ts_step_title_funnel">Tailscale y Funnel</string>
     <string name="ts_step_title_tailnet">Tailscale (solo Tailnet)</string>
     <string name="ts_step_login_desc">Inicia sesión para agregar este dispositivo a tu tailnet de Tailscale. Si falla el inicio de sesión (por ejemplo, un error de dirección IPv6), revisa la consola de administración o restablece el nodo de Tailscale en Ajustes.</string>

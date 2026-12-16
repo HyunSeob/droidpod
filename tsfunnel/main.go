@@ -50,10 +50,11 @@ const (
 	maxRegisterBody = 16 << 10
 )
 
-// The two ways the MCP endpoint can be served (TS_MODE).
+// How the MCP endpoint is served (TS_MODE).
 const (
 	modeFunnel  = "funnel"  // public internet, through Tailscale Funnel
 	modeTailnet = "tailnet" // devices of the user's tailnet only
+	modeOrigin  = "origin"  // one reverse proxy peer, over the tailnet
 )
 
 // parseMode reads TS_MODE. An empty value means Funnel, the default; anything
@@ -65,8 +66,10 @@ func parseMode(raw string) (string, error) {
 		return modeFunnel, nil
 	case modeTailnet:
 		return modeTailnet, nil
+	case modeOrigin:
+		return modeOrigin, nil
 	}
-	return "", fmt.Errorf("TS_MODE must be %q or %q, got %q", modeFunnel, modeTailnet, raw)
+	return "", fmt.Errorf("TS_MODE must be %q, %q or %q", modeFunnel, modeTailnet, modeOrigin)
 }
 
 type App struct {
@@ -415,6 +418,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("MODE_ERROR=%v", err)
 	}
+	origin, err := parseOrigin(mode, os.Getenv("TS_CONTROL_URL"), os.Getenv("TS_PUBLIC_ORIGIN"), os.Getenv("TS_PROXY_IP"))
+	if err != nil {
+		log.Fatalf("MODE_ERROR=%v", err)
+	}
 	emit("MODE=%s", mode)
 
 	app := newApp(stateDir, localRPC, localSecret)
@@ -436,6 +443,13 @@ func main() {
 		AuthKey:  os.Getenv("TS_AUTHKEY"),
 		UserLogf: userLogf,
 	}
+	if origin != nil {
+		if srv.AuthKey != "" {
+			log.Fatal("MODE_ERROR=origin requires interactive registration")
+		}
+		srv.ControlURL = origin.controlURL
+		srv.UserLogf = origin.userLogf
+	}
 	defer srv.Close()
 
 	// Up blocks until the node is logged in. Exiting on a short timeout would
@@ -452,6 +466,9 @@ func main() {
 	}
 	dnsName := strings.TrimSuffix(st.Self.DNSName, ".")
 	app.publicBase = "https://" + dnsName
+	if origin != nil {
+		app.publicBase = origin.publicBase
+	}
 	emit("PUBLIC_BASE=%s", app.publicBase)
 	emit("MCP_URL=%s/mcp", app.publicBase)
 
@@ -474,16 +491,27 @@ func main() {
 	})
 
 	var ln net.Listener
-	if mode == modeTailnet {
+	var handler http.Handler = app
+	switch mode {
+	case modeOrigin:
+		if err := disableFunnel(lc); err != nil {
+			log.Fatal("cannot confirm that Funnel is disabled")
+		}
+		ln, err = origin.listen(srv)
+		if err != nil {
+			log.Fatal("cannot open the private origin listener")
+		}
+		handler = origin.handler(app)
+	case modeTailnet:
 		ln = listenTailnet(srv, lc)
-	} else {
+	case modeFunnel:
 		ln = listenFunnel(srv, lc)
 	}
 	defer ln.Close()
 
 	serveErr := make(chan error, 2)
 	public := limitListener(ln, maxPublicConns)
-	go func() { serveErr <- newPublicServer(app).Serve(public) }()
+	go func() { serveErr <- newPublicServer(handler).Serve(public) }()
 
 	// Monitor runtime Tailscale health: detect key expiry / NeedsLogin,
 	// trigger a rebind if stuck offline, and recycle the process if recovery
@@ -509,6 +537,12 @@ func main() {
 	// Provision the Let's Encrypt cert up front so the first client request
 	// does not stall on ACME, and so the app can show progress meanwhile.
 	go func() {
+		if origin != nil {
+			// The proxy owns the public certificate. Only the phone's
+			// private listener is ready, not necessarily the external route.
+			emit("READY Origin listening on %s/mcp", app.publicBase)
+			return
+		}
 		warmCert(lc, dnsName, app.net.certWakeCh())
 		if mode == modeTailnet {
 			emit("READY Tailnet-only listening on %s/mcp", app.publicBase)

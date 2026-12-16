@@ -106,6 +106,7 @@ public class BridgeService extends Service {
      * on every launch of tsfunnel, so the restart is what applies it.
      */
     public static void setNetworkMode(Context ctx, String mode) {
+        if (BuildProfile.ORIGIN) return;
         Context app = ctx.getApplicationContext();
         String want = Prefs.MODE_TAILNET.equals(mode) ? Prefs.MODE_TAILNET : Prefs.MODE_FUNNEL;
         if (want.equals(Prefs.networkMode(app))) return;
@@ -178,7 +179,7 @@ public class BridgeService extends Service {
             refreshAlertNotification(app);
             return true;
         }
-        boolean cleared = TsSupervisor.clearTailscaleState(new File(app.getFilesDir(), "tsnet-state"));
+        boolean cleared = TsSupervisor.clearTailscaleState(new File(app.getFilesDir(), Prefs.TS_STATE_DIR));
         if (cleared && Prefs.setPendingTsReset(app, false)) {
             ensureStarted(app);
             refreshAlertNotification(app);
@@ -353,7 +354,7 @@ public class BridgeService extends Service {
                     changed = true;
                 }
             }
-            if (intent.hasExtra(Prefs.KEY_AUTHKEY)) {
+            if (!BuildProfile.ORIGIN && intent.hasExtra(Prefs.KEY_AUTHKEY)) {
                 String k = intent.getStringExtra(Prefs.KEY_AUTHKEY);
                 if (k != null && !k.trim().isEmpty() && !k.trim().equals(sp.getString(Prefs.KEY_AUTHKEY, ""))) {
                     sp.edit().putString(Prefs.KEY_AUTHKEY, k.trim()).apply();

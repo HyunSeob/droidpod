@@ -109,6 +109,7 @@ echo "[2/4] aapt2 + javac (app)..."
   --manifest "$DIR/AndroidManifest.xml" \
   --java "$OUT/gen" \
   "$OUT/res.zip"
+java "$DIR/GenerateProfile.java" --stock > "$OUT/gen/BuildProfile.java"
 find "$DIR/src" "$OUT/gen" -name "*.java" > "$OUT/sources.txt"
 javac -encoding UTF-8 -source 11 -target 11 -Xlint:-options \
   -classpath "$ANDROID_JAR" -d "$OUT/classes" @"$OUT/sources.txt"

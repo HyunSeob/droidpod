@@ -43,6 +43,14 @@
     <string name="setup_continue_without_all">Continue without all permissions →</string>
 
     <!-- Tailscale Step (shared by Setup and Settings System Checks) -->
+    <string name="mode_origin">Headscale origin</string>
+    <string name="origin_login">Headscale sign-in required</string>
+    <string name="origin_login_detail">Register this phone with the Headscale server shown in Settings.</string>
+    <string name="origin_start_error">Could not join Headscale. Check the server in Settings and retry registration.</string>
+    <string name="origin_connecting">Connecting to Headscale…</string>
+    <string name="origin_ready">Private MCP listener ready</string>
+    <string name="origin_detail">%1$s · External route unverified</string>
+    <string name="settings_origin_hint">Headscale · %1$s\nExternal MCP origin · %2$s\nThis build uses a private listener. Verify the HTTPS tunnel separately.</string>
     <string name="ts_step_title_funnel">Tailscale &amp; Funnel</string>
     <string name="ts_step_title_tailnet">Tailscale (Tailnet only)</string>
     <string name="ts_step_login_desc">Sign in to add this device to your Tailscale tailnet. If sign-in fails (such as an IPv6 address error), check the admin console or reset the Tailscale node in Settings.</string>

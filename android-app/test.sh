@@ -28,8 +28,11 @@ command -v javac >/dev/null 2>&1 || { echo "javac not found. Install JDK 17 or s
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
+javac -encoding UTF-8 -d "$OUT" "$DIR/GenerateProfile.java"
+java -cp "$OUT" GenerateProfile --stock > "$OUT/BuildProfile.java"
 # Only the sources that import nothing from android.* can be listed here.
-javac -encoding UTF-8 -Xlint:-options -d "$OUT" \
+javac -encoding UTF-8 -Xlint:-options -cp "$OUT" -d "$OUT" \
+  "$OUT/BuildProfile.java" \
   "$PKG/Alerts.java" \
   "$PKG/BridgeState.java" \
   "$PKG/GuardText.java" \
@@ -46,6 +49,14 @@ javac -encoding UTF-8 -Xlint:-options -d "$OUT" \
   "$PKG/UiStrings.java" \
   $(find "$DIR/test" -name "*.java")
 java -ea -Ddroidpod.res.dir="$DIR/res" -cp "$OUT" me.hyunseob.droidpod.Tests
+
+# These two classes depend on build constants inlined by javac.
+mkdir -p "$OUT/origin"
+java -ea -cp "$OUT" GenerateProfileTest > "$OUT/origin/BuildProfile.java"
+javac -encoding UTF-8 -cp "$OUT" -d "$OUT/origin" \
+  "$OUT/origin/BuildProfile.java" "$PKG/SafeUrls.java" "$PKG/TsEvents.java" \
+  "$DIR/test/me/hyunseob/droidpod/OriginProfileTest.java"
+java -ea -Ddroidpod.res.dir="$DIR/res" -cp "$OUT/origin:$OUT" me.hyunseob.droidpod.OriginProfileTest
 
 if command -v go >/dev/null 2>&1; then
   (cd "$DIR/../tsfunnel" && DROIDPOD_LINK_JAVA_CP="$OUT" go test -count=1 -run 'TestLocalLinkJavaInterop' -v .)

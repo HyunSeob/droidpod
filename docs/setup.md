@@ -132,6 +132,9 @@ Once everything works, consider starring [DroidPod on GitHub](https://github.com
 
 ## Network mode: Public Funnel or Tailnet Only
 
+If you run Headscale and a separate HTTPS reverse proxy, see the optional
+[Headscale origin build](headscale.md). The two settings below describe the standard APK.
+
 The **Settings → Network** card in the app has a two-way switch. Both modes serve the same MCP URL with the same
 Let's Encrypt certificate, provisioned on the phone; they differ in who can open a connection to it.
 

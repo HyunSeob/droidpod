@@ -732,9 +732,11 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         mlp.leftMargin = dp(4);
         modeRow.addView(modeTailnetSeg, mlp);
-        netCard.addView(modeRow, topMargin(12));
+        if (!BuildProfile.ORIGIN) netCard.addView(modeRow, topMargin(12));
 
-        TextView modeHint = text(getString(R.string.settings_network_mode_hint), 12, TEXT_DIM, false);
+        TextView modeHint = text(BuildProfile.ORIGIN
+                ? getString(R.string.settings_origin_hint, BuildProfile.CONTROL_URL, BuildProfile.PUBLIC_ORIGIN)
+                : getString(R.string.settings_network_mode_hint), 12, TEXT_DIM, false);
         modeHint.setLineSpacing(dp(2), 1f);
         netCard.addView(modeHint, topMargin(8));
 
@@ -855,7 +857,7 @@ public class MainActivity extends Activity {
             getString(R.string.setup_step_accessibility_title),
             getString(R.string.setup_step_notification_access_title),
             getString(R.string.setup_step_battery_title),
-            getString(R.string.ts_step_title_funnel)
+            getString(BuildProfile.ORIGIN ? R.string.mode_origin : R.string.ts_step_title_funnel)
         };
         settingsSteps = new SetupStep[titles.length];
         for (int i = 0; i < titles.length; i++) {
@@ -913,6 +915,7 @@ public class MainActivity extends Activity {
         // One snapshot for the whole pass, so the screen never mixes two states.
         in.st = BridgeState.get();
         in.tailnetOnly = Prefs.MODE_TAILNET.equals(Prefs.networkMode(this));
+        in.origin = BuildProfile.ORIGIN;
         in.paused = Prefs.isPaused(this);
 
         in.notifOk = notificationsAllowed();
@@ -974,7 +977,7 @@ public class MainActivity extends Activity {
                 getString(R.string.setup_step_battery_action), true, this::requestBatteryExemption, null, null);
         bindStep(setupSteps[4], ui.tsState, ui.activeSetupIdx == 4,
                 ui.tsTitle, ui.tsDesc, ui.tsAction, ui.tsPrimary, tsRun, ui.tsSubDone, ui.tsSubProgress);
-        tailnetSwitchHint.setVisibility(!ui.live && !ui.tailnetOnly ? View.VISIBLE : View.GONE);
+        tailnetSwitchHint.setVisibility(!BuildProfile.ORIGIN && !ui.live && !ui.tailnetOnly ? View.VISIBLE : View.GONE);
         setupSkipLink.setVisibility(ui.canSkipSetup ? View.VISIBLE : View.GONE);
 
         // ---- Home Hero Banner
@@ -2227,9 +2230,9 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Opens a sign-in or help link, and only one that is on tailscale.com over https. */
+    /** Recheck the exact link immediately before handing it to the browser. */
     private void openTailscale(String url) {
-        if (!SafeUrls.isTailscale(url)) {
+        if (!SafeUrls.isLogin(url)) {
             Toast.makeText(this, R.string.toast_not_tailscale_link, Toast.LENGTH_SHORT).show();
             return;
         }
@@ -2267,7 +2270,7 @@ public class MainActivity extends Activity {
     private void handleIncomingIntent(Intent intent) {
         if (intent == null) return;
         String rawHost = intent.getStringExtra(Prefs.KEY_HOSTNAME);
-        String rawKey = intent.getStringExtra(Prefs.KEY_AUTHKEY);
+        String rawKey = BuildProfile.ORIGIN ? null : intent.getStringExtra(Prefs.KEY_AUTHKEY);
         if (rawHost == null && rawKey == null) return;
         // Offer them once: not again when the activity is rebuilt.
         intent.removeExtra(Prefs.KEY_HOSTNAME);

@@ -38,6 +38,13 @@ final class AndroidStrings implements UiStrings {
             case SETUP_STEP_NOTIFICATION_ACCESS_TITLE: return R.string.setup_step_notification_access_title;
             case SETUP_STEP_BATTERY_TITLE: return R.string.setup_step_battery_title;
             case TAB_SETTINGS: return R.string.tab_settings;
+            case MODE_ORIGIN: return R.string.mode_origin;
+            case ORIGIN_LOGIN: return R.string.origin_login;
+            case ORIGIN_LOGIN_DETAIL: return R.string.origin_login_detail;
+            case ORIGIN_START_ERROR: return R.string.origin_start_error;
+            case ORIGIN_CONNECTING: return R.string.origin_connecting;
+            case ORIGIN_READY: return R.string.origin_ready;
+            case ORIGIN_DETAIL: return R.string.origin_detail;
             case TS_STEP_TITLE_FUNNEL: return R.string.ts_step_title_funnel;
             case TS_STEP_TITLE_TAILNET: return R.string.ts_step_title_tailnet;
             case TS_STEP_LOGIN_DESC: return R.string.ts_step_login_desc;

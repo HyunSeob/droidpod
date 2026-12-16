@@ -19,8 +19,10 @@ final class Prefs {
 
     public static final String PREFS = "droidpod_prefs";
     public static final String KEY_HOSTNAME = "ts_hostname";
-    public static final String KEY_AUTHKEY = "ts_authkey";
-    public static final String KEY_PAIRING_CODE = "pairing_code";
+    // Keep registration, pairing and notification destinations separate across
+    // control servers. The owner's pause and sensitive app protections stay global.
+    public static final String KEY_AUTHKEY = "ts_authkey" + BuildProfile.SUFFIX;
+    public static final String KEY_PAIRING_CODE = "pairing_code" + BuildProfile.SUFFIX;
     /** Kill switch: while true, nothing remote reaches the phone. Survives restarts. */
     public static final String KEY_PAUSED = "paused";
     /** Sensitive App Guard, on unless the user turns it off. */
@@ -30,21 +32,23 @@ final class Prefs {
     /** On-screen edge glow, status label and agent cursor while an agent controls the phone, on by default. */
     public static final String KEY_SHOW_OVERLAY = "show_overlay";
     private static final String KEY_KEEP_SCREEN_ON = "keep_screen_on";
-    /** How the MCP endpoint is served: {@link #MODE_FUNNEL} (default) or {@link #MODE_TAILNET}. */
+    /** Stock builds offer Funnel and Tailnet Only. An origin build never reads this preference. */
     public static final String KEY_NETWORK_MODE = "network_mode";
     public static final String MODE_FUNNEL = "funnel";
     public static final String MODE_TAILNET = "tailnet";
+    static final String MODE_ORIGIN = "origin";
+    static final String TS_STATE_DIR = "tsnet-state" + BuildProfile.SUFFIX;
     /** Where new notifications are pushed. Empty means the webhook is off. */
-    public static final String KEY_WEBHOOK_URL = "webhook_url";
+    public static final String KEY_WEBHOOK_URL = "webhook_url" + BuildProfile.SUFFIX;
     /** Optional HMAC-SHA256 signing secret for webhook bodies. */
-    public static final String KEY_WEBHOOK_SECRET = "webhook_secret";
+    public static final String KEY_WEBHOOK_SECRET = "webhook_secret" + BuildProfile.SUFFIX;
     /** Optional comma-separated package filter; empty pushes every app the guard allows. */
-    public static final String KEY_WEBHOOK_PACKAGES = "webhook_packages";
+    public static final String KEY_WEBHOOK_PACKAGES = "webhook_packages" + BuildProfile.SUFFIX;
     public static final String DEFAULT_HOSTNAME = "droidpod";
     /** Set by MainActivity once the initial 5-step setup has completed at least once. */
-    public static final String KEY_SETUP_COMPLETED = "setup_completed_once";
+    public static final String KEY_SETUP_COMPLETED = "setup_completed_once" + BuildProfile.SUFFIX;
     /** Set when the user requests a Tailscale node reset; cleared only after tsnet state is deleted. */
-    static final String KEY_PENDING_TS_RESET = "pending_ts_reset";
+    static final String KEY_PENDING_TS_RESET = "pending_ts_reset" + BuildProfile.SUFFIX;
     static final String KEY_LAST_EXIT_TS = "last_seen_exit_ts";
     private static volatile Pattern pairingCodePattern;
     /** The saved webhook URL and signing secret, blanked out of DroidPod's own screen like the code. */
@@ -118,6 +122,7 @@ final class Prefs {
     }
 
     public static String networkMode(Context ctx) {
+        if (BuildProfile.ORIGIN) return MODE_ORIGIN;
         String mode = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_NETWORK_MODE, MODE_FUNNEL);
         return MODE_TAILNET.equals(mode) ? MODE_TAILNET : MODE_FUNNEL;
     }

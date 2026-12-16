@@ -76,9 +76,11 @@ final class TsEvents {
             return NOTHING;
         }
         if ((v = marker(event, "MCP_URL=")) != null) {
+            if (BuildProfile.ORIGIN && !v.equals(BuildProfile.PUBLIC_ORIGIN + "/mcp")) return NOTHING;
             bs.mcpUrl = v;
             bs.authUrl = "";
             bs.tsStartError = "";
+            if (BuildProfile.ORIGIN) return status(text.get(UiStrings.Key.BANNER_STARTING_LISTENER_TITLE));
             return status(text.get(tailnetOnly
                     ? UiStrings.Key.STATUS_JOINED_TAILNET_ONLY
                     : UiStrings.Key.STATUS_JOINED_FUNNEL));
@@ -98,6 +100,14 @@ final class TsEvents {
             bs.certError = "";
             return NOTHING;
         }
+        if (BuildProfile.ORIGIN && event.startsWith("READY ")
+                && !event.equals("READY Origin listening on " + BuildProfile.PUBLIC_ORIGIN + "/mcp")) {
+            return NOTHING;
+        }
+        if (event.startsWith("READY Origin listening on ")) {
+            listening(bs);
+            return statusAndAlert(text.get(UiStrings.Key.ORIGIN_READY));
+        }
         if (event.startsWith("READY Funnel listening")) {
             listening(bs);
             return statusAndAlert(text.get(UiStrings.Key.STATUS_SERVING_FUNNEL));
@@ -110,8 +120,9 @@ final class TsEvents {
             bs.funnelReady = false;
             bs.tsOnline = false;
             bs.tsStartError = "";
-            bs.authUrl = SafeUrls.tailscaleOrEmpty(v);
-            return statusAndAlert(text.get(UiStrings.Key.STATUS_TS_NEEDS_LOGIN));
+            bs.authUrl = SafeUrls.loginOrEmpty(v);
+            return statusAndAlert(text.get(BuildProfile.ORIGIN
+                    ? UiStrings.Key.ORIGIN_LOGIN : UiStrings.Key.STATUS_TS_NEEDS_LOGIN));
         }
         if ((v = marker(event, "TS_OFFLINE=")) != null) {
             boolean keyExpired = "key_expired".equals(v);
@@ -133,6 +144,7 @@ final class TsEvents {
                 return statusAndAlert(null);
             }
             bs.funnelReady = true;
+            if (BuildProfile.ORIGIN) return statusAndAlert(text.get(UiStrings.Key.ORIGIN_READY));
             return statusAndAlert(text.get(tailnetOnly
                     ? UiStrings.Key.STATUS_SERVING_TAILNET
                     : UiStrings.Key.STATUS_SERVING_FUNNEL));
@@ -147,11 +159,12 @@ final class TsEvents {
         }
         if ((v = marker(event, "TS_LOGIN_URL=")) != null) {
             // The sign-in link tsnet prints while the node is logged out.
-            String link = SafeUrls.tailscaleOrEmpty(v);
+            String link = SafeUrls.loginOrEmpty(v);
             if (link.isEmpty() || bs.funnelReady) return NOTHING;
             bs.authUrl = link;
             bs.tsStartError = "";
-            return statusAndAlert(text.get(UiStrings.Key.STATUS_TS_SIGN_IN_BRING_ONLINE));
+            return statusAndAlert(text.get(BuildProfile.ORIGIN
+                    ? UiStrings.Key.ORIGIN_LOGIN : UiStrings.Key.STATUS_TS_SIGN_IN_BRING_ONLINE));
         }
         return NOTHING;
     }

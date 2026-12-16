@@ -85,6 +85,7 @@ final class MainUi {
         /** One snapshot for the whole pass, so the screen never mixes two states. */
         BridgeState st;
         boolean tailnetOnly;
+        boolean origin;
         boolean paused;
         boolean notifOk;
         boolean accessOk;
@@ -212,7 +213,7 @@ final class MainUi {
         boolean tailnetOnly = in.tailnetOnly;
         boolean live = st.funnelReady;
         boolean needsLogin = !live && !authUrl.isEmpty();
-        boolean needsFunnel = !live && !needsLogin && !setupError.isEmpty();
+        boolean needsFunnel = !in.origin && !live && !needsLogin && !setupError.isEmpty();
         boolean hasStartError = !live && !needsLogin && !needsFunnel && !tsStartError.isEmpty();
         boolean paused = in.paused;
 
@@ -251,15 +252,27 @@ final class MainUi {
         ui.done = done;
 
         // ---- The Tailscale step (used by both First-Run Setup and Settings System Checks)
-        ui.tsTitle = s.get(tailnetOnly ? UiStrings.Key.TS_STEP_TITLE_TAILNET : UiStrings.Key.TS_STEP_TITLE_FUNNEL);
+        ui.tsTitle = s.get(in.origin ? UiStrings.Key.MODE_ORIGIN
+                : tailnetOnly ? UiStrings.Key.TS_STEP_TITLE_TAILNET : UiStrings.Key.TS_STEP_TITLE_FUNNEL);
         if (live) {
             ui.tsState = DONE;
         } else if (needsLogin) {
             ui.tsState = TODO;
-            ui.tsDesc = s.get(UiStrings.Key.TS_STEP_LOGIN_DESC);
-            ui.tsAction = s.get(UiStrings.Key.TS_STEP_LOGIN_ACTION);
+            ui.tsDesc = s.get(in.origin ? UiStrings.Key.ORIGIN_LOGIN_DETAIL : UiStrings.Key.TS_STEP_LOGIN_DESC);
+            ui.tsAction = s.get(in.origin ? UiStrings.Key.ACTION_SIGN_IN : UiStrings.Key.TS_STEP_LOGIN_ACTION);
             ui.tsPrimary = true;
             ui.tsRun = new Action(Act.OPEN_TAILSCALE, authUrl);
+        } else if (in.origin) {
+            ui.tsState = hasStartError ? TODO : WAITING;
+            if (hasStartError) {
+                ui.tsDesc = s.get(UiStrings.Key.ORIGIN_START_ERROR);
+                ui.tsAction = s.get(UiStrings.Key.TS_STEP_START_ERROR_ACTION);
+                ui.tsPrimary = true;
+                ui.tsRun = new Action(Act.OPEN_SETTINGS);
+            } else {
+                ui.tsSubProgress = s.get(st.mcpUrl.isEmpty()
+                        ? UiStrings.Key.ORIGIN_CONNECTING : UiStrings.Key.BANNER_STARTING_LISTENER_TITLE);
+            }
         } else if (needsFunnel && tailnetOnly) {
             ui.tsState = TODO;
             ui.tsDesc = s.get(UiStrings.Key.TS_STEP_TAILNET_DNS_DESC);
@@ -324,18 +337,19 @@ final class MainUi {
             ui.statusButton(s.get(UiStrings.Key.ACTION_PAUSE), false, new Action(Act.TOGGLE_PAUSE));
         } else if (live) {
             ui.banner(Tone.GREEN, false, Tone.GREEN, Tone.GREEN);
-            ui.statusTitle = s.get(UiStrings.Key.BANNER_LIVE_TITLE, modeLabel);
+            ui.statusTitle = in.origin ? s.get(UiStrings.Key.ORIGIN_READY)
+                    : s.get(UiStrings.Key.BANNER_LIVE_TITLE, modeLabel);
             String clientSummary = clients < 0 ? s.get(UiStrings.Key.BANNER_CLIENTS_CHECKING)
                     : (clients == 0 ? s.get(UiStrings.Key.BANNER_CLIENTS_NONE)
                             : s.plural(UiStrings.PluralKey.BANNER_CLIENTS_COUNT, clients, clients));
-            ui.statusDetail = s.get(UiStrings.Key.BANNER_LIVE_DETAIL, clientSummary);
+            ui.statusDetail = s.get(in.origin ? UiStrings.Key.ORIGIN_DETAIL : UiStrings.Key.BANNER_LIVE_DETAIL, clientSummary);
             ui.statusButton(s.get(UiStrings.Key.ACTION_PAUSE), false, new Action(Act.TOGGLE_PAUSE));
         } else if (needsLogin) {
             ui.banner(Tone.AMBER, false, Tone.AMBER, Tone.AMBER);
-            ui.statusTitle = s.get(st.tsKeyExpired
+            ui.statusTitle = s.get(in.origin ? UiStrings.Key.ORIGIN_LOGIN : st.tsKeyExpired
                     ? UiStrings.Key.BANNER_KEY_EXPIRED_TITLE
                     : UiStrings.Key.BANNER_LOGIN_TITLE);
-            ui.statusDetail = s.get(st.tsKeyExpired
+            ui.statusDetail = s.get(in.origin ? UiStrings.Key.ORIGIN_LOGIN_DETAIL : st.tsKeyExpired
                     ? UiStrings.Key.BANNER_KEY_EXPIRED_DETAIL
                     : UiStrings.Key.BANNER_LOGIN_DETAIL);
             ui.statusButton(s.get(UiStrings.Key.ACTION_SIGN_IN), true, new Action(Act.OPEN_TAILSCALE, authUrl));
@@ -351,7 +365,7 @@ final class MainUi {
         } else if (hasStartError) {
             ui.banner(Tone.AMBER, false, Tone.AMBER, Tone.AMBER);
             ui.statusTitle = s.get(UiStrings.Key.BANNER_START_ERROR_TITLE);
-            ui.statusDetail = startErrorDesc(tsStartError, s);
+            ui.statusDetail = in.origin ? s.get(UiStrings.Key.ORIGIN_START_ERROR) : startErrorDesc(tsStartError, s);
             ui.statusButton(s.get(UiStrings.Key.TAB_SETTINGS), true, new Action(Act.OPEN_SETTINGS));
         } else if (st.certProvisioning) {
             if (!st.certError.isEmpty()) {
@@ -370,7 +384,7 @@ final class MainUi {
             ui.banner(Tone.PLAIN, true, Tone.DIM, Tone.PLAIN);
             ui.statusTitle = s.get(!st.mcpUrl.isEmpty()
                     ? UiStrings.Key.BANNER_STARTING_LISTENER_TITLE
-                    : UiStrings.Key.BANNER_CONNECTING_TITLE);
+                    : in.origin ? UiStrings.Key.ORIGIN_CONNECTING : UiStrings.Key.BANNER_CONNECTING_TITLE);
             ui.statusDetail = lastStatus;
             ui.statusButton(s.get(paused ? UiStrings.Key.ACTION_RESUME : UiStrings.Key.ACTION_PAUSE),
                     paused, new Action(Act.TOGGLE_PAUSE));
@@ -415,8 +429,8 @@ final class MainUi {
             ui.warningText = days <= 1
                     ? s.get(UiStrings.Key.WARNING_KEY_EXPIRES_24H)
                     : s.plural(UiStrings.PluralKey.WARNING_KEY_EXPIRES_DAYS, days, days);
-            ui.warningAction = s.get(UiStrings.Key.ACTION_CONSOLE);
-            ui.warningRun = new Action(Act.OPEN_WEB, MACHINES_SETTINGS_URL);
+            ui.warningAction = s.get(in.origin ? UiStrings.Key.TAB_SETTINGS : UiStrings.Key.ACTION_CONSOLE);
+            ui.warningRun = in.origin ? new Action(Act.OPEN_SETTINGS) : new Action(Act.OPEN_WEB, MACHINES_SETTINGS_URL);
         } else if (!st.recentBackgroundKillNotice.isEmpty()) {
             ui.warningVisible = true;
             ui.warningText = UiStrings.XmlLoader.localizeBgKillNotice(st.recentBackgroundKillNotice, s);

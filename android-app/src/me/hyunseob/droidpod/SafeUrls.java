@@ -32,6 +32,19 @@ final class SafeUrls {
         }
     }
 
+    // A custom login server is never accepted on a stock build. On an origin
+    // build, only the exact pinned registration path and a base64url ID are valid.
+    static boolean isLogin(String url) {
+        if (!BuildProfile.ORIGIN) return isTailscale(url);
+        if (url == null || url.length() > 2048) return false;
+        String prefix = BuildProfile.CONTROL_URL + "/register/";
+        return url.startsWith(prefix) && url.substring(prefix.length()).matches("[A-Za-z0-9_-]+");
+    }
+
+    static String loginOrEmpty(String url) {
+        return isLogin(url) ? url : "";
+    }
+
     /** The link, or an empty string when it is not one the app may open. */
     static String tailscaleOrEmpty(String url) {
         return isTailscale(url) ? url : "";

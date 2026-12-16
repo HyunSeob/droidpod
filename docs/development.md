@@ -22,6 +22,10 @@ Android phone ── one APK (me.hyunseob.droidpod)
         └─ NotificationBridgeService   live notifications, inline (RemoteInput) replies, webhook push
 ```
 
+The optional [Headscale origin build](headscale.md) replaces the Funnel edge and on-device ACME
+with an HTTPS reverse proxy on a trusted tailnet peer. OAuth, MCP and the Android bridge still run
+on the phone.
+
 ## Android tests
 
 From the repository root, run `./android-app/test.sh` for JVM and local link tests.

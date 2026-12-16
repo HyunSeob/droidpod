@@ -42,6 +42,14 @@
     <string name="setup_continue_without_all">暂不授予全部权限并继续 →</string>
 
     <!-- Tailscale Step (shared by Setup and Settings System Checks) -->
+    <string name="mode_origin">Headscale 源站</string>
+    <string name="origin_login">需要登录 Headscale</string>
+    <string name="origin_login_detail">在设置中显示的 Headscale 服务器上注册此手机。</string>
+    <string name="origin_start_error">无法连接到 Headscale。请在设置中检查服务器后重新注册。</string>
+    <string name="origin_connecting">正在连接 Headscale…</string>
+    <string name="origin_ready">私有 MCP 服务已就绪</string>
+    <string name="origin_detail">%1$s · 未验证外部连接</string>
+    <string name="settings_origin_hint">Headscale · %1$s\n外部 MCP 地址 · %2$s\n此版本使用私有服务。请另行验证 HTTPS 隧道。</string>
     <string name="ts_step_title_funnel">Tailscale 与 Funnel</string>
     <string name="ts_step_title_tailnet">Tailscale（仅 Tailnet）</string>
     <string name="ts_step_login_desc">登录以将此设备加入你的 Tailscale Tailnet。若登录失败（例如 IPv6 地址错误），请检查管理控制台或在设置中重置 Tailscale 节点。</string>

@@ -132,8 +132,10 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   certificate puts `droidpod.<your-tailnet>.ts.net` in public Certificate Transparency logs. Authentication
   is what protects it, not obscurity. Without a token, `/health` reveals only
   `{"ok":true,"service":"droidpod"}`. Tailnet Only mode removes the public listener.
-- **TLS ends on the phone.** Tailscale's Funnel servers relay the encrypted stream and do not hold the
-  certificate key. No DroidPod server exists; nothing is sent to the author.
+- **TLS ends on the phone in the standard APK.** Tailscale's Funnel servers relay the encrypted stream and do
+  not hold the certificate key. The optional [Headscale origin build](headscale.md) delegates TLS to your
+  HTTPS proxy. That proxy and its operators can see the pairing code, tokens and phone data. Use it only
+  with infrastructure you trust. Neither configuration sends data to the author.
 - **A webhook sends notification content off the phone,** to the URL you configured and nowhere else. It is
   off until you enter a URL. See [Notification webhook](webhook.md) for exactly what is sent.
 - **Tokens** live in the app's private storage, as SHA-256 hashes: the state file holds nothing that can be

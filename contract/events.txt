@@ -11,6 +11,7 @@ CONTROL_LISTENING= | ignores | CONTROL_LISTENING=127.0.0.1:18788
 MCP_URL= | handles | MCP_URL=https://pixel.tail1234.ts.net/mcp
 READY Funnel listening on | handles | READY Funnel listening on https://pixel.tail1234.ts.net/mcp
 READY Tailnet-only listening on | handles | READY Tailnet-only listening on https://pixel.tail1234.ts.net/mcp
+READY Origin listening on | handles | READY Origin listening on https://mcp.example.org/mcp
 FUNNEL_LISTENING | handles | FUNNEL_LISTENING
 FUNNEL_ERROR= | handles | FUNNEL_ERROR=Funnel is not enabled for this tailnet
 FUNNEL_HELP_URL= | handles | FUNNEL_HELP_URL=https://login.tailscale.com/f/funnel?node=nABCDEF

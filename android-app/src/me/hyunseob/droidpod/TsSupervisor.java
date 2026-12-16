@@ -54,7 +54,7 @@ final class TsSupervisor {
                         BridgeService.sleepMs(5000);
                         continue;
                     }
-                    File stateDir = new File(svc.getFilesDir(), "tsnet-state");
+                    File stateDir = new File(svc.getFilesDir(), Prefs.TS_STATE_DIR);
                     if (Prefs.isPendingTsReset(svc)) {
                         boolean authCleared = svc.getSharedPreferences(Prefs.PREFS, Context.MODE_PRIVATE)
                                 .edit().remove(Prefs.KEY_AUTHKEY).commit();
@@ -78,7 +78,6 @@ final class TsSupervisor {
 
                     SharedPreferences sp = svc.getSharedPreferences(Prefs.PREFS, Context.MODE_PRIVATE);
                     String hostname = sp.getString(Prefs.KEY_HOSTNAME, Prefs.DEFAULT_HOSTNAME);
-                    String authKey = sp.getString(Prefs.KEY_AUTHKEY, "");
                     String mode = Prefs.networkMode(svc);
 
                     ProcessBuilder pb = new ProcessBuilder(bin.getAbsolutePath());
@@ -105,8 +104,22 @@ final class TsSupervisor {
                     synchronized (networkPushLock) {
                         lastPushedNetworkKey = netSnap.key();
                     }
-                    if (authKey != null && !authKey.isEmpty()) {
-                        env.put("TS_AUTHKEY", authKey);
+                    // An origin APK has a fixed trust boundary. Never reuse a key from
+                    // an older installation, launcher intent or inherited environment.
+                    env.remove("TS_AUTHKEY");
+                    if (BuildProfile.ORIGIN) {
+                        // tsnet sends its own logs before the app's URL filter runs.
+                        // Headscale registration links must stay on the phone.
+                        env.put("TS_NO_LOGS_NO_SUPPORT", "true");
+                        env.put("TS_CONTROL_URL", BuildProfile.CONTROL_URL);
+                        env.put("TS_PUBLIC_ORIGIN", BuildProfile.PUBLIC_ORIGIN);
+                        env.put("TS_PROXY_IP", BuildProfile.PROXY_IP);
+                    } else {
+                        env.remove("TS_CONTROL_URL");
+                        env.remove("TS_PUBLIC_ORIGIN");
+                        env.remove("TS_PROXY_IP");
+                        String authKey = sp.getString(Prefs.KEY_AUTHKEY, "");
+                        if (authKey != null && !authKey.isEmpty()) env.put("TS_AUTHKEY", authKey);
                     }
 
                     BridgeState.update(bs -> {
@@ -139,7 +152,9 @@ final class TsSupervisor {
                             // so only tagged lines can change any state.
                             if (line.startsWith(EVENT_PREFIX)) {
                                 String event = line.substring(EVENT_PREFIX.length());
-                                Log.i(TAG, "[tsfunnel] " + event);
+                                if (!event.startsWith("TS_LOGIN_URL=") && !event.startsWith("TS_NEEDS_LOGIN=")) {
+                                    Log.i(TAG, "[tsfunnel] " + event);
+                                }
                                 svc.handleTsEvent(event);
                             } else {
                                 Log.i(TAG, "[tsfunnel] " + line);

@@ -92,7 +92,7 @@ final class ControlClient {
             }
             JSONObject activity = st.optJSONObject("activity");
             JSONObject ts = st.optJSONObject("tailscale");
-            String runtimeAuthUrl = ts == null ? "" : SafeUrls.tailscaleOrEmpty(ts.optString("auth_url", "").trim());
+            String runtimeAuthUrl = ts == null ? "" : SafeUrls.loginOrEmpty(ts.optString("auth_url", "").trim());
             final String line = hookLine;
             final boolean ok = hookOk;
             // One answer, one change: a reader never sees the clients of this

@@ -226,6 +226,18 @@ final class MainUiTest {
         Check.that(!MainUi.of(in).needRestricted, "before Android 13 there is no restricted-settings help");
 
         in = inputs(bs -> bs.funnelReady = true);
+        in.listenerOk = false;
+        in.listenerGranted = true;
+        ui = MainUi.of(in);
+        Check.eq("Setup incomplete · 4/5 ready", ui.warningText, "a listener that is not connected is not ready");
+        Check.eq("Notification access not connected", ui.missingChecks.get(0).label, "and is named as not connected");
+        Check.that(!ui.needRestricted, "access is granted already, so there is no restricted-settings help");
+        in.listenerGranted = false;
+        ui = MainUi.of(in);
+        Check.eq("Notification access", ui.missingChecks.get(0).label, "unlike access that is off");
+        Check.that(ui.needRestricted, "which may need the restricted-settings help");
+
+        in = inputs(bs -> bs.funnelReady = true);
         in.setupCompletedOnce = false;
         in.manualSetupStep = 3;
         ui = MainUi.of(in);

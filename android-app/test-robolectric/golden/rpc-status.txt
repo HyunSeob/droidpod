@@ -289,7 +289,7 @@
   [{"code":"battery_optimization_active","user_action":"Set DroidPod battery usage to Unrestricted under Settings > Apps > DroidPod > Battery so Android does not stop it in the background."}]
   [{"code":"post_notifications_denied","user_action":"Allow notifications for DroidPod under Settings > Apps > DroidPod > Notifications so the foreground service status stays visible."}]
 == status issues, granted but not connected
-  [{"code":"notification_listener_unbound","user_action":"Notification access is granted for DroidPod, but Android has not connected the listener. Turn Notification access for DroidPod off and on again under Settings > Notifications > Notification access."}]
+  [{"code":"notification_listener_unbound","user_action":"Notification access is granted for DroidPod, but Android has not connected the listener. Right after an update this can take a moment. If it stays, turn Notification access for DroidPod off and on again under Settings > Notifications > Notification access."}]
 == status issues, revoked but still connected
   []
 == status issues, expiring soon without a date

@@ -38,7 +38,7 @@ final class StatusIssues {
         }
         if (!notifListenerEnabled && notifListenerGranted) {
             issues.add(new Issue("notification_listener_unbound",
-                    "Notification access is granted for DroidPod, but Android has not connected the listener. Turn Notification access for DroidPod off and on again under Settings > Notifications > Notification access."));
+                    "Notification access is granted for DroidPod, but Android has not connected the listener. Right after an update this can take a moment. If it stays, turn Notification access for DroidPod off and on again under Settings > Notifications > Notification access."));
         } else if (!notifListenerEnabled) {
             issues.add(new Issue("notification_listener_disabled",
                     "Enable Notification access for DroidPod under Settings > Notifications > Notification access."));

@@ -160,17 +160,22 @@ ScrollView
 +           Button "Open Notification Access" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=20,0,20,0 top=12 tappable
 > tap "Open Notification Access"
   opens: android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
-> android: notifications allowed, accessibility service on, notification access on, battery optimized
-== notification access on (changes)
-            Text "Finish setup" color=#FFF1F3F5 size=18
--           Text "2 of 5 ready" color=#FF9AA4B0 size=13
-+           Text "3 of 5 ready" color=#FF9AA4B0 size=13
-  ...
+> android: notification access on, but the listener is not connected
+== notification access is on but not connected yet (changes)
           Text "Complete these steps once to turn this phone into a standalone MCP server." color=#FF9AA4B0 size=13 top=4
 -         LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=14,12,14,14 top=14
 -           Text "Allow restricted settings first (Android 13+)" color=#FFF0B072 size=14
 -           Text "Android blocks Accessibility and Notification access for sideloaded apps. Open App info → top-right ⋮ menu → Allow restricted settings. If missing, try switching Accessibility on once and return." color=#FFF1F3F5 size=12 top=4
 -           Button "Open App Info" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
+  ...
+              Text "Notification access" color=#FFF1F3F5 size=14
+-           Text "Lets agents read incoming notifications and send inline replies. Turn on DroidPod Notifications." color=#FF9AA4B0 size=13 top=8
++           Text "Notification access is on, but Android has not connected DroidPod yet. If this stays, turn DroidPod Notifications off and on again." color=#FF9AA4B0 size=13 top=8
+> android: notifications allowed, accessibility service on, notification access on, battery optimized
+== notification access on (changes)
+            Text "Finish setup" color=#FFF1F3F5 size=18
+-           Text "2 of 5 ready" color=#FF9AA4B0 size=13
++           Text "3 of 5 ready" color=#FF9AA4B0 size=13
   ...
               Text "Accessibility service" color=#FF9AA4B0 size=14
 +         LinearLayout bg=#00000000 pad=16,6,16,6 top=10
@@ -180,7 +185,7 @@ ScrollView
   ...
               Text "" color=#B3FFFFFF size=11 bg=#00000000 stroke=#FF3FB950/2
 -             Text "Notification access" color=#FFF1F3F5 size=14
--           Text "Lets agents read incoming notifications and send inline replies. Turn on DroidPod Notifications." color=#FF9AA4B0 size=13 top=8
+-           Text "Notification access is on, but Android has not connected DroidPod yet. If this stays, turn DroidPod Notifications off and on again." color=#FF9AA4B0 size=13 top=8
 -           Button "Open Notification Access" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=20,0,20,0 top=12 tappable
 -         LinearLayout bg=#00000000 pad=16,6,16,6 top=10
 -           LinearLayout tappable

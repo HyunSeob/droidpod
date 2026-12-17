@@ -103,6 +103,14 @@ final class Screen {
         return refresh();
     }
 
+    /** Notification access is on in system settings, but Android has not connected the listener. */
+    Screen listenerNotConnected() {
+        log.step("android: notification access on, but the listener is not connected");
+        NotificationBridgeService.instance = null;
+        TestApp.setListenerGranted(true);
+        return refresh();
+    }
+
     /** Moves the device clock forward, then refreshes. */
     Screen advance(long seconds) {
         log.step("time: " + seconds + " seconds later");

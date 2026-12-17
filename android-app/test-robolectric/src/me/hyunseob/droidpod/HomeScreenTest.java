@@ -166,6 +166,9 @@ public class HomeScreenTest {
         s.tap("Accessibility service");
         s.tap("Notification access");
         s.allow(true, true, true, true).show("all restored");
+        s.listenerNotConnected().show("notification access is on but not connected");
+        s.tap("Notification access not connected");
+        s.allow(true, true, true, true).show("connected again");
 
         long now = System.currentTimeMillis() / 1000L;
         s.state("the node key expires in under three days", e -> {

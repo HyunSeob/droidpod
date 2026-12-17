@@ -206,6 +206,62 @@ ScrollView
 -                 Text "✓" color=#FFFFFFFF size=11 bg=#FF1F7A31
 -                 Text "Tailscale & Funnel" color=#FF9AA4B0 size=14
 +             Text "5/5 ready · Show" color=#FF56D364 size=13
+> android: notification access on, but the listener is not connected
+== notification access is on but not connected (changes)
+              Text "System checks" color=#FFF1F3F5 size=16
+-             Text "5/5 ready · Show" color=#FF56D364 size=13
++             Text "4/5 ready · Hide" color=#FFF0B072 size=13
++           LinearLayout
++             LinearLayout bg=#00000000 pad=16,6,16,6 top=10
++               LinearLayout
++                 Text "✓" color=#FFFFFFFF size=11 bg=#FF1F7A31
++                 Text "Notifications" color=#FF9AA4B0 size=14
++             LinearLayout bg=#00000000 pad=16,6,16,6 top=10
++               LinearLayout
++                 Text "✓" color=#FFFFFFFF size=11 bg=#FF1F7A31
++                 Text "Accessibility service" color=#FF9AA4B0 size=14
++             LinearLayout bg=#FF1C2026 stroke=#FF353D47/1 pad=16,14,16,16 top=10
++               LinearLayout
++                 Text "" color=#FFFFFFFF size=11 bg=#00000000 stroke=#FF3FB950/2
++                 Text "Notification access" color=#FFF1F3F5 size=14
++               Text "Notification access is on, but Android has not connected DroidPod yet. If this stays, turn DroidPod Notifications off and on again." color=#FF9AA4B0 size=13 top=8
++               Button "Open Settings" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=20,0,20,0 top=12 tappable
++             LinearLayout bg=#00000000 pad=16,6,16,6 top=10
++               LinearLayout
++                 Text "✓" color=#FFFFFFFF size=11 bg=#FF1F7A31
++                 Text "Battery optimization" color=#FF9AA4B0 size=14
++             LinearLayout bg=#00000000 pad=16,6,16,6 top=10
++               LinearLayout
++                 Text "✓" color=#FFFFFFFF size=11 bg=#FF1F7A31
++                 Text "Tailscale & Funnel" color=#FF9AA4B0 size=14
+> android: notifications allowed, accessibility service on, notification access on, battery unrestricted
+== connected again (changes)
+              Text "System checks" color=#FFF1F3F5 size=16
+-             Text "4/5 ready · Hide" color=#FFF0B072 size=13
+-           LinearLayout
+-             LinearLayout bg=#00000000 pad=16,6,16,6 top=10
+-               LinearLayout
+-                 Text "✓" color=#FFFFFFFF size=11 bg=#FF1F7A31
+-                 Text "Notifications" color=#FF9AA4B0 size=14
+-             LinearLayout bg=#00000000 pad=16,6,16,6 top=10
+-               LinearLayout
+-                 Text "✓" color=#FFFFFFFF size=11 bg=#FF1F7A31
+-                 Text "Accessibility service" color=#FF9AA4B0 size=14
+-             LinearLayout bg=#FF1C2026 stroke=#FF353D47/1 pad=16,14,16,16 top=10
+-               LinearLayout
+-                 Text "" color=#FFFFFFFF size=11 bg=#00000000 stroke=#FF3FB950/2
+-                 Text "Notification access" color=#FFF1F3F5 size=14
+-               Text "Notification access is on, but Android has not connected DroidPod yet. If this stays, turn DroidPod Notifications off and on again." color=#FF9AA4B0 size=13 top=8
+-               Button "Open Settings" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=20,0,20,0 top=12 tappable
+-             LinearLayout bg=#00000000 pad=16,6,16,6 top=10
+-               LinearLayout
+-                 Text "✓" color=#FFFFFFFF size=11 bg=#FF1F7A31
+-                 Text "Battery optimization" color=#FF9AA4B0 size=14
+-             LinearLayout bg=#00000000 pad=16,6,16,6 top=10
+-               LinearLayout
+-                 Text "✓" color=#FFFFFFFF size=11 bg=#FF1F7A31
+-                 Text "Tailscale & Funnel" color=#FF9AA4B0 size=14
++             Text "5/5 ready · Show" color=#FF56D364 size=13
 > tap "Public Funnel"
 == the mode that is already on (changes)
 (nothing changed)

@@ -131,6 +131,30 @@ ScrollView
 -             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
 -               Text "Battery optimization" color=#FFF1F3F5 size=13
 -               Text "Allow" color=#FF6CB6FF size=13
+> android: notification access on, but the listener is not connected
+== notification access is on but not connected (changes)
+            Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++         LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
++           LinearLayout
++             Text "Setup incomplete · 4/5 ready" color=#FFF0B072 size=13
++             Button "Checks" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++           LinearLayout top=8
++             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 tappable
++               Text "Notification access not connected" color=#FFF1F3F5 size=13
++               Text "Open" color=#FF6CB6FF size=13
+> tap "Notification access not connected"
+  opens: android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+> android: notifications allowed, accessibility service on, notification access on, battery unrestricted
+== connected again (changes)
+            Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+-         LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
+-           LinearLayout
+-             Text "Setup incomplete · 4/5 ready" color=#FFF0B072 size=13
+-             Button "Checks" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+-           LinearLayout top=8
+-             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 tappable
+-               Text "Notification access not connected" color=#FFF1F3F5 size=13
+-               Text "Open" color=#FF6CB6FF size=13
 > state: the node key expires in under three days
   state tsKeyExpiryAt: 0 -> now+4260min
   state tsKeyExpiringSoon: false -> true

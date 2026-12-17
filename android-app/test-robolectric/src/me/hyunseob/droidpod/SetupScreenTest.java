@@ -32,6 +32,7 @@ public class SetupScreenTest {
         s.tap("Notifications").show("a finished step does not open");
         s.allow(true, true, false, false).show("accessibility service on");
         s.tap("Open Notification Access");
+        s.listenerNotConnected().show("notification access is on but not connected yet");
         s.allow(true, true, true, false).show("notification access on");
         s.tap("Allow Background Use");
         s.allow(true, true, true, true).show("battery unrestricted: only Tailscale is left");

@@ -489,8 +489,9 @@ final class RpcDispatcher {
             if (ns == null) {
                 if (NotificationBridgeService.isGranted(ctx)) {
                     String msg = "Notification access is granted for DroidPod, but Android has not "
-                            + "connected the listener. Turn Notification access for DroidPod off "
-                            + "and on again on the phone.";
+                            + "connected the listener. Right after an update this can take a moment. "
+                            + "If it stays, turn Notification access for DroidPod off and on again "
+                            + "on the phone.";
                     throw reply ? BridgeException.notSent("notification_listener_unbound", msg)
                             : BridgeException.failed("notification_listener_unbound", msg);
                 }

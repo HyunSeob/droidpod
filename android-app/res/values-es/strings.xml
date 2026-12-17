@@ -33,7 +33,7 @@
     <string name="setup_step_notification_access_title">Acceso a notificaciones</string>
     <string name="setup_step_notification_access_desc">Permite que los agentes lean las notificaciones entrantes y respondan desde ellas. Activa Notificaciones de DroidPod.</string>
     <string name="setup_step_notification_access_unbound_title">Acceso a notificaciones sin conectar</string>
-    <string name="setup_step_notification_access_unbound_desc">El acceso a notificaciones está activado, pero Android aún no ha conectado DroidPod. Desactiva y vuelve a activar las notificaciones de DroidPod.</string>
+    <string name="setup_step_notification_access_unbound_desc">El acceso a notificaciones está activado, pero Android aún no ha conectado DroidPod. Si sigue así, desactiva y vuelve a activar Notificaciones de DroidPod.</string>
     <string name="setup_step_notification_access_action">Abrir acceso a notificaciones</string>
 
     <string name="setup_step_battery_title">Optimización de batería</string>

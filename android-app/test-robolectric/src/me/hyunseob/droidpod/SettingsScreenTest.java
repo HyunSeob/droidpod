@@ -37,6 +37,8 @@ public class SettingsScreenTest {
         s.tap("System checks").show("checks closed");
         s.allow(true, false, true, false).show("two checks fail: they open by themselves");
         s.allow(true, true, true, true).show("and close again");
+        s.listenerNotConnected().show("notification access is on but not connected");
+        s.allow(true, true, true, true).show("connected again");
 
         s.tap("Public Funnel").show("the mode that is already on");
         s.tap("Tailnet Only").show("Tailnet Only");

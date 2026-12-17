@@ -95,7 +95,7 @@ final class MainUi {
         boolean notifOk;
         boolean accessOk;
         boolean listenerOk;
-        /** Access granted but Android has not connected the listener yet. */
+        /** Access is granted in system settings, whether or not Android has connected the listener. */
         boolean listenerGranted;
         boolean batteryOk;
         boolean setupCompletedOnce;

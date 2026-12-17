@@ -181,6 +181,8 @@ no editable field, try `phone_type` with `{"text":"你好","ime_fallback":true}`
 candidate, an ambiguous window or a missing session keeps the usual `no_focused_field` result.
 
 - `method: "ime_direct"` requires one active, input-focused app window matching the keyboard's editor.
+  Another app window, such as the other half of a split screen, is allowed only when it belongs to a
+  different app and is neither active nor focused.
   It accepts ordinary text editors only. It rejects passwords and requires a text argument.
   To submit an existing draft without editing, inspect the draft and tap the app's action button.
 - The editor must report its text and confirm the selection. An editor that does not say where its

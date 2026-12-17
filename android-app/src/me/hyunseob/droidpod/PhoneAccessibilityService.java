@@ -2842,7 +2842,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
-    /** Never use the remembered foreground package as evidence of an input target. */
+    /**
+     * Never use the remembered foreground package as evidence of an input target.
+     *
+     * <p>The editor names its package, not its window. For direct input another app window,
+     * such as the other half of a split screen, is allowed only when it is neither active
+     * nor focused and shows a different package: a second window of the same app, or one
+     * whose package cannot be read, could hold the editor.
+     */
     private boolean editorWindow(ImeEditor e, int windowId, boolean direct) throws BridgeException {
         guardEditor(e);
         if (e.pkg == null || e.pkg.isEmpty() || windowId < 0 || currentEditor != e) return false;
@@ -2856,11 +2863,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         || !e.pkg.equals(windowPackage(w)) || (direct && !w.isActive())) return false;
                 found = true;
             } else if (w.isFocused() || (direct && (w.isActive()
-                    || w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION))) {
+                    || (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
+                    && !otherPackage(w, e.pkg))))) {
                 return false;
             }
         }
         return found;
+    }
+
+    private static boolean otherPackage(AccessibilityWindowInfo w, String pkg) {
+        String own = windowPackage(w);
+        return own != null && !own.isEmpty() && !own.equals(pkg);
     }
 
     private void checkEditor(ImeEditor e, int windowId, AccessibilityNodeInfo target, long deadline, boolean submitting)

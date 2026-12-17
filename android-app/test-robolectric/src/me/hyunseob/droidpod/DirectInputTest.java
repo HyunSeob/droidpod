@@ -364,6 +364,47 @@ public class DirectInputTest {
         assertEquals(0, connection.reads);
     }
 
+    @Test @Config(sdk = {33, 35}) public void splitScreenWithAnotherApp() throws Exception {
+        request.put("submit", false);
+        windows(true, false);
+        AccessibilityWindowInfo other = a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Other",
+                new Rect(0, 0, 320, 150), Node.of("com.example.other", "Canvas", 0, 0, 320, 150));
+        JSONObject result = type();
+        assertEquals(result.toString(), "ime_direct", result.optString("method"));
+        assertTrue(result.getBoolean("value_matches"));
+        assertEquals(TEXT, connection.value);
+
+        connection = new FakeConnection();
+        bind(APP, InputType.TYPE_CLASS_TEXT, SEARCH);
+        shadowOf(other).setActive(true);
+        refused("no_focused_field");
+        shadowOf(other).setActive(false);
+        shadowOf(other).setFocused(true);
+        refused("no_focused_field");
+    }
+
+    @Test public void splitScreenNeedsTheOtherWindowsPackage() throws Exception {
+        // A window whose package cannot be read, then a second window of the editor's app.
+        Node unnamed = Node.of(null, "Canvas", 0, 0, 320, 150);
+        for (Node half : new Node[] {unnamed, Node.of(APP, "Canvas", 0, 0, 320, 150)}) {
+            windows(true, false);
+            a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Other", new Rect(0, 0, 320, 150), half);
+            refused("no_focused_field");
+        }
+        windows(true, false);
+        a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Other", new Rect(0, 0, 320, 150), null);
+        refused("no_focused_field");
+        assertEquals(0, connection.reads);
+    }
+
+    @Test public void splitScreenWithAProtectedApp() throws Exception {
+        windows(true, false);
+        a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Vault", new Rect(0, 0, 320, 150),
+                Node.of("com.x8bit.bitwarden", "Canvas", 0, 0, 320, 150));
+        refused("blocked_app");
+        assertEquals(0, connection.reads);
+    }
+
     @Test public void guardsPrecedeAnyRead() throws Exception {
         bind(BridgeService.PACKAGE, 1, SEARCH);
         refused("protected_ui");

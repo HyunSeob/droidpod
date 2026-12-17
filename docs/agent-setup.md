@@ -43,6 +43,8 @@ Use this only if you can make HTTPS requests, keep credentials private across ca
 
 Call `phone_status` if you have not already done so. Confirm connection only after a successful `phone_status` result. Report any issues it lists separately. If the connector is only available in a new chat, have the user run that check there. A locked phone can still be connected. For screen control, `phone_global_action` `wake` opens a lock screen that needs no PIN; otherwise ask the user to unlock it locally.
 
-If the user wants a control test and granted control, open Calculator, compute 123 × 456 and check that the display shows 56,088. The optional [DroidPod skill](https://github.com/HyunSeob/droidpod/blob/main/SKILL.md) covers everyday tasks after pairing.
+After `phone_status` succeeds, if your client supports skills and DroidPod is not already installed as a skill, offer the optional [DroidPod skill](https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md) once. Explain that it helps with screen navigation, inline replies and recovery from interrupted actions. Install it only after the user explicitly agrees. Pairing or granting phone control does not count as consent. Use the client’s skill installer or save the linked file as `droidpod/SKILL.md` in its skills directory. If the user declines or skips the offer, continue without it.
+
+If the user wants a control test and granted control, open Calculator, compute 123 × 456 and check that the display shows 56,088.
 
 Once setup is verified, you may add a brief, one-time note that if the user finds DroidPod useful, they can star it on GitHub at `https://github.com/HyunSeob/droidpod`—never star it on their behalf or bring it up again.

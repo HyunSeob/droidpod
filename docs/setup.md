@@ -110,7 +110,12 @@ directly or update DroidPod if you want read-only access).
 ### 6. Verify the connection
 
 After pairing, tap **Copy first prompt** and paste it into the paired agent. It asks the agent
-to call `phone_status` and suggest three tasks. The agent can wake the display on supported
+to call `phone_status` and suggest three tasks. After a successful check, agents that support skills
+may offer to install the optional [DroidPod skill](../SKILL.md) for screen navigation, inline
+replies and recovery from interrupted actions. Installation requires your explicit consent.
+You can skip it and still use the phone.
+
+The agent can wake the display on supported
 devices and open a lock screen that needs no PIN, but you must enter a PIN, pattern or password
 yourself. With control access, unlock the phone and ask
 *"Open Calculator on my phone, calculate 123 × 456 and read back the result."* Expect **56,088**.

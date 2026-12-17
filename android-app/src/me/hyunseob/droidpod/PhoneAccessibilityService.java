@@ -747,7 +747,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * A keyguard that asks for no credential can still be swiped away, so
      * coordinate swipes pass allowInsecureKeyguard.
      */
-    private void guardInput(boolean allowInsecureKeyguard) throws BridgeException {
+    void guardInput(boolean allowInsecureKeyguard) throws BridgeException {
         if (!isScreenOn()) {
             throw BridgeException.notSent("screen_off", "The screen is off.");
         }

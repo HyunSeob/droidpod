@@ -68,6 +68,7 @@ func TestReadOnlyScopeCannotControl(t *testing.T) {
 
 	args := map[string]map[string]any{
 		"phone_click":              {"node_id": "n1"},
+		"phone_clipboard":          {"action": "read"},
 		"phone_type":               {"text": "hello"},
 		"phone_scroll":             {"direction": "down"},
 		"phone_drag":               {"x1": 10, "y1": 20, "x2": 100, "y2": 200},

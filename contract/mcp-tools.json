@@ -220,6 +220,29 @@
         "name": "phone_click"
       },
       {
+        "description": "Read or replace the phone's clipboard text only when requested. Read briefly takes focus on Android 10+ and refuses sensitive clips. Write overwrites the clipboard and may remain in keyboard history. It does not paste.",
+        "inputSchema": {
+          "properties": {
+            "action": {
+              "enum": [
+                "read",
+                "write"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "Required for write only.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        "name": "phone_clipboard"
+      },
+      {
         "description": "Type Unicode text into focused field, node_id, or target selector (put selector keys inside target, never top-level). Replaces unless append:true. Check value_matches; never resend if submit_sent:true; on no_ime_action click Send.",
         "inputSchema": {
           "properties": {

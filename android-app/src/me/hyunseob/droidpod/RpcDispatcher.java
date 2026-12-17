@@ -35,20 +35,21 @@ final class RpcDispatcher {
     /** Where the RPC handler puts the calling client's id among an action's parameters. */
     static final String PARAM_CALLER_ID = "_caller_id";
     private static final Set<String> MUTATING = new HashSet<>(Arrays.asList(
-            "click", "type", "scroll", "drag", "pinch", "key", "global_action", "open_app", "open_url",
+            "click", "type", "clipboard", "scroll", "drag", "pinch", "key", "global_action", "open_app", "open_url",
             "reply_notification", "read_list", "update"));
     private static final Set<String> OVERLAY_ACTIONS = new HashSet<>(Arrays.asList(
-            "get_tree", "screenshot", "wait", "click", "type", "scroll", "drag", "pinch", "key", "global_action",
+            "get_tree", "screenshot", "wait", "click", "type", "clipboard", "scroll", "drag", "pinch", "key", "global_action",
             "open_app", "open_url", "read_list", "update"));
 
     /** Actions that capture or touch whatever is on screen right now. */
     private static final Set<String> SCREEN_INPUTS = new HashSet<>(Arrays.asList(
-            "screenshot", "click", "type", "scroll", "drag", "pinch", "key", "read_list"));
+            "screenshot", "click", "type", "clipboard", "scroll", "drag", "pinch", "key", "read_list"));
     // The condition can clear before the input returns; the original refusal still ends the hold.
     private static final Set<String> HOLD_CANCELLATIONS = new HashSet<>(Arrays.asList(
             "paused", "screen_off", "device_locked", "blocked_app", "protected_ui", "blocked_notification"));
     private static final Set<String> BLOCKED_SCHEMES = new HashSet<>(Arrays.asList(
             "intent", "android-app", "file", "content", "javascript", "data", "about", "blob"));
+    private static final Set<String> CLIPBOARD_KEYS = new HashSet<>(Arrays.asList("action", "text"));
     private static final Set<String> NO_KEYS = java.util.Collections.emptySet();
     private static final Set<String> LIST_APPS_KEYS = new HashSet<>(Arrays.asList("query"));
     private static final Set<String> OPEN_APP_KEYS = new HashSet<>(Arrays.asList(
@@ -534,6 +535,17 @@ final class RpcDispatcher {
         }
         if ("click".equals(action)) {
             return ax.click(p);
+        }
+        if ("clipboard".equals(action)) {
+            PhoneAccessibilityService.rejectUnknownKeys(p, CLIPBOARD_KEYS, true, "phone_clipboard", null);
+            ax.guardInput(false);
+            if ("read".equals(p.opt("action")) && !p.has("text")) {
+                return ClipboardActivity.read(ax, deadline);
+            }
+            if ("write".equals(p.opt("action")) && p.opt("text") instanceof String) {
+                return ClipboardActivity.write(ax, p.getString("text"));
+            }
+            throw BridgeException.notSent("invalid_args", "Use read without text or write with text.");
         }
         if ("type".equals(action)) {
             return ax.typeText(p, deadline);

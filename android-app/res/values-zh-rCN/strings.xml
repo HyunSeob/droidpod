@@ -380,6 +380,7 @@
     <string name="activity_tool_scroll">滚动屏幕</string>
     <string name="activity_tool_drag">拖动屏幕</string>
     <string name="activity_tool_pinch">双指缩放</string>
+    <string name="activity_tool_clipboard">访问了剪贴板</string>
     <string name="activity_tool_key">按下特殊按键</string>
     <string name="activity_tool_global_action">按下系统按键</string>
     <string name="activity_tool_open_app">打开应用</string>

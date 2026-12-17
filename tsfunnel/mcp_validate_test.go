@@ -72,9 +72,9 @@ func TestPhoneTypeRejectsTopLevelSelectorsAndConflicts(t *testing.T) {
 	})
 
 	cases := []struct {
-		name     string
-		args     map[string]any
-		wantSub  string
+		name    string
+		args    map[string]any
+		wantSub string
 	}{
 		{"top-level res_id", map[string]any{"text": "Hello", "res_id": "second"}, "target"},
 		{"top-level hint", map[string]any{"text": "Hello", "hint": "Email"}, "target"},
@@ -198,6 +198,10 @@ func TestOtherToolsRejectUnknownArgs(t *testing.T) {
 		{"phone_pinch", map[string]any{"scale": 2.0, "node_id": 1, "center_x": 10, "center_y": 20}},
 		{"phone_key", map[string]any{"key": "select_all", "repeat": 2}},
 		{"phone_key", map[string]any{"key": "enter", "extra": 1}},
+		{"phone_clipboard", map[string]any{"action": "read", "text": "no"}},
+		{"phone_clipboard", map[string]any{"action": "write"}},
+		{"phone_clipboard", map[string]any{"action": "write", "text": 42}},
+		{"phone_clipboard", map[string]any{"action": "paste"}},
 		{"phone_global_action", map[string]any{"action": "reboot"}},
 		{"phone_open_app", map[string]any{"package": "com.android.chrome"}},
 		{"phone_open_app", map[string]any{"app": "Maps", "timeout_ms": "long"}},

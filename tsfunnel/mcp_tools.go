@@ -28,6 +28,7 @@ var toolActions = map[string]toolSpec{
 	"phone_list_apps":          {"list_apps", false, screenNone, false},
 	"phone_notifications":      {"get_notifications", false, screenNone, false},
 	"phone_click":              {"click", true, screenControl, false},
+	"phone_clipboard":          {"clipboard", true, screenControl, false},
 	"phone_type":               {"type", true, screenControl, false},
 	"phone_scroll":             {"scroll", true, screenControl, false},
 	"phone_drag":               {"drag", true, screenControl, false},
@@ -176,6 +177,14 @@ var mcpTools = []map[string]any{
 			"return_screenshot": returnScreenshotProp,
 			"return_tree":       returnTreeProp,
 			"settle":            settleProp,
+		}),
+	},
+	{
+		"name":        "phone_clipboard",
+		"description": "Read or replace the phone's clipboard text only when requested. Read briefly takes focus on Android 10+ and refuses sensitive clips. Write overwrites the clipboard and may remain in keyboard history. It does not paste.",
+		"inputSchema": schema([]string{"action"}, map[string]any{
+			"action": enumProp("", "read", "write"),
+			"text":   prop("string", "Required for write only."),
 		}),
 	},
 	{

@@ -21,6 +21,7 @@ var (
 		"get_tree":           keySet("format", "only_interactive", "max_nodes", "settle"),
 		"screenshot":         keySet("max_width", "quality", "grid", "grid_step", "center_x", "center_y", "zoom", "coord_space", "screenshot_id", "crop"),
 		"click":              keySet("node_id", "text", "desc", "hint", "text_regex", "res_id", "class", "within", "index", "x", "y", "coord_space", "screenshot_id", "long_click", "double_click", "return_screenshot", "return_tree", "settle"),
+		"clipboard":          keySet("action", "text"),
 		"type":               keySet("text", "node_id", "target", "append", "ime_fallback", "submit", "return_tree", "settle"),
 		"scroll":             keySet("direction", "node_id", "until_text", "exact", "max_scrolls", "x1", "y1", "x2", "y2", "duration_ms", "coord_space", "screenshot_id", "return_tree", "settle"),
 		"drag":               keySet("from_node_id", "from", "x1", "y1", "to_node_id", "to", "x2", "y2", "coord_space", "screenshot_id", "hold_ms", "duration_ms", "return_screenshot", "return_tree", "settle"),
@@ -582,6 +583,19 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 			return "provide node_id, a selector (text, desc, hint, text_regex, res_id, class), or x and y."
 		}
 
+	case "clipboard":
+		switch m["action"] {
+		case "read":
+			if _, ok := m["text"]; ok {
+				return "read does not take text."
+			}
+		case "write":
+			if _, ok := m["text"].(string); !ok {
+				return "write requires a text string."
+			}
+		default:
+			return "action must be read or write."
+		}
 	case "type":
 		if hasExplicitNull(m, "text") {
 			return "text must be a string."

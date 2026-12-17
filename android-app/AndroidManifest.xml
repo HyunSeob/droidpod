@@ -64,6 +64,15 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density"
             android:theme="@style/SeeThrough" />
 
+        <activity
+            android:name=".ClipboardActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density"
+            android:theme="@style/SeeThrough" />
+
         <!-- specialUse, not dataSync: on targetSdk 35+ a dataSync service cannot be
              started from BOOT_COMPLETED and is stopped after 6 hours per day, and
              this server has to come back after a reboot and stay up. -->

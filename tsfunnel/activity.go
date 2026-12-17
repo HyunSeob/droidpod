@@ -121,7 +121,7 @@ var activityCodes = func() map[string]bool {
 	m := map[string]bool{}
 	for _, c := range []string{
 		"accessibility_disabled", "action_timeout", "ambiguous_app", "ambiguous_selector", "app_not_found",
-		"append_unsupported", "approval_denied", "approval_pending", "bad_request", "blocked_app",
+		"append_unsupported", "approval_denied", "approval_pending", "bad_request", "clipboard_protected", "clipboard_unavailable", "blocked_app",
 		"blocked_notification", "blocked_scheme", "bridge_bad_response", "bridge_error", "bridge_interrupted",
 		"bridge_timeout", "bridge_unreachable", "bridge_unverified", "busy", "deep_link_not_allowed",
 		"device_locked", "duplicate_suspected", "gesture_cancelled", "gesture_rejected", "gesture_timeout",

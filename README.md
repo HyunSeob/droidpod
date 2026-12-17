@@ -95,7 +95,7 @@ and help with blocked callbacks, see the [full setup guide](docs/setup.md).
 Paste this into a chat that can read [the agent setup guide](docs/agent-setup.md).
 
 ```text
-Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through DroidPod setup one step at a time. I’ll enter the pairing code only on the consent page. Verify the connection with phone_status.
+Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through DroidPod setup one step at a time. If the connector is missing or fails, check direct HTTPS access and use OAuth Device Flow if you can store tokens privately and call MCP. I’ll enter the pairing code only on the DroidPod consent page. Verify with phone_status. If blocked, tell me which step failed and what to try next.
 ```
 
 </details>

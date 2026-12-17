@@ -13,25 +13,35 @@ Never ask for the six-digit pairing code, credentials, or a screenshot of the pa
 ## Connect the client
 
 1. Use the MCP URL if supplied. Otherwise ask for the URL or the **Device** and **Tailnet** labels under MCP URL. For two single DNS labels, build `https://<device>.<tailnet>.ts.net/mcp`, preserving suffixes like `-1`. Have the user check the address against the phone.
-2. Prefer the client's native Streamable HTTP connector with OAuth PKCE S256. If you cannot add a server yourself, walk the user through [connector settings](https://github.com/HyunSeob/droidpod/blob/main/docs/setup.md#5-connect-a-client).
-3. If handling OAuth directly without a working browser callback, use Device Flow below. If you cannot store tokens privately or call MCP, use a compatible connector instead. Do not ask the user to paste tokens into chat.
+2. Check what this session can do, especially in Pickle and Meta Muse. A missing “Add MCP server” button only rules out that route. A private HTTP client can send MCP JSON-RPC requests directly without preinstalled phone tools. If a native Streamable HTTP connector supports OAuth PKCE S256 and dynamic client registration, use it. If the user needs to add it, show the [connector settings](https://github.com/HyunSeob/droidpod/blob/main/docs/setup.md#5-connect-a-client).
+3. If the connector is missing, asks for a Client ID, or fails before approval, check for direct HTTPS access. The registration response supplies the Client ID. Never use the six-digit phone code as a Client ID or secret. After a blocked callback, check `phone_status` before trying another route.
+4. If permitted, test reachability from the environment that will make the calls. On the confirmed HTTPS origin, GET `/.well-known/oauth-authorization-server` without credentials or redirects. Expect HTTP 200 and JSON with the same issuer origin. This checks discovery only. Only if discovery succeeds and the session also supports private token storage and authenticated MCP calls over HTTPS, follow Device Flow below. A web search or link preview alone cannot do this.
+5. If neither route works, report where setup stopped. Respect access restrictions and user denials. Never claim a request failed if you could not send it.
+
+## When setup stops
+
+Give the last successful step, the failed step, a safe HTTP status or standard error code if available, and one next action. Omit credentials, full URLs, raw responses and private logs.
+
+- **No request sent** — name the missing capability, such as private token storage. Suggest a compatible client from [connector settings](https://github.com/HyunSeob/droidpod/blob/main/docs/setup.md#5-connect-a-client).
+- **Discovery failed** — for DNS errors check the exact hostname including suffixes. For TLS errors check certificate issuance on the phone. For timeouts check LIVE and whether the caller is inside the tailnet. Explain public exposure before suggesting Public Funnel.
+- **Discovery succeeded** — distinguish registration, device authorization, consent, token exchange and MCP errors. If the native connector failed but discovery worked, report both results. On denied consent, stop. If MCP returns an error, check the tool result even when HTTP returned 200.
 
 ## Device Flow for direct HTTP clients (RFC 8628)
 
 Use this only if you can make HTTPS requests, keep credentials private across calls, and use the resulting bearer token with MCP. Do not create a localhost listener. Keep device codes, tokens and secrets out of chat, logs and command output.
 
-1. From the confirmed MCP URL, remove only the trailing `/mcp`. GET `/.well-known/oauth-authorization-server` on that origin. Require the same HTTPS origin for the issuer and endpoints. If `device_authorization_endpoint` is absent, use a native PKCE connector or suggest updating DroidPod.
+1. Use the discovery response above. Require the same confirmed HTTPS origin for all endpoints and verification links. Never follow redirects when sending credentials. If `device_authorization_endpoint` is absent, use a native PKCE connector or suggest updating DroidPod.
 2. POST JSON to `registration_endpoint` with your actual client name, for example
    ```json
    {"client_name":"Dots","grant_types":["urn:ietf:params:oauth:grant-type:device_code","refresh_token"],"token_endpoint_auth_method":"none"}
    ```
 3. POST form-encoded `client_id` and `scope=phone:read phone:control` to `device_authorization_endpoint` (or `scope=phone:read` if the user asked for read-only access or runs DroidPod v0.7.1 or earlier). On newer DroidPod releases, the owner can also narrow a full request to read-only on the consent page. Show the user the returned `user_code` and same-origin `verification_uri_complete`. Ask them to compare the request code and permissions, then enter the separate six-digit phone code privately. They can also open `verification_uri` and type the request code.
 4. Wait `interval` seconds before each form POST to `token_endpoint` with `client_id`, `device_code` and `grant_type=urn:ietf:params:oauth:grant-type:device_code`. Continue on `authorization_pending`. On `slow_down`, add five seconds to all subsequent waits. Stop on other errors or at `expires_in`. Never restart a declined request automatically.
-5. Use `Authorization: Bearer <access_token>` only with the confirmed MCP endpoint. Initialize the MCP session and call `phone_status` via `tools/call`. Approval alone does not prove connectivity. If a previous callback showed a blocked page, check the existing connection before starting another pairing.
+5. Use `Authorization: Bearer <access_token>` only with the confirmed MCP endpoint. POST JSON-RPC messages to `/mcp` with `Content-Type: application/json` and `Accept: application/json, text/event-stream`. Send `initialize`, then `notifications/initialized` without an id (expect HTTP 202), then `tools/call` with `params` set to `{"name":"phone_status","arguments":{}}`. Use the result for the check below.
 
 ## Verify the connection
 
-Call `phone_status` and report any issues. If the connector is only available in a new chat, have the user run that check there. A locked phone can still be connected. For screen control, `phone_global_action` `wake` opens a lock screen that needs no PIN; otherwise ask the user to unlock it locally.
+Call `phone_status` if you have not already done so. Confirm connection only after a successful `phone_status` result. Report any issues it lists separately. If the connector is only available in a new chat, have the user run that check there. A locked phone can still be connected. For screen control, `phone_global_action` `wake` opens a lock screen that needs no PIN; otherwise ask the user to unlock it locally.
 
 If the user wants a control test and granted control, open Calculator, compute 123 × 456 and check that the display shows 56,088. The optional [DroidPod skill](https://github.com/HyunSeob/droidpod/blob/main/SKILL.md) covers everyday tasks after pairing.
 

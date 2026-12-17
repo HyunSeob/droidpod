@@ -586,7 +586,7 @@
         "name": "phone_pinch"
       },
       {
-        "description": "Send special key (Android 13+; on Android 9–12 enter and backspace only): editor keys need an active non-password editor; dpad_* navigates editor or app focus. Refused on passwords/guards.",
+        "description": "Send special key (Android 13+; on Android 9–12 enter and backspace only): editor keys need an active non-password editor; dpad_* navigates editor or app focus. Refused on passwords/guards. On Android 9–12, backspace answers sent_count as the number of code points removed, 0 when nothing is before the cursor.",
         "inputSchema": {
           "properties": {
             "key": {

@@ -260,7 +260,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_key",
-		"description": "Send special key (Android 13+; on Android 9–12 enter and backspace only): editor keys need an active non-password editor; dpad_* navigates editor or app focus. Refused on passwords/guards.",
+		"description": "Send special key (Android 13+; on Android 9–12 enter and backspace only): editor keys need an active non-password editor; dpad_* navigates editor or app focus. Refused on passwords/guards. On Android 9–12, backspace answers sent_count as the number of code points removed, 0 when nothing is before the cursor.",
 		"inputSchema": schema([]string{"key"}, map[string]any{
 			"key":         enumProp("", "enter", "backspace", "delete", "tab", "escape", "move_home", "move_end", "page_up", "page_down", "select_all", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "dpad_center"),
 			"repeat":      map[string]any{"type": "integer", "minimum": 1, "maximum": 20, "description": "Default 1 (1-20; select_all cannot repeat)."},

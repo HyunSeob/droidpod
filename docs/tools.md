@@ -41,9 +41,11 @@ field on screen; with two, they ask for a `node_id` or a tap first.
 and each works on the field itself rather than through a keyboard: `enter` dispatches the field's
 `ACTION_IME_ENTER` (Android 11+), so one call submits once and `repeat` is refused; `backspace` rewrites
 the field's text without the selection, or without one code point before the cursor per press
-(`repeat`), refusing password fields and ignoring hint text. A field without an IME action answers
-`no_ime_action`: tap the app's own send, search or done button instead. Every other key answers
-`unsupported` with the Android version it needs.
+(`repeat`), refusing password fields and ignoring hint text. `backspace` answers `sent_count` as the
+number of code points it removed: when there is nothing before the cursor (the start of the text, an
+empty field or one showing only its hint) it answers `sent` with `sent_count: 0` and writes nothing
+back. A field without an IME action answers `no_ime_action`: tap the app's own send, search or done
+button instead. Every other key answers `unsupported` with the Android version it needs.
 
 ## The outcome contract
 

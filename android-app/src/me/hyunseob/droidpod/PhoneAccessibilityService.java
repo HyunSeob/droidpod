@@ -4959,7 +4959,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /**
      * Types backspace into a field by writing its text back without what the key would remove:
      * the selection, else `repeat` code points before the cursor. Returns how many code points
-     * went, and leaves the cursor where the deletion ended.
+     * went (0 when there is nothing before the cursor; nothing is written back then), and leaves
+     * the cursor where the deletion ended.
      */
     private int deleteAtCursor(AccessibilityNodeInfo field, int repeat) throws BridgeException {
         String text = realText(field);

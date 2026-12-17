@@ -45,7 +45,7 @@ Every moving part lives inside one Android APK (`me.hyunseob.droidpod`): an embe
   - Persistent `Pause` kill switch (`KEY_PAUSED` / `DROIDPOD_PAUSED=1`).
   - Pairing code never reaches remote clients (`IMPORTANT_FOR_ACCESSIBILITY_NO`, `PhoneAccessibilityService.ownSafe` redaction, `protected_ui` blocks remote screenshots/input on DroidPod screens, `setRecentsScreenshotEnabled(false)` on API 33+).
   - Webhook URL and signing secret use password-type masking and redaction, never logged.
-  - Sensitive App Guard (`SensitiveApps.java`) on by default; the owner can add apps to its list and take built-in ones off, only on the phone.
+  - Sensitive App Guard (`SensitiveApps.java`) on by default; the list starts empty and only the owner edits it on the phone.
   - No personal tailnet domains, device serials, or non-English strings committed to repo files or screenshots.
 - **Device testing constraint:** Update via `adb install -r` (never `am force-stop`, which disables the Accessibility service).
 

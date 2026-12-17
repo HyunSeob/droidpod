@@ -32,6 +32,7 @@ public class ScreenTreeTest {
     @Before
     public void freshInstall() {
         TestApp.reset();
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "com.x8bit.bitwarden").commit();
         A11y.reset();
     }
 

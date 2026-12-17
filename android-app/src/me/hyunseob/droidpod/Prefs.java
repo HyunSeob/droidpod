@@ -25,7 +25,7 @@ final class Prefs {
     public static final String KEY_PAUSED = "paused";
     /** Sensitive App Guard, on unless the user turns it off. */
     public static final String KEY_SENSITIVE_GUARD = "sensitive_guard";
-    /** The owner's changes to the built-in list of protected apps, as {@link SensitiveApps#of} reads them. */
+    /** The owner's protected apps, as {@link SensitiveApps#of} reads them. */
     static final String KEY_GUARD_APPS = "guard_apps";
     /** On-screen edge glow, status label and agent cursor while an agent controls the phone, on by default. */
     public static final String KEY_SHOW_OVERLAY = "show_overlay";
@@ -158,7 +158,7 @@ final class Prefs {
     }
 
     /**
-     * The protected apps: the built-in list with the owner's changes. Read for
+     * The protected apps: only the owner's saved rules. Read for
      * every check and never kept by a caller for longer than one pass, so a
      * change counts at once and a fresh process cannot check without it.
      */

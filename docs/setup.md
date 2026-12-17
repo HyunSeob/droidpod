@@ -65,6 +65,10 @@ your own tailnet, switch to **Tailnet Only** instead and skip it; see
 
 ### 5. Connect a client
 
+Before pairing, open **Home → Protected apps** and select any apps the agent should never access.
+A new install starts with an empty list even when the guard is on. On upgrade, review the rules
+copied from the previous version under **Protected apps**.
+
 On your computer, open [Connect your agent](https://hyunseob.github.io/droidpod/install.html#connect).
 Once Live, read **Device** and **Tailnet** under **MCP URL** on your phone. Match both names on
 the page, including suffixes like `-1`. The browser builds the URL locally. Check it against the

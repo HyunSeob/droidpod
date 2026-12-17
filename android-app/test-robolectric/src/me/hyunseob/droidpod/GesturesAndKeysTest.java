@@ -48,6 +48,7 @@ public class GesturesAndKeysTest {
 
     @Before public void setup() {
         TestApp.reset();
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "com.x8bit.bitwarden").commit();
         A11y.reset();
         a = new A11y();
         PhoneAccessibilityService.instance = a.service;

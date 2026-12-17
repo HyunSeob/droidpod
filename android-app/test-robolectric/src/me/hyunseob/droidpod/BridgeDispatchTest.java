@@ -34,6 +34,7 @@ public class BridgeDispatchTest {
     @Before
     public void freshInstall() {
         TestApp.reset();
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "com.x8bit.bitwarden, keepass2android.*").commit();
     }
 
     @Test

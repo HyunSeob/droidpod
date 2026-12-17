@@ -29,6 +29,7 @@ public class SelectorFindTest {
     @Before
     public void freshInstall() {
         TestApp.reset();
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "com.x8bit.bitwarden").commit();
         A11y.reset();
         // The service waits for a screen that changed in the last 150ms to settle;
         // Robolectric's clock only moves when told to, so start well past boot.

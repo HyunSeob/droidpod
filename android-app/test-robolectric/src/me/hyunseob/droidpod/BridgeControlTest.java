@@ -19,6 +19,7 @@ public class BridgeControlTest {
     @Before
     public void freshInstall() {
         TestApp.reset();
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "com.x8bit.bitwarden").commit();
     }
 
     private static void poll(Transcript log, FakeTsfunnel tsfunnel, String what, String statusJson) {

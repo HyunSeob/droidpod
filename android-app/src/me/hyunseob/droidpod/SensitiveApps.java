@@ -2,7 +2,6 @@ package me.hyunseob.droidpod;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -14,101 +13,9 @@ import java.util.regex.Pattern;
  * notifications are neither listed nor answered.
  *
  * <p>An entry is a full package name, or a prefix ending in {@code .*} that
- * covers the package of that name and everything below it. The built-in list
- * is a safety net for well-known apps, not a guarantee: an app that is missing
- * here is not protected. Add entries in the group they belong to.
- *
- * <p>An instance is the list in force: the built-in one with the owner's
- * changes, as {@link Prefs#sensitiveApps} reads them. Every check asks that
- * one, so no path can miss an app the owner added. Plain Java, so it runs in
- * the JVM tests.
+ * covers the package of that name and everything below it. Only the phone owner's saved rules apply.
  */
 final class SensitiveApps {
-    private static final String[] PASSWORD_MANAGERS = {
-        "com.x8bit.bitwarden",
-        "com.onepassword.android",
-        "com.agilebits.onepassword",
-        "com.lastpass.lpandroid",
-        "com.dashlane",
-        "keepass2android.*",
-        "com.kunzisoft.keepass.*",
-        "proton.android.pass",
-    };
-
-    private static final String[] AUTHENTICATORS = {
-        "com.google.android.apps.authenticator2",
-        "com.authy.authy",
-        "com.azure.authenticator",
-        "com.duosecurity.duomobile",
-        "com.beemdevelopment.aegis",
-        "org.fedorahosted.freeotp",
-        "com.yubico.yubioath",
-        "com.bitwarden.authenticator",
-        "com.twofasapp",
-        "com.okta.android.auth",
-    };
-
-    private static final String[] WALLETS_PAYMENTS_BANKING = {
-        // Wallets and payments
-        "com.google.android.apps.walletnfcrel",
-        "com.samsung.android.spay",
-        "com.paypal.android.p2pmobile",
-        "com.venmo",
-        "com.squareup.cash",
-        "com.revolut.revolut",
-        "com.transferwise.android",
-        "com.kakaopay.app",
-        // Crypto
-        "com.coinbase.android",
-        "io.metamask",
-        "com.wallet.crypto.trustapp",
-        "com.binance.dev",
-        // Banks
-        "viva.republica.toss",
-        "com.kakaobank.channel",
-        "com.kbankwith.smartbank",
-        "com.kbstar.*",
-        "com.kbcard.*",
-        "com.shinhan.*",
-        "com.wooribank.*",
-        "com.hanabank.*",
-        "com.ibk.*",
-        "nh.smart.*",
-        "com.chase.*",
-        "com.wf.wellsfargomobile",
-        "com.infonow.bofa",
-        "com.citi.citimobile",
-        // China: payments
-        "com.eg.android.AlipayGphone",
-        "com.unionpay",
-        "com.chinatelecom.bestpayclient",
-        "com.jd.jrapp",
-        "com.huawei.wallet",
-        // China: banks
-        "com.icbc",
-        "com.chinamworld.main",
-        "com.android.bankabc",
-        "com.chinamworld.bocmbci",
-        "com.cmbchina.ccd.pluto.cmbActivity",
-        "cmb.pb",
-        "com.bankcomm.Bankcomm",
-        "com.yitong.mbank.psbc",
-        "cn.com.spdb.mobilebank.per",
-        "com.cib.cibmb",
-        "cn.com.cmbc.newmbank",
-        "com.cebbank.mobile.cemb",
-        "com.pingan.paces.ccms",
-    };
-
-    private static final Set<String> BUILT_IN = new HashSet<>();
-    private static final List<String> BUILT_IN_PREFIXES = new ArrayList<>();
-
-    static {
-        for (String[] group : new String[][] {PASSWORD_MANAGERS, AUTHENTICATORS, WALLETS_PAYMENTS_BANKING}) {
-            for (String entry : group) (isPrefix(entry) ? BUILT_IN_PREFIXES : BUILT_IN).add(entry);
-        }
-    }
-
     private static final Pattern ENTRY =
             Pattern.compile("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*(\\.[A-Za-z][A-Za-z0-9_]*|\\.\\*)");
     private static final int MAX_ENTRY = 255;
@@ -136,14 +43,24 @@ final class SensitiveApps {
     }
 
     /**
-     * The built-in list with the owner's saved changes: entries separated by
-     * commas, each one added, or taken off the list when it starts with "!".
-     * A piece that is neither is skipped, which leaves the built-in list as
-     * it is. Cheap to call for every check: the last text read is kept parsed.
+     * Comma-separated packages and prefixes, with ! for exact exceptions.
+     * Ignore obsolete exceptions left over from older versions.
      */
     static SensitiveApps of(String saved) {
         SensitiveApps known = last;
         if (known.saved.equals(saved)) return known;
+        SensitiveApps list = parse(saved, null);
+        last = list;
+        return list;
+    }
+
+    /** Materialize the previous defaults once, respecting both exact and prefix opt-outs. */
+    static String migrate(String saved, Collection<String> previous) {
+        SensitiveApps list = parse(saved, previous);
+        return with(list.added, list.allowed).saved;
+    }
+
+    private static SensitiveApps parse(String saved, Collection<String> previous) {
         Set<String> added = new LinkedHashSet<>();
         Set<String> allowed = new LinkedHashSet<>();
         for (String piece : saved.split("[,\\s]+")) {
@@ -152,8 +69,13 @@ final class SensitiveApps {
             if (!isEntry(entry) || (off && isPrefix(entry))) continue;
             (off ? allowed : added).add(entry);
         }
+        if (previous != null) {
+            for (String entry : previous) {
+                if (!allowed.contains(entry)) added.add(entry);
+            }
+        }
         SensitiveApps list = new SensitiveApps(saved, added, allowed);
-        last = list;
+        allowed.removeIf(pkg -> !list.coveredByPrefix(pkg));
         return list;
     }
 
@@ -173,11 +95,6 @@ final class SensitiveApps {
         return pkg.startsWith(entry.substring(0, stem)) && (pkg.length() == stem || pkg.charAt(stem) == '.');
     }
 
-    /** Whether the list that comes with the app has pkg, whatever the owner changed. */
-    static boolean isBuiltIn(String pkg) {
-        return BUILT_IN.contains(pkg) || anyCovers(BUILT_IN_PREFIXES, pkg);
-    }
-
     private static boolean anyCovers(Collection<String> entries, String pkg) {
         for (String entry : entries) {
             if (entryCovers(entry, pkg)) return true;
@@ -188,11 +105,11 @@ final class SensitiveApps {
     /** Whether pkg is protected. An app the owner added by name stays protected whatever else is saved. */
     boolean covers(String pkg) {
         if (pkg == null || pkg.isEmpty()) return false;
-        return added.contains(pkg) || (!allowed.contains(pkg) && listed(pkg));
+        return added.contains(pkg) || (!allowed.contains(pkg) && coveredByPrefix(pkg));
     }
 
-    private boolean listed(String pkg) {
-        return isBuiltIn(pkg) || anyCovers(addedPrefixes, pkg);
+    private boolean coveredByPrefix(String pkg) {
+        return anyCovers(addedPrefixes, pkg);
     }
 
     /** Whether a switch for entry is on: the package is protected, or the owner added the prefix. */
@@ -205,7 +122,7 @@ final class SensitiveApps {
         Set<String> more = new LinkedHashSet<>(added);
         Set<String> less = new LinkedHashSet<>(allowed);
         less.removeIf(pkg -> entryCovers(entry, pkg));
-        if (isPrefix(entry) || !listed(entry)) more.add(entry);
+        if (isPrefix(entry) || !coveredByPrefix(entry)) more.add(entry);
         return with(more, less);
     }
 
@@ -219,8 +136,7 @@ final class SensitiveApps {
         Set<String> less = new LinkedHashSet<>(allowed);
         more.remove(entry);
         if (!isPrefix(entry)) less.add(entry);
-        SensitiveApps rest = with(more, less);
-        less.removeIf(pkg -> !rest.listed(pkg));
+        less.removeIf(pkg -> !anyCovers(more, pkg));
         return with(more, less);
     }
 

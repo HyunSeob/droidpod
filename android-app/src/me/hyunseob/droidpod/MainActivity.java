@@ -198,8 +198,6 @@ public class MainActivity extends Activity {
     private AlertDialog activityDialog;
     /** The list of protected apps, while it is showing. */
     private AlertDialog guardAppsDialog;
-    /** The question before a built-in app is taken off that list. */
-    private AlertDialog unprotectDialog;
     private TextView webhookBadge;
     private EditText webhookUrlInput;
     private EditText webhookSecretInput;
@@ -317,7 +315,6 @@ public class MainActivity extends Activity {
         if (isFinishing()) LegacyScreenCapture.cancelConsent(legacyConsentGen);
         if (pendingSetupDialog != null) pendingSetupDialog.dismiss();
         if (activityDialog != null) activityDialog.dismiss();
-        if (unprotectDialog != null) unprotectDialog.dismiss();
         if (guardAppsDialog != null) guardAppsDialog.dismiss();
         if (updatePermissionDialog != null) updatePermissionDialog.dismiss();
         super.onDestroy();
@@ -1568,12 +1565,11 @@ public class MainActivity extends Activity {
 
     private String guardAppsSummary() {
         SensitiveApps list = Prefs.sensitiveApps(this);
-        StringBuilder s = new StringBuilder(getString(R.string.guard_apps_built_in));
-        int added = list.added().size();
-        int removed = list.allowed().size();
-        if (added > 0) s.append(" · ").append(getString(R.string.guard_apps_added, added));
-        if (removed > 0) s.append(" · ").append(getString(R.string.guard_apps_removed, removed));
-        return s.toString();
+        int entries = list.added().size();
+        if (entries == 0) return getString(R.string.guard_apps_empty);
+        String summary = getString(R.string.guard_apps_count, entries);
+        int exceptions = list.allowed().size();
+        return exceptions == 0 ? summary : summary + " · " + getString(R.string.guard_apps_exceptions, exceptions);
     }
 
     /** Opens the list of apps to protect. A tap on a row counts at once; there is nothing to save. */
@@ -1679,25 +1675,9 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Protects the app of a row, or stops protecting it; for an app on the built-in list only after a question. */
     private void switchGuardApp(GuardAppList.Row row, Runnable changed) {
         SensitiveApps list = Prefs.sensitiveApps(this);
         boolean on = list.has(row.entry);
-        if (on && SensitiveApps.isBuiltIn(row.entry)) {
-            String message = getString(R.string.dialog_unprotect_app_message);
-            // Two apps can have the same name.
-            if (row.label != null) message += "\n\n" + row.entry;
-            unprotectDialog = askDanger(new AlertDialog.Builder(this)
-                    .setTitle(getString(R.string.dialog_unprotect_app_title, row.title()))
-                    .setMessage(message)
-                    .setNegativeButton(R.string.action_cancel, null)
-                    .setPositiveButton(R.string.action_unprotect, (d, w) -> saveGuardApps(
-                            Prefs.sensitiveApps(this).unprotect(row.entry), changed)));
-            unprotectDialog.setOnDismissListener(d -> {
-                if (unprotectDialog == d) unprotectDialog = null;
-            });
-            return;
-        }
         saveGuardApps(on ? list.unprotect(row.entry) : list.protect(row.entry), changed);
     }
 
@@ -1831,12 +1811,10 @@ public class MainActivity extends Activity {
         }
 
         private String detail(GuardAppList.Row item) {
-            String builtIn = SensitiveApps.isBuiltIn(item.entry) ? getString(R.string.guard_apps_built_in) : null;
-            if (item.label != null) return builtIn != null ? builtIn : item.entry;
+            if (item.label != null) return item.entry;
             int n = apps.installedUnder(item.entry);
-            String what = n == 0 ? getString(R.string.guard_apps_not_installed)
+            return n == 0 ? getString(R.string.guard_apps_not_installed)
                     : getResources().getQuantityString(R.plurals.guard_apps_covers, n, n);
-            return builtIn != null ? builtIn + " · " + what : what;
         }
     }
 

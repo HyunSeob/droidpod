@@ -60,12 +60,12 @@ ScrollView
           LinearLayout top=14
             LinearLayout
               Text "Protect sensitive apps" color=#FFF1F3F5 size=14
-              Text "Blocks banking, 2FA authenticators, password managers, and wallets" color=#FF9AA4B0 size=12 top=2
+              Text "Only apps you select are protected" color=#FF9AA4B0 size=12 top=2
             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
           LinearLayout top=10
             LinearLayout
               Text "Protected apps" color=#FFF1F3F5 size=14
-              Text "Built-in list" color=#FF9AA4B0 size=12 top=2
+              Text "No apps selected" color=#FF9AA4B0 size=12 top=2
             Text "Change" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
           View bg=#FF2A3038 top=14
           LinearLayout top=14
@@ -227,16 +227,16 @@ ScrollView
 +             Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
 > tap "Protect sensitive apps"
   pref sensitive_guard: null -> false
-  toast: "Sensitive apps are no longer protected."
+  toast: "App guard disabled."
 == guard off (changes)
-                Text "Blocks banking, 2FA authenticators, password managers, and wallets" color=#FF9AA4B0 size=12 top=2
+                Text "Only apps you select are protected" color=#FF9AA4B0 size=12 top=2
 -             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
 +             Switch "" color=#FFFFFFFF size=14 off desc="Protect sensitive apps"
 > tap "Protect sensitive apps"
   pref sensitive_guard: false -> true
-  toast: "Sensitive apps are protected."
+  toast: "App guard enabled."
 == guard on (changes)
-                Text "Blocks banking, 2FA authenticators, password managers, and wallets" color=#FF9AA4B0 size=12 top=2
+                Text "Only apps you select are protected" color=#FF9AA4B0 size=12 top=2
 -             Switch "" color=#FFFFFFFF size=14 off desc="Protect sensitive apps"
 +             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
 > tap "Control indicator"

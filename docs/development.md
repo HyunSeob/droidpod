@@ -74,6 +74,16 @@ that file. To sign with your own key:
 KEYSTORE_PATH=/path/to/release.keystore KEYSTORE_PASS=... KEY_ALIAS=... KEY_PASS=... ./build.sh
 ```
 
+## Sensitive App Guard
+
+The phone owner decides which apps to protect. We do not accept requests or pull requests to add
+individual apps, package prefixes or regional catalogs. Apps launch, change packages and disappear.
+Tracking those changes worldwide is outside the scope of DroidPod.
+
+Contributions to the picker, rule matching and enforcement are welcome. Test with explicit rules.
+The historical list in `DroidPodApplication` exists solely to preserve protection during upgrades.
+Keep that snapshot frozen. Fresh installs must start with an empty list.
+
 ## Versions and releases
 
 DroidPod uses `MAJOR.MINOR.PATCH`. While the major version is 0, the minor number tells people to look before
@@ -93,7 +103,7 @@ description. Ask three questions. One yes makes it minor:
 | --- | --- | --- |
 | Certificates could not be issued over mobile data (#27) | Patch | It now does what the docs say |
 | Custom editors are accepted in `ime_fallback` (#41) | Patch | A case that should have worked |
-| Spanish translation (#28), more banking apps in the protected list (#20) | Patch | More of what is there |
+| Spanish translation (#28) | Patch | More of what is there |
 | A result gets one more field, or an error gets its own code | Patch | Nobody has to change anything |
 | The owner can choose the protected apps (#40) | Minor | New (1) |
 | A tool gets an option (#34) | Minor | New (1) |

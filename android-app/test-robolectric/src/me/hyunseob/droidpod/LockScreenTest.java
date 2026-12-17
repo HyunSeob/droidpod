@@ -57,6 +57,7 @@ public class LockScreenTest {
     @Before
     public void setup() {
         TestApp.reset();
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "com.x8bit.bitwarden").commit();
         A11y.reset();
         a = new A11y();
         a.app("App", Node.of(APP, "View", 0, 0, 320, 470));

@@ -94,14 +94,14 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
 
 **What protects your data on the phone**
 
-- **Sensitive App Guard (on by default).** Common banking, wallet, payment, crypto, 2FA and password-manager
-  apps are off limits: an agent cannot launch them, read or screenshot their screens, tap or type in them,
-  or see or answer their notifications. Calls fail with `blocked_app`. The built-in list is in
-  [`SensitiveApps.java`](../android-app/src/me/hyunseob/droidpod/SensitiveApps.java); it is a safety net,
-  not a guarantee. **An app that is not on the list is not protected.** Pull requests that extend it are
-  welcome, and you can change it for your phone under **Protected apps** on the Home tab: check an installed
-  app, type a package name or a prefix such as `com.example.*`, or uncheck a built-in app to let agents use
-  it. A change counts at once, also for notifications that are already showing. Agents cannot make one: the
+- **Sensitive App Guard.** The switch is on by default, but **new installs start with no apps selected**.
+  Before pairing, open **Home → Protected apps**. Check installed apps or enter a package name or a
+  prefix such as `com.example.*`. You can uncheck individual apps covered by a prefix.
+  When you upgrade from a version with a built-in list, DroidPod copies the previous rules into your
+  settings once, preserving additions, exceptions and the switch state. You can remove any copied rule.
+  Agents cannot launch protected apps, read or capture their screens, interact with them, or read or
+  answer their notifications. Blocked app calls return `blocked_app`.
+  A change counts at once, also for notifications that are already showing. Agents cannot make one: the
   list is edited only on the phone, where DroidPod's own screen refuses remote input. The system UI, the
   home screen and the current keyboard cannot be protected, because they are part of every screen and
   protecting one would block the whole phone. A protected app also shows up outside its own windows, and the

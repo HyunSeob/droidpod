@@ -135,9 +135,11 @@ public class GuardAppsTest {
         assertTrue(a.capture("{}").contains("Payroll is late"));
 
         a.clear().app("Bitwarden", view(VAULT, 0, 470).add(view(VAULT, 0, 40).text("Vault")));
+        assertNull(a.service.sensitiveOnScreen());
+        save(list().protect(VAULT));
         assertEquals(VAULT, a.service.sensitiveOnScreen());
         save(list().unprotect(VAULT));
-        assertNull("an exception to the built-in list", a.service.sensitiveOnScreen());
+        assertNull("removed by the owner", a.service.sensitiveOnScreen());
         assertTrue(a.capture("{}").contains("Vault"));
     }
 
@@ -355,6 +357,7 @@ public class GuardAppsTest {
     public void webhookFollowsTheList() throws Exception {
         Prefs.saveWebhook(TestApp.app(), "https://hooks.example.com/x", "", "");
         JSONObject n = new JSONObject().put("package", WORK).put("title", "Acme").put("text", "hi");
+        save(list().protect(VAULT));
         JSONObject vault = new JSONObject().put("package", VAULT).put("title", "Bitwarden").put("text", "hi");
         assertTrue(Webhooks.dispatchNotificationWebhook(TestApp.app(), n));
         assertFalse(Webhooks.dispatchNotificationWebhook(TestApp.app(), vault));
@@ -371,47 +374,60 @@ public class GuardAppsTest {
         Transcript log = new Transcript();
         Screen s = Screen.launch(log);
         ListView rows = open(s, log);
-        assertEquals("protected apps first, then by name; not the keyboard, nor DroidPod",
-                "[x] Bitwarden (Built-in list)\n"
-                + "[ ] Acme Chat (com.acme.chat)\n"
+        assertEquals("no initial selection, no keyboard or DroidPod",
+                "[ ] Acme Chat (com.acme.chat)\n"
                 + "[ ] Acme Mail (com.acme.mail)\n"
+                + "[ ] Bitwarden (com.x8bit.bitwarden)\n"
                 + "[ ] Notes (com.example.notes)\n", text(rows));
 
         tap(rows, "Acme Chat");
         assertEquals(WORK, TestApp.prefs().getString(Prefs.KEY_GUARD_APPS, null));
         assertTrue("in place, so the list does not move under the finger",
-                text(rows).startsWith("[x] Bitwarden (Built-in list)\n[x] Acme Chat"));
+                text(rows).startsWith("[x] Acme Chat"));
         s.refresh();
         assertTrue(s.canTap("Change"));
-        assertTrue(ScreenDump.of(s.activity).contains("Built-in list · 1 added\""));
+        assertTrue(ScreenDump.of(s.activity).contains("Rules: 1\""));
         tap(rows, "Acme Chat");
         assertEquals("off again, without a question", "", TestApp.prefs().getString(Prefs.KEY_GUARD_APPS, null));
     }
 
     @Test
-    public void builtInAppIsTakenOffOnlyAfterAQuestion() throws Exception {
-        phoneWithApps();
-        Transcript log = new Transcript();
-        Screen s = Screen.launch(log);
-        ListView rows = open(s, log);
-        tap(rows, "Bitwarden");
-        s.then("asked");
-        assertEquals("Stop protecting Bitwarden?", shadowOf(log.dialog()).getTitle().toString());
-        assertTrue("says which app of that name", shadowOf(log.dialog()).getMessage().toString().endsWith("\n\n" + VAULT));
-        s.dismissDialog();
-        assertTrue(list().covers(VAULT));
-        assertNull(ReflectionHelpers.getField(s.activity, "unprotectDialog"));
-        assertTrue(text(rows).startsWith("[x] Bitwarden"));
-
-        tap(rows, "Bitwarden");
-        s.then("asked again").confirmDialog();
+    public void freshInstallStaysEmptyAfterSetup() {
+        TestApp.prefs().edit().clear().commit();
+        DroidPodApplication.initializeGuard(TestApp.prefs());
+        TestApp.prefs().edit().putBoolean(Prefs.KEY_SETUP_COMPLETED, true).commit();
+        DroidPodApplication.initializeGuard(TestApp.prefs());
+        assertTrue(list().added().isEmpty());
         assertFalse(list().covers(VAULT));
-        assertTrue(text(rows).startsWith("[ ] Bitwarden (Built-in list)"));
-        assertTrue(ScreenDump.of(s.activity).contains("Built-in list · 1 removed\""));
+    }
 
-        tap(rows, "Bitwarden");
-        assertTrue("back on at once", list().covers(VAULT));
-        assertEquals("", TestApp.prefs().getString(Prefs.KEY_GUARD_APPS, null));
+    @Test
+    public void upgradeWithoutCustomRulesKeepsPreviousCoverage() {
+        DroidPodApplication.initializeGuard(TestApp.prefs());
+        assertEquals(62, list().added().size());
+        assertTrue(list().covers(VAULT));
+        assertTrue(list().covers("com.kbstar.bank"));
+        assertFalse(list().covers("com.kbstars.bank"));
+        save(SensitiveApps.of(""));
+        DroidPodApplication.initializeGuard(TestApp.prefs());
+        assertTrue(list().added().isEmpty());
+    }
+
+    @Test
+    public void upgradeCopiesPreviousRulesOnlyOnce() {
+        TestApp.prefs().edit().putBoolean(Prefs.KEY_SENSITIVE_GUARD, false)
+                .putString(Prefs.KEY_GUARD_APPS, "com.acme.*, !com.acme.mail, !com.venmo, !com.kbstar.card").commit();
+        DroidPodApplication.initializeGuard(TestApp.prefs());
+        assertFalse(Prefs.sensitiveGuardEnabled(TestApp.app()));
+        assertTrue(list().covers(WORK));
+        assertFalse(list().covers("com.acme.mail"));
+        assertTrue(list().covers(VAULT));
+        assertFalse(list().covers("com.venmo"));
+        assertTrue(list().covers("com.kbstar.bank"));
+        assertFalse(list().covers("com.kbstar.card"));
+        save(list().unprotect(VAULT));
+        DroidPodApplication.initializeGuard(TestApp.prefs());
+        assertFalse(list().covers(VAULT));
     }
 
     @Test
@@ -442,7 +458,7 @@ public class GuardAppsTest {
         tap(rows, "com.other.bank");
         search.setText("");
         assertTrue("typed entries stay in the list", text(rows).startsWith(
-                "[x] com.other.bank (Not found on this phone)\n[x] com.acme.* (Covers 2 installed apps)\n[x] Bitwarden"));
+                "[x] com.other.bank (Not found on this phone)\n[x] com.acme.* (Covers 2 installed apps)\n[x] Acme Chat"));
 
         log.dialog().dismiss();
         rows = open(s, log);
@@ -451,7 +467,7 @@ public class GuardAppsTest {
                 + "[x] com.other.bank (Not found on this phone)\n"
                 + "[x] Acme Chat (com.acme.chat)\n"
                 + "[ ] Acme Mail (com.acme.mail)\n"
-                + "[x] Bitwarden (Built-in list)\n"
+                + "[ ] Bitwarden (com.x8bit.bitwarden)\n"
                 + "[ ] Notes (com.example.notes)\n", text(rows));
     }
 
@@ -582,12 +598,7 @@ public class GuardAppsTest {
         Screen s = Screen.launch(log);
         ListView rows = open(s, log);
         AlertDialog list = log.dialog();
-        tap(rows, "Bitwarden");
-        s.then("asked");
-        AlertDialog question = log.dialog();
-        assertTrue(question != list && question.isShowing() && list.isShowing());
         ReflectionHelpers.callInstanceMethod(s.activity, "onDestroy");
-        assertFalse(question.isShowing());
         assertFalse(list.isShowing());
     }
 

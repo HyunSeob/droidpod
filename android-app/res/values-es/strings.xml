@@ -161,11 +161,11 @@
     <string name="action_revoke_all">Revocar todos</string>
 
     <string name="guard_title">Proteger apps sensibles</string>
-    <string name="guard_desc">Bloquea apps bancarias, autenticadores de 2FA, gestores de contraseñas y billeteras</string>
+    <string name="guard_desc">Solo se protegen las apps que selecciones</string>
     <string name="guard_apps_title">Apps protegidas</string>
-    <string name="guard_apps_built_in">Lista integrada</string>
-    <string name="guard_apps_added">agregadas: %1$d</string>
-    <string name="guard_apps_removed">quitadas: %1$d</string>
+    <string name="guard_apps_empty">Ninguna app seleccionada</string>
+    <string name="guard_apps_count">Reglas: %1$d</string>
+    <string name="guard_apps_exceptions">Excepciones: %1$d</string>
     <string name="guard_apps_search_hint">Busca o escribe com.example.*</string>
     <string name="guard_apps_none_found">No se encontraron apps</string>
     <string name="guard_apps_not_installed">No está en este teléfono</string>
@@ -235,9 +235,6 @@
     <string name="dialog_revoke_client_message">Este cliente pierde el acceso de inmediato. Para volver a conectarlo, hay que aprobarlo con el código de emparejamiento.</string>
     <string name="dialog_revoke_all_title">¿Revocar todos los accesos?</string>
     <string name="dialog_revoke_all_message">Todos los clientes conectados pierden el acceso de inmediato y se cierra la sesión en cualquier navegador recordado para aprobar scripts. Para volver a conectarse, cada cliente debe aprobarse con el código de emparejamiento.</string>
-    <string name="dialog_unprotect_app_title">¿Dejar de proteger %1$s?</string>
-    <string name="dialog_unprotect_app_message">Los agentes conectados podrán abrir, leer y controlar esta app, y leer sus notificaciones.</string>
-    <string name="action_unprotect">Dejar de proteger</string>
     <string name="dialog_reset_tailscale_title">¿Restablecer el nodo de Tailscale?</string>
     <string name="dialog_reset_tailscale_message">Esto borra el estado local de inicio de sesión de Tailscale, cualquier clave de autenticación guardada y los certificados en caché, y luego reinicia Tailscale para iniciar sesión de nuevo.\n\nSe mantienen los permisos de Android, los clientes emparejados, los scripts guardados y la actividad reciente (usa Revocar todos para desconectar los clientes). Si este dispositivo ya aparece en la consola de administración de Tailscale, elimínalo allí primero o su nombre de host podría cambiar (por ejemplo, droidpod-1).</string>
     <string name="dialog_incoming_title">¿Aplicar la configuración de Tailscale?</string>
@@ -248,8 +245,8 @@
 
     <!-- Toasts -->
     <string name="toast_code_rotated">Nuevo código de emparejamiento. Los clientes existentes siguen conectados.</string>
-    <string name="toast_guard_on">Las apps sensibles están protegidas.</string>
-    <string name="toast_guard_off">Las apps sensibles ya no están protegidas.</string>
+    <string name="toast_guard_on">Protección de apps activada.</string>
+    <string name="toast_guard_off">Protección de apps desactivada.</string>
     <string name="toast_overlay_on">Indicador de control activado.</string>
     <string name="toast_overlay_off">Indicador de control oculto.</string>
     <string name="toast_paused">En pausa. El acceso remoto está apagado.</string>

@@ -78,7 +78,8 @@ and a client that supports remote MCP over Streamable HTTP with OAuth.
 3. **Sign in to Tailscale.** Enable MagicDNS and HTTPS certificates. For a cloud connector,
    also enable **Public Funnel** in your tailnet policy. If the client runs inside your tailnet,
    choose **Tailnet Only** to keep the endpoint private. Wait for **LIVE**.
-4. **Pair your agent.** Add the phone’s **MCP URL** to your client as a remote connector.
+4. **Choose protected apps** on the Home tab before pairing. New installs start with an empty list.
+   **Pair your agent.** Add the phone’s **MCP URL** to your client as a remote connector.
    Review the requested permissions and enter the six-digit code only on the DroidPod
    consent page at the same HTTPS host as the MCP URL. **Never paste the pairing code into chat.**
 5. **Check the connection.** Ask the agent to call `phone_status`. If you granted control,
@@ -150,9 +151,9 @@ and can request a screenshot when it needs visual context.
   **Revoke All** removes paired clients and invalidates their tokens.
 - **See what agents did.** **Recent activity** on the Home tab lists tool calls, results and access
   changes, without screen content, typed text, app names or links. The record stays on the phone.
-- **Know the guard’s limits.** Sensitive App Guard blocks known banking, authentication
-  and password manager apps by default. Add your own bank, messenger or work apps under
-  **Protected apps** on the Home tab. It cannot identify a banking website in a browser.
+- **Choose what to protect.** Sensitive App Guard is on by default and covers only your rules under
+  **Home → Protected apps**. Upgrading from a version with a built-in list copies the old rules into
+  your settings once, preserving your exceptions. The guard cannot identify a banking website in a browser.
 - **Webhooks are optional.** Enabling one sends notification content to the destination you configure.
 - **Updates come from GitHub Releases.** DroidPod checks for a new version once a day and installs it
   from the app, or when an agent with control access asks for it. It accepts only a newer DroidPod

@@ -143,6 +143,7 @@ public class ScreenshotTest {
 
     @Test public void swipeAndClickRejectMissingOrInvalidImageReferences() throws Exception {
         TestApp.reset();
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "com.x8bit.bitwarden").commit();
         A11y.reset();
         A11y a = new A11y();
         PhoneAccessibilityService.instance = a.service;
@@ -219,6 +220,7 @@ public class ScreenshotTest {
 
     @Test public void gridCannotBypassScreenGuards() throws Exception {
         TestApp.reset();
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "com.x8bit.bitwarden").commit();
         A11y.reset();
         A11y a = new A11y();
         PhoneAccessibilityService.instance = a.service;

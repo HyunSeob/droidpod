@@ -51,6 +51,7 @@ public class ControlScreenHoldTest {
     @Before
     public void connect() {
         TestApp.reset();
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "com.x8bit.bitwarden").commit();
         ShadowPowerManager.clearWakeLocks();
         service = Robolectric.buildService(TestService.class).create().get();
         PhoneAccessibilityService.instance = service;

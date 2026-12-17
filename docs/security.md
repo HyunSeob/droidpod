@@ -57,7 +57,7 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   otherwise capture. On Android 11 and 12 this also blocks your own screenshots of the DroidPod app.
 - **Clipboard.** Clients with control access, including existing ones, can read and replace clipboard text.
   On Android 10 and later a read briefly moves focus to DroidPod and may dismiss the keyboard.
-  Empty or non-text clips return `clipboard_unavailable`. Sensitive clips, DroidPod secrets and recognized
+  Empty or non-text clips return `clipboard_unavailable`. Sensitive clips, Tailscale keys containing `tskey-`, the saved auth key, DroidPod secrets and recognized
   protected notification text return `clipboard_protected`. A clip can outlive its source app. Sensitive
   App Guard cannot identify every clip copied from a protected app after you leave it. Keyboard history
   may retain written text.

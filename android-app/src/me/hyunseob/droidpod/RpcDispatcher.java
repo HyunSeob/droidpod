@@ -279,6 +279,10 @@ final class RpcDispatcher {
     /** What the input was, without its payload: typed text and reply bodies stay out of the journal. */
     private static String summarize(String action, JSONObject p) {
         switch (action) {
+            case "clipboard":
+                if ("read".equals(p.opt("action"))) return "clipboard read";
+                if ("write".equals(p.opt("action"))) return "clipboard write";
+                return "clipboard";
             case "click": {
                 String how;
                 if (p.has("node_id")) how = "node_id=" + p.optInt("node_id");

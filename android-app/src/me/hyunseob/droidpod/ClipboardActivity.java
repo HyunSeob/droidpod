@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PersistableBundle;
 import android.os.SystemClock;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -20,10 +21,14 @@ import org.json.JSONObject;
  * A read briefly opens a separate task. Writes never take focus. */
 public final class ClipboardActivity extends Activity {
     private static final int MAX_MS = 2000;
+    private static final int CLOSE_MS = 500;
+    private static final String REQUEST_ID = "clipboard_request";
     private static final String SENSITIVE = "android.content.extra.IS_SENSITIVE";
     private static final AtomicReference<Request> pending = new AtomicReference<>();
 
     private static final class Request {
+        final String id = UUID.randomUUID().toString();
+        final CountDownLatch done = new CountDownLatch(1);
         final CountDownLatch closed = new CountDownLatch(1);
         final long deadline;
         volatile boolean cancelled;
@@ -33,6 +38,8 @@ public final class ClipboardActivity extends Activity {
         Request(long deadline) { this.deadline = deadline; }
     }
 
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable close = this::finishAndRemoveTask;
     private Request request;
     private boolean handled;
 
@@ -52,9 +59,12 @@ public final class ClipboardActivity extends Activity {
         pending.set(r);
         try {
             ctx.startActivity(new Intent(ctx, ClipboardActivity.class)
+                    .putExtra(REQUEST_ID, r.id)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
                             | Intent.FLAG_ACTIVITY_NO_ANIMATION | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS));
-            if (r.closed.await(r.deadline - SystemClock.uptimeMillis(), TimeUnit.MILLISECONDS)) {
+            if (r.done.await(r.deadline - SystemClock.uptimeMillis(), TimeUnit.MILLISECONDS)) {
+                // Let the previous app regain focus, but keep a completed read even if destruction lags.
+                r.closed.await(Math.min(CLOSE_MS, r.deadline - SystemClock.uptimeMillis()), TimeUnit.MILLISECONDS);
                 if (r.error != null) throw r.error;
                 if (r.result != null) return r.result;
             }
@@ -83,7 +93,9 @@ public final class ClipboardActivity extends Activity {
         String text = raw.toString();
         Prefs.getPairingCode(ctx);
         Prefs.webhookUrl(ctx);
-        if ((extras != null && extras.getBoolean(SENSITIVE))
+        String authKey = ctx.getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).getString(Prefs.KEY_AUTHKEY, "");
+        if (text.contains("tskey-") || (!authKey.isEmpty() && text.contains(authKey))
+                || (extras != null && extras.getBoolean(SENSITIVE))
                 || !text.equals(Prefs.redactOwnSecrets(text))
                 || (Prefs.sensitiveGuardEnabled(ctx) && GuardText.matches(text, NotificationBridgeService.protectedTexts()))) {
             throw BridgeException.guarded("clipboard_protected", "Protected clipboard content.");
@@ -93,9 +105,14 @@ public final class ClipboardActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        request = pending.getAndSet(null);
-        if (request == null) finishAndRemoveTask();
-        else new Handler(Looper.getMainLooper()).postAtTime(this::finishAndRemoveTask, request.deadline);
+        // A delayed launch must never claim a newer call.
+        Request r = pending.get();
+        if (r == null || !r.id.equals(getIntent().getStringExtra(REQUEST_ID)) || !pending.compareAndSet(r, null)) {
+            finishAndRemoveTask();
+            return;
+        }
+        request = r;
+        main.postAtTime(close, r.deadline);
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -104,8 +121,10 @@ public final class ClipboardActivity extends Activity {
         handled = true;
         try {
             PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
-            if (ax == null || request.cancelled || SystemClock.uptimeMillis() >= request.deadline
-                    || Prefs.isPaused(this)) return;
+            if (request.cancelled || SystemClock.uptimeMillis() >= request.deadline) return;
+            if (Prefs.isPaused(this)) throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
+            if (ax == null) throw BridgeException.notSent("accessibility_disabled",
+                    "The DroidPod accessibility service is not enabled on the phone.");
             ax.guardScreen(false); // This activity itself is now in front.
             ax.guardInput(false);
             request.result = readFocused(this);
@@ -114,12 +133,17 @@ public final class ClipboardActivity extends Activity {
         } catch (Exception e) {
             request.error = unavailable();
         } finally {
+            request.done.countDown();
             finishAndRemoveTask();
         }
     }
 
     @Override protected void onDestroy() {
-        if (request != null) request.closed.countDown();
+        main.removeCallbacks(close);
+        if (request != null) {
+            request.closed.countDown();
+            request.done.countDown();
+        }
         super.onDestroy();
     }
 }

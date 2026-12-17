@@ -2864,16 +2864,29 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 found = true;
             } else if (w.isFocused() || (direct && (w.isActive()
                     || (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
-                    && !otherPackage(w, e.pkg))))) {
+                    && !otherApp(w, e.pkg))))) {
                 return false;
             }
         }
         return found;
     }
 
-    private static boolean otherPackage(AccessibilityWindowInfo w, String pkg) {
+    /**
+     * True for a window of an app other than {@code pkg}. The screen guard read the windows
+     * a moment earlier, so a protected app or DroidPod itself showing up since is refused
+     * here, with the package this check is about to trust.
+     */
+    private boolean otherApp(AccessibilityWindowInfo w, String pkg) throws BridgeException {
         String own = windowPackage(w);
-        return own != null && !own.isEmpty() && !own.equals(pkg);
+        if (own == null || own.isEmpty() || own.equals(pkg)) return false;
+        if (BridgeService.PACKAGE.equals(own)) {
+            throw BridgeException.guarded("protected_ui",
+                    "DroidPod's own screen cannot be operated or captured remotely.");
+        }
+        if (Prefs.sensitiveGuardEnabled(this) && Prefs.sensitiveApps(this).covers(own)) {
+            throw BridgeException.blockedApp(own);
+        }
+        return true;
     }
 
     private void checkEditor(ImeEditor e, int windowId, AccessibilityNodeInfo target, long deadline, boolean submitting)

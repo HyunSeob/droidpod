@@ -398,11 +398,32 @@ public class DirectInputTest {
     }
 
     @Test public void splitScreenWithAProtectedApp() throws Exception {
-        windows(true, false);
-        a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Vault", new Rect(0, 0, 320, 150),
-                Node.of("com.x8bit.bitwarden", "Canvas", 0, 0, 320, 150));
-        refused("blocked_app");
+        String[][] cases = {{"com.x8bit.bitwarden", "blocked_app"}, {BridgeService.PACKAGE, "protected_ui"}};
+        for (String[] c : cases) {
+            windows(true, false);
+            a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Half", new Rect(0, 0, 320, 150),
+                    Node.of(c[0], "Canvas", 0, 0, 320, 150));
+            refused(c[1]);
+        }
         assertEquals(0, connection.reads);
+    }
+
+    /** The window check trusts the package it reads, also if the screen guard read the windows before it appeared. */
+    @Test public void windowCheckRefusesProtectedAppsItself() throws Exception {
+        String[][] cases = {{"com.x8bit.bitwarden", "blocked_app"}, {BridgeService.PACKAGE, "protected_ui"}};
+        for (String[] c : cases) {
+            AccessibilityWindowInfo half = a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Half",
+                    new Rect(0, 0, 320, 150), Node.of(c[0], "Canvas", 0, 0, 320, 150));
+            try {
+                ReflectionHelpers.callInstanceMethod(a.service, "otherApp",
+                        ReflectionHelpers.ClassParameter.from(AccessibilityWindowInfo.class, half),
+                        ReflectionHelpers.ClassParameter.from(String.class, APP));
+                fail(c[0] + " was taken for another app");
+            } catch (RuntimeException e) {
+                assertTrue(e.toString(), e.getCause() instanceof BridgeException);
+                assertEquals(c[1], ((BridgeException) e.getCause()).code);
+            }
+        }
     }
 
     @Test public void guardsPrecedeAnyRead() throws Exception {

@@ -402,6 +402,35 @@ public class GesturesAndKeysTest {
         ReflectionHelpers.setField(a.service, "currentEditor", new ImeEditor(info, conn));
     }
 
+    /** A canvas editor in one half of a split screen takes keys; a protected app in the other half stops them. */
+    @Test @Config(sdk = {33, 35}) public void pressKeyBesideAnotherApp() throws Exception {
+        String[][] halves = {{"com.example.other", null}, {"com.x8bit.bitwarden", "blocked_app"}};
+        for (String[] half : halves) {
+            KeyConnection conn = new KeyConnection();
+            a.clear().window(AccessibilityWindowInfo.TYPE_INPUT_METHOD, "Keyboard",
+                    new Rect(0, 300, 320, 470), Node.of("ime", "Keyboard", 0, 300, 320, 470));
+            a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Other", new Rect(0, 0, 320, 150),
+                    Node.of(half[0], "Canvas", 0, 0, 320, 150));
+            Node canvas = Node.of(APP, "Canvas", 0, 150, 320, 300);
+            a.app("Editor", canvas);
+            ReflectionHelpers.callInstanceMethod(canvas.info, "setSealed",
+                    ReflectionHelpers.ClassParameter.from(boolean.class, true));
+            bindEditor(APP, InputType.TYPE_CLASS_TEXT, conn);
+
+            JSONObject bs = rpc.dispatch("key", new JSONObject()
+                    .put("key", "backspace").put("return_tree", false),
+                    SystemClock.uptimeMillis() + 5000, "test", 0);
+            if (half[1] == null) {
+                assertEquals(bs.toString(), "sent", bs.getString("outcome"));
+                assertEquals("ime_key", bs.getString("method"));
+                assertEquals(2, conn.events.size());
+            } else {
+                assertEquals(bs.toString(), half[1], bs.getString("error_code"));
+                assertEquals(0, conn.events.size());
+            }
+        }
+    }
+
     @Test @Config(sdk = {33, 35}) public void pressKeySendsEditorKeysAndGlobalDpad() throws Exception {
         KeyConnection conn = new KeyConnection();
         a.window(AccessibilityWindowInfo.TYPE_INPUT_METHOD, "Keyboard",

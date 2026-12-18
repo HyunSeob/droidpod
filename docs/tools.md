@@ -44,8 +44,18 @@ the field's text without the selection, or without one code point before the cur
 (`repeat`), refusing password fields and ignoring hint text. `backspace` answers `sent_count` as the
 number of code points it removed: when there is nothing before the cursor (the start of the text, an
 empty field or one showing only its hint) it answers `sent` with `sent_count: 0` and writes nothing
-back. A field without an IME action answers `no_ime_action`: tap the app's own send, search or done
-button instead. Every other key answers `unsupported` with the Android version it needs.
+back. A field with text whose cursor or selection it does not report, or reports outside its text,
+answers `unknown_selection` and is not written to. After writing, `backspace` checks where the field
+put the cursor; if it is not where the deletion ended, it moves it with `ACTION_SET_SELECTION` and
+checks again. `caret_restored` is `false` when the text changed but the cursor could not be moved
+back: the call is still `sent` (the text was deleted), so inspect the field before sending another
+key rather than repeating the backspace. Just before either key is sent, the field is refreshed and
+checked again; if it is gone, no longer focused or no longer the active window's field, now a
+password or protected field, or the request ran out of time, the call is `not_sent` (`field_changed`,
+`ime_password`, `blocked_app`, `protected_ui` or `deadline_exceeded`); for `backspace`, a text or
+selection that changed in the meantime is also `not_sent` / `field_changed`, so a newer edit is never
+overwritten. A field without an IME action answers `no_ime_action`: tap the app's own send, search or
+done button instead. Every other key answers `unsupported` with the Android version it needs.
 
 ## The outcome contract
 

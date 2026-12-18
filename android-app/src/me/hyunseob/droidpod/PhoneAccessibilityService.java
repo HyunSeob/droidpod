@@ -4925,14 +4925,38 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
         }
 
+        // Read the backspace target before taking the snapshot: if it changes by the time
+        // the snapshot is done, the newer edit wins and nothing is written.
+        String textBefore = null;
+        int selectionStartBefore = -1;
+        int selectionEndBefore = -1;
+        if (backspace) {
+            if (!field.refresh()) throw fieldChanged("the field is gone");
+            textBefore = realText(field);
+            selectionStartBefore = field.getTextSelectionStart();
+            selectionEndBefore = field.getTextSelectionEnd();
+        }
+
         Snapshot before = snapshot();
         JSONObject out = new JSONObject();
         long at = now();
         String method;
         if (backspace) {
+            revalidateKeyField(field, deadline);
+            if (!textBefore.equals(realText(field))
+                    || selectionStartBefore != field.getTextSelectionStart()
+                    || selectionEndBefore != field.getTextSelectionEnd()) {
+                throw fieldChanged("its text or selection changed");
+            }
             method = "set_text";
-            out.put("sent_count", deleteAtCursor(field, repeat));
+            out.put("sent_count", deleteAtCursor(field, repeat, out));
         } else {
+            revalidateKeyField(field, deadline);
+            if (!hasAction(field, AccessibilityAction.ACTION_IME_ENTER.getId())) {
+                throw BridgeException.notSent("no_ime_action", "This field has no IME submit action.")
+                        .put("hint", "Tap the app's own send, search or done button instead.")
+                        .withScreen();
+            }
             method = "ime_enter";
             at = now();
             boolean ok = field.performAction(AccessibilityAction.ACTION_IME_ENTER.getId());
@@ -4956,21 +4980,70 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return out;
     }
 
+    private static BridgeException fieldChanged(String why) {
+        return BridgeException.notSent("field_changed",
+                "The focused field changed before the key was sent: " + why + ".")
+                .put("hint", "Nothing was sent. Read the screen again and tap the intended field before retrying.")
+                .withScreen();
+    }
+
+    /**
+     * Refreshes the target right before a key is sent, after the snapshot: it must still be the
+     * focused, editable, visible field in the active window, not a password or protected field,
+     * and the request must still have time left. Anything else is refused before touching it.
+     */
+    private void revalidateKeyField(AccessibilityNodeInfo field, long deadline) throws BridgeException {
+        recheckScreen();
+        guardInput(false);
+        if (!field.refresh()) throw fieldChanged("the field is gone");
+        AccessibilityNodeInfo root = getActiveRoot();
+        if (root == null || root.getWindowId() != field.getWindowId()
+                || !field.isFocused() || !field.isEditable() || !field.isEnabled()
+                || !field.isVisibleToUser()) {
+            throw fieldChanged("it is no longer the focused field in the active window");
+        }
+        if (isPasswordNode(field)) {
+            throw BridgeException.notSent("ime_password", "Cannot send keys to a password field.");
+        }
+        if (isProtectedNode(field)) throw BridgeException.blockedApp(str(field.getPackageName()));
+        if (BridgeService.PACKAGE.equals(str(field.getPackageName()))) {
+            throw BridgeException.guarded("protected_ui", "DroidPod cannot be operated remotely.");
+        }
+        if (now() >= deadline) {
+            throw BridgeException.notSent("deadline_exceeded",
+                    "The request ran out of time before the key was sent.")
+                    .put("hint", "Nothing was sent. Retry the call.").withScreen();
+        }
+    }
+
     /**
      * Types backspace into a field by writing its text back without what the key would remove:
      * the selection, else `repeat` code points before the cursor. Returns how many code points
-     * went (0 when there is nothing before the cursor; nothing is written back then), and leaves
-     * the cursor where the deletion ended.
+     * went (0 when there is nothing before the cursor; nothing is written back then). The cursor
+     * is put where the deletion ended: some fields (a standard EditText) ignore the selection in
+     * the set-text bundle and move it to the end, so it is checked and, when needed, set with
+     * ACTION_SET_SELECTION. `caret_restored` in out says whether it was verified there; when the
+     * text changed but the cursor could not be restored, that is reported instead of failing the
+     * call as unsent, so the caller does not delete again.
      */
-    private int deleteAtCursor(AccessibilityNodeInfo field, int repeat) throws BridgeException {
+    private int deleteAtCursor(AccessibilityNodeInfo field, int repeat, JSONObject out) throws Exception {
         String text = realText(field);
         int length = text.length();
         int selectionStart = field.getTextSelectionStart();
         int selectionEnd = field.getTextSelectionEnd();
-        if (selectionStart < 0 || selectionEnd < 0 || selectionStart > length || selectionEnd > length) {
-            // No cursor reported: the end of the text is where a keyboard would be.
-            selectionStart = length;
-            selectionEnd = length;
+        boolean known = selectionStart >= 0 && selectionEnd >= 0
+                && selectionStart <= length && selectionEnd <= length;
+        if (!known) {
+            if (length > 0) {
+                throw BridgeException.notSent("unknown_selection",
+                        "The field did not report a usable cursor or selection (got "
+                                + selectionStart + ", " + selectionEnd + " for " + length + " characters).")
+                        .put("hint", "Tap inside the text to place the cursor, then try again.")
+                        .withScreen();
+            }
+            // An empty field has nothing to delete, whichever way a missing cursor is read.
+            out.put("caret_restored", true);
+            return 0;
         }
         int from = Math.min(selectionStart, selectionEnd);
         int to = Math.max(selectionStart, selectionEnd);
@@ -4981,7 +5054,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
             presses--;
         }
         int deleted = text.codePointCount(from, to);
-        if (deleted == 0) return 0;
+        if (deleted == 0) {
+            out.put("caret_restored", true);
+            return 0;
+        }
         Bundle args = new Bundle();
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
                 text.substring(0, from) + text.substring(to));
@@ -4999,7 +5075,28 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throw BridgeException.notSent("set_text_failed",
                     "The field refused the text change.").withScreen();
         }
+        // The text is changed from here on. The cursor may not be where the bundle asked:
+        // check it, and move it with ACTION_SET_SELECTION if the field put it elsewhere.
+        boolean caretRestored = caretAt(field, from);
+        if (!caretRestored) {
+            Bundle selection = new Bundle();
+            selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, from);
+            selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, from);
+            field.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
+            caretRestored = caretAt(field, from);
+        }
+        out.put("caret_restored", caretRestored);
+        if (!caretRestored) {
+            out.put("hint", "The text changed, but the cursor could not be moved back to the deletion point. "
+                    + "Inspect the field before sending another key.");
+        }
         return deleted;
+    }
+
+    /** Refreshes the field and reports whether its cursor is at index, collapsed. */
+    private static boolean caretAt(AccessibilityNodeInfo field, int index) {
+        if (!field.refresh()) return false;
+        return field.getTextSelectionStart() == index && field.getTextSelectionEnd() == index;
     }
 
     // ---------------------------------------------------------------- wait

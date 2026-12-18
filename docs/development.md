@@ -22,6 +22,34 @@ Android phone ── one APK (me.hyunseob.droidpod)
         └─ NotificationBridgeService   live notifications, inline (RemoteInput) replies, webhook push
 ```
 
+## MCP API design
+
+Give each tool one clear responsibility. Expose general-purpose operations that
+agents can combine into workflows, including ones we did not anticipate. Keep
+workflow choices with the caller.
+
+For example, cropping changes the image a screenshot produces. Publishing that
+image to a gallery is a separate operation. If every producer grows an option
+for every destination, each new destination requires changes across producers.
+Each combination also needs its own permission checks, error handling and tests.
+With a shared representation, a new producer or destination can work with the
+others without changing their APIs.
+
+When reviewing a tool or option, ask these questions.
+
+- Does it refine the current operation or introduce an independent effect?
+- Could another tool use the same operation or consume the same result?
+- Can the caller tell which permissions are needed, what succeeded and what
+  is safe to retry?
+
+For example, a future file export tool could accept a client-bound, short-lived
+reference to content from several sources. A screenshot would remain a read.
+Writing to shared storage would require `phone:control` and report its own
+outcome. This is a design example, not an available API.
+
+Combining operations can make sense when separate calls would lose a necessary
+guarantee. Document that guarantee and how partial failures are reported.
+
 ## Android tests
 
 From the repository root, run `./android-app/test.sh` for JVM and local link tests.

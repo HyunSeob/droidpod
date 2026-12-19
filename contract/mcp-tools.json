@@ -46,7 +46,7 @@
         "name": "phone_get_tree"
       },
       {
-        "description": "Visual fallback JPEG (canvas/WebView). Optional grid, centered zoom (center_x/center_y/zoom), or crop (not both). Reuse screenshot_id with coord_space:\"screenshot\" (invalidated on size/orientation/app/window change).",
+        "description": "Visual fallback JPEG (canvas/WebView). Optional grid, centered zoom (center_x/center_y/zoom), or crop (not both). Reuse screenshot_id with coord_space:\"screenshot\" (invalidated on size/orientation/app/window change). Each capture also returns a short-lived file_id for phone_files.",
         "inputSchema": {
           "properties": {
             "center_x": {
@@ -241,6 +241,36 @@
           "type": "object"
         },
         "name": "phone_clipboard"
+      },
+      {
+        "description": "Copy an image already delivered by DroidPod to a destination on the phone. Only action \"copy\" with source (the file_id from phone_screenshot or a return_screenshot capture) and destination \"gallery\" (Pictures/DroidPod). Needs phone:control; repeating a successful copy while the file_id is valid returns the same result.",
+        "inputSchema": {
+          "properties": {
+            "action": {
+              "enum": [
+                "copy"
+              ],
+              "type": "string"
+            },
+            "destination": {
+              "enum": [
+                "gallery"
+              ],
+              "type": "string"
+            },
+            "source": {
+              "description": "file_id from phone_screenshot or a return_screenshot capture (valid 5 minutes, this client only).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "source",
+            "destination"
+          ],
+          "type": "object"
+        },
+        "name": "phone_files"
       },
       {
         "description": "Type Unicode text into focused field, node_id, or target selector (put selector keys inside target, never top-level). Replaces unless append:true. Check value_matches; never resend if submit_sent:true; on no_ime_action click Send.",

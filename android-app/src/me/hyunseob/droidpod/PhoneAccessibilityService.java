@@ -28,6 +28,7 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.Display;
 import android.view.KeyEvent;
 import android.view.Surface;
@@ -58,6 +59,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class PhoneAccessibilityService extends AccessibilityService {
+    private static final String TAG = "DroidPod";
     public static volatile PhoneAccessibilityService instance;
     /** Package of the last window-state event. Only a fallback; see {@link #foregroundPackage}. */
     public static volatile String lastPackage = "";
@@ -374,6 +376,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             "direction", "max_scrolls", "max_items", "within", "item_res_id",
             "stop_on_text", "exact", "stop_regex", "group_selector", "return_tree", "settle");
     private static final Set<String> GLOBAL_ACTION_KEYS = keys("action", "return_tree", "settle");
+    private static final Set<String> FILE_KEYS = keys("action", "source", "destination");
 
     static boolean hasValue(JSONObject p, String key) {
         return p != null && p.has(key) && !p.isNull(key);
@@ -1232,7 +1235,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         } finally {
             if (ov != null) ov.suppressForScreenshot(false);
         }
-        JSONObject out;
+        Screenshot.Encoded encoded;
         try {
             shot.checkSize(soft.getWidth(), soft.getHeight());
             // A grid drawn on the source needs a mutable bitmap; a
@@ -1243,7 +1246,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (enc == null) throw new IllegalStateException("Cannot copy screenshot");
             }
             try {
-                out = shot.encode(enc, quality);
+                encoded = shot.encode(enc, quality);
             } finally {
                 if (enc != soft) enc.recycle();
             }
@@ -1253,8 +1256,55 @@ public class PhoneAccessibilityService extends AccessibilityService {
         recheckScreen();
         guardPixels();
         shot.checkContext(screenContext());
+        JSONObject out = deliver(shot, encoded);
         recordScreenshot(p, shot);
         return out;
+    }
+
+    /**
+     * The response for a frame that passed every check, with a short-lived
+     * {@code file_id} for the exact JPEG bytes it delivers. Issuing is best
+     * effort: when the handle cannot be kept the screenshot still arrives,
+     * without {@code file_id}. The handle is bound to the caller and the bytes
+     * are kept in memory only ({@link ImageStore}).
+     */
+    private JSONObject deliver(Screenshot shot, Screenshot.Encoded encoded) throws Exception {
+        JSONObject out = encoded.result;
+        String fileId = null;
+        try {
+            fileId = images.put(shot.caller, encoded.jpeg, System.currentTimeMillis());
+        } catch (RuntimeException e) {
+            Log.w(TAG, "file_id not issued: " + e.getClass().getSimpleName());
+        }
+        if (fileId != null) {
+            out.put("file_id", fileId);
+            out.put("file_id_ttl_seconds", ImageStore.TTL_MS / 1000L);
+        }
+        return out;
+    }
+
+    /**
+     * {@code phone_files}: copies an image DroidPod already delivered (by its
+     * {@code file_id}) to a destination on the phone. This PR supports one
+     * operation: {@code {"action":"copy","source":"<file_id>","destination":"gallery"}}.
+     * The source is only a handle this app issued, and the destination only
+     * {@code gallery}: no paths, no other operations.
+     */
+    public JSONObject files(JSONObject p) throws Exception {
+        rejectUnknownKeys(p, FILE_KEYS, true, "phone_files", null);
+        if (!"copy".equals(p.optString("action", ""))) {
+            throw BridgeException.notSent("invalid_args", "action must be \"copy\".");
+        }
+        Object sourceValue = p.opt("source");
+        if (!(sourceValue instanceof String) || ((String) sourceValue).trim().isEmpty()) {
+            throw BridgeException.notSent("invalid_args",
+                    "source must be a file_id from a phone_screenshot or return_screenshot capture.");
+        }
+        if (!"gallery".equals(p.optString("destination", ""))) {
+            throw BridgeException.notSent("invalid_args", "destination must be \"gallery\".");
+        }
+        return images.copyToGallery(this, p.optString(RpcDispatcher.PARAM_CALLER_ID, ""),
+                (String) sourceValue);
     }
 
     /** What the user is looking at, reduced to what tells two screens apart. */
@@ -2484,6 +2534,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     // ---------------------------------------------------------------- screenshot
 
     private static final int MAX_SCREENSHOT_CALLERS = 16;
+    /** file_id -> delivered JPEG bytes; cleared with the cached screenshot geometry. */
+    ImageStore images = new ImageStore();
     private final Map<String, Screenshot> lastScreenshots =
             new LinkedHashMap<String, Screenshot>(16, 0.75f, true) {
                 @Override
@@ -2510,6 +2562,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         synchronized (lastScreenshots) {
             lastScreenshots.clear();
         }
+        images.clear();
     }
 
     /** One screenshot is encoded at a time, off the main thread. */
@@ -2544,7 +2597,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         Screenshot shot = Screenshot.create(ctx, p, lastScreenshotFor(p));
         int quality = p.optInt("quality", 75);
         CountDownLatch latch = new CountDownLatch(1);
-        AtomicReference<JSONObject> outRef = new AtomicReference<>();
+        AtomicReference<Screenshot.Encoded> outRef = new AtomicReference<>();
         AtomicReference<BridgeException> errRef = new AtomicReference<>();
 
         AgentOverlay ov = overlay;
@@ -2590,8 +2643,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         recheckScreen();
         guardPixels();
         shot.checkContext(screenContext());
+        JSONObject out = deliver(shot, outRef.get());
         recordScreenshot(p, shot);
-        return outRef.get();
+        return out;
     }
 
     // ---------------------------------------------------------------- click

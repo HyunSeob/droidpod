@@ -18,6 +18,7 @@ phone_list_apps | list_apps | no | none
 phone_notifications | get_notifications | no | none
 phone_click | click | yes | control
 phone_clipboard | clipboard | yes | control
+phone_files | files | yes | none
 phone_type | type | yes | control
 phone_scroll | scroll | yes | control
 phone_drag | drag | yes | control

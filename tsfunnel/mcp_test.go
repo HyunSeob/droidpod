@@ -794,6 +794,103 @@ func TestScreenshotGrid(t *testing.T) {
 	}
 }
 
+// The file_id is part of the text block, next to screenshot_id: the JPEG itself never carries it.
+func TestScreenshotFileIdMetadata(t *testing.T) {
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		if req.Action != "screenshot" {
+			t.Errorf("unexpected action: %v", req)
+		}
+		if v, ok := req.Params["save_to_gallery"]; ok {
+			t.Errorf("save_to_gallery must not be sent any more: %v", v)
+		}
+		return map[string]any{"base64": "QUJD", "image_width": 540, "screenshot_id": "shot-1",
+			"file_id": "file_abcdefghijklmnopqrstuvwxyz012345", "file_id_ttl_seconds": 300}
+	})
+	resp := app.handleRPC(context.Background(), map[string]any{"id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "phone_screenshot"}})
+	content := resp["result"].(map[string]any)["content"].([]map[string]any)
+	meta := decode(t, content[1]["text"].(string))
+	if meta["file_id"] != "file_abcdefghijklmnopqrstuvwxyz012345" || meta["file_id_ttl_seconds"] != float64(300) ||
+		meta["screenshot_id"] != "shot-1" {
+		t.Fatalf("file_id metadata: %v", meta)
+	}
+	if _, has := meta["gallery"]; has {
+		t.Errorf("gallery must not be in the capture metadata: %v", meta)
+	}
+	if note, _ := meta["note"].(string); !strings.Contains(note, "phone_files") {
+		t.Errorf("note does not mention phone_files: %q", note)
+	}
+
+	// Without a usable handle (best-effort issuing failed) the capture simply has none.
+	plain := newBridgeApp(t, func(req bridgeRequest) any {
+		return map[string]any{"base64": "QUJD", "screenshot_id": "shot-2"}
+	})
+	resp = plain.handleRPC(context.Background(), map[string]any{"id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "phone_screenshot"}})
+	content = resp["result"].(map[string]any)["content"].([]map[string]any)
+	meta = decode(t, content[1]["text"].(string))
+	if _, has := meta["file_id"]; has {
+		t.Fatalf("a capture without a handle must not report one: %v", meta)
+	}
+	if note, _ := meta["note"].(string); strings.Contains(note, "phone_files") {
+		t.Errorf("note mentions phone_files without a file_id: %q", note)
+	}
+}
+
+func TestPhoneFilesCopyReachesTheBridge(t *testing.T) {
+	var got bridgeRequest
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		got = req
+		return map[string]any{"outcome": outcomeSent, "destination": "gallery",
+			"file_name": "droidpod-20261218-223638.jpg",
+			"path":      "Pictures/DroidPod/droidpod-20261218-223638.jpg",
+			"uri":       "content://media/external/images/media/51", "size_bytes": 33799}
+	})
+	text, isErr := callTool(t, app, context.Background(), "phone_files", map[string]any{
+		"action": "copy", "source": "file_abcdefghijklmnopqrstuvwxyz012345", "destination": "gallery"})
+	if isErr {
+		t.Fatalf("phone_files copy failed: %s", text)
+	}
+	if got.Action != "files" || got.Params["action"] != "copy" || got.Params["source"] != "file_abcdefghijklmnopqrstuvwxyz012345" ||
+		got.Params["destination"] != "gallery" {
+		t.Fatalf("bridge request = %+v", got)
+	}
+	m := decode(t, text)
+	if m["outcome"] != outcomeSent || m["destination"] != "gallery" ||
+		m["file_name"] != "droidpod-20261218-223638.jpg" || m["path"] != "Pictures/DroidPod/droidpod-20261218-223638.jpg" ||
+		m["uri"] != "content://media/external/images/media/51" || m["size_bytes"] != float64(33799) {
+		t.Fatalf("copy result: %s", text)
+	}
+}
+
+func TestPhoneFilesErrorsCarryHints(t *testing.T) {
+	cases := map[string]string{
+		"file_id_not_found":           "phone_screenshot",
+		"gallery_failed":              "Retry",
+		"storage_permission_required": "storage permission",
+	}
+	for code, want := range cases {
+		app := newBridgeApp(t, func(req bridgeRequest) any {
+			if req.Action != "files" {
+				t.Errorf("unexpected action %q", req.Action)
+			}
+			return map[string]any{"outcome": outcomeNotSent, "error_code": code, "error": "failed: " + code}
+		})
+		text, isErr := callTool(t, app, context.Background(), "phone_files", map[string]any{
+			"action": "copy", "source": "file_abcdefghijklmnopqrstuvwxyz012345", "destination": "gallery"})
+		if !isErr {
+			t.Fatalf("%s: expected an error: %s", code, text)
+		}
+		m := decode(t, text)
+		if m["outcome"] != outcomeNotSent || m["error_code"] != code {
+			t.Errorf("%s: %s", code, text)
+		}
+		if hint, _ := m["hint"].(string); !strings.Contains(hint, want) {
+			t.Errorf("%s: hint %q does not contain %q", code, hint, want)
+		}
+	}
+}
+
 func TestScreenshotZoom(t *testing.T) {
 	app := newBridgeApp(t, func(req bridgeRequest) any {
 		crop, ok := req.Params["crop"].(map[string]any)
@@ -865,7 +962,8 @@ func TestClickReturnsFreshScreenshotUnderSameLease(t *testing.T) {
 		if lease := app.lease.snapshot(req.CallerID); lease == nil || !lease.InFlight {
 			t.Errorf("lease no longer held during screenshot: %v", lease)
 		}
-		return map[string]any{"base64": "QUJD", "image_width": 540, "screenshot_id": "new"}
+		return map[string]any{"base64": "QUJD", "image_width": 540, "screenshot_id": "new",
+			"file_id": "file_returned01", "file_id_ttl_seconds": 300}
 	})
 	ctx := withCaller(context.Background(), fullCaller)
 	msg := map[string]any{"id": 4, "method": "tools/call", "params": map[string]any{"name": "phone_click", "arguments": map[string]any{
@@ -878,6 +976,8 @@ func TestClickReturnsFreshScreenshotUnderSameLease(t *testing.T) {
 	body := content[1]["text"].(string)
 	meta := decode(t, strings.SplitN(body, "\n", 2)[0])
 	if meta["outcome"] != outcomeSent || meta["x"] != float64(314) || meta["screenshot"].(map[string]any)["screenshot_id"] != "new" ||
+		meta["screenshot"].(map[string]any)["file_id"] != "file_returned01" ||
+		meta["screenshot"].(map[string]any)["file_id_ttl_seconds"] != float64(300) ||
 		!strings.Contains(body, "board") || strings.Contains(body, "QUJD") {
 		t.Fatal(body)
 	}

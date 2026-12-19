@@ -50,14 +50,16 @@ public class ScreenshotTest {
                 source.eraseColor(color);
                 JSONObject args = new JSONObject().put("max_width", width);
                 int quality = width == 240 ? 30 : width == 540 ? 75 : 95;
-                JSONObject plain = Screenshot.create(540, 960, args, null).encode(source, quality);
+                JSONObject plain = Screenshot.create(540, 960, args, null).encode(source, quality).result;
                 assertFalse(plain.has("grid") || plain.has("grid_step"));
                 Screenshot shot = Screenshot.create(540, 960, args.put("grid", true), null);
-                JSONObject marked = shot.encode(source, quality);
+                Screenshot.Encoded encoded = shot.encode(source, quality);
+                JSONObject marked = encoded.result;
                 assertTrue(marked.getBoolean("grid"));
                 assertEquals(shot.step, marked.getInt("grid_step"));
                 assertFalse(source.isRecycled());
                 byte[] jpeg = Base64.decode(marked.getString("base64"), Base64.DEFAULT);
+                assertArrayEquals("the saved bytes are the delivered JPEG", jpeg, encoded.jpeg);
                 Bitmap image = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
                 assertEquals(shot.width, image.getWidth());
                 assertEquals(shot.height, image.getHeight());
@@ -201,7 +203,7 @@ public class ScreenshotTest {
         for (int step : new int[] {0, 10, 20, 50, 100}) {
             if (step > 0) args.put("grid_step", step);
             Screenshot zoom = Screenshot.create(320, 480, args, null);
-            JSONObject result = zoom.encode(source, 95);
+            JSONObject result = zoom.encode(source, 95).result;
             assertEquals(zoom.id, result.getString("screenshot_id"));
             assertEquals(120, result.getJSONObject("crop").getInt("x"));
             assertEquals("screen", result.getJSONObject("crop").getString("coord_space"));
@@ -291,7 +293,7 @@ public class ScreenshotTest {
         Bitmap source = Bitmap.createBitmap(320, 480, Bitmap.Config.ARGB_8888);
         Screenshot.ScreenContext ctx = new Screenshot.ScreenContext(320, 480, 1, "example.canvas", 7);
         Screenshot shot = Screenshot.create(ctx, new JSONObject(), null);
-        JSONObject out = shot.encode(source, 75);
+        JSONObject out = shot.encode(source, 75).result;
         assertEquals(90, out.getInt("rotation"));
         assertEquals("example.canvas", out.getString("package"));
         source.recycle();

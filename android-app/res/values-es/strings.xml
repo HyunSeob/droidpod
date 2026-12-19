@@ -387,6 +387,7 @@
     <string name="activity_tool_drag">Arrastró en la pantalla</string>
     <string name="activity_tool_pinch">Hizo zoom con dos dedos</string>
     <string name="activity_tool_clipboard">Accedió al portapapeles</string>
+    <string name="activity_tool_files">Copió una imagen a la galería</string>
     <string name="activity_tool_key">Pulsó una tecla especial</string>
     <string name="activity_tool_global_action">Pulsó un botón del sistema</string>
     <string name="activity_tool_open_app">Abrió una app</string>

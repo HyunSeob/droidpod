@@ -20,6 +20,7 @@ var (
 		"update":             keySet(),
 		"get_tree":           keySet("format", "only_interactive", "max_nodes", "settle"),
 		"screenshot":         keySet("max_width", "quality", "grid", "grid_step", "center_x", "center_y", "zoom", "coord_space", "screenshot_id", "crop"),
+		"files":              keySet("action", "source", "destination"),
 		"click":              keySet("node_id", "text", "desc", "hint", "text_regex", "res_id", "class", "within", "index", "x", "y", "coord_space", "screenshot_id", "long_click", "double_click", "return_screenshot", "return_tree", "settle"),
 		"clipboard":          keySet("action", "text"),
 		"type":               keySet("text", "node_id", "target", "append", "ime_fallback", "submit", "return_tree", "settle"),
@@ -595,6 +596,24 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 			}
 		default:
 			return "action must be read or write."
+		}
+	case "files":
+		if m["action"] != "copy" {
+			return "action must be \"copy\"."
+		}
+		source, hasSource, msg := checkString(m, "source")
+		if msg != "" {
+			return msg
+		}
+		if !hasSource || strings.TrimSpace(source) == "" {
+			return "source must be a non-blank file_id from a phone_screenshot or return_screenshot capture."
+		}
+		destination, hasDestination, msg := checkString(m, "destination")
+		if msg != "" {
+			return msg
+		}
+		if !hasDestination || destination != "gallery" {
+			return "destination must be \"gallery\"."
 		}
 	case "type":
 		if hasExplicitNull(m, "text") {

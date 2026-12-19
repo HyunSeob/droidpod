@@ -357,7 +357,7 @@ func screenshotContent(raw json.RawMessage) (image, meta map[string]any) {
 	}
 	image = map[string]any{"type": "image", "data": data, "mimeType": mime}
 	meta = map[string]any{}
-	for _, k := range []string{"screen_width", "screen_height", "image_width", "image_height", "screenshot_id", "rotation", "package", "grid", "grid_step", "crop"} {
+	for _, k := range []string{"screen_width", "screen_height", "image_width", "image_height", "screenshot_id", "rotation", "package", "grid", "grid_step", "crop", "file_id", "file_id_ttl_seconds"} {
 		if v, ok := shot[k]; ok {
 			meta[k] = v
 		}
@@ -366,7 +366,11 @@ func screenshotContent(raw json.RawMessage) (image, meta map[string]any) {
 	if meta["crop"] != nil {
 		note = "Crop bounds are screen pixels. " + note
 	}
-	meta["note"] = note + ` For clicks, swipes, drags, pinches or another zoom, pass coord_space:"screenshot" and this screenshot_id with the image coordinates.`
+	note += ` For clicks, swipes, drags, pinches or another zoom, pass coord_space:"screenshot" and this screenshot_id with the image coordinates.`
+	if meta["file_id"] != nil {
+		note += ` To keep this JPEG on the phone, pass file_id to phone_files with {"action":"copy","destination":"gallery"} while it is valid.`
+	}
+	meta["note"] = note
 	return image, meta
 }
 

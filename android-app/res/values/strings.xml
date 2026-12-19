@@ -183,6 +183,9 @@
     <string name="overlay_controlling">%1$s is controlling</string>
     <string name="overlay_default_agent">Agent</string>
 
+    <string name="hardware_pause_title">Volume Down pause</string>
+    <string name="hardware_pause_desc">Press Volume Down twice within 0.4 seconds to pause remote access. Volume still changes. Other keys are ignored. The shortcut may not work with the screen off.</string>
+
     <!-- Settings: Network -->
     <string name="settings_network_title">Network</string>
     <string name="settings_network_mode_hint">Public Funnel: for Claude, ChatGPT, Meta Muse · Tailnet Only: private to your Tailscale devices</string>
@@ -293,6 +296,7 @@
     <string name="toast_overlay_on">Control indicator enabled.</string>
     <string name="toast_overlay_off">Control indicator hidden.</string>
     <string name="toast_paused">Paused. Remote access is off.</string>
+    <string name="toast_hardware_paused">Paused. Open DroidPod to resume remote access.</string>
     <string name="toast_resumed">Resumed. Connected clients can reach this phone again.</string>
     <string name="toast_client_revoked">Revoked %1$s.</string>
     <string name="toast_client_already_revoked">%1$s was already revoked.</string>

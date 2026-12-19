@@ -171,6 +171,8 @@
         <item quantity="other">涵盖 %1$d 个已安装的应用</item>
     </plurals>
     <string name="guard_apps_refused">无法保护：%1$s 会出现在所有屏幕上</string>
+    <string name="hardware_pause_title">按音量减键暂停</string>
+    <string name="hardware_pause_desc">在 0.4 秒内连按两次音量减键即可暂停远程访问。音量仍会降低。此快捷方式会忽略其他按键，息屏时可能无法使用。</string>
     <string name="overlay_title">操控指示器</string>
     <string name="overlay_desc">智能体操控期间显示发光的屏幕边框、状态标签，以及滑向每次点按和滑动位置的光标。输入会等待光标最多 0.3 秒。</string>
     <string name="overlay_controlling">%1$s 正在操控</string>
@@ -284,6 +286,7 @@
     <string name="toast_overlay_on">操控指示器已启用。</string>
     <string name="toast_overlay_off">操控指示器已隐藏。</string>
     <string name="toast_paused">已暂停。远程访问已关闭。</string>
+    <string name="toast_hardware_paused">已暂停。请打开 DroidPod，点按「继续」以恢复远程访问。</string>
     <string name="toast_resumed">已继续。已连接的客户端可再次访问这台手机。</string>
     <string name="toast_client_revoked">已撤销 %1$s。</string>
     <string name="toast_client_already_revoked">%1$s 此前已被撤销。</string>

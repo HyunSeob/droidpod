@@ -154,6 +154,14 @@ and can request a screenshot when it needs visual context.
 - **Choose what to protect.** Sensitive App Guard is on by default and covers only your rules under
   **Home → Protected apps**. Upgrading from a version with a built-in list copies the old rules into
   your settings once, preserving your exceptions. The guard cannot identify a banking website in a browser.
+- **Optional hardware pause.** On Home, under **Access & Protection**, turn on **Volume Down pause**
+  and press Volume Down twice within 0.4 seconds. Check for the pause notice before relying on it.
+  Volume still changes. Repeating the shortcut never resumes access; use **Resume** in DroidPod.
+  Pausing blocks further input, but cannot undo an action already sent to Android.
+  The shortcut is off by default. DroidPod declares its ability to request key events, so older
+  Android versions may warn about observing keys even when the shortcut is off. DroidPod only
+  requests events when enabled, ignores other keys and never consumes them. Delivery with the
+  screen off is not guaranteed. Test it on your device and keep the on-screen **Pause** as a fallback.
 - **Webhooks are optional.** Enabling one sends notification content to the destination you configure.
 - **Updates come from GitHub Releases.** DroidPod checks for a new version once a day and installs it
   from the app, or when an agent with control access asks for it. It accepts only a newer DroidPod

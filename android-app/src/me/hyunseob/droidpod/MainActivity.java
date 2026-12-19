@@ -153,6 +153,7 @@ public class MainActivity extends Activity {
     private TextView statusTitle;
     private TextView statusDetail;
     private Button statusActionBtn;
+    private MainUi.Action statusButtonAction;
     private LinearLayout warningBanner;
     private TextView warningText;
     private Button warningActionBtn;
@@ -520,11 +521,7 @@ public class MainActivity extends Activity {
         statusCol.addView(titleRow);
         statusCol.addView(statusDetail, topMargin(3));
 
-        statusActionBtn = button(getString(R.string.action_pause), false);
         statusBanner.addView(statusCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams alp = wrap();
-        alp.leftMargin = dp(12);
-        statusBanner.addView(statusActionBtn, alp);
         container.addView(statusBanner);
 
         // 2) Inline Warning / Persistent Setup Checklist Banner (shown when permissions drop, key nears expiry, or OS killed app)
@@ -750,6 +747,16 @@ public class MainActivity extends Activity {
         TextView viewActivity = inlineAction(getString(R.string.action_view), BLUE, true);
         viewActivity.setOnClickListener(v -> showActivity());
         accessCard.addView(settingRow(getString(R.string.activity_title), activityText, viewActivity), topMargin(14));
+        TextView pauseDesc = text(getString(R.string.hardware_pause_desc), 12, TEXT_DIM, false);
+        pauseDesc.setLineSpacing(dp(2), 1f);
+        Switch hardwarePause = new Switch(this);
+        hardwarePause.setThumbTintList(new ColorStateList(states, new int[] {GREEN, GRAY}));
+        hardwarePause.setTrackTintList(new ColorStateList(states, new int[] {withAlpha(GREEN, 0x66), BUTTON_STROKE}));
+        hardwarePause.setMinHeight(dp(48));
+        hardwarePause.setChecked(Prefs.hardwarePauseEnabled(this));
+        hardwarePause.setContentDescription(getString(R.string.hardware_pause_title));
+        hardwarePause.setOnCheckedChangeListener((v, on) -> Prefs.setHardwarePause(this, on));
+        accessCard.addView(settingRow(getString(R.string.hardware_pause_title), pauseDesc, hardwarePause), topMargin(14));
 
         container.addView(accessCard, topMargin(14));
         return container;
@@ -1082,10 +1089,7 @@ public class MainActivity extends Activity {
         statusTitle.setTextColor(textOf(ui.titleTone));
         setText(statusTitle, ui.statusTitle);
         setText(statusDetail, ui.statusDetail);
-        setText(statusActionBtn, ui.statusAction);
-        styleButton(statusActionBtn, ui.statusPrimary);
-        Runnable statusRun = runner(ui.statusRun);
-        statusActionBtn.setOnClickListener(v -> statusRun.run());
+        bindStatusAction(ui);
 
         // Home warning banner when a permission drops, Tailscale key expiry is
         // close, or Android killed the app.
@@ -1211,13 +1215,44 @@ public class MainActivity extends Activity {
         button.setOnClickListener(run == null ? null : v -> run.run());
     }
 
+    private void bindStatusAction(MainUi ui) {
+        MainUi.Action next = ui.statusRun;
+        if (statusButtonAction != null && statusButtonAction.act == next.act
+                && TextUtils.equals(statusButtonAction.url, next.url)) {
+            setText(statusActionBtn, ui.statusAction);
+            styleButton(statusActionBtn, ui.statusPrimary);
+            return;
+        }
+
+        // A refresh can land between touch-down and the click. Never give an
+        // existing touch target a different action, especially Pause → Resume.
+        if (statusActionBtn != null) {
+            statusActionBtn.setOnClickListener(null);
+            statusActionBtn.cancelPendingInputEvents();
+            statusBanner.removeView(statusActionBtn);
+        }
+        statusButtonAction = next;
+        statusActionBtn = button(ui.statusAction, ui.statusPrimary);
+        Runnable run = runner(next);
+        statusActionBtn.setOnClickListener(v -> run.run());
+        // A touch that began before this button existed was aimed at the old one. It can still
+        // be delivered after the swap, onto the same spot, so it never reaches the new action.
+        final long placedAt = android.os.SystemClock.uptimeMillis();
+        statusActionBtn.setOnTouchListener((v, e) -> e.getDownTime() < placedAt);
+        LinearLayout.LayoutParams lp = wrap();
+        lp.leftMargin = dp(12);
+        statusBanner.addView(statusActionBtn, lp);
+    }
+
     /** What a tap on a button {@link MainUi} described does. Null when there is nothing to tap. */
     private Runnable runner(MainUi.Action action) {
         if (action == null) return null;
         String url = action.url;
         switch (action.act) {
-            case TOGGLE_PAUSE:
-                return this::togglePause;
+            case PAUSE:
+                return () -> setPaused(true);
+            case RESUME:
+                return () -> setPaused(false);
             case OPEN_TAILSCALE:
                 return () -> openTailscale(url);
             case OPEN_WEB:
@@ -1372,8 +1407,7 @@ public class MainActivity extends Activity {
                 new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri()));
     }
 
-    private void togglePause() {
-        boolean pause = !Prefs.isPaused(this);
+    private void setPaused(boolean pause) {
         BridgeService.setPaused(this, pause);
         updateUi();
         Toast.makeText(this, pause ? R.string.toast_paused : R.string.toast_resumed, Toast.LENGTH_SHORT).show();

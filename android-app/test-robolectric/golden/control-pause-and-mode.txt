@@ -2,6 +2,7 @@
 > pause
   state clientCount: -1 -> 0
   state ownerSessionCount: -1 -> 0
+  pref input_pause_epoch: null -> 1
   pref paused: null -> true
   sent to tsfunnel: GET /control/status
   sent to tsfunnel: POST /control/pause {"paused":true}
@@ -11,11 +12,13 @@
   sent to tsfunnel: POST /control/pause {"paused":false}
 == pause and resume, the service running
 > pause
+  pref input_pause_epoch: 1 -> 2
   pref paused: false -> true
   status notification: "Paused. Remote access is off until you resume."
   sent to tsfunnel: GET /control/status
   sent to tsfunnel: POST /control/pause {"paused":true}
 > pause again
+  pref input_pause_epoch: 2 -> 3
   sent to tsfunnel: GET /control/status
 > resume
   pref paused: true -> false

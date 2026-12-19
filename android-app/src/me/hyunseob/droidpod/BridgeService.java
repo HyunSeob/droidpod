@@ -201,7 +201,7 @@ public class BridgeService extends Service {
      */
     public static void setPaused(Context ctx, boolean paused) {
         Context app = ctx.getApplicationContext();
-        app.getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).edit().putBoolean(Prefs.KEY_PAUSED, paused).commit();
+        InputPauseGuard.setPaused(app, paused);
         Log.i(TAG, "paused=" + paused);
         if (paused) {
             PhoneAccessibilityService.releaseScreenHold();
@@ -392,7 +392,7 @@ public class BridgeService extends Service {
                     while (running) {
                         Socket sock = server.accept();
                         try {
-                            rpcPool.execute(() -> handleLocalHttp(sock));
+                            rpcPool.execute(InputPauseGuard.atArrival(this, () -> handleLocalHttp(sock)));
                         } catch (RuntimeException e) {
                             try {
                                 sock.close();

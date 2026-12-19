@@ -100,6 +100,7 @@ func TestScreenLeaseControlBlocksOtherClientAndExpires(t *testing.T) {
 		{"phone_list_apps", nil},
 		{"phone_notifications", nil},
 		{"phone_reply_notification", map[string]any{"reply_key": "k~1", "message": "hi"}},
+		{"phone_files", map[string]any{"action": "copy", "source": "file_example", "destination": "gallery"}},
 	}
 	for _, nc := range nonScreenCalls {
 		if nText, nErr := callTool(t, app, ctxB, nc.tool, nc.args); nErr {

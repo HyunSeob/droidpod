@@ -35,8 +35,8 @@ final class RpcDispatcher {
     /** Where the RPC handler puts the calling client's id among an action's parameters. */
     static final String PARAM_CALLER_ID = "_caller_id";
     private static final Set<String> MUTATING = new HashSet<>(Arrays.asList(
-            "click", "type", "clipboard", "scroll", "drag", "pinch", "key", "global_action", "open_app", "open_url",
-            "reply_notification", "read_list", "update"));
+            "click", "type", "clipboard", "files", "scroll", "drag", "pinch", "key", "global_action", "open_app",
+            "open_url", "reply_notification", "read_list", "update"));
     private static final Set<String> OVERLAY_ACTIONS = new HashSet<>(Arrays.asList(
             "get_tree", "screenshot", "wait", "click", "type", "clipboard", "scroll", "drag", "pinch", "key", "global_action",
             "open_app", "open_url", "read_list", "update"));
@@ -283,6 +283,9 @@ final class RpcDispatcher {
                 if ("read".equals(p.opt("action"))) return "clipboard read";
                 if ("write".equals(p.opt("action"))) return "clipboard write";
                 return "clipboard";
+            case "files":
+                // The file_id is a capability token: the journal keeps only the destination.
+                return "copy -> " + shorten(p.optString("destination", ""));
             case "click": {
                 String how;
                 if (p.has("node_id")) how = "node_id=" + p.optInt("node_id");
@@ -539,6 +542,9 @@ final class RpcDispatcher {
         }
         if ("click".equals(action)) {
             return ax.click(p);
+        }
+        if ("files".equals(action)) {
+            return ax.files(p);
         }
         if ("clipboard".equals(action)) {
             PhoneAccessibilityService.rejectUnknownKeys(p, CLIPBOARD_KEYS, true, "phone_clipboard", null);

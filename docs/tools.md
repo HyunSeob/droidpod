@@ -2,17 +2,18 @@
 
 # MCP tools
 
-23 tools and 2 on-demand MCP resources (`droidpod://guide` and `droidpod://script-api`, available via `resources/list` and `resources/read` over `/mcp` for both `phone:read` and `phone:control` tokens). Results are compact text: a one-line JSON verdict, then (for anything that shows the screen) one
+24 tools and 2 on-demand MCP resources (`droidpod://guide` and `droidpod://script-api`, available via `resources/list` and `resources/read` over `/mcp` for both `phone:read` and `phone:control` tokens). Results are compact text: a one-line JSON verdict, then (for anything that shows the screen) one
 line per node.
 
 | Tool | What it does |
 | --- | --- |
 | `phone_status` | Screen / lock / keyboard state (`credential_required` while only the user can unlock), `screen_size`, `foreground_package`, top windows, service health (`battery_optimization_ignored`, `post_notifications_granted`, `notification_listener_enabled` for a connected listener, `notification_listener_granted: true` only when access is granted but Android has not connected it, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `screenshot_consent` (`granted`/`not_granted`, Android 10 and older only), `last_actions` (the 5 most recent inputs with their outcome), `update` (see [updating DroidPod](#updating-droidpod)) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
 | `phone_get_tree` | The current screen as a compact tree (`format: "json"` for one object per node). `only_interactive`, `max_nodes` |
-| `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG with optional `grid`, `grid_step`, `zoom` and `crop`. See [image coordinates](#image-coordinates). On Android 10 and older the user has to enable it first, as described below |
+| `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG with optional `grid`, `grid_step`, `zoom` and `crop`, plus a short-lived `file_id` for `phone_files`. See [image coordinates](#image-coordinates). On Android 10 and older the user has to enable it first, as described below |
 | `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`), `package` and/or a node matching [selector](#selectors) keys (`desc`, `hint`, `text_regex`, `res_id`, `class`, `within`), then return the screen. Use instead of polling |
 | `phone_click` | Click by `node_id`, a [selector](#selectors), or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click`, `double_click` and `return_screenshot`. Never delivered twice |
 | `phone_clipboard` | `{"action":"read"}` returns the first clipboard item's text. `{"action":"write","text":"hello"}` replaces the clipboard without pasting. Both require control access and an unlocked screen. Both are refused while DroidPod or a protected app is visible. |
+| `phone_files` | `{"action":"copy","source":"<file_id>","destination":"gallery"}` writes an image DroidPod already delivered to `Pictures/DroidPod`. Needs control access. The `file_id` works only for the client that received it, for 5 minutes. See [keeping a capture on the phone](#keeping-a-capture-on-the-phone) |
 | `phone_type` | Set the text of the focused field, of `node_id`, or of the field a `target` [selector](#selectors) names (any Unicode); `append`, `submit` (the field's IME action) |
 | `phone_scroll` | Scroll by `direction`, keep going `until_text` is visible (optional `exact: true`), or swipe between screen or [image coordinates](#image-coordinates) |
 | `phone_drag` | Press, optionally hold (`hold_ms`, default 500 ms for long-press drags; `0` for immediate slider/canvas drags), and drag between nodes, selectors, or screen/[image coordinates](#image-coordinates); `return_screenshot` |
@@ -196,6 +197,61 @@ Each client keeps its own latest screenshot geometry (never pixels); a capture b
 not overwrite it. A change in screen size, orientation (including 180° flips), foreground app, or
 active window causes `stale_screenshot`, and protected screens clear cached captures. Retake the
 screenshot after visual changes within the same window.
+
+### Keeping a capture on the phone
+
+`phone_screenshot` stays a read (`phone:read`). Every successful capture also returns a `file_id` in the
+JSON text block next to `screenshot_id`, and the same is true for the `screenshot` object attached by
+`return_screenshot: true` on `phone_click`, `phone_drag` or `phone_pinch`. The `file_id` refers to the
+exact JPEG bytes that call delivers (grid, zoom and crop included); it stays usable after the screen has
+changed, while `screenshot_id` remains the coordinate mapping and is replaced by the next capture.
+
+- `file_id` is a random capability token bound to the calling client, with `file_id_ttl_seconds` (300).
+  Expiry counts from capture on the phone's monotonic clock.
+- The JPEG bytes are kept in the app's memory only, never on disk. The store is bounded: at most 8 files
+  and 8 MB per client, and 32 MB across all clients; the least recently used entry is evicted first.
+- Issuing is best effort: if the handle cannot be kept, the screenshot still succeeds and simply has no
+  `file_id`. Captures that fail the geometry, pixel or context checks never get one.
+- Handles are dropped with the cached screenshot geometry: pause, screen off, a revoked client, a
+  protected app on screen, a change to the protected-app list, and service teardown or an app restart.
+
+Copy a delivered image to the phone's gallery with `phone_files` (`phone:control`), the only operation in
+this version:
+
+```json
+{"action": "copy", "source": "<file_id from the capture>", "destination": "gallery"}
+```
+
+`source` accepts only a handle DroidPod issued, and `destination` only `gallery`; arbitrary paths and
+other file operations are rejected (`invalid_args`). It does not read or drive the screen, so it takes
+no screen lease. Success is `outcome: "sent"` with the gallery facts:
+
+```json
+{"outcome":"sent","destination":"gallery","file_name":"droidpod-20261218-223638.jpg","path":"Pictures/DroidPod/droidpod-20261218-223638.jpg","uri":"content://media/external/images/media/51","size_bytes":33799}
+```
+
+The file name uses the capture time (`droidpod-YYYYMMDD-HHmmss.jpg`). When MediaStore renames a file
+because the name is already taken, `file_name` and `path` report the name it actually stored
+(`DISPLAY_NAME`). `uri` is present when MediaStore accepted a row; on Android 9 the image can still be
+saved with only the path if the row insert is refused.
+
+Repeating a successful copy to the same `destination` with the same `file_id` returns the first result
+again without writing a second file. A failed write leaves nothing in the gallery (on Android 9 the
+partial file and any inserted row are deleted) and the `file_id` can be retried while it lives.
+
+| Situation | `error_code` | What the caller does |
+| --- | --- | --- |
+| No usable handle for this client: never existed, expired (5 minutes), evicted, cleared, or issued to another client | `file_id_not_found` | Take a new `phone_screenshot` (or `return_screenshot` capture) and use its `file_id` |
+| Unknown `destination`, missing or blank `source`, another action | `invalid_args` | Fix the call; tsfunnel rejects it before it reaches the phone |
+| Token has only `phone:read` | `insufficient_scope` | Existing scope gate; never sent to the phone |
+| Android 9 and older without the storage permission | `storage_permission_required` | Owner grants the permission once, then retry with the same `file_id` |
+| MediaStore or the phone refused the write | `gallery_failed` | Retry with the same `file_id` while it lives |
+
+Writing to the phone's shared storage is a control action; use it only when the user wants the image
+kept on the phone rather than copied out. On Android 10 and newer the app owns the gallery entry it
+writes and needs no permission beyond what it already has. On Android 9 and older it needs the storage
+permission, which the phone's owner has to grant in Settings → Apps → DroidPod → Permissions; without
+it every copy answers `storage_permission_required`.
 
 ## Editors missing from the tree
 

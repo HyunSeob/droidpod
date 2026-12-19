@@ -378,6 +378,7 @@
     <string name="activity_tool_drag">화면 드래그</string>
     <string name="activity_tool_pinch">핀치 줌</string>
     <string name="activity_tool_clipboard">클립보드 접근</string>
+    <string name="activity_tool_files">갤러리에 이미지 복사</string>
     <string name="activity_tool_key">특수키 입력</string>
     <string name="activity_tool_global_action">시스템 버튼 누르기</string>
     <string name="activity_tool_open_app">앱 열기</string>

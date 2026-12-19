@@ -46,7 +46,7 @@ final class Screenshot {
     final String fgPkg;
     private final int left, top, regionWidth, regionHeight;
     private final boolean cropped;
-    private final String caller;
+    final String caller;
 
     private Screenshot(ScreenContext ctx, int maxWidth, Rect region, int gridStep, String caller) {
         screenWidth = ctx.width;
@@ -220,8 +220,19 @@ final class Screenshot {
         return step > 0 && !cropped && width == screenWidth;
     }
 
+    /** One delivered JPEG: its bytes for {@link ImageStore}, and the response body that carries them. */
+    static final class Encoded {
+        final JSONObject result;
+        final byte[] jpeg;
+
+        Encoded(JSONObject result, byte[] jpeg) {
+            this.result = result;
+            this.jpeg = jpeg;
+        }
+    }
+
     /** The caller owns the software source. Only the destination needs to be mutable. */
-    JSONObject encode(Bitmap source, int quality) throws Exception {
+    Encoded encode(Bitmap source, int quality) throws Exception {
         Bitmap image = source;
         ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
         try {
@@ -239,10 +250,11 @@ final class Screenshot {
         } finally {
             if (image != source) image.recycle();
         }
+        byte[] bytes = jpeg.toByteArray();
         JSONObject result = new JSONObject();
         result.put("screenshot_id", id);
         result.put("mime_type", "image/jpeg");
-        result.put("base64", Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP));
+        result.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP));
         result.put("screen_width", screenWidth);
         result.put("screen_height", screenHeight);
         result.put("image_width", width);
@@ -254,7 +266,7 @@ final class Screenshot {
             result.put("crop", new JSONObject().put("x", left).put("y", top)
                     .put("width", regionWidth).put("height", regionHeight).put("coord_space", "screen"));
         }
-        return result;
+        return new Encoded(result, bytes);
     }
 
     private void draw(Canvas canvas) {

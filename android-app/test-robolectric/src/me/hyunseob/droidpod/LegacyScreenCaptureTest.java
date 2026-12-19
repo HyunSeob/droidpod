@@ -1,5 +1,6 @@
 package me.hyunseob.droidpod;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -256,6 +257,31 @@ public class LegacyScreenCaptureTest {
         assertTrue(second.has("base64"));
         assertFalse(first.getString("screenshot_id")
                 .equals(second.getString("screenshot_id")));
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void legacyScreenshotReturnsAFileIdForTheDeliveredJpeg() throws Exception {
+        TestApp.reset();
+        A11y.reset();
+        A11y a = new A11y();
+        PhoneAccessibilityService.instance = a.service;
+        a.app("Canvas", Node.of("example.canvas", "View", 0, 0, 320, 470));
+        LegacyScreenCapture.setBackendForTest(ctx ->
+                Bitmap.createBitmap(320, 470, Bitmap.Config.ARGB_8888));
+
+        JSONObject shot = a.service.takeLegacyScreenshotBase64(
+                new JSONObject().put(RpcDispatcher.PARAM_CALLER_ID, "caller-a"));
+        assertTrue(shot.has("base64"));
+        String fileId = shot.optString("file_id", "");
+        assertTrue("no file_id on the legacy capture: " + shot, fileId.startsWith("file_"));
+        assertEquals(300, shot.getInt("file_id_ttl_seconds"));
+        ImageStore.Lookup look = a.service.images.find("caller-a", fileId);
+        assertNotNull(look.entry);
+        byte[] delivered = android.util.Base64.decode(shot.getString("base64"), android.util.Base64.DEFAULT);
+        assertArrayEquals("the file_id refers to the JPEG the call delivered", delivered, look.entry.jpeg);
+        assertNull("a file_id belongs to the client it was issued to",
+                a.service.images.find("caller-b", fileId).entry);
     }
 
     @Test

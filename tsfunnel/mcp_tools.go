@@ -29,6 +29,7 @@ var toolActions = map[string]toolSpec{
 	"phone_notifications":      {"get_notifications", false, screenNone, false},
 	"phone_click":              {"click", true, screenControl, false},
 	"phone_clipboard":          {"clipboard", true, screenControl, false},
+	"phone_files":              {"files", true, screenNone, false},
 	"phone_type":               {"type", true, screenControl, false},
 	"phone_scroll":             {"scroll", true, screenControl, false},
 	"phone_drag":               {"drag", true, screenControl, false},
@@ -130,7 +131,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_screenshot",
-		"description": "Visual fallback JPEG (canvas/WebView). Optional grid, centered zoom (center_x/center_y/zoom), or crop (not both). Reuse screenshot_id with coord_space:\"screenshot\" (invalidated on size/orientation/app/window change).",
+		"description": "Visual fallback JPEG (canvas/WebView). Optional grid, centered zoom (center_x/center_y/zoom), or crop (not both). Reuse screenshot_id with coord_space:\"screenshot\" (invalidated on size/orientation/app/window change). Each capture also returns a short-lived file_id for phone_files.",
 		"inputSchema": schema(nil, map[string]any{
 			"max_width":     prop("integer", "Default 720 (240-1080)."),
 			"quality":       prop("integer", "30-95 (default 75)."),
@@ -185,6 +186,15 @@ var mcpTools = []map[string]any{
 		"inputSchema": schema([]string{"action"}, map[string]any{
 			"action": enumProp("", "read", "write"),
 			"text":   prop("string", "Required for write only."),
+		}),
+	},
+	{
+		"name":        "phone_files",
+		"description": "Copy an image already delivered by DroidPod to a destination on the phone. Only action \"copy\" with source (the file_id from phone_screenshot or a return_screenshot capture) and destination \"gallery\" (Pictures/DroidPod). Needs phone:control; repeating a successful copy while the file_id is valid returns the same result.",
+		"inputSchema": schema([]string{"action", "source", "destination"}, map[string]any{
+			"action":      enumProp("", "copy"),
+			"source":      prop("string", "file_id from phone_screenshot or a return_screenshot capture (valid 5 minutes, this client only)."),
+			"destination": enumProp("", "gallery"),
 		}),
 	},
 	{

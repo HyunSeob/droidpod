@@ -584,7 +584,7 @@ var (
 // node_id, clicking anywhere instead of within, scrolling down instead of a
 // swipe, or submitting without text).
 var strictDefinedKeys = keySet(
-	"node_id", "target", "within", "text",
+	"node_id", "target", "within", "text", "editable", "clickable",
 	"from_node_id", "from", "to_node_id", "to",
 	"x", "y", "x1", "y1", "x2", "y2", "center_x", "center_y",
 )

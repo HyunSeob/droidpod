@@ -484,4 +484,70 @@ public class SelectorRowsTest {
         assertEquals(r.toString(), 3, r.getJSONArray("items").length());
         assertEquals("Chat 2 | Last message 2", r.getJSONArray("items").getJSONObject(2).getString("text"));
     }
+
+    @Test
+    public void waitFiltersByEditableAndClickableConsistently() throws Exception {
+        String p = SETTINGS;
+        A11y a = new A11y();
+        Node root = view(p, "FrameLayout", 0, 0, 320, 470).add(
+                view(p, "TextView", 10, 20, 310, 60).text("Do you want to install this app?").id(p + ":id/message"),
+                view(p, "LinearLayout", 10, 80, 200, 120).click().id(p + ":id/install_row").add(
+                        view(p, "TextView", 20, 85, 190, 115).text("Install")),
+                view(p, "EditText", 10, 140, 310, 180).edit().click().text("Query").id(p + ":id/search"));
+        a.app("Settings", root);
+        long deadline = android.os.SystemClock.uptimeMillis() + 20_000;
+
+        // clickable:true ignores the non-clickable description and matches the clickable row label.
+        JSONObject clickWait = a.service.waitFor(new JSONObject(
+                "{\"text\":\"install\",\"clickable\":true,\"timeout_ms\":0,\"return_tree\":false}"), deadline);
+        assertTrue(clickWait.toString(), clickWait.getBoolean("matched"));
+        assertEquals("install_row", clickWait.getJSONObject("match").getString("res_id"));
+
+        // clickable:false matches only the non-clickable description (not the clickable row).
+        JSONObject nonClickWait = a.service.waitFor(new JSONObject(
+                "{\"text\":\"install\",\"clickable\":false,\"timeout_ms\":0,\"return_tree\":false}"), deadline);
+        assertTrue(nonClickWait.toString(), nonClickWait.getBoolean("matched"));
+        assertEquals("message", nonClickWait.getJSONObject("match").getString("res_id"));
+
+        // clickable:false does not match when only a clickable control has the text.
+        assertFalse(a.service.waitFor(new JSONObject(
+                "{\"text\":\"Install\",\"exact\":true,\"clickable\":false,\"timeout_ms\":0,\"return_tree\":false}"),
+                deadline).getBoolean("matched"));
+
+        // editable:true matches EditText even with text alone (without hint/res_id/class).
+        JSONObject editWait = a.service.waitFor(new JSONObject(
+                "{\"text\":\"Query\",\"editable\":true,\"timeout_ms\":0,\"return_tree\":false}"), deadline);
+        assertTrue(editWait.toString(), editWait.getBoolean("matched"));
+        assertEquals("search", editWait.getJSONObject("match").getString("res_id"));
+
+        // Without editable, res_id matches the EditText; with editable:false it excludes the EditText.
+        assertTrue(a.service.waitFor(new JSONObject(
+                "{\"res_id\":\"search\",\"timeout_ms\":0,\"return_tree\":false}"), deadline).getBoolean("matched"));
+        assertFalse(a.service.waitFor(new JSONObject(
+                "{\"res_id\":\"search\",\"editable\":false,\"timeout_ms\":0,\"return_tree\":false}"),
+                deadline).getBoolean("matched"));
+
+        // text_gone is an independent whole-screen non-input check: even with editable:true,
+        // Query inside EditText does not block text_gone:"Query", whereas non-input "Install" does.
+        assertTrue(a.service.waitFor(new JSONObject(
+                "{\"text_gone\":\"Query\",\"editable\":true,\"timeout_ms\":0,\"return_tree\":false}"),
+                deadline).getBoolean("matched"));
+        assertFalse(a.service.waitFor(new JSONObject(
+                "{\"text_gone\":\"Install\",\"editable\":true,\"timeout_ms\":0,\"return_tree\":false}"),
+                deadline).getBoolean("matched"));
+
+        // Invalid null/non-boolean editable/clickable rejected.
+        for (String bad : new String[] {
+                "{\"text\":\"Install\",\"editable\":null,\"timeout_ms\":0}",
+                "{\"text\":\"Install\",\"clickable\":\"true\",\"timeout_ms\":0}",
+                "{\"editable\":1,\"timeout_ms\":0}"
+        }) {
+            try {
+                a.service.waitFor(new JSONObject(bad), deadline);
+                fail("waitFor should reject " + bad);
+            } catch (BridgeException e) {
+                assertEquals(bad, "invalid_args", e.code);
+            }
+        }
+    }
 }

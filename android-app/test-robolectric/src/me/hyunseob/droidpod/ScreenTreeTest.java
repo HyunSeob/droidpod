@@ -94,6 +94,28 @@ public class ScreenTreeTest {
         log.title("any other format is the compact one");
         log.text(a.captureSummary("{\"format\":\"xml\"}"));
         Golden.check("tree-rows", log.text());
+
+        // Every JSON node always includes enabled as a boolean (true or false),
+        // preserves folded row labels, and includes checked only on checkable nodes.
+        JSONObject jsonScreen = a.service.captureScreen(new JSONObject("{\"format\":\"json\"}"));
+        org.json.JSONArray nodes = jsonScreen.getJSONArray("nodes");
+        boolean sawEnabledTrue = false, sawEnabledFalse = false, sawFoldedWifi = false, sawSwitchChecked = false;
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject n = nodes.getJSONObject(i);
+            org.junit.Assert.assertTrue("every json node carries enabled: " + n, n.has("enabled"));
+            org.junit.Assert.assertTrue("enabled must be boolean: " + n, n.get("enabled") instanceof Boolean);
+            if (n.getBoolean("enabled")) sawEnabledTrue = true;
+            else sawEnabledFalse = true;
+            if ("Wi-Fi | Connected to Home".equals(n.optString("text"))) sawFoldedWifi = true;
+            if ("Switch".equals(n.optString("class"))) {
+                org.junit.Assert.assertTrue("checkable switch carries checked", n.has("checked"));
+                org.junit.Assert.assertFalse(n.getBoolean("checked"));
+                sawSwitchChecked = true;
+            } else {
+                org.junit.Assert.assertFalse("non-checkable node omits checked: " + n, n.has("checked"));
+            }
+        }
+        org.junit.Assert.assertTrue(sawEnabledTrue && sawEnabledFalse && sawFoldedWifi && sawSwitchChecked);
     }
 
     @Test

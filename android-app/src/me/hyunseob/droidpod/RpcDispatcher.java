@@ -288,17 +288,40 @@ final class RpcDispatcher {
                 return "copy -> " + shorten(p.optString("destination", ""));
             case "click": {
                 String how;
-                if (p.has("node_id")) how = "node_id=" + p.optInt("node_id");
-                else if (p.has("text")) how = "text=\"" + shorten(p.optString("text")) + "\"";
-                else if (p.has("res_id")) how = "res_id=" + p.optString("res_id");
-                else if (p.has("desc")) how = "desc=\"" + shorten(p.optString("desc")) + "\"";
-                else if (p.has("text_regex")) how = "text_regex";
-                else if (p.has("class")) how = "class=" + shorten(p.optString("class"));
-                else how = "(" + p.optInt("x") + "," + p.optInt("y") + ")"
-                        + ("screenshot".equals(p.optString("coord_space")) ? " screenshot px" : " screen px");
-                if (p.has("text") && p.has("res_id")) how += " res_id=" + p.optString("res_id");
-                if (p.has("within")) how += " within";
-                if (p.has("index")) how += " index=" + p.optInt("index");
+                if (p.has("node_id")) {
+                    how = "node_id=" + p.optInt("node_id");
+                } else if (p.has("x") || p.has("y")) {
+                    how = "(" + p.optInt("x") + "," + p.optInt("y") + ")"
+                            + ("screenshot".equals(p.optString("coord_space")) ? " screenshot px" : " screen px");
+                } else {
+                    JSONObject sp = p;
+                    Object t = p.opt("target");
+                    if (t instanceof JSONObject) {
+                        sp = (JSONObject) t;
+                        how = "";
+                    } else if (t instanceof String) {
+                        how = "text=\"" + shorten((String) t) + "\"";
+                        sp = null;
+                    } else {
+                        how = "";
+                    }
+                    if (sp != null) {
+                        if (sp.has("text")) how = "text=\"" + shorten(sp.optString("text")) + "\"";
+                        else if (sp.has("res_id")) how = "res_id=" + sp.optString("res_id");
+                        else if (sp.has("desc")) how = "desc=\"" + shorten(sp.optString("desc")) + "\"";
+                        else if (sp.has("hint")) how = "hint=\"" + shorten(sp.optString("hint")) + "\"";
+                        else if (sp.has("text_regex")) how = "text_regex";
+                        else if (sp.has("class")) how = "class=" + shorten(sp.optString("class"));
+                        else if (sp.has("editable")) how = "editable=" + sp.optBoolean("editable");
+                        else if (sp.has("clickable")) how = "clickable=" + sp.optBoolean("clickable");
+                        else if (p.has("target")) how = "target";
+                        else how = "(" + p.optInt("x") + "," + p.optInt("y") + ")"
+                                + ("screenshot".equals(p.optString("coord_space")) ? " screenshot px" : " screen px");
+                        if (sp.has("text") && sp.has("res_id")) how += " res_id=" + sp.optString("res_id");
+                        if (sp.has("within")) how += " within";
+                        if (sp.has("index")) how += " index=" + sp.optInt("index");
+                    }
+                }
                 return (p.optBoolean("double_click") ? "double-click "
                         : p.optBoolean("long_click") ? "long-click " : "click ") + how;
             }

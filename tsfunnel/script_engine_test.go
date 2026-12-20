@@ -828,3 +828,236 @@ func TestScriptCompoundGesturesAndKey(t *testing.T) {
 		t.Fatalf("key: %v", seen[4])
 	}
 }
+
+func TestScriptNodeStateSchemaSizeAndCompatibility(t *testing.T) {
+	makeReadNodes := func(count int, rich bool) []any {
+		nodes := make([]any, 0, count)
+		for i := 0; i < count; i++ {
+			n := map[string]any{
+				"node_id":   1001 + i,
+				"class":     "LinearLayout",
+				"text":      fmt.Sprintf("Item %d | Detail %d", i, i),
+				"res_id":    "row",
+				"clickable": true,
+				"enabled":   i%2 == 0,
+				"bounds":    []any{0, i * 10, 1080, (i + 1) * 10},
+			}
+			if rich {
+				n["desc"] = fmt.Sprintf("Description for item %d", i)
+				n["hint"] = "Hint"
+				n["checked"] = i%3 == 0
+				n["selected"] = false
+				n["long_clickable"] = true
+			}
+			nodes = append(nodes, n)
+		}
+		return nodes
+	}
+	makeFindMatches := func(count int) []any {
+		matches := make([]any, 0, count)
+		for i := 0; i < count; i++ {
+			m := map[string]any{
+				"node_id":   2001 + i,
+				"text":      fmt.Sprintf("Option %d", i),
+				"desc":      "",
+				"hint":      "",
+				"res_id":    "checkbox",
+				"class":     "CheckBox",
+				"bounds":    []any{0, i * 10, 1080, (i + 1) * 10},
+				"clickable": true,
+				"editable":  false,
+				"enabled":   true,
+			}
+			if i%2 == 0 {
+				m["checked"] = i%4 == 0
+			}
+			matches = append(matches, m)
+		}
+		return matches
+	}
+
+	var mode string
+	app, _ := newScriptApp(t, func(req bridgeRequest) any {
+		switch req.Action {
+		case "get_tree":
+			switch mode {
+			case "read120rich":
+				return map[string]any{"screen": map[string]any{
+					"format": "json", "package": "com.example", "node_count": 120, "truncated": false,
+					"nodes": makeReadNodes(120, true),
+				}}
+			case "read300typical":
+				return map[string]any{"screen": map[string]any{
+					"format": "json", "package": "com.example", "node_count": 300, "truncated": false,
+					"nodes": makeReadNodes(300, false),
+				}}
+			case "read300rich":
+				return map[string]any{"screen": map[string]any{
+					"format": "json", "package": "com.example", "node_count": 300, "truncated": false,
+					"nodes": makeReadNodes(300, true),
+				}}
+			default:
+				return map[string]any{"screen": map[string]any{
+					"format": "json", "package": "com.example", "node_count": 2, "truncated": false,
+					"nodes": makeReadNodes(2, false),
+				}}
+			}
+		case "find":
+			if mode == "find200" {
+				return map[string]any{"package": "com.example", "count": 200, "matches": makeFindMatches(200)}
+			}
+			return map[string]any{"package": "com.example", "count": 4, "matches": makeFindMatches(4)}
+		}
+		return map[string]any{"outcome": outcomeSent}
+	})
+
+	// 1. Existing and new script patterns for read().nodes[].enabled and find().matches[].checked.
+	mode = "compat"
+	out := runTestScript(t, app, fullCaller, `
+		var sc = read();
+		var n0 = sc.nodes[0], n1 = sc.nodes[1];
+		var f = find({res_id: "checkbox"});
+		return {
+			truthy0: !!n0.enabled,
+			strictTrue0: n0.enabled === true,
+			legacyNotFalse0: n0.enabled !== false,
+			strictFalse1: n1.enabled === false,
+			legacyNotFalse1: n1.enabled !== false,
+			cb0Checked: f.matches[0].checked,
+			cb1HasChecked: ("checked" in f.matches[1]),
+			cb2Checked: f.matches[2].checked
+		};
+	`, nil)
+	if out["ok"] != true {
+		t.Fatalf("compat script failed: %v", out)
+	}
+	res := out["result"].(map[string]any)
+	if res["truthy0"] != true || res["strictTrue0"] != true || res["legacyNotFalse0"] != true ||
+		res["strictFalse1"] != true || res["legacyNotFalse1"] != false ||
+		res["cb0Checked"] != true || res["cb1HasChecked"] != false || res["cb2Checked"] != false {
+		t.Fatalf("compat result = %v", res)
+	}
+
+	// 2. Default max_nodes (120) rich JSON tree exports cleanly without truncation.
+	mode = "read120rich"
+	out = runTestScript(t, app, fullCaller, `return read();`, nil)
+	if out["ok"] != true || out["result_truncated"] != nil {
+		t.Fatalf("read(120 rich) unexpectedly truncated or failed: ok=%v truncated=%v", out["ok"], out["result_truncated"])
+	}
+	if sc := out["result"].(map[string]any); len(sc["nodes"].([]any)) != 120 {
+		t.Fatalf("read(120 rich) nodes len = %d", len(sc["nodes"].([]any)))
+	}
+
+	// 3. Max typical 300-node tree exports cleanly without truncation.
+	mode = "read300typical"
+	out = runTestScript(t, app, fullCaller, `return read({max_nodes: 300});`, nil)
+	if out["ok"] != true || out["result_truncated"] != nil {
+		t.Fatalf("read(300 typical) unexpectedly truncated or failed: ok=%v truncated=%v", out["ok"], out["result_truncated"])
+	}
+
+	// 4. Max find() (200 checkable matches with checked field) exports cleanly without truncation.
+	mode = "find200"
+	out = runTestScript(t, app, fullCaller, `return find({res_id: "checkbox"}, {max: 200});`, nil)
+	if out["ok"] != true || out["result_truncated"] != nil {
+		t.Fatalf("find(200) unexpectedly truncated or failed: ok=%v truncated=%v", out["ok"], out["result_truncated"])
+	}
+	if fr := out["result"].(map[string]any); len(fr["matches"].([]any)) != 200 {
+		t.Fatalf("find(200) matches len = %d", len(fr["matches"].([]any)))
+	}
+
+	// 5. Dense 300-node rich tree (many optional keys per node) safely trips exporter entry bound
+	// and sets result_truncated instead of producing corrupt output.
+	mode = "read300rich"
+	out = runTestScript(t, app, fullCaller, `return read({max_nodes: 300});`, nil)
+	if out["ok"] != true || out["result_truncated"] != true || out["result"] != nil {
+		t.Fatalf("read(300 rich) expected clean result_truncated, got ok=%v truncated=%v result=%v",
+			out["ok"], out["result_truncated"], out["result"] != nil)
+	}
+}
+
+func TestScriptSelectorFiltersAndClickTargetAlias(t *testing.T) {
+	var seen []bridgeRequest
+	app, _ := newScriptApp(t, func(req bridgeRequest) any {
+		seen = append(seen, req)
+		switch req.Action {
+		case "find":
+			return map[string]any{"package": "com.example", "count": 1, "matches": []any{
+				map[string]any{"node_id": 1001, "text": "Weather", "desc": "", "clickable": true, "editable": false, "enabled": true},
+			}}
+		case "wait":
+			return map[string]any{"matched": true, "waited_ms": 5}
+		default:
+			return map[string]any{"outcome": outcomeSent}
+		}
+	})
+
+	out := runTestScript(t, app, fullCaller, `
+		find("Weather", {editable: false, clickable: true});
+		var lbl = readField({text: "Weather", editable: false, clickable: true});
+		wait("Install", {clickable: true, timeout_ms: 100});
+		wait({res_id: "search", editable: false}, {timeout_ms: 100});
+		click({target: {text: "Weather", editable: false, clickable: true}}, {return_tree: false});
+		click({target: "Submit", long_click: true});
+		click("Weather", {editable: false, clickable: true, return_tree: false});
+		return lbl;
+	`, nil)
+	if out["ok"] != true || out["result"] != "Weather" {
+		t.Fatalf("script failed: %v", out)
+	}
+	if len(seen) != 7 {
+		t.Fatalf("got %d bridge calls, want 7: %v", len(seen), seen)
+	}
+	if seen[0].Action != "find" || seen[0].Params["editable"] != false || seen[0].Params["clickable"] != true {
+		t.Errorf("find params = %v", seen[0].Params)
+	}
+	if seen[2].Action != "wait" || seen[2].Params["clickable"] != true {
+		t.Errorf("wait(clickable) params = %v", seen[2].Params)
+	}
+	if seen[3].Action != "wait" || seen[3].Params["editable"] != false {
+		t.Errorf("wait(editable:false) params = %v", seen[3].Params)
+	}
+	if seen[4].Action != "click" || seen[4].Params["target"].(map[string]any)["editable"] != false || seen[4].Params["return_tree"] != false {
+		t.Errorf("click({target}) params = %v", seen[4].Params)
+	}
+	if seen[5].Action != "click" || seen[5].Params["target"] != "Submit" || seen[5].Params["long_click"] != true {
+		t.Errorf("click({target:str}) params = %v", seen[5].Params)
+	}
+	if seen[6].Action != "click" || seen[6].Params["text"] != "Weather" || seen[6].Params["editable"] != false || seen[6].Params["clickable"] != true {
+		t.Errorf("click(text, filters) params = %v", seen[6].Params)
+	}
+
+	// Conflicting / invalid script calls are rejected before touching the bridge.
+	beforeBad := len(seen)
+	badOut := runTestScript(t, app, fullCaller, `
+		var errs = {};
+		function cap(k, fn) { try { fn(); errs[k] = "ok"; } catch (e) { errs[k] = e.code + ":" + e.message; } }
+		cap("click_text_and_target", function() { click("OK", {target: {text: "OK"}}); });
+		cap("click_node_and_target", function() { click(1001, {target: {text: "OK"}}); });
+		cap("click_target_and_within", function() { click({target: {text: "OK"}}, {within: "#list"}); });
+		cap("click_target_and_clickable", function() { click({target: {text: "OK"}}, {clickable: true}); });
+		cap("click_target_undef", function() { click({target: undefined}); });
+		cap("click_target_null", function() { click({target: null}); });
+		cap("click_editable_null", function() { click({text: "OK", editable: null}); });
+		cap("click_editable_undef_top", function() { click({text: "Weather", editable: undefined}); });
+		cap("click_clickable_undef_opt2", function() { click("Install", {clickable: undefined}); });
+		cap("click_target_editable_undef", function() { click({target: {text: "Weather", editable: undefined}}); });
+		cap("find_within_clickable_undef", function() { find({text: "Weather", within: {res_id: "list", clickable: undefined}}); });
+		cap("wait_editable_undef_opt2", function() { wait("Install", {editable: undefined}); });
+		cap("type_target_editable_false", function() { type("hi", {target: {text: "Search", editable: false}}); });
+		cap("find_clickable_str", function() { find({text: "OK", clickable: "yes"}); });
+		cap("wait_editable_null", function() { wait("OK", {editable: null}); });
+		return errs;
+	`, nil)
+	if badOut["ok"] != true {
+		t.Fatalf("bad script failed: %v", badOut)
+	}
+	for k, v := range badOut["result"].(map[string]any) {
+		s, _ := v.(string)
+		if !strings.HasPrefix(s, "invalid_args:") {
+			t.Errorf("%s = %q, want invalid_args", k, s)
+		}
+	}
+	if len(seen) != beforeBad {
+		t.Fatalf("%d invalid script calls reached bridge", len(seen)-beforeBad)
+	}
+}

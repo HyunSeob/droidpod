@@ -5,7 +5,7 @@ const mcpInstructions = "DroidPod drives a real Android phone. " +
 	"Inputs return `outcome`: `sent` (once), `not_sent` (fix `error_code`/`hint`, retry) or `unknown` (check screen or `phone_status.last_actions`, never blindly resend). " +
 	"Trees list `[node_id] Class \"text\" #res_id flags [l,t,r,b]`; inputs already return the settled tree (`return_tree:false` skips it; `settle:\"fast\"|\"none\"` speeds up rapid steps). " +
 	"`node_id` is valid only for the latest tree (`stale_node` otherwise). " +
-	"Selectors use `{text,desc,hint,text_regex,res_id,class,within,index}` (nested under `target` in `phone_type`); unknown/conflicting args fail with `invalid_args`. " +
+	"Selectors use `{text,desc,hint,text_regex,res_id,class,editable,clickable,within,index}` (nested under `target` in `phone_type`, optional `target` alias in `phone_click`); unknown/conflicting args fail with `invalid_args`. " +
 	"Prefer `phone_wait` over polling, `phone_read_list` for lists, `phone_reply_notification` with a unique `operation_id`, and `phone_script`/`phone_run_script` for multi-step flows (on `approval_url`, share link and retry with `approval_id`). " +
 	"Once done with the screen, call `phone_release`. " +
 	"For workflows and full script API, load the `droidpod` skill (if available) or read MCP resources `droidpod://guide` and `droidpod://script-api`."
@@ -90,7 +90,7 @@ var returnScreenshotProp = prop("boolean", "Attach full-screen JPEG after sent a
 
 // withinProp limits a selector to the inside of a container.
 var withinProp = map[string]any{
-	"description": "Container: text/\"#res_id\" (row label works) or {text,desc,hint,text_regex,res_id,class}.",
+	"description": "Container: text/\"#res_id\" (row label works) or {text,desc,hint,text_regex,res_id,class,editable,clickable}.",
 	"type":        []string{"string", "object"},
 }
 
@@ -105,6 +105,8 @@ func selectorProp(desc string) map[string]any {
 			"text_regex": prop("string", ""),
 			"res_id":     prop("string", ""),
 			"class":      prop("string", ""),
+			"editable":   prop("boolean", "Editable state."),
+			"clickable":  prop("boolean", "Node or clickable ancestor."),
 			"within":     withinProp,
 			"index":      prop("integer", ""),
 		},
@@ -121,7 +123,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_get_tree",
-		"description": "Current screen tree (passwords hidden; JSON returns nodes[].node_id). Rarely needed right after an input tool.",
+		"description": "Current screen tree (passwords hidden; JSON returns nodes[].node_id with boolean enabled and checked when checkable, folding row labels). Rarely needed right after an input tool.",
 		"inputSchema": schema(nil, map[string]any{
 			"format":           enumProp("Default compact.", "compact", "json"),
 			"only_interactive": prop("boolean", "Default true."),
@@ -158,15 +160,18 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_click",
-		"description": "Click once by one mode only: node_id (preferred), selector (text/desc/hint/text_regex/res_id/class + within/index), or x/y. Multiple matches without index return ambiguous_selector with candidates[].node_id.",
+		"description": "Click once by one mode only: node_id (preferred), top-level selector, target selector alias (same shape as phone_type.target; do not mix with top-level selector keys), or x/y. Multiple matches without index return ambiguous_selector with candidates[].node_id.",
 		"inputSchema": schema(nil, map[string]any{
 			"node_id":           prop("integer", ""),
+			"target":            selectorProp("Selector alias (same shape as phone_type.target; do not mix with top-level selector keys)."),
 			"text":              prop("string", ""),
 			"desc":              prop("string", ""),
 			"hint":              prop("string", ""),
 			"text_regex":        prop("string", ""),
 			"res_id":            prop("string", ""),
 			"class":             prop("string", ""),
+			"editable":          prop("boolean", "Editable state."),
+			"clickable":         prop("boolean", "Node or clickable ancestor."),
 			"within":            withinProp,
 			"index":             prop("integer", "0-based reading order."),
 			"x":                 prop("integer", ""),
@@ -280,7 +285,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_wait",
-		"description": "Wait up to timeout_ms until all conditions hold (text, text_gone, package, or selector keys). Plain text ignores input fields unless hint/res_id/class is given. Timeout returns matched:false.",
+		"description": "Wait up to timeout_ms until all conditions hold (text, text_gone, package, or selector keys). When editable is omitted, plain text ignores input fields unless hint/res_id/class is given; editable:true matches fields and editable:false excludes them. text_gone is always a separate whole-screen non-input check. Timeout returns matched:false.",
 		"inputSchema": schema(nil, map[string]any{
 			"text":        prop("string", ""),
 			"text_gone":   prop("string", ""),
@@ -291,6 +296,8 @@ var mcpTools = []map[string]any{
 			"text_regex":  prop("string", ""),
 			"res_id":      prop("string", ""),
 			"class":       prop("string", ""),
+			"editable":    prop("boolean", "Editable state (omit keeps default rule)."),
+			"clickable":   prop("boolean", "Node or clickable ancestor."),
 			"within":      withinProp,
 			"timeout_ms":  prop("integer", "Default 5000 (max 10000)."),
 			"return_tree": returnTreeProp,

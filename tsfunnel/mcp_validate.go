@@ -11,9 +11,11 @@ import (
 
 // Canonical allowed key sets shared between MCP tools and phone_script actions.
 var (
-	selectorBaseKeys = keySet("text", "desc", "hint", "text_regex", "res_id", "class")
-	selectorKeys     = keySet("text", "desc", "hint", "text_regex", "res_id", "class", "within", "index")
-	typeSelectorHint = keySet("desc", "hint", "text_regex", "res_id", "class", "within", "index")
+	selectorStringKeys = keySet("text", "desc", "hint", "text_regex", "res_id", "class")
+	selectorBoolKeys   = keySet("editable", "clickable")
+	selectorBaseKeys   = keySet("text", "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable")
+	selectorKeys       = keySet("text", "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within", "index")
+	typeSelectorHint   = keySet("desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within", "index")
 
 	actionAllowedKeys = map[string]map[string]bool{
 		"status":             keySet(),
@@ -21,14 +23,14 @@ var (
 		"get_tree":           keySet("format", "only_interactive", "max_nodes", "settle"),
 		"screenshot":         keySet("max_width", "quality", "grid", "grid_step", "center_x", "center_y", "zoom", "coord_space", "screenshot_id", "crop"),
 		"files":              keySet("action", "source", "destination"),
-		"click":              keySet("node_id", "text", "desc", "hint", "text_regex", "res_id", "class", "within", "index", "x", "y", "coord_space", "screenshot_id", "long_click", "double_click", "return_screenshot", "return_tree", "settle"),
+		"click":              keySet("node_id", "target", "text", "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within", "index", "x", "y", "coord_space", "screenshot_id", "long_click", "double_click", "return_screenshot", "return_tree", "settle"),
 		"clipboard":          keySet("action", "text"),
 		"type":               keySet("text", "node_id", "target", "append", "ime_fallback", "submit", "return_tree", "settle"),
 		"scroll":             keySet("direction", "node_id", "until_text", "exact", "max_scrolls", "x1", "y1", "x2", "y2", "duration_ms", "coord_space", "screenshot_id", "return_tree", "settle"),
 		"drag":               keySet("from_node_id", "from", "x1", "y1", "to_node_id", "to", "x2", "y2", "coord_space", "screenshot_id", "hold_ms", "duration_ms", "return_screenshot", "return_tree", "settle"),
 		"pinch":              keySet("scale", "node_id", "center_x", "center_y", "coord_space", "screenshot_id", "duration_ms", "return_screenshot", "return_tree", "settle"),
 		"key":                keySet("key", "repeat", "return_tree", "settle"),
-		"wait":               keySet("text", "text_gone", "exact", "package", "desc", "hint", "text_regex", "res_id", "class", "within", "timeout_ms", "return_tree", "settle"),
+		"wait":               keySet("text", "text_gone", "exact", "package", "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within", "timeout_ms", "return_tree", "settle"),
 		"global_action":      keySet("action", "return_tree", "settle"),
 		"list_apps":          keySet("query"),
 		"open_app":           keySet("app", "timeout_ms", "return_tree", "settle"),
@@ -37,7 +39,7 @@ var (
 		"get_notifications":  keySet("package_filter", "limit", "only_replyable"),
 		"reply_notification": keySet("reply_key", "message", "operation_id", "allow_duplicate"),
 		"read_list":          keySet("direction", "max_scrolls", "max_items", "within", "item_res_id", "stop_on_text", "exact", "stop_regex", "group_selector", "return_tree", "settle"),
-		"find":               keySet("text", "desc", "hint", "text_regex", "res_id", "class", "within", "index", "max", "settle"),
+		"find":               keySet("text", "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within", "index", "max", "settle"),
 	}
 
 	localToolAllowedKeys = map[string]map[string]bool{
@@ -135,6 +137,15 @@ func checkBool(m map[string]any, key string) (bool, bool, string) {
 	return b, true, ""
 }
 
+// checkStrictBool distinguishes omitted from explicit false and rejects
+// explicit null (for selector filters like editable and clickable).
+func checkStrictBool(m map[string]any, key string) (bool, bool, string) {
+	if hasExplicitNull(m, key) {
+		return false, false, key + " must be a boolean."
+	}
+	return checkBool(m, key)
+}
+
 func asInt64(v any) (int64, bool) {
 	switch x := v.(type) {
 	case int:
@@ -219,15 +230,28 @@ func checkSelectorValue(ctx string, v any) string {
 			return msg
 		}
 		hasKey := false
-		for k := range selectorBaseKeys {
+		for k := range selectorStringKeys {
 			if s, ok, errMsg := checkString(x, k); errMsg != "" {
 				return ctx + "." + errMsg
-			} else if ok && strings.TrimSpace(s) != "" {
+			} else if ok {
+				if k == "text_regex" {
+					if s != "" {
+						hasKey = true
+					}
+				} else if strings.TrimSpace(s) != "" {
+					hasKey = true
+				}
+			}
+		}
+		for k := range selectorBoolKeys {
+			if _, ok, errMsg := checkStrictBool(x, k); errMsg != "" {
+				return ctx + "." + errMsg
+			} else if ok {
 				hasKey = true
 			}
 		}
 		if !hasKey {
-			return ctx + " needs a key: text, desc, hint, text_regex, res_id or class."
+			return ctx + " needs a key: text, desc, hint, text_regex, res_id, class, editable or clickable."
 		}
 		return ""
 	default:
@@ -236,10 +260,10 @@ func checkSelectorValue(ctx string, v any) string {
 }
 
 // checkSelectorFields validates selector fields inside m and returns whether any
-// matching key (text/desc/hint/text_regex/res_id/class) or modifier (within/index)
-// was supplied.
+// matching key (text/desc/hint/text_regex/res_id/class/editable/clickable) or
+// modifier (within/index) was supplied.
 func checkSelectorFields(ctx string, m map[string]any, allowIndex bool) (hasKey, hasMod bool, errMsg string) {
-	for k := range selectorBaseKeys {
+	for k := range selectorStringKeys {
 		s, ok, msg := checkString(m, k)
 		if msg != "" {
 			return false, false, msg
@@ -252,6 +276,15 @@ func checkSelectorFields(ctx string, m map[string]any, allowIndex bool) (hasKey,
 			} else if strings.TrimSpace(s) != "" {
 				hasKey = true
 			}
+		}
+	}
+	for k := range selectorBoolKeys {
+		_, ok, msg := checkStrictBool(m, k)
+		if msg != "" {
+			return false, false, msg
+		}
+		if ok {
+			hasKey = true
 		}
 	}
 	if hasExplicitNull(m, "within") {
@@ -274,6 +307,37 @@ func checkSelectorFields(ctx string, m map[string]any, allowIndex bool) (hasKey,
 		}
 	}
 	return hasKey, hasMod, ""
+}
+
+// checkTargetSelector validates a nested target selector (object or non-blank
+// text shorthand), shared by phone_type and phone_click.
+func checkTargetSelector(ctx string, m map[string]any) (bool, string) {
+	if hasExplicitNull(m, "target") {
+		return false, "target must be a selector object or non-blank text."
+	}
+	if !nonNil(m, "target") {
+		return false, ""
+	}
+	switch tv := m["target"].(type) {
+	case string:
+		if strings.TrimSpace(tv) == "" {
+			return false, "target is blank."
+		}
+	case map[string]any:
+		if msg := rejectUnknownKeys(ctx+".target", tv, selectorKeys, nil); msg != "" {
+			return false, msg
+		}
+		hasSelKey, _, msg := checkSelectorFields(ctx+".target", tv, true)
+		if msg != "" {
+			return false, msg
+		}
+		if !hasSelKey {
+			return false, "target needs a key: text, desc, hint, text_regex, res_id, class, editable or clickable."
+		}
+	default:
+		return false, "target must be a selector object or non-blank text."
+	}
+	return true, ""
 }
 
 func validateToolArgs(toolName string, args map[string]any) *phoneError {
@@ -517,9 +581,26 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		if msg != "" {
 			return msg
 		}
-		hasSelKey, hasSelMod, msg := checkSelectorFields(ctx, m, true)
+		hasTarget, msg := checkTargetSelector(ctx, m)
 		if msg != "" {
 			return msg
+		}
+		hasTopSelAny := false
+		for k := range selectorKeys {
+			if _, ok := m[k]; ok {
+				hasTopSelAny = true
+				break
+			}
+		}
+		if hasTarget && hasTopSelAny {
+			return "do not mix target with top-level selector keys."
+		}
+		var hasSelKey, hasSelMod bool
+		if !hasTarget {
+			hasSelKey, hasSelMod, msg = checkSelectorFields(ctx, m, true)
+			if msg != "" {
+				return msg
+			}
 		}
 		_, hasX, msg := checkStrictInt(m, "x")
 		if msg != "" {
@@ -556,20 +637,20 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		hasCoords := hasX || hasY
 		hasCoordMod := hasSpace || hasShotID
 		if hasSelMod && !hasSelKey {
-			return "within and index require a selector key: text, desc, hint, text_regex, res_id or class."
+			return "within and index require a selector key: text, desc, hint, text_regex, res_id, class, editable or clickable."
 		}
 		modes := 0
 		if hasNodeID {
 			modes++
 		}
-		if hasSelKey {
+		if hasSelKey || hasTarget {
 			modes++
 		}
 		if hasCoords {
 			modes++
 		}
 		if modes > 1 {
-			return "provide only one target: node_id, a selector, or x and y."
+			return "provide only one target: node_id, a selector (top-level or target), or x and y."
 		}
 		if hasCoords && (!hasX || !hasY) {
 			return "coordinate clicks need both x and y."
@@ -581,7 +662,7 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 			return "screenshot_id requires coord_space \"screenshot\"."
 		}
 		if modes == 0 {
-			return "provide node_id, a selector (text, desc, hint, text_regex, res_id, class), or x and y."
+			return "provide node_id, a selector (top-level or target), or x and y."
 		}
 
 	case "clipboard":
@@ -636,32 +717,18 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 				return msg
 			}
 		}
-		if hasExplicitNull(m, "target") {
-			return "target must be a selector object."
+		hasTarget, msg := checkTargetSelector(ctx, m)
+		if msg != "" {
+			return msg
 		}
-		hasTarget := nonNil(m, "target")
 		if hasNodeID && hasTarget {
 			return "provide either node_id or target, not both."
 		}
 		if hasTarget {
-			switch tv := m["target"].(type) {
-			case string:
-				if strings.TrimSpace(tv) == "" {
-					return "target is blank."
+			if tv, ok := m["target"].(map[string]any); ok {
+				if ed, hasEd := tv["editable"].(bool); hasEd && !ed {
+					return "phone_type target cannot use editable:false."
 				}
-			case map[string]any:
-				if msg := rejectUnknownKeys(ctx+".target", tv, selectorKeys, nil); msg != "" {
-					return msg
-				}
-				hasSelKey, _, msg := checkSelectorFields(ctx+".target", tv, true)
-				if msg != "" {
-					return msg
-				}
-				if !hasSelKey {
-					return "target needs a key: text, desc, hint, text_regex, res_id or class."
-				}
-			default:
-				return "target must be a selector object."
 			}
 		}
 		if !hasText && !submit {
@@ -761,11 +828,11 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 			return msg
 		}
 		if hasSelMod && !hasSelKey {
-			return "within needs a selector key: text, desc, hint, text_regex, res_id or class."
+			return "within needs a selector key: text, desc, hint, text_regex, res_id, class, editable or clickable."
 		}
 		hasCond := hasSelKey || (hasGone && strings.TrimSpace(textGone) != "") || (hasPkg && strings.TrimSpace(pkg) != "")
 		if !hasCond {
-			return "provide text, text_gone, package or a selector (desc, hint, text_regex, res_id, class, within)."
+			return "provide text, text_gone, package or a selector (desc, hint, text_regex, res_id, class, editable, clickable, within)."
 		}
 
 	case "drag":
@@ -793,7 +860,7 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 						return false, msg
 					}
 					if !hasSelKey {
-						return false, selKey + " needs a key: text, desc, hint, text_regex, res_id or class."
+						return false, selKey + " needs a key: text, desc, hint, text_regex, res_id, class, editable or clickable."
 					}
 				default:
 					return false, selKey + " must be a selector object or non-blank text."
@@ -1090,7 +1157,7 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 			return "max must be 1 or more."
 		}
 		if !hasSelKey {
-			return "give a selector: text, desc, hint, text_regex, res_id or class."
+			return "give a selector: text, desc, hint, text_regex, res_id, class, editable or clickable."
 		}
 	}
 	return ""

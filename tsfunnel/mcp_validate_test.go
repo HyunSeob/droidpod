@@ -529,3 +529,104 @@ func TestReviewRegressions(t *testing.T) {
 		}
 	}
 }
+
+func TestClickTargetAliasAndBooleanSelectorFilters(t *testing.T) {
+	var seen []bridgeRequest
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		seen = append(seen, req)
+		if req.Action == "wait" {
+			return map[string]any{"matched": true, "waited_ms": 5}
+		}
+		return map[string]any{"outcome": outcomeSent}
+	})
+
+	// Valid calls that must reach the bridge with false preserved distinctly from omission.
+	valid := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"phone_click", map[string]any{"target": map[string]any{"text": "Weather", "editable": false, "clickable": true, "within": map[string]any{"res_id": "list", "clickable": false}, "index": 0}, "long_click": true}},
+		{"phone_click", map[string]any{"target": "Submit", "return_tree": false}},
+		{"phone_click", map[string]any{"text": "Weather", "editable": false, "clickable": true}},
+		{"phone_click", map[string]any{"editable": true, "index": 0}},
+		{"phone_click", map[string]any{"clickable": false, "text": "Plain"}},
+		{"phone_wait", map[string]any{"text": "Install", "clickable": true, "timeout_ms": 100}},
+		{"phone_wait", map[string]any{"text": "Install", "clickable": false, "timeout_ms": 100}},
+		{"phone_wait", map[string]any{"res_id": "search", "editable": false, "timeout_ms": 100}},
+		{"phone_wait", map[string]any{"editable": true, "timeout_ms": 100}},
+		{"phone_type", map[string]any{"text": "hi", "target": map[string]any{"editable": true, "clickable": true}}},
+		{"phone_drag", map[string]any{"from": map[string]any{"text": "A", "clickable": true}, "to": map[string]any{"text": "B", "editable": false}}},
+		{"phone_read_list", map[string]any{"within": map[string]any{"class": "RecyclerView", "editable": false}, "group_selector": map[string]any{"class": "TextView", "clickable": false}}},
+	}
+	for i, tc := range valid {
+		text, isErr := callTool(t, app, context.Background(), tc.tool, tc.args)
+		if isErr {
+			t.Fatalf("valid case %d (%s %v) failed: %s", i, tc.tool, tc.args, text)
+		}
+	}
+	if len(seen) != len(valid) {
+		t.Fatalf("got %d bridge calls, want %d", len(seen), len(valid))
+	}
+	// Verify false values were forwarded intact (not dropped as falsy).
+	if target := seen[0].Params["target"].(map[string]any); target["editable"] != false || target["clickable"] != true {
+		t.Errorf("phone_click target booleans = %v", target)
+	}
+	if seen[2].Params["editable"] != false || seen[2].Params["clickable"] != true {
+		t.Errorf("phone_click top-level booleans = %v", seen[2].Params)
+	}
+	if seen[6].Params["clickable"] != false {
+		t.Errorf("phone_wait clickable:false = %v", seen[6].Params)
+	}
+	if seen[7].Params["editable"] != false {
+		t.Errorf("phone_wait editable:false = %v", seen[7].Params)
+	}
+
+	// Invalid / mixed / conflicting calls must be rejected before reaching the bridge.
+	beforeBad := len(seen)
+	invalid := []struct {
+		tool    string
+		args    map[string]any
+		wantSub string
+	}{
+		{"phone_click", map[string]any{"target": map[string]any{"text": "OK"}, "text": "OK"}, "mix target"},
+		{"phone_click", map[string]any{"target": map[string]any{"text": "OK"}, "within": "#list"}, "mix target"},
+		{"phone_click", map[string]any{"target": map[string]any{"text": "OK"}, "index": 0}, "mix target"},
+		{"phone_click", map[string]any{"target": map[string]any{"text": "OK"}, "editable": false}, "mix target"},
+		{"phone_click", map[string]any{"target": map[string]any{"text": "OK"}, "clickable": true}, "mix target"},
+		{"phone_click", map[string]any{"target": "OK", "text": "OK"}, "mix target"},
+		{"phone_click", map[string]any{"target": map[string]any{"text": "OK"}, "node_id": 1001}, "only one target"},
+		{"phone_click", map[string]any{"target": map[string]any{"text": "OK"}, "x": 10, "y": 20}, "only one target"},
+		{"phone_click", map[string]any{"target": map[string]any{"text": "OK"}, "coord_space": "screenshot"}, "x and y only"},
+		{"phone_click", map[string]any{"target": nil}, "selector object"},
+		{"phone_click", map[string]any{"target": "   "}, "blank"},
+		{"phone_click", map[string]any{"target": map[string]any{}}, "target needs a key"},
+		{"phone_click", map[string]any{"target": map[string]any{"within": "#list"}}, "target needs a key"},
+		{"phone_click", map[string]any{"target": 123}, "selector object"},
+		{"phone_click", map[string]any{"target": map[string]any{"text": "OK", "long_click": true}}, "long_click"},
+		{"phone_click", map[string]any{"node_id": 1001, "clickable": true}, "only one target"},
+		{"phone_click", map[string]any{"node_id": 1001, "editable": false}, "only one target"},
+		{"phone_click", map[string]any{"text": "OK", "editable": nil}, "editable must be a boolean"},
+		{"phone_click", map[string]any{"text": "OK", "clickable": "true"}, "clickable must be a boolean"},
+		{"phone_click", map[string]any{"target": map[string]any{"text": "OK", "editable": "false"}}, "editable must be a boolean"},
+		{"phone_click", map[string]any{"text": "OK", "within": map[string]any{"clickable": nil}}, "clickable must be a boolean"},
+		{"phone_wait", map[string]any{"text": "OK", "editable": nil}, "editable must be a boolean"},
+		{"phone_wait", map[string]any{"text": "OK", "clickable": 1}, "clickable must be a boolean"},
+		{"phone_type", map[string]any{"text": "hi", "editable": true}, "target"},
+		{"phone_type", map[string]any{"text": "hi", "clickable": false}, "target"},
+		{"phone_type", map[string]any{"text": "hi", "target": map[string]any{"text": "Search", "editable": false}}, "editable:false"},
+	}
+	for i, tc := range invalid {
+		text, isErr := callTool(t, app, context.Background(), tc.tool, tc.args)
+		m := decode(t, text)
+		if !isErr || m["error_code"] != "invalid_args" {
+			t.Errorf("invalid case %d (%s %v): got isErr=%v %s", i, tc.tool, tc.args, isErr, text)
+			continue
+		}
+		if errStr, _ := m["error"].(string); !strings.Contains(errStr, tc.wantSub) {
+			t.Errorf("invalid case %d (%s): error = %q, want %q", i, tc.tool, errStr, tc.wantSub)
+		}
+	}
+	if len(seen) != beforeBad {
+		t.Fatalf("%d invalid calls reached bridge", len(seen)-beforeBad)
+	}
+}

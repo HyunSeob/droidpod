@@ -10,8 +10,8 @@ line per node.
 | `phone_status` | Screen / lock / keyboard state (`credential_required` while only the user can unlock), `screen_size`, `foreground_package`, top windows, service health (`battery_optimization_ignored`, `post_notifications_granted`, `notification_listener_enabled` for a connected listener, `notification_listener_granted: true` only when access is granted but Android has not connected it, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `screenshot_consent` (`granted`/`not_granted`, Android 10 and older only), `last_actions` (the 5 most recent inputs with their outcome), `update` (see [updating DroidPod](#updating-droidpod)) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
 | `phone_get_tree` | The current screen as a compact tree (`format: "json"` for one object per node). `only_interactive`, `max_nodes` |
 | `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG with optional `grid`, `grid_step`, `zoom` and `crop`, plus a short-lived `file_id` for `phone_files`. See [image coordinates](#image-coordinates). On Android 10 and older the user has to enable it first, as described below |
-| `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`), `package` and/or a node matching [selector](#selectors) keys (`desc`, `hint`, `text_regex`, `res_id`, `class`, `within`), then return the screen. Use instead of polling |
-| `phone_click` | Click by `node_id`, a [selector](#selectors), or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click`, `double_click` and `return_screenshot`. Never delivered twice |
+| `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`), `package` and/or a node matching [selector](#selectors) keys (`desc`, `hint`, `text_regex`, `res_id`, `class`, `editable`, `clickable`, `within`), then return the screen. Use instead of polling |
+| `phone_click` | Click by `node_id`, a top-level [selector](#selectors), a `target` selector alias (compatible with `phone_type.target`; do not mix with top-level selector keys), or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click`, `double_click` and `return_screenshot`. Never delivered twice |
 | `phone_clipboard` | `{"action":"read"}` returns the first clipboard item's text. `{"action":"write","text":"hello"}` replaces the clipboard without pasting. Both require control access and an unlocked screen. Both are refused while DroidPod or a protected app is visible. |
 | `phone_files` | `{"action":"copy","source":"<file_id>","destination":"gallery"}` writes an image DroidPod already delivered to `Pictures/DroidPod`. Needs control access. The `file_id` works only for the client that received it, for 5 minutes. See [keeping a capture on the phone](#keeping-a-capture-on-the-phone) |
 | `phone_type` | Set the text of the focused field, of `node_id`, or of the field a `target` [selector](#selectors) names (any Unicode); `append`, `submit` (the field's IME action) |
@@ -124,10 +124,17 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
   id, a node that left the active window, or a recycled list row fails with `not_sent` / `stale_node` plus a
   fresh tree. A script's read-only `find()` on an unchanged screen (same window, no input since) adds to the
   latest tree instead of replacing it, so ids from an earlier `read()` or `find()` stay valid.
-- `format: "json"` gives one object per node: `{node_id, class, text, desc, hint, res_id, flags…, bounds}`; `node_id` and `class`
-  match what `find()`, `candidates[]`, and `match` report (merged `phone_read_list` items report `class` without `node_id`, since rows come from multiple scrolled screens). The tree's (and `read()`'s) `text` of a
-  row is its folded labels (`a | b`); `find()` reports each node's own `text` and `desc`, unfolded, so compare
-  a `find()` match against a single label, not the whole row.
+- `format: "json"` gives one object per node: `{node_id, class, text, desc, hint, res_id, flags…, enabled, bounds}`. `node_id` and `class` match what `find()`, `candidates[]`, and `match` report (merged `phone_read_list` items report `class` without `node_id`, since rows come from multiple scrolled screens). Key differences between `phone_get_tree({format: "json"})` / `read()` and `find()`:
+
+  | Field | `read()` / `format: "json"` | `find()` |
+  | --- | --- | --- |
+  | `enabled` | Always boolean | Always boolean |
+  | `checked` | Boolean on checkable nodes only (omitted otherwise) | Boolean on checkable nodes only (omitted otherwise) |
+  | `editable` | Included only when `true` | Always boolean |
+  | `clickable` | Node's own flag, included only when `true` | Effective (node or clickable ancestor), always boolean |
+  | `text` | Folds non-interactive labels inside a clickable row (`"a \| b"`); omitted when empty | Each node's own unfolded text (always present, `""` when empty) |
+
+  Because `read()` folds row labels while `find()` reports each node's own unfolded `text`/`desc`, compare a `find()` match against a single node's own label rather than the merged row string. When returning a large `read()` result from a script, project only the fields you need so it does not exceed the script export cap (`result_truncated: true`, `result: null`).
 - Hint text is reported as `hint`, never as content.
 - If an allowed input lands in a protected app (a tap on its launcher icon, a link), the input is still
   `sent`, but the screen comes back empty with `error=blocked_app`.
@@ -298,6 +305,8 @@ and `find()` / `click()` / `wait()` in scripts name a node by what it shows. Eve
 | `text_regex` | A Java regular expression searched in the text, then the description. A bad pattern is `not_sent` / `invalid_regex`; a pattern that runs too long is cut off the same way |
 | `res_id` | The resource id, short (`send`) or full (`com.app:id/send`) |
 | `class` | The class name, full, short as the tree shows it (`EditText`, `Outer$Inner`), or the inner class alone (`Inner`) |
+| `editable` | Boolean filter on the node's editable state (`true` matches only input fields, `false` excludes input fields; omitting it leaves editability unfiltered) |
+| `clickable` | Boolean filter on effective clickability — the same definition `find()` reports: `true` when the node itself is clickable or belongs to a clickable ancestor control (stopping at a scrolling container or a container covering most of the screen), `false` when neither holds; omitting it leaves clickability unfiltered |
 | `within` | Only inside a container: a string matched against the container's text or description (`"#id"` for a resource id), or an object with the keys above. When the node it names holds no match (a list row's label is usually a sibling of the row's buttons), the row or card around that node is searched instead, never a neighbouring row of the same section; when no single row is clear, the result is `no_match` |
 | `index` | 0-based position among the matches in reading order (top to bottom, then left to right) |
 
@@ -306,13 +315,16 @@ space, so `"7:45 AM"` matches a clock that writes a narrow no-break space; `text
 A key that shows nothing (only spaces or zero-width characters) is left out; with no other key, the call is
 `invalid_args`. The same goes for `phone_wait`'s `text` / `text_gone`, `phone_scroll`'s `until_text`,
 `phone_read_list`'s `stop_on_text`, and a string `within`.
+`editable` and `clickable` distinguish explicit `false` from omission (`null` or non-boolean values fail with `invalid_args`).
 Several distinct targets and no `index` give `not_sent` / `ambiguous_selector` with `candidates[]`; nothing
-is clicked. A label inside a clickable row resolves to the row; for `phone_type` only input fields count, and selector
+is clicked. A label inside a clickable row resolves to the row; `phone_click` accepts selector keys either at the
+top level or nested under `target: {...}` (same selector object shape as `phone_type.target`),
+but mixing `target` with any top-level selector key (`text`, `within`, `index`, `editable`, `clickable`, etc.) or
+with `node_id` / `x` / `y` is rejected with `not_sent` / `invalid_args`. For `phone_type` only input fields count, `target.editable: false` is rejected as `invalid_args`, and selector
 keys must be nested under `target: {...}` (top-level selector keys on `phone_type`, unknown arguments on any tool, or
 conflicting target modes such as `node_id` + selector or `node_id` + `x`/`y` are rejected immediately with
 `not_sent` / `invalid_args`).
-In `phone_wait`, plain `text` never matches inside an input field; with `hint`, `res_id` or `class` given,
-fields count too.
+In `phone_wait`, when `editable` is omitted, plain `text` never matches inside an input field unless `hint`, `res_id` or `class` is given; explicit `editable: true` matches input fields and explicit `editable: false` excludes them even alongside `hint`, `res_id` or `class`. `text_gone` is always an independent whole-screen non-input text check and is not scoped by `editable`, `clickable`, or `within`.
 Text of a protected app's notification never matches.
 
 ## Reading a list
@@ -371,10 +383,10 @@ return {total: total, count: items.length};
 
 | Function | Does |
 | --- | --- |
-| `status()`, `read(opts)` | `phone_status` (including `screen_lease`, `scripts`, `resources`); unwrapped JSON screen (`phone_get_tree` defaulting to `format: "json"`, with `nodes[].node_id`) |
-| `find(selector, opts)` | Read-only: `{package, count, matches: [{node_id, text, desc, hint, res_id, class, bounds, clickable, editable, enabled}]}`; optional `opts` adds `within`, `index`, `max` (1–200, default 50), `settle`. On an unchanged screen earlier ids stay valid |
+| `status()`, `read(opts)` | `phone_status` (including `screen_lease`, `scripts`, `resources`); unwrapped JSON screen (`phone_get_tree` defaulting to `format: "json"`, with `nodes[].node_id`, always-boolean `enabled`, `checked` on checkable nodes, and folded clickable-row text `"a \| b"`) |
+| `find(selector, opts)` | Read-only: `{package, count, matches: [{node_id, text, desc, hint, res_id, class, bounds, clickable, editable, enabled, checked?, password?}]}` (`text`/`desc` are each node's own unfolded strings, `checked` is boolean on checkable nodes and omitted otherwise, and `clickable` reflects effective clickability including a clickable ancestor); optional `opts` adds `editable`, `clickable`, `within`, `index`, `max` (1–200, default 50), `settle`. On an unchanged screen earlier ids stay valid |
 | `readField(selector, {take, regex, flags, index})` | One match's text (or the `take` field: `text`, `desc`, `hint`, `res_id` or `class`); with `regex`, its first group. Throws `no_match` if unmatched and `invalid_args` on unknown options or bad `take` |
-| `click(target, opts)`, `type(text or opts, opts)`, `scroll(direction or opts, opts)` | The input tools; for `click`, a string target is `text` and an integer is `node_id` (`long_click` and `double_click`, not both). `type` accepts either `type("hi", opts)` or `type({text: "hi", target: {...}})` (put selector keys inside `target`, never top-level). Each waits for and returns the settled tree; pass `{return_tree: false}` for a tap that changes no screen, `{return_tree: false, settle: "fast"}` to settle without a tree, or `{settle: "fast" \| "none"}` for faster steps |
+| `click(target, opts)`, `type(text or opts, opts)`, `scroll(direction or opts, opts)` | The input tools; for `click`, a string target is `text`, an integer is `node_id`, and an options object accepts top-level selector keys, a `target` selector alias (compatible with `type()`, not mixed with top-level selector keys), or `x`/`y` (`long_click` and `double_click`, not both). `type` accepts either `type("hi", opts)` or `type({text: "hi", target: {...}})` (put selector keys inside `target`, never top-level). Each waits for and returns the settled tree; pass `{return_tree: false}` for a tap that changes no screen, `{return_tree: false, settle: "fast"}` to settle without a tree, or `{settle: "fast" \| "none"}` for faster steps |
 | `drag(opts)`, `pinch(scale or opts, opts)`, `key(name, opts)` | Compound gestures and special keys, as the tools of the same name (`pinch(2.0)` zooms in; `key("backspace", {repeat: 3})` repeats; no `return_screenshot` in scripts) |
 | `wait(text or selector, opts)` | `phone_wait`; `wait("Done")` is `wait({text: "Done"})`, an object may hold selector keys, and `opts` adds `timeout_ms` / `settle`. Defaults to `return_tree: false` (unlike `phone_wait`'s `true`) and throws `wait_timeout` when the condition did not hold |
 | `globalAction(name, opts)`, `openApp(app, opts)`, `openUrl(url, opts)`, `apps(query)` | As the tools of the same name (`opts` accepts e.g. `{return_tree: false, settle: "fast"}`) |

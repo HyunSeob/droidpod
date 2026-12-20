@@ -379,7 +379,7 @@ final class ScreenTree {
         if (n.checkable) o.put("checked", n.checked);
         if (n.focused) o.put("focused", true);
         if (n.selected) o.put("selected", true);
-        if (!n.enabled) o.put("enabled", false);
+        o.put("enabled", n.enabled);
         if (n.password) o.put("password", true);
         o.put("bounds", boundsJson(n.b));
         return o;

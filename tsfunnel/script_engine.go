@@ -194,6 +194,9 @@ func (a *App) runScript(parent context.Context, opts scriptOptions) map[string]a
 		return s.finish(nil, &scriptAbort{Code: "script_error", Message: err.Error()})
 	}
 
+	if ab := s.checkCancellation(); ab != nil {
+		return s.finish(nil, ab)
+	}
 	done := make(chan struct{})
 	go s.watch(parent, done)
 	defer close(done)
@@ -265,6 +268,16 @@ func (s *scriptRun) stop(code, msg, call string) {
 	}
 	s.mu.Unlock()
 	s.cancel()
+}
+
+// Compilation and a short program can finish before the watcher runs.
+// Check the deadline itself in case the context timer has yet to fire.
+func (s *scriptRun) checkCancellation() *scriptAbort {
+	deadline, timed := s.ctx.Deadline()
+	if s.ctx.Err() != nil || (timed && !time.Now().Before(deadline)) {
+		s.stopForContext("")
+	}
+	return s.aborted()
 }
 
 // stopForContext stops the script once its context is done: access was
@@ -392,9 +405,9 @@ func (s *scriptRun) finish(val goja.Value, ab *scriptAbort) map[string]any {
 		default:
 			result = r
 		}
-		if a2 := s.aborted(); a2 != nil {
-			ab, result, truncated = a2, nil, false
-		}
+	}
+	if stopped := s.checkCancellation(); stopped != nil {
+		ab = stopped
 	}
 	out := map[string]any{
 		"ok":             ab == nil,

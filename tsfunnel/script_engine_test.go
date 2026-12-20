@@ -270,7 +270,7 @@ func TestScriptOptionalDeadline(t *testing.T) {
 	}
 	app, _ := newScriptApp(t, nil)
 	for _, tool := range []string{"phone_script", "phone_run_script"} {
-		for _, bad := range []any{-1, 0, 1.5, 1e15, "5000"} {
+		for _, bad := range []any{nil, -1, 0, 1.5, 1e15, "5000"} {
 			args := map[string]any{"timeout_ms": bad}
 			if tool == "phone_script" {
 				args["code"] = "return 1;"
@@ -285,8 +285,19 @@ func TestScriptOptionalDeadline(t *testing.T) {
 	}
 }
 
+// No watcher is running here. A fast return must still honor expiration.
+func TestScriptFinishChecksDeadlineSynchronously(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel()
+	<-ctx.Done()
+	s := &scriptRun{ctx: ctx, cancel: cancel, parent: context.Background(), start: time.Now(), opts: scriptOptions{Timeout: time.Millisecond}}
+	if out := s.finish(nil, nil); out["error_code"] != "script_timeout" || out["ok"] != false {
+		t.Fatal(out)
+	}
+}
+
 func TestOwnerStopsOnlyRunningScripts(t *testing.T) {
-	started := make(chan struct{}, 1)
+	started := make(chan struct{}, 2)
 	app, _ := newScriptApp(t, func(req bridgeRequest) any {
 		if req.Action == "status" {
 			started <- struct{}{}
@@ -298,30 +309,34 @@ func TestOwnerStopsOnlyRunningScripts(t *testing.T) {
 	ctl := newControlServer(t, app)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := make(chan string, 1)
-	go func() {
-		text, _ := callTool(t, app, withCaller(ctx, fullCaller), "phone_script",
-			map[string]any{"code": "status(); while (true) {}"})
-		done <- text
-	}()
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("script did not start")
+	done := make(chan string, 2)
+	for range 2 {
+		go func() {
+			text, _ := callTool(t, app, withCaller(ctx, fullCaller), "phone_script",
+				map[string]any{"code": "status(); while (true) {}"})
+			done <- text
+		}()
+		select {
+		case <-started:
+		case <-time.After(3 * time.Second):
+			t.Fatal("script did not start")
+		}
 	}
 	if status, _ := control(t, ctl, "secret", "GET", "/control/script-stop", ""); status != 405 {
 		t.Fatalf("GET returned %d", status)
 	}
-	if status, out := control(t, ctl, "secret", "POST", "/control/script-stop", "{}"); status != 200 || out["stopped"] != float64(1) {
+	if status, out := control(t, ctl, "secret", "POST", "/control/script-stop", "{}"); status != 200 || out["stopped"] != float64(2) {
 		t.Fatalf("stop: %d %v", status, out)
 	}
-	select {
-	case text := <-done:
-		if out := decode(t, text); out["error_code"] != "script_interrupted" {
-			t.Fatal(out)
+	for range 2 {
+		select {
+		case text := <-done:
+			if out := decode(t, text); out["error_code"] != "script_interrupted" {
+				t.Fatal(out)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("script kept running")
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("script kept running")
 	}
 	if other.Err() != nil {
 		t.Fatal("unrelated request cancelled")

@@ -73,7 +73,7 @@ func optString(args map[string]any, key string) string {
 // Zero means the caller omitted the deadline. Validate before converting
 // milliseconds so a large number cannot wrap into an unlimited run.
 func scriptTimeout(args map[string]any) (time.Duration, string) {
-	if !nonNil(args, "timeout_ms") {
+	if _, present := args["timeout_ms"]; !present {
 		return 0, ""
 	}
 	ms, ok := asFloat64(args["timeout_ms"])

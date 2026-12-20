@@ -89,9 +89,12 @@ app and tap **Approve and connect**. No separate DroidPod account or password is
 
 #### Connecting without a localhost callback (v0.7.0+)
 
-If Pickle or Meta Muse says it cannot add an MCP server, ask it to check whether it can use
-HTTPS directly, keep tokens private and call MCP. A Client ID comes from OAuth registration.
-Never enter the phone's pairing code in a Client ID or secret field.
+Pickle has no custom MCP connector menu, so it may refuse on the first try if it looks only for
+one. Ask it to use its shell or HTTP tool (`curl` or Python) to send HTTPS requests directly, save
+the token privately in a workspace file (never in chat or logs), and follow the Device Flow
+instructions. If Meta Muse or another agent says it cannot add an MCP server, ask it to check the
+same direct HTTPS route. A Client ID comes from OAuth registration. Never enter the phone's pairing
+code in a Client ID or secret field.
 
 If Dots, Pickle or another agent shows a blocked localhost page, ask it to call `phone_status` first.
 If that works, keep the connection. Otherwise, an agent that can make authenticated HTTP requests

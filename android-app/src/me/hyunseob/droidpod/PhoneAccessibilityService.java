@@ -3704,6 +3704,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     stoppedBy = stop;
                     break;
                 }
+                if (nodeId == null) {
+                    node = pickScrollable(root, dir);
+                } else if (node == null || !node.refresh() || !node.isVisibleToUser()
+                        || root == null || root.getWindowId() != node.getWindowId()) {
+                    stoppedBy = "stale_node";
+                    break;
+                } else if (!node.isScrollable() && !hasAnyScrollAction(node)) {
+                    stoppedBy = "not_scrollable";
+                    break;
+                }
             }
             Step step;
             try {
@@ -3769,8 +3779,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 }
             }
             seen = after;
-            if (nodeId == null) node = pickScrollable(root, dir);
-            else if (!node.refresh()) node = null;
         }
 
         if (scrolls == 0 && !found) {

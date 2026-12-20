@@ -265,12 +265,15 @@ func TestScriptOptionalDeadline(t *testing.T) {
 	if d, msg := scriptTimeout(nil); d != 0 || msg != "" {
 		t.Fatalf("omitted timeout: %v %s", d, msg)
 	}
+	if d, msg := scriptTimeout(map[string]any{"timeout_ms": nil}); d != 0 || msg != "" {
+		t.Fatalf("null timeout: %v %s", d, msg)
+	}
 	if d, msg := scriptTimeout(map[string]any{"timeout_ms": 900000}); d != 15*time.Minute || msg != "" {
 		t.Fatalf("explicit timeout: %v %s", d, msg)
 	}
 	app, _ := newScriptApp(t, nil)
 	for _, tool := range []string{"phone_script", "phone_run_script"} {
-		for _, bad := range []any{nil, -1, 0, 1.5, 1e15, "5000"} {
+		for _, bad := range []any{-1, 0, 1.5, 1e15, "5000"} {
 			args := map[string]any{"timeout_ms": bad}
 			if tool == "phone_script" {
 				args["code"] = "return 1;"

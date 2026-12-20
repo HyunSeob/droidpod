@@ -293,30 +293,92 @@
         "name": "phone_clipboard"
       },
       {
-        "description": "Copy an image already delivered by DroidPod to a destination on the phone. Only action \"copy\" with source (the file_id from phone_screenshot or a return_screenshot capture) and destination \"gallery\" (Pictures/DroidPod). Needs phone:control; repeating a successful copy while the file_id is valid returns the same result.",
+        "description": "Transfer files between the agent and the phone (needs phone:control, no screen lease). Actions: \"copy\" saves a client-bound file_id (from phone_screenshot, return_screenshot, or POST /files) to \"gallery\" (Pictures/DroidPod, JPEG/PNG/WebP) or \"downloads\" (Download/DroidPod, images/PDF/TXT/CSV); \"write\" saves an inline Base64 file (<= 700 KiB) with unique operation_id for idempotent retries (never overwrites; upload larger files up to 8 MiB via POST /files then copy); \"list\" lists owner-confirmed Android Share Inbox files (location:\"inbox\") or this client's active handles (location:\"handles\"); \"get\" fetches an inbox file or caller handle (inline Base64 <= 700 KiB, or encoding:\"metadata\" + GET /files/{id} for larger files).",
         "inputSchema": {
           "properties": {
             "action": {
+              "description": "Operation: copy, write, list, or get.",
               "enum": [
-                "copy"
+                "copy",
+                "write",
+                "list",
+                "get"
               ],
+              "type": "string"
+            },
+            "data_base64": {
+              "description": "Required for write: Base64 file content (<= 700 KiB raw).",
               "type": "string"
             },
             "destination": {
+              "description": "For copy/write: gallery (Pictures/DroidPod, images only) or downloads (Download/DroidPod).",
               "enum": [
-                "gallery"
+                "gallery",
+                "downloads"
               ],
               "type": "string"
             },
+            "encoding": {
+              "description": "Optional for get: base64 (default, <= 700 KiB) or metadata (use GET /files/{id} for binary download).",
+              "enum": [
+                "base64",
+                "metadata"
+              ],
+              "type": "string"
+            },
+            "file_id": {
+              "description": "Required for get: inbox_... or caller's file_... handle.",
+              "type": "string"
+            },
+            "filename": {
+              "description": "Required for write, optional for copy: safe filename without path separators.",
+              "type": "string"
+            },
+            "limit": {
+              "description": "Optional for list: default 20 (1-50).",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "location": {
+              "description": "For list: inbox (owner-confirmed Share Inbox, default) or handles (this client's active handles).",
+              "enum": [
+                "inbox",
+                "handles"
+              ],
+              "type": "string"
+            },
+            "mime_type": {
+              "description": "Required for write: declared file MIME type (must match content).",
+              "enum": [
+                "image/jpeg",
+                "image/png",
+                "image/webp",
+                "application/pdf",
+                "text/plain",
+                "text/csv"
+              ],
+              "type": "string"
+            },
+            "operation_id": {
+              "description": "Required for write, optional for copy: client-unique idempotency key.",
+              "type": "string"
+            },
+            "query": {
+              "description": "Optional for list: filename substring filter.",
+              "type": "string"
+            },
+            "sha256": {
+              "description": "Optional for write: 64-character lowercase hex SHA-256 checksum.",
+              "type": "string"
+            },
             "source": {
-              "description": "file_id from phone_screenshot or a return_screenshot capture (valid 5 minutes, this client only).",
+              "description": "For copy: file_id from phone_screenshot, return_screenshot, or POST /files (valid 5 minutes, this client only).",
               "type": "string"
             }
           },
           "required": [
-            "action",
-            "source",
-            "destination"
+            "action"
           ],
           "type": "object"
         },

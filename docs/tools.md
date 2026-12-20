@@ -13,7 +13,7 @@ line per node.
 | `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`), `package` and/or a node matching [selector](#selectors) keys (`desc`, `hint`, `text_regex`, `res_id`, `class`, `editable`, `clickable`, `within`), then return the screen. Use instead of polling |
 | `phone_click` | Click by `node_id`, a top-level [selector](#selectors), a `target` selector alias (compatible with `phone_type.target`; do not mix with top-level selector keys), or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click`, `double_click` and `return_screenshot`. Never delivered twice |
 | `phone_clipboard` | `{"action":"read"}` returns the first clipboard item's text. `{"action":"write","text":"hello"}` replaces the clipboard without pasting. Both require control access and an unlocked screen. Both are refused while DroidPod or a protected app is visible. |
-| `phone_files` | `{"action":"copy","source":"<file_id>","destination":"gallery"}` writes an image DroidPod already delivered to `Pictures/DroidPod`. Needs control access. The `file_id` works only for the client that received it, for 5 minutes. See [keeping a capture on the phone](#keeping-a-capture-on-the-phone) |
+| `phone_files` | Bidirectional file transfer (`phone:control`, no screen lease): `copy` (`file_id` → `gallery` or `downloads`), `write` (inline Base64 ≤ 700 KiB with `operation_id`), `list` (`inbox` or `handles`), and `get` (inline Base64 or `metadata`); paired with OAuth binary endpoints `POST /files` and `GET /files/{id}` (up to 8 MiB). See [file transfers](#file-transfers-phone_files-post-files-get-filesid) |
 | `phone_type` | Set the text of the focused field, of `node_id`, or of the field a `target` [selector](#selectors) names (any Unicode); `append`, `submit` (the field's IME action) |
 | `phone_scroll` | Scroll by `direction`, keep going `until_text` is visible (optional `exact: true`), or swipe between screen or [image coordinates](#image-coordinates) |
 | `phone_drag` | Press, optionally hold (`hold_ms`, default 500 ms for long-press drags; `0` for immediate slider/canvas drags), and drag between nodes, selectors, or screen/[image coordinates](#image-coordinates); `return_screenshot` |
@@ -223,43 +223,44 @@ changed, while `screenshot_id` remains the coordinate mapping and is replaced by
   detection of a protected app while the guard is on, a change to the protected-app list, and service
   teardown or an app restart.
 
-Copy a delivered image to the phone's gallery with `phone_files` (`phone:control`), the only operation in
-this version:
+### File transfers (`phone_files`, `POST /files`, `GET /files/{id}`)
+
+`phone_files` (`phone:control`, no screen lease) transfers validated files in both directions without exposing arbitrary filesystem paths:
+
+- **`copy`** saves a short-lived, client-bound `file_id` (from `phone_screenshot`, `return_screenshot`, or `POST /files`) to `gallery` (`Pictures/DroidPod`, JPEG/PNG/WebP only) or `downloads` (`Download/DroidPod`, images plus PDF, TXT, CSV). Optional `filename` overrides the default name; optional `operation_id` adds client-scoped retry idempotency in addition to per-handle deduplication.
+  ```json
+  {"action": "copy", "source": "<file_id>", "destination": "gallery", "filename": "cover.png"}
+  ```
+- **`write`** saves a small file (<= 700 KiB raw) inline as Base64 in one MCP call, with required `operation_id` for idempotent retries and optional lowercase hex `sha256` verification. Never overwrites existing files.
+  ```json
+  {"action": "write", "filename": "openchat-cover.png", "mime_type": "image/png", "destination": "gallery", "operation_id": "cover-001", "data_base64": "<base64>"}
+  ```
+- **`POST /files`** (OAuth Bearer with `phone:control`) accepts raw binary or `multipart/form-data` (`file` field) uploads up to **8 MiB** (`X-Filename` / `X-Sha256` headers or query params) and returns a 5-minute client-bound `file_id` to pass to `phone_files` `copy` (avoiding Base64 in LLM tool calls).
+- **`list`** lists files in `location: "inbox"` (default — files the phone owner explicitly confirmed through Android's Share → **DroidPod Inbox** menu, retained 24 hours) or `location: "handles"` (this client's active 5-minute handles), with optional `query` and `limit` (1–50, default 20).
+- **`get`** fetches an `inbox_...` file or this client's `file_...` handle. Default `encoding: "base64"` returns inline Base64 for files <= 700 KiB (larger files return `file_too_large` with `download_path: "/files/<id>"`); `encoding: "metadata"` returns metadata and `download_path` without bytes.
+- **`GET /files/{id}`** (OAuth Bearer with `phone:control`) streams raw binary bytes up to **8 MiB** for an owner-confirmed `inbox_...` file or a `file_...` handle belonging to the calling client, with `X-Sha256`, `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store`.
+
+Success on `copy` / `write` is `outcome: "sent"` with storage facts:
 
 ```json
-{"action": "copy", "source": "<file_id from the capture>", "destination": "gallery"}
+{"outcome":"sent","destination":"gallery","file_name":"droidpod-20261218-223638.jpg","path":"Pictures/DroidPod/droidpod-20261218-223638.jpg","uri":"content://media/external/images/media/51","mime_type":"image/jpeg","size_bytes":33799,"verified":true,"published":true}
 ```
 
-`source` accepts only a handle DroidPod issued, and `destination` only `gallery`; arbitrary paths and
-other file operations are rejected (`invalid_args`). It does not read or drive the screen, so it takes
-no screen lease. Success is `outcome: "sent"` with the gallery facts:
-
-```json
-{"outcome":"sent","destination":"gallery","file_name":"droidpod-20261218-223638.jpg","path":"Pictures/DroidPod/droidpod-20261218-223638.jpg","uri":"content://media/external/images/media/51","size_bytes":33799}
-```
-
-The file name uses the capture time (`droidpod-YYYYMMDD-HHmmss.jpg`). When MediaStore renames a file
-because the name is already taken, `file_name` and `path` report the name it actually stored
-(`DISPLAY_NAME`). `uri` is present when MediaStore accepted a row; on Android 9 the image can still be
-saved with only the path if the row insert is refused.
-
-Repeating a successful copy to the same `destination` with the same `file_id` returns the first result
-again without writing a second file. A failed write leaves nothing in the gallery (on Android 9 the
-partial file and any inserted row are deleted) and the `file_id` can be retried while it lives.
+When MediaStore renames a file because the name is already taken, `file_name` and `path` report the name it actually stored (`DISPLAY_NAME`). Repeating a `write` or `copy` (both uploaded and screenshot handles) with the same client and `operation_id` and identical request returns the cached result with `replayed: true` without writing a second file—even after an uploaded/screenshot handle's 5-minute TTL has elapsed; reusing an `operation_id` for a different request returns `operation_id_conflict`. The operation log holds the 256 most recent `operation_id` entries in memory for the lifetime of the app process. A failed write leaves nothing in shared storage (on Android 9 the partial file and any inserted row are deleted) and can be retried.
 
 | Situation | `error_code` | What the caller does |
 | --- | --- | --- |
-| No usable handle for this client: never existed, expired (5 minutes), evicted, cleared, or issued to another client | `file_id_not_found` | Take a new `phone_screenshot` (or `return_screenshot` capture) and use its `file_id` |
-| Unknown `destination`, missing or blank `source`, another action | `invalid_args` | Fix the call; tsfunnel rejects it before it reaches the phone |
+| No usable handle for this client: never existed, expired, evicted, cleared, or issued to another client | `file_id_not_found` | List inbox files again or take a fresh screenshot / `POST /files` upload |
+| Inline `write` / `get` exceeds 700 KiB, or HTTP `/files` exceeds 8 MiB | `file_too_large` (or HTTP `413` if a Base64 `/mcp` request exceeds the 1 MiB body limit) | Use `POST /files` + `phone_files copy` (up to 8 MiB) or `GET /files/{id}` for downloads |
+| Disallowed MIME type or content magic bytes do not match declared `mime_type` | `invalid_file_type` | Supply an allowed type whose bytes match (`gallery`: JPEG/PNG/WebP; `downloads`: also PDF/TXT/CSV) |
+| Provided `sha256` does not match decoded bytes | `checksum_mismatch` | Recompute lowercase hex SHA-256 of the raw file bytes and retry |
+| Reused `operation_id` with different file/destination/name | `operation_id_conflict` | Choose a fresh `operation_id` for each distinct write |
+| Unknown `destination`/`action`, bad filename, cross-action keys | `invalid_args` | Fix the call; tsfunnel rejects it before it reaches the phone |
 | Token has only `phone:read` | `insufficient_scope` | Existing scope gate; never sent to the phone |
-| Android 9 and older without the storage permission | `storage_permission_required` | Owner grants the permission once, then retry with the same `file_id` |
-| MediaStore or the phone refused the write | `gallery_failed` | Retry with the same `file_id` while it lives |
+| Android 9 and older without the storage permission | `storage_permission_required` | Owner grants the permission once, then retry |
+| MediaStore or the phone refused the write | `gallery_failed` / `save_failed` | Retry; check free storage if it keeps failing |
 
-Writing to the phone's shared storage is a control action; use it only when the user wants the image
-kept on the phone rather than copied out. On Android 10 and newer the app owns the gallery entry it
-writes and needs no permission beyond what it already has. On Android 9 and older it needs the storage
-permission, which the phone's owner has to grant in Settings → Apps → DroidPod → Permissions; without
-it every copy answers `storage_permission_required`.
+Writing to shared storage and reading inbox files require `phone:control`. On Android 10 and newer the app owns the MediaStore entry it writes and needs no extra storage permission. On Android 9 and older writing to `gallery` or `downloads` requires the storage permission granted in Settings → Apps → DroidPod → Permissions. Reading files from the phone never uses broad storage permissions: only files the phone owner explicitly confirms on DroidPod's Share Inbox screen (or handles already issued to the calling client) are accessible.
 
 ## Editors missing from the tree
 

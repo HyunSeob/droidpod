@@ -42,6 +42,12 @@ On an unfamiliar screen, explore one input at a time: read the verdict and the s
 
 - To collect a whole list (transactions, chats, search results), call `phone_read_list` once instead of scrolling and reading by hand. Use `item_res_id` or `within` when the screen has more than one list, `stop_on_text` / `stop_regex` to stop at a known row, and `group_selector` for section/date headers. Check `stopped_by` and `truncated` before saying you saw everything.
 
+### Files (`phone_files`, `POST /files`, `GET /files/{id}`)
+
+- **Agent → phone (small, <= 700 KiB):** call `phone_files` with `{"action":"write","filename":"cover.png","mime_type":"image/png","destination":"gallery","operation_id":"<unique-id>","data_base64":"<base64>"}` (`gallery` saves JPEG/PNG/WebP to `Pictures/DroidPod`; `downloads` also allows PDF/TXT/CSV in `Download/DroidPod`). Always pass a unique `operation_id` so retries are idempotent; never overwrites existing files.
+- **Agent → phone (up to 8 MiB, no Base64 in tool args):** upload binary bytes with OAuth Bearer to `POST /files` (`Content-Type` + `X-Filename`, or `multipart/form-data` field `file`), then call `phone_files` with `{"action":"copy","source":"<file_id>","destination":"gallery"|"downloads"}`.
+- **Phone → agent (Share Inbox & handles):** ask the user to share a file to **DroidPod Inbox** from Android's Share menu (confirmed on DroidPod's own UI), then call `phone_files` with `{"action":"list","location":"inbox"}` and either `{"action":"get","file_id":"<inbox_id>"}` (<= 700 KiB inline Base64) or `GET /files/<inbox_id>` with OAuth Bearer for binary download up to 8 MiB.
+
 ### Scripts (`phone_script`)
 
 `phone_script` runs synchronous JavaScript (ES5.1+, no `async`, max 32 KiB, 30s default / 60s max, 30 delivered inputs max) in one call; `return` sets `result`. Under the default `run_approve_save` policy, ad-hoc scripts run immediately.

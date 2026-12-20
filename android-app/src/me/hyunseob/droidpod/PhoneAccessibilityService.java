@@ -384,7 +384,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
             "direction", "max_scrolls", "max_items", "within", "item_res_id",
             "stop_on_text", "exact", "stop_regex", "group_selector", "return_tree", "settle");
     private static final Set<String> GLOBAL_ACTION_KEYS = keys("action", "return_tree", "settle");
-    private static final Set<String> FILE_KEYS = keys("action", "source", "destination");
 
     static boolean hasValue(JSONObject p, String key) {
         return p != null && p.has(key) && !p.isNull(key);
@@ -1300,29 +1299,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     /**
-     * {@code phone_files}: copies an image DroidPod already delivered (by its
-     * {@code file_id}) to a destination on the phone. This PR supports one
-     * operation: {@code {"action":"copy","source":"<file_id>","destination":"gallery"}}.
-     * The source is only a handle this app issued, and the destination only
-     * {@code gallery}: no paths, no other operations.
+     * {@code phone_files}: delegates to {@link PhoneFiles}.
      */
     public JSONObject files(JSONObject p) throws Exception {
-        rejectUnknownKeys(p, FILE_KEYS, true, "phone_files", null);
-        if (!"copy".equals(p.optString("action", ""))) {
-            throw BridgeException.notSent("invalid_args", "action must be \"copy\".");
-        }
-        Object sourceValue = p.opt("source");
-        if (!(sourceValue instanceof String) || ((String) sourceValue).trim().isEmpty()) {
-            throw BridgeException.notSent("invalid_args",
-                    "source must be a file_id from a phone_screenshot or return_screenshot capture.");
-        }
-        if (!"gallery".equals(p.optString("destination", ""))) {
-            throw BridgeException.notSent("invalid_args", "destination must be \"gallery\".");
-        }
-        // Files bypass the overlay checks. A window event may still be in transit.
-        if (sensitiveOnScreen() != null) throw ImageStore.notFound();
-        return images.copyToGallery(this, p.optString(RpcDispatcher.PARAM_CALLER_ID, ""),
-                (String) sourceValue);
+        return PhoneFiles.dispatch(this, this, p);
     }
 
     /** What the user is looking at, reduced to what tells two screens apart. */

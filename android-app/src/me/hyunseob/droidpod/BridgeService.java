@@ -208,6 +208,7 @@ public class BridgeService extends Service {
             PhoneAccessibilityService.hideOverlayNow();
             LegacyScreenCapture.release(app);
             PhoneAccessibilityService.clearScreenshotsNow();
+            FileTransferStore.shared().clear();
             Updater.cancelAgentUpdate(null);
         }
         BridgeService svc = instance;
@@ -419,6 +420,12 @@ public class BridgeService extends Service {
         try {
             sock.setSoTimeout(15000);
             localLink.serve(sock, (method, path, body) -> {
+                if ("POST".equals(method) && LocalLink.FILE_UPLOAD_PATH.equals(path)) {
+                    return PhoneFiles.handleBinaryUpload(this, body);
+                }
+                if ("POST".equals(method) && LocalLink.FILE_DOWNLOAD_PATH.equals(path)) {
+                    return PhoneFiles.handleBinaryDownload(this, PhoneAccessibilityService.instance, body);
+                }
                 if (!"POST".equals(method) || !"/rpc".equals(path)) {
                     return new LocalLink.Answer(404, "{\"ok\":false,\"error\":\"not_found\"}".getBytes(StandardCharsets.UTF_8));
                 }
@@ -603,6 +610,7 @@ public class BridgeService extends Service {
         PhoneAccessibilityService.releaseScreenHold();
         LegacyScreenCapture.release(this);
         PhoneAccessibilityService.clearScreenshotsNow();
+        FileTransferStore.shared().clear();
         supervisor.unregisterNetworkCallback();
         if (powerReceiver != null) {
             try {

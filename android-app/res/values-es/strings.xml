@@ -387,7 +387,12 @@
     <string name="activity_tool_drag">Arrastró en la pantalla</string>
     <string name="activity_tool_pinch">Hizo zoom con dos dedos</string>
     <string name="activity_tool_clipboard">Accedió al portapapeles</string>
-    <string name="activity_tool_files">Copió una imagen a la galería</string>
+    <string name="activity_tool_files">Copió un archivo al almacenamiento</string>
+    <string name="activity_tool_files_write">Guardó un archivo en el teléfono</string>
+    <string name="activity_tool_files_list">Listó archivos compartidos</string>
+    <string name="activity_tool_files_get">Leyó un archivo compartido</string>
+    <string name="activity_tool_files_upload">Subió un archivo a DroidPod</string>
+    <string name="activity_tool_files_download">Descargó un archivo de DroidPod</string>
     <string name="activity_tool_key">Pulsó una tecla especial</string>
     <string name="activity_tool_global_action">Pulsó un botón del sistema</string>
     <string name="activity_tool_open_app">Abrió una app</string>
@@ -473,4 +478,17 @@
     <string name="update_confirm_title">Confirma la actualización de DroidPod</string>
     <string name="update_confirm_body">La inició un agente y Android espera tu confirmación. Abre DroidPod y toca Continuar.</string>
     <string name="activity_tool_update">Actualizó DroidPod</string>
+    <!-- Share Inbox -->
+    <string name="share_inbox_label">Bandeja de DroidPod</string>
+    <string name="share_inbox_title">Añadir a la bandeja de DroidPod</string>
+    <string name="share_inbox_note">Los agentes conectados con permiso de control pueden leer los archivos de la bandeja durante 24 horas.</string>
+    <string name="share_inbox_confirm">Añadir</string>
+    <string name="share_inbox_cancel">Cancelar</string>
+    <string name="share_inbox_unsupported">No se pudo añadir ningún archivo compatible (JPEG, PNG, WebP, PDF, TXT, CSV de hasta 8 MB).</string>
+    <string name="share_inbox_skipped">Se omitieron %1$d elementos no compatibles o demasiado grandes.</string>
+    <string name="share_inbox_failed">No se pudo guardar el archivo compartido en la bandeja de DroidPod.</string>
+    <plurals name="share_inbox_added">
+        <item quantity="one">Se añadió %1$d archivo a la bandeja de DroidPod</item>
+        <item quantity="other">Se añadieron %1$d archivos a la bandeja de DroidPod</item>
+    </plurals>
 </resources>

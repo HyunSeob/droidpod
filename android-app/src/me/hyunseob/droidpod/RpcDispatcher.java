@@ -90,6 +90,12 @@ final class RpcDispatcher {
     /** The last few inputs, so a client that got "unknown" can see what really happened. */
     private static final ArrayDeque<JournalEntry> journal = new ArrayDeque<>();
 
+    private static boolean isReadOnlyFilesCall(String action, JSONObject p) {
+        if (!"files".equals(action) || p == null) return false;
+        String op = p.optString("action", "");
+        return "list".equals(op) || "get".equals(op);
+    }
+
     /**
      * Runs one RPC and always answers with a result object: failures are
      * structured (outcome / error_code) rather than thrown, so the MCP client
@@ -97,10 +103,14 @@ final class RpcDispatcher {
      */
     JSONObject dispatch(String action, JSONObject p, long deadline, String callerName, long leaseTtlMs) {
         boolean mutating = MUTATING.contains(action);
+        // phone_files list/get stay behind phone:control (MUTATING contract), but read
+        // files without touching the screen so they never block screen inputs or evict
+        // the 5-entry input journal.
+        boolean serializeInput = mutating && !isReadOnlyFilesCall(action, p);
         boolean showOverlay = OVERLAY_ACTIONS.contains(action);
         PhoneAccessibilityService ax = showOverlay ? PhoneAccessibilityService.instance : null;
         // A read can carry the previous control's full TTL. Never renew from the read path.
-        ControlScreenHold hold = ax == null || !mutating || leaseTtlMs <= 0
+        ControlScreenHold hold = ax == null || !serializeInput || leaseTtlMs <= 0
                 || ("global_action".equals(action) && "wake".equalsIgnoreCase(p.optString("action")))
                 ? null : ax.screenHold;
         // Capture before checking pause so a quick pause/resume also invalidates this request.
@@ -110,19 +120,20 @@ final class RpcDispatcher {
         // and tsfunnel does not approve anything while paused either.
         if (Prefs.isPaused(ctx) && !"pairing_code".equals(action)) {
             PhoneAccessibilityService.clearScreenshotsNow();
+            FileTransferStore.shared().clear();
             return BridgeException.guarded("paused", "DroidPod is paused on the phone.").toJson(true);
         }
-        if (!mutating) {
+        if (!serializeInput) {
             if (showOverlay) screenCaller = p.optString(PARAM_CALLER_ID, "");
             boolean overlayStarted = startOverlay(ax, callerName, action);
             JSONObject result;
             try {
                 result = dispatchInner(action, p, deadline);
             } catch (BridgeException e) {
-                result = failure(e, p, false);
+                result = failure(e, p, mutating);
             } catch (Throwable t) {
                 Log.e(TAG, "RPC " + action + " failed", t);
-                result = BridgeException.failed("internal_error", String.valueOf(t)).toJson(false);
+                result = BridgeException.failed("internal_error", String.valueOf(t)).toJson(mutating);
             }
             if (overlayStarted) finishOverlay(ax, result, leaseTtlMs);
             return result;
@@ -283,9 +294,14 @@ final class RpcDispatcher {
                 if ("read".equals(p.opt("action"))) return "clipboard read";
                 if ("write".equals(p.opt("action"))) return "clipboard write";
                 return "clipboard";
-            case "files":
-                // The file_id is a capability token: the journal keeps only the destination.
+            case "files": {
+                // file_id, filename and payload stay out of the journal.
+                String op = p.optString("action", "");
+                if ("write".equals(op)) return "write -> " + shorten(p.optString("destination", ""));
+                if ("list".equals(op)) return "list " + shorten(p.optString("location", FileRules.LOC_INBOX));
+                if ("get".equals(op)) return "get";
                 return "copy -> " + shorten(p.optString("destination", ""));
+            }
             case "click": {
                 String how;
                 if (p.has("node_id")) {
@@ -538,6 +554,10 @@ final class RpcDispatcher {
                     p.optBoolean("only_replyable", false));
         }
 
+        if ("files".equals(action)) {
+            return PhoneFiles.dispatch(ctx, ax, p);
+        }
+
         if (ax == null) {
             throw BridgeException.notSent("accessibility_disabled",
                     "The DroidPod accessibility service is not enabled on the phone.");
@@ -565,9 +585,6 @@ final class RpcDispatcher {
         }
         if ("click".equals(action)) {
             return ax.click(p);
-        }
-        if ("files".equals(action)) {
-            return ax.files(p);
         }
         if ("clipboard".equals(action)) {
             PhoneAccessibilityService.rejectUnknownKeys(p, CLIPBOARD_KEYS, true, "phone_clipboard", null);

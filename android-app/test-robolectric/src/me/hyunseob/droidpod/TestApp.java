@@ -47,6 +47,9 @@ final class TestApp {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
         Locale.setDefault(Locale.US);
         settle();
+        FileTransferStore.shared().resetForTest();
+        InboxStore.clear(app());
+        GallerySave.setDownloadsStoreForTest(null);
         prefs().edit().clear().putString(Prefs.KEY_PAIRING_CODE, PAIRING_CODE).commit();
         BridgeState.update(e -> {
             e.funnelReady = false;

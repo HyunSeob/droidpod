@@ -195,7 +195,7 @@ func TestOtherToolsRejectUnknownArgs(t *testing.T) {
 		{"phone_files", map[string]any{"action": "copy", "source": "   ", "destination": "gallery"}},
 		{"phone_files", map[string]any{"action": "copy", "source": 42, "destination": "gallery"}},
 		{"phone_files", map[string]any{"action": "copy", "destination": "gallery"}},
-		{"phone_files", map[string]any{"action": "copy", "source": "file_example", "destination": "downloads"}},
+		{"phone_files", map[string]any{"action": "copy", "source": "file_example", "destination": "documents"}},
 		{"phone_files", map[string]any{"action": "copy", "source": "file_example", "destination": "/sdcard/Download"}},
 		{"phone_files", map[string]any{"action": "copy", "source": "file_example", "destination": 1}},
 		{"phone_files", map[string]any{"action": "copy", "source": "file_example"}},

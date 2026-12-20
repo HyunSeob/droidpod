@@ -279,7 +279,7 @@ var nullRequest *http.Request = nil
 
 func setCORS(w http.ResponseWriter) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id")
+	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id, X-Filename, X-Sha256")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 }
 
@@ -366,6 +366,13 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.handleMCP(w, r) {
 			return
 		}
+	case "/files":
+		a.handleFileUpload(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/files/") {
+		a.handleFileDownload(w, r)
+		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/approve/") {
 		a.handleApprove(w, r)

@@ -29,6 +29,12 @@ func errorResult(id any, mutating bool, err error) map[string]any {
 		pe = &phoneError{outcomeUnknown, "bridge_error", err.Error()}
 	}
 	m := map[string]any{"error_code": pe.Code, "error": pe.Msg}
+	var epe *extraPhoneError
+	if errors.As(err, &epe) {
+		for k, v := range epe.Extra {
+			m[k] = v
+		}
+	}
 	if mutating {
 		m["outcome"] = pe.Outcome
 	}
@@ -278,8 +284,8 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 		if spec.local {
 			return a.handleScriptTool(ctx, id, name, args, caller, hasCaller)
 		}
-		if pe := validateToolArgs(name, args); pe != nil {
-			return errorResult(id, spec.mutating, pe)
+		if err := validateToolArgsErr(name, args); err != nil {
+			return errorResult(id, spec.mutating, err)
 		}
 		if name == "phone_release" {
 			return a.handleRelease(ctx, id, caller)

@@ -159,6 +159,7 @@ final class ControlClient {
         } finally {
             // Whatever the answer: tsfunnel also cuts a client off when it cannot write that down.
             Updater.cancelAgentUpdate(clientId);
+            FileTransferStore.shared().clearClient(clientId);
         }
         int status = res.optInt("http_status", 0);
         if (status == 404) {
@@ -228,6 +229,7 @@ final class ControlClient {
             res = control("POST", "/control/revoke_all", new JSONObject());
         } finally {
             Updater.cancelAgentUpdate(null);
+            FileTransferStore.shared().clear();
         }
         if (!res.optBoolean("ok", false)) {
             throw new IOException("revoke_all failed: " + res.optString("error", "unknown"));

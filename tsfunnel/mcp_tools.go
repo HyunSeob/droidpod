@@ -195,11 +195,21 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_files",
-		"description": "Copy an image already delivered by DroidPod to a destination on the phone. Only action \"copy\" with source (the file_id from phone_screenshot or a return_screenshot capture) and destination \"gallery\" (Pictures/DroidPod). Needs phone:control; repeating a successful copy while the file_id is valid returns the same result.",
-		"inputSchema": schema([]string{"action", "source", "destination"}, map[string]any{
-			"action":      enumProp("", "copy"),
-			"source":      prop("string", "file_id from phone_screenshot or a return_screenshot capture (valid 5 minutes, this client only)."),
-			"destination": enumProp("", "gallery"),
+		"description": "Transfer files between the agent and the phone (needs phone:control, no screen lease). Actions: \"copy\" saves a client-bound file_id (from phone_screenshot, return_screenshot, or POST /files) to \"gallery\" (Pictures/DroidPod, JPEG/PNG/WebP) or \"downloads\" (Download/DroidPod, images/PDF/TXT/CSV); \"write\" saves an inline Base64 file (<= 700 KiB) with unique operation_id for idempotent retries (never overwrites; upload larger files up to 8 MiB via POST /files then copy); \"list\" lists owner-confirmed Android Share Inbox files (location:\"inbox\") or this client's active handles (location:\"handles\"); \"get\" fetches an inbox file or caller handle (inline Base64 <= 700 KiB, or encoding:\"metadata\" + GET /files/{id} for larger files).",
+		"inputSchema": schema([]string{"action"}, map[string]any{
+			"action":       enumProp("Operation: copy, write, list, or get.", "copy", "write", "list", "get"),
+			"source":       prop("string", "For copy: file_id from phone_screenshot, return_screenshot, or POST /files (valid 5 minutes, this client only)."),
+			"destination":  enumProp("For copy/write: gallery (Pictures/DroidPod, images only) or downloads (Download/DroidPod).", "gallery", "downloads"),
+			"filename":     prop("string", "Required for write, optional for copy: safe filename without path separators."),
+			"mime_type":    enumProp("Required for write: declared file MIME type (must match content).", "image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain", "text/csv"),
+			"data_base64":  prop("string", "Required for write: Base64 file content (<= 700 KiB raw)."),
+			"operation_id": prop("string", "Required for write, optional for copy: client-unique idempotency key."),
+			"sha256":       prop("string", "Optional for write: 64-character lowercase hex SHA-256 checksum."),
+			"location":     enumProp("For list: inbox (owner-confirmed Share Inbox, default) or handles (this client's active handles).", "inbox", "handles"),
+			"query":        prop("string", "Optional for list: filename substring filter."),
+			"limit":        map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "Optional for list: default 20 (1-50)."},
+			"file_id":      prop("string", "Required for get: inbox_... or caller's file_... handle."),
+			"encoding":     enumProp("Optional for get: base64 (default, <= 700 KiB) or metadata (use GET /files/{id} for binary download).", "base64", "metadata"),
 		}),
 	},
 	{

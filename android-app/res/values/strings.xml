@@ -401,7 +401,12 @@
     <string name="activity_tool_drag">Dragged on screen</string>
     <string name="activity_tool_pinch">Pinch-zoomed</string>
     <string name="activity_tool_clipboard">Accessed the clipboard</string>
-    <string name="activity_tool_files">Copied an image to the gallery</string>
+    <string name="activity_tool_files">Copied a file to phone storage</string>
+    <string name="activity_tool_files_write">Saved a file to the phone</string>
+    <string name="activity_tool_files_list">Listed shared files</string>
+    <string name="activity_tool_files_get">Read a shared file</string>
+    <string name="activity_tool_files_upload">Uploaded a file to DroidPod</string>
+    <string name="activity_tool_files_download">Downloaded a file from DroidPod</string>
     <string name="activity_tool_key">Pressed a special key</string>
     <string name="activity_tool_global_action">Pressed a system button</string>
     <string name="activity_tool_open_app">Opened an app</string>
@@ -487,4 +492,17 @@
     <string name="update_confirm_title">Confirm the DroidPod update</string>
     <string name="update_confirm_body">An agent started it, and Android wants your OK. Open DroidPod and tap Continue.</string>
     <string name="activity_tool_update">Updated DroidPod</string>
+    <!-- Share Inbox -->
+    <string name="share_inbox_label">DroidPod Inbox</string>
+    <string name="share_inbox_title">Add to DroidPod Inbox</string>
+    <string name="share_inbox_note">Connected agents with control access can read files in DroidPod Inbox for 24 hours.</string>
+    <string name="share_inbox_confirm">Add to Inbox</string>
+    <string name="share_inbox_cancel">Cancel</string>
+    <string name="share_inbox_unsupported">No supported files (JPEG, PNG, WebP, PDF, TXT, CSV up to 8 MB) could be added.</string>
+    <string name="share_inbox_skipped">%1$d unsupported or oversized item(s) skipped.</string>
+    <string name="share_inbox_failed">Could not save shared file to DroidPod Inbox.</string>
+    <plurals name="share_inbox_added">
+        <item quantity="one">Added %1$d file to DroidPod Inbox</item>
+        <item quantity="other">Added %1$d files to DroidPod Inbox</item>
+    </plurals>
 </resources>

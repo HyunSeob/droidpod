@@ -125,12 +125,18 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   restored phone DroidPod starts empty: set it up and pair your clients again.
 - **Password masking.** Password fields are flagged `password` and their contents are never read back, not
   even their length. Agents can still type into them.
-- **Short-lived file handles.** Only the client that received a JPEG can use its `file_id`, for up to
-  5 minutes. The in-memory cache holds at most 8 files / 8 MiB per client and 32 MiB in total. An expired
-  handle stops working immediately. The cache drops its JPEG on lookup of that handle, on the next
-  insertion or when cleared. Pause, screen off, client revocation, detection of a protected app with
-  the guard on, a change to the protected-app list and service restart clear all handles. A gallery
-  copy that passed its final handle check before pause or revocation can still finish.
+- **Short-lived file handles & Share Inbox.** Only the client that received a screenshot or uploaded a
+  file via `POST /files` can use its `file_id`, for up to 5 minutes. Screenshot handles stay in memory
+  (at most 8 files / 8 MiB per client, 32 MiB total) and are cleared on pause, screen off, client
+  revocation, protected-app detection, protected-app list changes, and service restart. Uploaded handles
+  (up to 8 MiB per file, 16 MiB per client, 32 MiB total) stay in memory and are cleared on pause,
+  client revocation, revoke-all, and service restart. Inline `phone_files` `write` and `get` are capped
+  at 700 KiB; `POST /files` and `GET /files/{id}` require OAuth Bearer with `phone:control`, check pause
+  and revocation, validate MIME allowlists plus magic-byte sniffing, never log file IDs/names/contents,
+  and travel over the sealed loopback link. Reverse file access never reads arbitrary gallery or
+  Download folders: agents can only read their own handles or files in the private Share Inbox
+  (`no_backup/inbox`, max 32 files / 64 MiB, 24 h retention) that the phone owner explicitly confirmed
+  on DroidPod's own Share confirmation dialog (`protected_ui`, unreachable by remote input).
 - **Narrow launch surface.** `phone_open_url` opens `http(s)` only unless a deep link is explicitly allowed,
   and never `intent:`, `file:` or `content:` URLs.
 - **The lock screen holds.** DroidPod stores no PIN, pattern or password and never enters one, so a phone that

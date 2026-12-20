@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -22,7 +23,7 @@ var (
 		"update":             keySet(),
 		"get_tree":           keySet("format", "only_interactive", "max_nodes", "settle"),
 		"screenshot":         keySet("max_width", "quality", "grid", "grid_step", "center_x", "center_y", "zoom", "coord_space", "screenshot_id", "crop"),
-		"files":              keySet("action", "source", "destination"),
+		"files":              keySet("action", "source", "destination", "filename", "mime_type", "data_base64", "operation_id", "sha256", "location", "query", "limit", "file_id", "encoding"),
 		"click":              keySet("node_id", "target", "text", "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within", "index", "x", "y", "coord_space", "screenshot_id", "long_click", "double_click", "return_screenshot", "return_tree", "settle"),
 		"clipboard":          keySet("action", "text"),
 		"type":               keySet("text", "node_id", "target", "append", "ime_fallback", "submit", "return_tree", "settle"),
@@ -49,6 +50,11 @@ var (
 	}
 
 	screenshotCropKeys = keySet("x", "y", "width", "height", "coord_space", "screenshot_id")
+
+	fileCopyKeys  = keySet("action", "source", "destination", "filename", "operation_id")
+	fileWriteKeys = keySet("action", "filename", "mime_type", "destination", "data_base64", "operation_id", "sha256")
+	fileListKeys  = keySet("action", "location", "query", "limit")
+	fileGetKeys   = keySet("action", "file_id", "encoding")
 )
 
 func keySet(names ...string) map[string]bool {
@@ -341,6 +347,18 @@ func checkTargetSelector(ctx string, m map[string]any) (bool, string) {
 }
 
 func validateToolArgs(toolName string, args map[string]any) *phoneError {
+	err := validateToolArgsErr(toolName, args)
+	if err == nil {
+		return nil
+	}
+	if epe, ok := err.(*extraPhoneError); ok {
+		return &epe.phoneError
+	}
+	pe, _ := err.(*phoneError)
+	return pe
+}
+
+func validateToolArgsErr(toolName string, args map[string]any) error {
 	spec, ok := toolActions[toolName]
 	if !ok {
 		return nil
@@ -351,7 +369,13 @@ func validateToolArgs(toolName string, args map[string]any) *phoneError {
 		}
 		return nil
 	}
-	return validateActionArgs(spec.action, toolName, args)
+	if spec.action == "files" {
+		return validateFilesArgs(toolName, args)
+	}
+	if pe := validateActionArgs(spec.action, toolName, args); pe != nil {
+		return pe
+	}
+	return nil
 }
 
 func validateLocalToolArgs(toolName string, args map[string]any) string {
@@ -434,6 +458,17 @@ func validateLocalToolArgs(toolName string, args map[string]any) string {
 func validateActionArgs(action, displayName string, m map[string]any) *phoneError {
 	if displayName == "" {
 		displayName = action
+	}
+	if action == "files" {
+		if err := validateFilesArgs(displayName, m); err != nil {
+			var pe *phoneError
+			if epe, ok := err.(*extraPhoneError); ok {
+				return &epe.phoneError
+			}
+			pe, _ = err.(*phoneError)
+			return pe
+		}
+		return nil
 	}
 	msg := checkActionArgs(action, displayName, m)
 	if msg == "" {
@@ -679,23 +714,8 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 			return "action must be read or write."
 		}
 	case "files":
-		if m["action"] != "copy" {
-			return "action must be \"copy\"."
-		}
-		source, hasSource, msg := checkString(m, "source")
-		if msg != "" {
-			return msg
-		}
-		if !hasSource || strings.TrimSpace(source) == "" {
-			return "source must be a non-blank file_id from a phone_screenshot or return_screenshot capture."
-		}
-		destination, hasDestination, msg := checkString(m, "destination")
-		if msg != "" {
-			return msg
-		}
-		if !hasDestination || destination != "gallery" {
-			return "destination must be \"gallery\"."
-		}
+		// Handled by validateFilesArgs in validateActionArgs / validateToolArgs.
+		return ""
 	case "type":
 		if hasExplicitNull(m, "text") {
 			return "text must be a string."
@@ -1161,4 +1181,176 @@ func checkActionArgs(action, ctx string, m map[string]any) string {
 		}
 	}
 	return ""
+}
+
+func validateFilesArgs(ctx string, m map[string]any) error {
+	if msg := rejectUnknownKeys(ctx, m, actionAllowedKeys["files"], nil); msg != "" {
+		return &phoneError{outcomeNotSent, "invalid_args", msg}
+	}
+	act, hasAct, msg := checkString(m, "action")
+	if msg != "" {
+		return &phoneError{outcomeNotSent, "invalid_args", msg}
+	}
+	if !hasAct {
+		return &phoneError{outcomeNotSent, "invalid_args", `action must be "copy", "write", "list", or "get".`}
+	}
+	switch act {
+	case "copy":
+		if msg := rejectUnknownKeys(ctx, m, fileCopyKeys, nil); msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		source, hasSource, msg := checkString(m, "source")
+		if msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		if !hasSource || strings.TrimSpace(source) == "" || !isValidFileID(source) {
+			return &phoneError{outcomeNotSent, "invalid_args", "source must be a valid non-blank file_id."}
+		}
+		dest, hasDest, msg := checkEnum(m, "destination", fileDestGallery, fileDestDownloads)
+		if msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		if !hasDest || dest == "" {
+			return &phoneError{outcomeNotSent, "invalid_args", `destination must be "gallery" or "downloads".`}
+		}
+		if fn, hasFn, msg := checkString(m, "filename"); msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		} else if hasFn {
+			if errMsg := validateFilename(fn); errMsg != "" {
+				return &phoneError{outcomeNotSent, "invalid_args", errMsg}
+			}
+		}
+		if op, hasOp, msg := checkString(m, "operation_id"); msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		} else if hasOp {
+			trimmed := strings.TrimSpace(op)
+			if trimmed == "" || len(trimmed) > 128 {
+				return &phoneError{outcomeNotSent, "invalid_args", "operation_id must be 1 to 128 non-blank characters."}
+			}
+		}
+		return nil
+
+	case "write":
+		if msg := rejectUnknownKeys(ctx, m, fileWriteKeys, nil); msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		fn, hasFn, msg := checkString(m, "filename")
+		if msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		if !hasFn {
+			return &phoneError{outcomeNotSent, "invalid_args", "filename is required for write."}
+		}
+		if errMsg := validateFilename(fn); errMsg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", errMsg}
+		}
+		dest, hasDest, msg := checkEnum(m, "destination", fileDestGallery, fileDestDownloads)
+		if msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		if !hasDest || dest == "" {
+			return &phoneError{outcomeNotSent, "invalid_args", `destination must be "gallery" or "downloads".`}
+		}
+		mimeVal, hasMime, msg := checkString(m, "mime_type")
+		if msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		if !hasMime || strings.TrimSpace(mimeVal) == "" {
+			return &phoneError{outcomeNotSent, "invalid_args", "mime_type is required for write."}
+		}
+		normMIME := normalizeFileMIME(mimeVal)
+		if !isMIMEAllowedForDestination(normMIME, dest) {
+			return &phoneError{outcomeNotSent, "invalid_file_type",
+				fmt.Sprintf("file type %q is not allowed for destination %q.", normMIME, dest)}
+		}
+		op, hasOp, msg := checkString(m, "operation_id")
+		if msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		trimmedOp := strings.TrimSpace(op)
+		if !hasOp || trimmedOp == "" || len(trimmedOp) > 128 {
+			return &phoneError{outcomeNotSent, "invalid_args", "operation_id is required (1 to 128 characters)."}
+		}
+		b64, hasB64, msg := checkString(m, "data_base64")
+		if msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		if !hasB64 || strings.TrimSpace(b64) == "" {
+			return &phoneError{outcomeNotSent, "invalid_args", "data_base64 is required for write."}
+		}
+		cleanB64 := strings.Map(func(r rune) rune {
+			if r == '\n' || r == '\r' || r == ' ' || r == '\t' {
+				return -1
+			}
+			return r
+		}, b64)
+		raw, err := base64.StdEncoding.DecodeString(cleanB64)
+		if err != nil {
+			return &phoneError{outcomeNotSent, "invalid_args", "data_base64 is not valid Base64."}
+		}
+		if len(raw) == 0 {
+			return &phoneError{outcomeNotSent, "invalid_args", "File content must not be empty."}
+		}
+		if len(raw) > maxInlineFileBytes {
+			return &extraPhoneError{
+				phoneError: phoneError{
+					outcomeNotSent,
+					"file_too_large",
+					fmt.Sprintf("Inline file is %d bytes (limit %d). Upload larger files via POST /files then call phone_files copy.", len(raw), maxInlineFileBytes),
+				},
+				Extra: map[string]any{"size_bytes": len(raw), "max_bytes": maxInlineFileBytes},
+			}
+		}
+		if !matchesMIMEContent(normMIME, raw) {
+			return &phoneError{outcomeNotSent, "invalid_file_type",
+				fmt.Sprintf("File content does not match declared mime_type %q.", normMIME)}
+		}
+		if sha, hasSha, msg := checkString(m, "sha256"); msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		} else if hasSha {
+			if !isValidSHA256Hex(sha) {
+				return &phoneError{outcomeNotSent, "invalid_args", "sha256 must be a 64-character lowercase hex string."}
+			}
+			if sha256HexBytes(raw) != sha {
+				return &phoneError{outcomeNotSent, "checksum_mismatch", "Decoded file SHA-256 does not match the provided sha256."}
+			}
+		}
+		return nil
+
+	case "list":
+		if msg := rejectUnknownKeys(ctx, m, fileListKeys, nil); msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		if _, _, msg := checkEnum(m, "location", fileLocInbox, fileLocHandles); msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		if _, _, msg := checkString(m, "query"); msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		if n, hasLim, msg := checkInt(m, "limit"); msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		} else if hasLim && (n < 1 || n > 50) {
+			return &phoneError{outcomeNotSent, "invalid_args", "limit must be between 1 and 50."}
+		}
+		return nil
+
+	case "get":
+		if msg := rejectUnknownKeys(ctx, m, fileGetKeys, nil); msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		fid, hasFid, msg := checkString(m, "file_id")
+		if msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		if !hasFid || !isValidFileID(fid) {
+			return &phoneError{outcomeNotSent, "invalid_args", "file_id must be a valid handle."}
+		}
+		if _, _, msg := checkEnum(m, "encoding", "base64", "metadata"); msg != "" {
+			return &phoneError{outcomeNotSent, "invalid_args", msg}
+		}
+		return nil
+
+	default:
+		return &phoneError{outcomeNotSent, "invalid_args", `action must be "copy", "write", "list", or "get".`}
+	}
 }

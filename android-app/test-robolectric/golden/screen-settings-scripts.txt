@@ -68,6 +68,7 @@ ScrollView
               Text "Run freely, approve saves" color=#FF9AA4B0 size=12 top=2
             Text "Change" color=#FF56D364 size=13 pad=10,8,2,8 tappable
           Text "Clients may run one-off scripts. Saving or deleting a script asks you first." color=#FF8B96A3 size=12 top=2
+          Text "Stop all running scripts" color=#FFF0B072 size=13 pad=10,8,2,8 top=6 tappable
           LinearLayout bg=#FF141619 stroke=#FF2A3038/1 top=12
             LinearLayout desc="daily-total. Approved · Runs: 3 · By Claude" pad=12,10,12,10 tappable
               Text "daily-total" color=#FFF1F3F5 size=14
@@ -101,6 +102,16 @@ ScrollView
             Text "System checks" color=#FFF1F3F5 size=16
             Text "5/5 ready · Show" color=#FF56D364 size=13
         Text "DroidPod v<version> · OAuth 2.0 (PKCE S256) · Standalone tsnet" color=#FF8B96A3 size=12 top=20
+> tap "Stop all running scripts"
+  toast: "Stop requested for all running scripts"
+  sent to tsfunnel: POST /control/script-stop {}
+> only running scripts stop
+== policy stays unchanged (changes)
+(nothing changed)
+> tap "Stop all running scripts"
+  toast: "No scripts are running"
+  sent to tsfunnel: POST /control/script-stop {}
+> nothing is running
 > tap "Change"
   dialog: "Script policy" / "" [Cancel | ]
 > pick "Saved scripts only" in the dialog

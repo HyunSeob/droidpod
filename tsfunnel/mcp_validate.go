@@ -396,7 +396,7 @@ func validateLocalToolArgs(toolName string, args map[string]any) string {
 				return "args must be an object."
 			}
 		}
-		if _, _, msg := checkInt(args, "timeout_ms"); msg != "" {
+		if _, msg := scriptTimeout(args); msg != "" {
 			return msg
 		}
 		if _, _, msg := checkString(args, "approval_id"); msg != "" {
@@ -411,7 +411,7 @@ func validateLocalToolArgs(toolName string, args map[string]any) string {
 				return "args must be an object."
 			}
 		}
-		if _, _, msg := checkInt(args, "timeout_ms"); msg != "" {
+		if _, msg := scriptTimeout(args); msg != "" {
 			return msg
 		}
 		if _, _, msg := checkString(args, "approval_id"); msg != "" {

@@ -325,6 +325,9 @@
 
     <!-- Scripts & Owner Sessions -->
     <string name="clients_owner_sessions">Navegadores con sesión iniciada para aprobar scripts: %1$d</string>
+    <string name="action_stop_scripts">Detener todos los scripts en ejecución</string>
+    <string name="toast_scripts_stopping">Se ha solicitado detener todos los scripts en ejecución</string>
+    <string name="toast_no_running_scripts">No hay scripts en ejecución</string>
     <string name="settings_scripts_title">Scripts</string>
     <string name="settings_scripts_desc">Los clientes de IA pueden ejecutar JavaScript en el teléfono en una sola llamada y guardar scripts para volver a ejecutarlos. La política decide qué necesita tu aprobación; cada solicitud que debes aprobar se abre mediante un enlace que te da el cliente.</string>
     <string name="settings_scripts_policy_label">Política</string>

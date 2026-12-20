@@ -309,6 +309,13 @@ func (a *App) controlHandler() http.Handler {
 		writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "cleared_failures": failures})
 	})
 	mux.HandleFunc("/control/webhook", a.handleControlWebhook)
+	mux.HandleFunc("/control/script-stop", func(w http.ResponseWriter, r *http.Request) {
+		if !readControlBody(w, r, &struct{}{}) {
+			return
+		}
+		n := a.cancelRunsWithCause("", errOwnerStop)
+		writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "stopped": n})
+	})
 	mux.HandleFunc("/control/script-policy", a.controlScriptPolicy)
 	mux.HandleFunc("/control/script-update", a.controlScriptUpdate)
 	mux.HandleFunc("/control/script-delete", a.controlScriptDelete)

@@ -213,6 +213,7 @@ public class MainActivity extends Activity {
     private TextView scriptPolicyDetail;
     private TextView scriptPolicyHint;
     private TextView scriptPolicyChange;
+    private TextView stopScripts;
     private LinearLayout scriptTempBox;
     private TextView scriptTempText;
     private LinearLayout scriptsListBox;
@@ -1977,6 +1978,10 @@ public class MainActivity extends Activity {
         scriptTempBox.setVisibility(View.GONE);
         card.addView(scriptTempBox, topMargin(10));
 
+        stopScripts = inlineAction(getString(R.string.action_stop_scripts), AMBER_TEXT, true);
+        stopScripts.setOnClickListener(v -> stopRunningScripts());
+        card.addView(stopScripts, topMargin(6));
+
         scriptsEmpty = text(getString(R.string.scripts_empty), 12, HINT, false);
         card.addView(scriptsEmpty, topMargin(12));
 
@@ -2034,6 +2039,7 @@ public class MainActivity extends Activity {
         setText(scriptPolicyDetail, scriptPolicyLabel(st.scriptPolicy));
         setText(scriptPolicyHint, scriptPolicyHintText(st.scriptPolicy));
         setEnabled(scriptPolicyChange, known);
+        setEnabled(stopScripts, known && !"off".equals(effective));
         scriptTempBox.setVisibility(temp ? View.VISIBLE : View.GONE);
         if (temp) {
             String until = android.text.format.DateFormat.getTimeFormat(this).format(new Date(st.tempPolicyUntil));
@@ -2125,6 +2131,20 @@ public class MainActivity extends Activity {
     }
 
     /** Sets the policy (null keeps it) and/or ends a temporary elevation, off the main thread. */
+    private void stopRunningScripts() {
+        new Thread(() -> {
+            int message;
+            try {
+                message = ControlClient.stopRunningScripts() > 0
+                        ? R.string.toast_scripts_stopping : R.string.toast_no_running_scripts;
+            } catch (Exception e) {
+                message = R.string.toast_script_unreachable;
+            }
+            final int toast = message;
+            runOnUiThread(() -> Toast.makeText(this, toast, Toast.LENGTH_SHORT).show());
+        }, "droidpod-script-stop").start();
+    }
+
     private void setScriptPolicy(String policy, boolean clearTemp) {
         new Thread(() -> {
             String message;

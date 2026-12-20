@@ -28,7 +28,7 @@ line per node.
 | `phone_reply_notification` | Answer through a notification's inline reply without opening the app; `operation_id`, `allow_duplicate` |
 | `phone_read_list` | Collect the rows of a scrolling list in one call: read, scroll, merge, repeat. See [Reading a list](#reading-a-list) |
 | `phone_update` | Update the DroidPod app itself to its latest release. Takes no arguments. See [updating DroidPod](#updating-droidpod) |
-| `phone_script` | Run a short synchronous JavaScript on the phone in one call. See [Scripts](#scripts) |
+| `phone_script` | Run synchronous JavaScript on the phone in one call. See [Scripts](#scripts) |
 | `phone_run_script` | Run a saved script by `name`, with `args` |
 | `phone_scripts` | `list`, `get`, `save` or `delete` saved scripts |
 
@@ -373,6 +373,18 @@ that repeats further down (`OK`, a date, an amount) is kept. A row's `text` is i
 DroidPod: no network, files, timers or modules, only the phone functions below. A script turns a dozen
 round trips into one call, and `return` gives its result.
 
+**Run duration.** Both `phone_script` and `phone_run_script` accept a positive integer `timeout_ms`
+for the whole run. For example, `120000` allows two minutes. Omit it for no script deadline.
+Neither input attempts nor delivered inputs have a quota. `mutating_calls` excludes `not_sent` inputs.
+Each Android call still has its own timeout. The caller must keep the request open. Client timeouts can
+cancel it, and other clients wait for screen access while it runs.
+
+**Stopping and resuming.** In **Settings → Scripts**, tap **Stop all running scripts** to interrupt
+current scripts without disabling future runs. The error is `script_interrupted`. A stop cannot undo
+an input already sent. Write loops that check progress after each step and exit when the goal is met
+or progress stalls. On a retry, read the screen and skip items already in the desired state.
+See [the owner control policy](security.md).
+
 ```js
 openApp("Shop");
 wait({text: "Cart"});
@@ -398,9 +410,8 @@ return {total: total, count: items.length};
 
 - **Errors.** A step that fails without touching anything (`no_match`, `ambiguous_selector`, `wait_timeout`,
   `not_editable`…) throws an `Error` with `code`, `outcome`, `hint` and `result`; `try` / `catch` handles
-  optional dialogs. The script stops for good, whatever it catches, on its timeout (default 30 s, max 60 s),
-  on pause, at the input cap (30 inputs; an input answered `not_sent` reached nothing and does not count,
-  but at most 120 inputs may be tried in all), on an `unknown` outcome, and on `blocked_app`, `protected_ui`,
+  optional dialogs. The script stops for good, whatever it catches, on an explicit timeout, owner stop,
+  request cancellation, pause, revoke, on an `unknown` outcome, and on `blocked_app`, `protected_ui`,
   `paused`, `server_paused`, `device_locked` or `insufficient_scope`.
 - **Result.** `{ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?,
   failed_call?, screen_summary?}`. `outcome` keeps the three values of the [outcome contract](#the-outcome-contract)

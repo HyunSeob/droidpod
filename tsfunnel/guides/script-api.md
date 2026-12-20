@@ -2,7 +2,13 @@
 
 `phone_script` (and saved `phone_run_script`) runs synchronous JavaScript (ES5.1 and most of ES6, no `async`/`await`, no network/file/timer access) in one call. Top-level `return` sets `result`.
 
-Limits: code <= 32 KiB, timeout 30s default (1s–60s), 30 delivered inputs (120 attempted), 200 log lines (16 KiB), 100 outputs (256 KiB total), `sleep` <= 5000 ms per call.
+Limits: code <= 32 KiB, 200 log lines (16 KiB), 100 outputs (256 KiB total), `sleep` <= 5000 ms per call.
+
+## Run duration and progress
+
+Both run tools accept an optional positive integer `timeout_ms` for the whole run. Omit it to run without a script deadline. There is no limit on input attempts or delivered inputs. Individual phone calls still time out. The script holds the screen lease during execution and stops if its request is cancelled. The owner can stop current scripts in Settings → Scripts without changing policy.
+
+Give every loop a way to finish. For example, select only unchecked items, verify each change, and stop if the remaining count fails to decrease on a fixed list. On a retry, inspect the current state and skip completed work. Never repeat an input with an unknown outcome without checking its effect.
 
 ## Globals
 
@@ -49,7 +55,7 @@ Limits: code <= 32 KiB, timeout 30s default (1s–60s), 30 delivered inputs (120
 
 - **Catchable (`try`/`catch`):** `no_match`, `ambiguous_selector`, `wait_timeout`, `invalid_args`, `invalid_regex`, `stale_node`, `not_editable`, `not_scrollable`, `node_disabled`, `no_focused_field`, `reached_end`, `obscured`, `out_of_bounds`, `stale_screenshot`, `notification_changed`, `notification_gone`, `duplicate_suspected`, `app_not_found`, `ambiguous_app`.
   - Thrown `Error` properties: `e.code`, `e.call`, `e.outcome` (for inputs), `e.hint`, `e.result`.
-- **Fatal (aborts immediately; cannot be caught):** `script_timeout`, `script_action_limit`, `script_memory_limit`, `request_cancelled`, `paused`, `server_paused`, `revoked`, `insufficient_scope`, `blocked_app`, `protected_ui`, `device_locked`, `script_policy_blocked`, and any step with `outcome: "unknown"`.
+- **Fatal (aborts immediately; cannot be caught):** `script_timeout`, `script_interrupted`, `script_memory_limit`, `request_cancelled`, `paused`, `server_paused`, `revoked`, `insufficient_scope`, `blocked_app`, `protected_ui`, `device_locked`, `script_policy_blocked`, and any step with `outcome: "unknown"`.
 
 ## Result Shape & Approval Flow
 

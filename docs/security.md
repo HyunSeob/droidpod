@@ -76,10 +76,17 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   version of a script the owner was shown (`script_changed` otherwise). `off` is strict: nothing runs, is
   saved or deleted, no approval can be requested, and no temporary full access applies; agents can only
   list and read saved scripts. Temporary full access lasts at most 60 minutes. A policy change that cannot
-  be written to disk is undone. A script stops for good, whatever it catches, on its timeout (at most
-  60 s), on pause, on Revoke, after 30 inputs, on an `unknown` outcome and on every protection refusal,
+  be written to disk is undone. A script stops for good, whatever it catches, on owner stop, request cancellation,
+  an explicit timeout, Pause, Revoke, an `unknown` outcome or any protection refusal,
   including one nested in a step's answer (`screen.error`, `stopped_by`). Script code, arguments and error
   codes a script chose are never written to the log.
+- **The owner decides how much to automate.** A long batch can be legitimate, and even a short loop
+  can repeat a mistake. DroidPod therefore leaves the stopping condition to the script author and lets
+  the caller set an optional deadline. It imposes no default run duration or input quota. A script
+  without an exit condition can keep using CPU and holding the screen until interrupted.
+  In **Settings → Scripts**, **Stop all running scripts** cancels current runs across clients.
+  It leaves the policy and other requests alone. An input already sent may still take effect.
+  To prevent new runs as well, switch the script policy to **Off** or pause DroidPod.
 - **The script engine is contained.** Scripts run in goja, a pure-Go JavaScript engine, with no file,
   network, process or timer access. Source maps are disabled, so a `//# sourceMappingURL=` comment cannot
   make the parser read a file. A value leaving a script (its result, an output, a log line, a phone

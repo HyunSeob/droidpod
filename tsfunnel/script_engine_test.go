@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -234,14 +235,99 @@ func TestScriptStopsWhenPaused(t *testing.T) {
 	}
 }
 
-func TestScriptCapsInputs(t *testing.T) {
+func TestScriptWithoutDeadlineAllowsLongInputSequence(t *testing.T) {
 	app, b := newScriptApp(t, nil)
-	out := runTestScript(t, app, fullCaller, `for (;;) { try { click("a"); } catch (e) {} }`, nil)
-	if out["error_code"] != "script_action_limit" || out["mutating_calls"] != float64(defaultScriptMutating) {
+	text, failed := callTool(t, app, withCaller(context.Background(), fullCaller), "phone_script",
+		map[string]any{"code": "for (var i=0; i<125; i++) click('a');"})
+	out := decode(t, text)
+	if failed || out["mutating_calls"] != float64(125) || b.count("click") != 125 {
 		t.Fatalf("script = %v", out)
 	}
-	if n := b.count("click"); n != defaultScriptMutating {
-		t.Errorf("%d clicks reached the phone, want %d", n, defaultScriptMutating)
+}
+
+// Virtual time exercises both former cutoffs without slowing the suite.
+func TestScriptRunsPastOneMinute(t *testing.T) {
+	app, _ := newScriptApp(t, nil)
+	for _, timeout := range []time.Duration{0, 90 * time.Second} {
+		synctest.Test(t, func(t *testing.T) {
+			out := app.runScript(context.Background(), scriptOptions{
+				Code:    "for (var i=0; i<13; i++) sleep(5000); return true;",
+				Timeout: timeout,
+			})
+			if out["ok"] != true || out["result"] != true || out["duration_ms"] != int64(65000) {
+				t.Fatalf("timeout %v: %v", timeout, out)
+			}
+		})
+	}
+}
+
+func TestScriptOptionalDeadline(t *testing.T) {
+	if d, msg := scriptTimeout(nil); d != 0 || msg != "" {
+		t.Fatalf("omitted timeout: %v %s", d, msg)
+	}
+	if d, msg := scriptTimeout(map[string]any{"timeout_ms": 900000}); d != 15*time.Minute || msg != "" {
+		t.Fatalf("explicit timeout: %v %s", d, msg)
+	}
+	app, _ := newScriptApp(t, nil)
+	for _, tool := range []string{"phone_script", "phone_run_script"} {
+		for _, bad := range []any{-1, 0, 1.5, 1e15, "5000"} {
+			args := map[string]any{"timeout_ms": bad}
+			if tool == "phone_script" {
+				args["code"] = "return 1;"
+			} else {
+				args["name"] = "job"
+			}
+			text, failed := callTool(t, app, withCaller(context.Background(), fullCaller), tool, args)
+			if !failed || !strings.Contains(text, "timeout_ms") {
+				t.Errorf("%s accepted %v: %s", tool, bad, text)
+			}
+		}
+	}
+}
+
+func TestOwnerStopsOnlyRunningScripts(t *testing.T) {
+	started := make(chan struct{}, 1)
+	app, _ := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "status" {
+			started <- struct{}{}
+		}
+		return nil
+	})
+	other, release := app.trackRun(context.Background(), fullCaller.ClientID)
+	defer release()
+	ctl := newControlServer(t, app)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan string, 1)
+	go func() {
+		text, _ := callTool(t, app, withCaller(ctx, fullCaller), "phone_script",
+			map[string]any{"code": "status(); while (true) {}"})
+		done <- text
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("script did not start")
+	}
+	if status, _ := control(t, ctl, "secret", "GET", "/control/script-stop", ""); status != 405 {
+		t.Fatalf("GET returned %d", status)
+	}
+	if status, out := control(t, ctl, "secret", "POST", "/control/script-stop", "{}"); status != 200 || out["stopped"] != float64(1) {
+		t.Fatalf("stop: %d %v", status, out)
+	}
+	select {
+	case text := <-done:
+		if out := decode(t, text); out["error_code"] != "script_interrupted" {
+			t.Fatal(out)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("script kept running")
+	}
+	if other.Err() != nil {
+		t.Fatal("unrelated request cancelled")
+	}
+	if out := runTestScript(t, app, fullCaller, "return 1;", nil); out["ok"] != true {
+		t.Fatal(out)
 	}
 }
 
@@ -343,6 +429,13 @@ func TestScriptBudgetFitsTheScriptTimeout(t *testing.T) {
 			t.Errorf("step budget %d ms exceeds the 4s script", b)
 		}
 	}
+	// Omitting the script deadline preserves both Android RPC budgets.
+	budgets = nil
+	text, _ = callTool(t, app, withCaller(context.Background(), fullCaller), "phone_script",
+		map[string]any{"code": "status(); readList();"})
+	if len(budgets) != 2 || budgets[0] != phoneBudgetMs || budgets[1] != longPhoneBudgetMs {
+		t.Fatalf("unlimited script budgets = %v, result = %s", budgets, text)
+	}
 	// A plain read_list call gets the long budget.
 	budgets = nil
 	callTool(t, app, withCaller(context.Background(), fullCaller), "phone_read_list", map[string]any{})
@@ -368,8 +461,7 @@ func compactScreen(tree string) map[string]any {
 		"ime_visible": false, "truncated": false, "node_count": 1, "tree": tree}
 }
 
-// An input the phone refused (not_sent) reached nothing: it does not use up
-// the input cap, but a loop of refused inputs still ends.
+// Refused inputs count as calls, but not as delivered inputs.
 func TestScriptNotSentInputsDoNotCountAsInputs(t *testing.T) {
 	app, b := newScriptApp(t, func(req bridgeRequest) any {
 		if req.Action == "click" {
@@ -397,12 +489,12 @@ func TestScriptNotSentInputsDoNotCountAsInputs(t *testing.T) {
 	b.mu.Lock()
 	b.actions = nil
 	b.mu.Unlock()
-	out = runTestScript(t, app, fullCaller, `for (;;) { try { click("busy"); } catch (e) {} }`, nil)
-	if out["error_code"] != "script_action_limit" || out["mutating_calls"] != float64(0) {
+	out = runTestScript(t, app, fullCaller, `for (var i=0; i<125; i++) { try { click("busy"); } catch (e) {} }`, nil)
+	if out["ok"] != true || out["mutating_calls"] != float64(0) {
 		t.Fatalf("loop of refused inputs = %v", out)
 	}
-	if n := b.count("click"); n != maxScriptInputAttempts {
-		t.Errorf("%d refused clicks reached the phone, want %d", n, maxScriptInputAttempts)
+	if n := b.count("click"); n != 125 {
+		t.Errorf("%d refused clicks reached the phone, want %d", n, 125)
 	}
 }
 

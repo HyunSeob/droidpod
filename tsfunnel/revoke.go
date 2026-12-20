@@ -9,7 +9,10 @@ import (
 // with when the owner taps Revoke All, or Revoke on its client.
 var errAccessRevoked = errors.New("access was revoked on the phone")
 
+var errOwnerStop = errors.New("the owner stopped running scripts on the phone")
+
 type activeRun struct {
+	script   bool
 	clientID string
 	cancel   context.CancelCauseFunc
 }
@@ -18,11 +21,19 @@ type activeRun struct {
 // clientID, cancels with errAccessRevoked. The returned func untracks it and
 // releases the context.
 func (a *App) trackRun(ctx context.Context, clientID string) (context.Context, func()) {
+	return a.trackOperation(ctx, clientID, false)
+}
+
+func (a *App) trackScript(ctx context.Context, clientID string) (context.Context, func()) {
+	return a.trackOperation(ctx, clientID, true)
+}
+
+func (a *App) trackOperation(ctx context.Context, clientID string, script bool) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	a.runsMu.Lock()
 	a.runSeq++
 	id := a.runSeq
-	a.runs[id] = activeRun{clientID: clientID, cancel: cancel}
+	a.runs[id] = activeRun{script: script, clientID: clientID, cancel: cancel}
 	a.runsMu.Unlock()
 	return ctx, func() {
 		a.runsMu.Lock()
@@ -43,6 +54,9 @@ func (a *App) cancelRunsWithCause(clientID string, cause error) int {
 	defer a.runsMu.Unlock()
 	n := 0
 	for _, r := range a.runs {
+		if cause == errOwnerStop && !r.script {
+			continue
+		}
 		if clientID == "" || r.clientID == clientID {
 			r.cancel(cause)
 			n++

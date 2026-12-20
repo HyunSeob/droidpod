@@ -400,11 +400,11 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_script",
-		"description": "Run sync JS (ES5.1+, no async) in one call; `return` sets result. Globals: status, read (unwrapped JSON nodes[].node_id), find, readField, click, type (selector in target), scroll, drag, pinch, key, wait (return_tree:false; throws wait_timeout), globalAction, openApp, openUrl, apps, notifications, replyNotification, readList, sleep, log/console.log, output, args. Pass settle:\"fast\"|\"none\" for faster steps. Non-fatal errors throw catchable Error; timeout, pause, unknown outcome, action cap, and guards abort immediately. `outcome` tracks inputs only (not_sent on read-only success). On approval_url, share link and retry with approval_id. Read droidpod://script-api (or droidpod skill) for full signatures and patterns.",
+		"description": "Run sync JS (ES5.1+, no async) in one call; `return` sets result. Globals: status, read (unwrapped JSON nodes[].node_id), find, readField, click, type (selector in target), scroll, drag, pinch, key, wait (return_tree:false; throws wait_timeout), globalAction, openApp, openUrl, apps, notifications, replyNotification, readList, sleep, log/console.log, output, args. Pass settle:\"fast\"|\"none\" for faster steps. Non-fatal errors throw catchable Error; timeout, pause, unknown outcome, owner stop, and guards abort immediately. `outcome` tracks inputs only (not_sent on read-only success). On approval_url, share link and retry with approval_id. Read droidpod://script-api (or droidpod skill) for full signatures and patterns.",
 		"inputSchema": schema([]string{"code"}, map[string]any{
 			"code":        prop("string", "JS body (<= 32 KiB)."),
 			"args":        scriptArgsProp,
-			"timeout_ms":  prop("integer", "Default 30000 (max 60000)."),
+			"timeout_ms":  prop("integer", "Optional positive timeout in milliseconds. Omit for no script deadline."),
 			"approval_id": prop("string", ""),
 		}),
 	},
@@ -414,7 +414,7 @@ var mcpTools = []map[string]any{
 		"inputSchema": schema([]string{"name"}, map[string]any{
 			"name":        prop("string", ""),
 			"args":        scriptArgsProp,
-			"timeout_ms":  prop("integer", "Default 30000 (max 60000)."),
+			"timeout_ms":  prop("integer", "Optional positive timeout in milliseconds. Omit for no script deadline."),
 			"approval_id": prop("string", ""),
 		}),
 	},

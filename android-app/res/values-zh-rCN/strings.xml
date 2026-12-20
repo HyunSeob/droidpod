@@ -211,6 +211,9 @@
     <string name="webhook_test_server_starting">上次测试失败：服务器正在启动，请稍后重试。</string>
 
     <!-- Settings: Scripts -->
+    <string name="action_stop_scripts">停止所有正在运行的脚本</string>
+    <string name="toast_scripts_stopping">已请求停止所有正在运行的脚本</string>
+    <string name="toast_no_running_scripts">没有正在运行的脚本</string>
     <string name="settings_scripts_title">脚本</string>
     <string name="settings_scripts_desc">AI 客户端可以在手机上一次运行 JavaScript，并保存脚本以便再次运行。由策略决定哪些操作需要你批准；需要批准的请求会以客户端提供的链接打开。</string>
     <string name="settings_scripts_policy_label">策略</string>

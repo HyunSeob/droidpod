@@ -220,6 +220,9 @@
     <string name="webhook_test_server_starting">Last test failed: the server is starting. Try again in a moment.</string>
 
     <!-- Settings: Scripts -->
+    <string name="action_stop_scripts">Stop all running scripts</string>
+    <string name="toast_scripts_stopping">Stop requested for all running scripts</string>
+    <string name="toast_no_running_scripts">No scripts are running</string>
     <string name="settings_scripts_title">Scripts</string>
     <string name="settings_scripts_desc">AI clients can run JavaScript on the phone in one call and save scripts to run again. The policy decides what needs your approval; a request you must approve opens as a link the client gives you.</string>
     <string name="settings_scripts_policy_label">Policy</string>

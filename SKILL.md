@@ -50,7 +50,9 @@ On an unfamiliar screen, explore one input at a time: read the verdict and the s
 
 ### Scripts (`phone_script`)
 
-`phone_script` runs synchronous JavaScript (ES5.1+, no `async`, max 32 KiB, 30s default / 60s max, 30 delivered inputs max) in one call; `return` sets `result`. Under the default `run_approve_save` policy, ad-hoc scripts run immediately.
+`phone_script` runs synchronous JavaScript (ES5.1+, no `async`, max 32 KiB) in one call; `return` sets `result`. Under the default `run_approve_save` policy, ad-hoc scripts run immediately.
+
+Scripts have no default deadline or input count limit. Set a positive `timeout_ms` on either run tool when the task needs a deadline. The client can still cancel the request. Give loops an exit condition, verify progress after each input, and stop if the expected state does not appear. On retry, read the current screen and skip completed work.
 
 | Global | Signature & notes |
 | --- | --- |
@@ -70,7 +72,7 @@ On an unfamiliar screen, explore one input at a time: read the verdict and the s
 
 - Keep scripts short, use `try`/`catch` only for optional dialogs, `click(target, {return_tree:false})` for taps that change no screen, `{return_tree:false, settle:"fast"}` to settle intermediate navigation steps without building a tree, and end with the final state (`return read()` or the last `click()`).
 - Non-fatal step errors (`no_match`, `ambiguous_selector`, `wait_timeout`, `invalid_args`, `not_editable`) throw a catchable `Error` with `code`, `outcome`, `hint`, `call`, `result`.
-- Fatal stops (timeout, pause, `unknown` outcome, action cap, `blocked_app`, `protected_ui`, `device_locked`, `insufficient_scope`, `revoked`) abort immediately regardless of `try`/`catch`.
+- Fatal stops (timeout, pause, `unknown` outcome, owner stop, `blocked_app`, `protected_ui`, `device_locked`, `insufficient_scope`, `revoked`) abort immediately regardless of `try`/`catch`.
 - `outcome` tracks inputs only (a successful read-only script returns `ok:true, outcome:"not_sent"`). On failure, read `error_code`, `failed_call`, `logs`, `outputs` and `screen_summary`.
 - On `script_policy_blocked` / `script_not_approved` / `script_disabled` with `approval_url`, share the link and retry with the same code/name, same `args` and `approval_id`. When policy is `off` (no `approval_url`), ask the user to change the policy in the DroidPod app. Never rewrite code to work around policy. Offer to save a script (`phone_scripts` `save`) only when the user wants to repeat the task.
 - For full script examples and error tables, also see MCP resource `droidpod://script-api`.

@@ -27,21 +27,12 @@ import (
 // the same guards (Sensitive App Guard, DroidPod's own screen, pause).
 //
 // Some failures end the script where it stands, and a try/catch in the
-// script cannot stop that: the time limit, a cancelled request, pause, the
-// cap on inputs, an input whose delivery is unknown, and the error codes in
+// script cannot stop that: the time limit, a cancelled request, pause, an
+// input whose delivery is unknown, and the error codes in
 // scriptFatalCodes. Anything else a phone function reports is thrown as a JS
 // Error with code, outcome, hint and result, which a script may catch.
 
 const (
-	defaultScriptTimeout  = 30 * time.Second
-	maxScriptTimeout      = 60 * time.Second
-	minScriptTimeout      = time.Second
-	defaultScriptMutating = 30
-	maxScriptMutating     = 60
-	// maxScriptInputAttempts caps every input a script tries, sent or
-	// not. An input answered not_sent reached nothing and does not count
-	// against MaxMutating, so this is what ends a loop of refused inputs.
-	maxScriptInputAttempts = 120
 	// failureReadBudget bounds the one screen read taken after a script
 	// fails, when the failing step brought no screen of its own.
 	failureReadBudget    = 3 * time.Second
@@ -68,8 +59,7 @@ const (
 // goja runs every JS RegExp on regexp2, a backtracking engine that by
 // default never times out, and a running search does not see vm.Interrupt.
 // With this bound a catastrophic pattern ("(a+)+$" on "aaaa…b") throws a
-// RangeError after at most this long per search, and the script's own time
-// limit then ends a script that keeps trying. It is set once, before any
+// RangeError after at most this long per search. It is set once, before any
 // script compiles a pattern (regexp2 reads it when a pattern is compiled).
 const scriptRegexpTimeout = time.Second
 
@@ -109,13 +99,12 @@ func scriptLogCode(code string) string {
 }
 
 type scriptOptions struct {
-	Code        string
-	Args        map[string]any
-	Timeout     time.Duration
-	Caller      rpcCaller
-	Control     bool
-	LeaseTTLMs  int64
-	MaxMutating int
+	Code       string
+	Args       map[string]any
+	Timeout    time.Duration
+	Caller     rpcCaller
+	Control    bool
+	LeaseTTLMs int64
 }
 
 // scriptAbort is the value a script is interrupted with.
@@ -151,11 +140,9 @@ type scriptRun struct {
 	parent context.Context
 	cancel context.CancelFunc
 	start  time.Time
-	end    time.Time
 
 	calls      int
 	mutating   int
-	attempts   int
 	delivered  int
 	uncertain  bool
 	failure    *scriptFailure
@@ -179,25 +166,13 @@ type scriptRun struct {
 // runScript runs one script and returns its structured result. It never
 // panics on what the script does.
 func (a *App) runScript(parent context.Context, opts scriptOptions) map[string]any {
-	if opts.Timeout <= 0 {
-		opts.Timeout = defaultScriptTimeout
-	}
-	if opts.Timeout < minScriptTimeout {
-		opts.Timeout = minScriptTimeout
-	}
-	if opts.Timeout > maxScriptTimeout {
-		opts.Timeout = maxScriptTimeout
-	}
-	if opts.MaxMutating <= 0 {
-		opts.MaxMutating = defaultScriptMutating
-	}
-	if opts.MaxMutating > maxScriptMutating {
-		opts.MaxMutating = maxScriptMutating
-	}
 	s := &scriptRun{a: a, opts: opts, outputs: map[string]any{}, start: time.Now()}
-	s.end = s.start.Add(opts.Timeout)
 	s.parent = parent
-	s.ctx, s.cancel = context.WithDeadline(parent, s.end)
+	if opts.Timeout > 0 {
+		s.ctx, s.cancel = context.WithTimeout(parent, opts.Timeout)
+	} else {
+		s.ctx, s.cancel = context.WithCancel(parent)
+	}
 	defer s.cancel()
 
 	// Source maps are off for the script and for anything it evaluates:
@@ -299,6 +274,8 @@ func (s *scriptRun) stopForContext(call string) {
 		s.stop("revoked", errAccessRevoked.Error(), call)
 	} else if scriptsOffContext(s.parent) {
 		s.stop("script_policy_blocked", "scripting is switched off on this phone", call)
+	} else if errors.Is(context.Cause(s.parent), errOwnerStop) {
+		s.stop("script_interrupted", errOwnerStop.Error(), call)
 	} else if s.parent.Err() != nil {
 		s.stop("request_cancelled", "the request was cancelled", call)
 	} else {
@@ -514,12 +491,9 @@ func (s *scriptRun) failureScreen(ab *scriptAbort) string {
 	if s.vm == nil {
 		return ""
 	}
-	left := time.Until(s.end) - scriptStepReserve
+	left := s.stepBudget(failureReadBudget)
 	if left < minFailureReadBudget {
 		return ""
-	}
-	if left > failureReadBudget {
-		left = failureReadBudget
 	}
 	res, err := s.a.callPhoneRPCBudget(s.ctx, "get_tree", map[string]any{"max_nodes": failureReadMaxNodes, "settle": "fast"},
 		s.opts.Caller, s.opts.LeaseTTLMs, left.Milliseconds())
@@ -1168,7 +1142,15 @@ func (s *scriptRun) selectorArg(name string, mutating bool, v goja.Value, key st
 	return nil
 }
 
-// preflight checks abort, pause, policy, revocation, scope and input limits
+// Keep each RPC bounded even when the script has no deadline.
+func (s *scriptRun) stepBudget(limit time.Duration) time.Duration {
+	if deadline, ok := s.ctx.Deadline(); ok {
+		return min(limit, time.Until(deadline)-scriptStepReserve)
+	}
+	return limit
+}
+
+// preflight checks abort, pause, policy, revocation, and scope
 // before evaluating arguments or sending a phone RPC.
 func (s *scriptRun) preflight(name string, mutating bool) bool {
 	if s.aborted() != nil {
@@ -1196,14 +1178,6 @@ func (s *scriptRun) preflight(name string, mutating bool) bool {
 		s.stop("insufficient_scope", "this connection was approved for "+scopeRead+" only, so a script cannot call "+name, name)
 		return false
 	}
-	if mutating && s.mutating >= s.opts.MaxMutating {
-		s.stop("script_action_limit", fmt.Sprintf("the script reached its limit of %d inputs", s.opts.MaxMutating), name)
-		return false
-	}
-	if mutating && s.attempts >= maxScriptInputAttempts {
-		s.stop("script_action_limit", fmt.Sprintf("the script tried %d inputs, the most it may try", maxScriptInputAttempts), name)
-		return false
-	}
 	return true
 }
 
@@ -1225,18 +1199,16 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		s.throw(name, pe.Code, outcome, pe.Msg, m)
 		return nil
 	}
-	left := time.Until(s.end) - scriptStepReserve
+	left := s.stepBudget(time.Duration(phoneBudgetFor(action)) * time.Millisecond)
 	if left < 200*time.Millisecond {
-		s.stop("script_timeout", fmt.Sprintf("the script ran longer than %s", s.opts.Timeout), name)
+		s.stop("script_timeout", "too little time remains for another phone call", name)
 		return nil
 	}
 	s.calls++
 	if mutating {
 		s.mutating++
-		s.attempts++
 	}
-	// An input the phone answered not_sent reached nothing: it gives back
-	// its place under MaxMutating (attempts still counts it).
+	// Only count inputs that may have reached the phone.
 	notSent := func(outcome string) {
 		if mutating && outcome == outcomeNotSent && s.mutating > 0 {
 			s.mutating--
@@ -1244,6 +1216,9 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 	}
 	s.lastCall = name
 	res, err := s.a.callPhoneRPCBudget(s.ctx, action, params, s.opts.Caller, s.opts.LeaseTTLMs, left.Milliseconds())
+	if s.ctx.Err() != nil {
+		s.stopForContext(name)
+	}
 	if ab := s.aborted(); ab != nil {
 		// Stopped while the step was out: if it was an input, nobody knows
 		// whether it landed.

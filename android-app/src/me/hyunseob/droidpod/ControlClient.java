@@ -247,6 +247,10 @@ final class ControlClient {
         return res.optInt("revoked_clients", 0);
     }
 
+    static int stopRunningScripts() throws Exception {
+        return control("POST", "/control/script-stop", new JSONObject()).getInt("stopped");
+    }
+
     /**
      * Sets the owner's script policy (off, saved_only, run_approve_save, full)
      * and/or ends a temporary elevation. Blocking; call it off the main thread.

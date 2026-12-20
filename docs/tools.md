@@ -212,8 +212,9 @@ changed, while `screenshot_id` remains the coordinate mapping and is replaced by
   and 8 MB per client, and 32 MB across all clients; the least recently used entry is evicted first.
 - Issuing is best effort: if the handle cannot be kept, the screenshot still succeeds and simply has no
   `file_id`. Captures that fail the geometry, pixel or context checks never get one.
-- Handles are dropped with the cached screenshot geometry: pause, screen off, a revoked client, a
-  protected app on screen, a change to the protected-app list, and service teardown or an app restart.
+- Handles are dropped with the cached screenshot geometry: pause, screen off, a revoked client,
+  detection of a protected app while the guard is on, a change to the protected-app list, and service
+  teardown or an app restart.
 
 Copy a delivered image to the phone's gallery with `phone_files` (`phone:control`), the only operation in
 this version:

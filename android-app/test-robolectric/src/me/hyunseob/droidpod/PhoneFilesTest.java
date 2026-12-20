@@ -15,6 +15,7 @@ import android.net.Uri;
 import android.os.Environment;
 import android.os.SystemClock;
 import android.util.Base64;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.io.File;
@@ -276,6 +277,36 @@ public class PhoneFilesTest {
         assertEquals("file_id_not_found", out.getString("error_code"));
         assertTrue(gallery.inserts.isEmpty());
         assertEquals(0, service.images.size());
+    }
+
+    @Test
+    public void protectedWindowDropsHandlesEvenAfterReturningToCanvas() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "example.private").commit();
+        ShootingService service = Robolectric.buildService(ShootingService.class).create().get();
+        show(service, "example.canvas");
+        FakeGallery gallery = FakeGallery.install();
+        String id = screenshot(service, "c1").getString("file_id");
+        AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
+        event.setPackageName("example.private");
+        service.onAccessibilityEvent(event);
+        event.setPackageName("example.canvas");
+        service.onAccessibilityEvent(event);
+        assertEquals("file_id_not_found", copy(service, "c1", id).getString("error_code"));
+        assertTrue(gallery.inserts.isEmpty());
+    }
+
+    @Test
+    public void copyChecksCurrentWindowsEvenWithoutAnEvent() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "example.private").commit();
+        ShootingService service = Robolectric.buildService(ShootingService.class).create().get();
+        show(service, "example.canvas");
+        FakeGallery gallery = FakeGallery.install();
+        String id = screenshot(service, "c1").getString("file_id");
+        show(service, "example.other");
+        assertEquals("sent", copy(service, "c1", id).getString("outcome"));
+        show(service, "example.private");
+        assertEquals("file_id_not_found", copy(service, "c1", id).getString("error_code"));
+        assertEquals(1, gallery.inserts.size());
     }
 
     @Test

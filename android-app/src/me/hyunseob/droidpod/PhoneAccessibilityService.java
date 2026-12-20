@@ -155,6 +155,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     && !LockScreenActivity.class.getName().equals(str(event.getClassName()))) {
                 lastPackage = pkg;
             }
+            // An app can appear and disappear between RPCs, even without a screen hold.
+            if (images.size() > 0 && Prefs.sensitiveGuardEnabled(this)) {
+                if (Prefs.sensitiveApps(this).covers(pkg)) {
+                    clearScreenshots();
+                } else if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || pkg == null) {
+                    sensitiveOnScreen();
+                }
+            }
             // A protected secondary window can appear without changing the foreground package.
             screenHold.checkWindow(pkg);
         }
@@ -1303,6 +1311,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (!"gallery".equals(p.optString("destination", ""))) {
             throw BridgeException.notSent("invalid_args", "destination must be \"gallery\".");
         }
+        // Files bypass the overlay checks. A window event may still be in transit.
+        if (sensitiveOnScreen() != null) throw ImageStore.notFound();
         return images.copyToGallery(this, p.optString(RpcDispatcher.PARAM_CALLER_ID, ""),
                 (String) sourceValue);
     }

@@ -125,11 +125,12 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   restored phone DroidPod starts empty: set it up and pair your clients again.
 - **Password masking.** Password fields are flagged `password` and their contents are never read back, not
   even their length. Agents can still type into them.
-- **Short-lived file handles.** A capture's `file_id` refers to the JPEG already delivered. It is kept in
-  the app's memory only (never on disk) for 5 minutes, bound to the client that received it, and bounded
-  (8 files / 8 MB per client, 32 MB in total). Handles are dropped with the cached screenshot geometry:
-  pause, screen off, a revoked client, a protected app on screen, a change to the protected-app list, or
-  service restart.
+- **Short-lived file handles.** Only the client that received a JPEG can use its `file_id`, for up to
+  5 minutes. The in-memory cache holds at most 8 files / 8 MiB per client and 32 MiB in total. An expired
+  handle stops working immediately. The cache drops its JPEG on lookup of that handle, on the next
+  insertion or when cleared. Pause, screen off, client revocation, detection of a protected app with
+  the guard on, a change to the protected-app list and service restart clear all handles. A gallery
+  copy that passed its final handle check before pause or revocation can still finish.
 - **Narrow launch surface.** `phone_open_url` opens `http(s)` only unless a deep link is explicitly allowed,
   and never `intent:`, `file:` or `content:` URLs.
 - **The lock screen holds.** DroidPod stores no PIN, pattern or password and never enters one, so a phone that

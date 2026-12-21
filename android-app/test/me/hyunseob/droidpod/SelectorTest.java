@@ -199,7 +199,7 @@ final class SelectorTest {
     }
 
     private static void blankKeysAreLeftOut() {
-        String[] blanks = {"\u00a0", " \u200a ", "\u200b", "\u200c\u200d", "\u2060\ufeff", "\u3000\u2009", "\t\n"};
+        String[] blanks = {"\u0000", "\u0085", "\u00a0", " \u200a ", "\u200b", "\u200c\u200d", "\u2060\ufeff", "\u3000\u2009", "\t\n"};
         for (String b : blanks) {
             Check.that(Selector.blank(b), "blank: " + escape(b));
             Check.that(sel(b, b, b, null, null, null).isEmpty(), "a selector of blanks is empty: " + escape(b));
@@ -223,6 +223,9 @@ final class SelectorTest {
     private static void withinString() {
         Selector w = Selector.ofString("#list");
         Check.eq("list", w.resId, "#name is a res_id");
+        Check.that(Selector.ofString("#").isEmpty(), "a prefix needs an id");
+        Check.eq("#", Selector.ofString("##").resId, "a literal hash is an id");
+        Check.eq("#list", Selector.ofString("##list").resId, "strip only one prefix");
         Check.eq(null, w.text, "and not a text");
         Selector t = Selector.ofString("Recent orders");
         Check.eq("Recent orders", t.text, "anything else is a text");

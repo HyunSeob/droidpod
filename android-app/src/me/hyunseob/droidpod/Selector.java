@@ -111,7 +111,7 @@ final class Selector {
     static Selector ofString(String s) {
         if (s == null) return null;
         String t = s.trim();
-        if (t.startsWith("#")) return new Selector(null, null, null, null, t.substring(1), null, null, null);
+        if (t.startsWith("#")) return new Selector(null, null, null, null, t, null, null, null);
         return new Selector(t, null, null, null, null, null, null, null);
     }
 
@@ -532,7 +532,7 @@ final class Selector {
         if (s == null) return true;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (Character.isSpaceChar(c) || Character.isWhitespace(c)) continue;
+            if (c <= ' ' || c == '\u0085' || Character.isSpaceChar(c) || Character.isWhitespace(c)) continue;
             if (c == '\u200B' || c == '\u200C' || c == '\u200D' || c == '\u2060' || c == '\uFEFF') continue;
             return false;
         }

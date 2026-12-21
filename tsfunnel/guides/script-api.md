@@ -16,10 +16,26 @@ Use the corresponding tool's `inputSchema` for phone options, including nested
 selectors. Omit optional keys to use defaults. Replace `wait("Ready", null)`
 with `wait("Ready")` and `read({max_nodes:500})` with `read({max_nodes:300})`.
 Extra arguments, null options and out-of-range values throw `invalid_args`
-before that step. Earlier inputs may already have been sent. Optional
-non-target options set to JS `undefined` can be omitted. Never pass undefined
-targeting keys. Use `type("")` to clear a field, `hold_ms:0` to drag immediately
-and `return_tree:false` to skip the tree.
+before that step. Earlier inputs may already have been sent. Check the
+screen before retrying. Use `type("")` to clear a field, `hold_ms:0` to drag
+immediately and `return_tree:false` to skip the tree.
+
+- Pass plain objects with enumerable data properties, including for nested
+  selectors and `readField`. Replace `scroll(new Map([["direction","up"]]))`
+  with `scroll({direction:"up"})`. Read a getter into a local value first.
+- Omit optional settings such as `settle` when unused. An undefined value
+  for `settle` still uses the default. Explicit `undefined` for a target,
+  coordinate space, direction, match or stop condition fails the step.
+  If a required ID is missing, stop before clicking. Dropping `res_id` from
+  a selector could click a different button.
+- Use `within:"#list"` for the ID `list`. The first `#` is a prefix and
+  `within:"##list"` looks for the literal ID `#list`.
+
+```js
+const id = args.buttonId;
+if (typeof id !== "string" || !id.trim()) throw Error("Missing buttonId");
+click({text: "Next", res_id: id});
+```
 
 For both run tools, remove `timeout_ms:null` or set an integer from 1 to
 9223372036854. The optional `args` object defaults to `{}`. Data such as

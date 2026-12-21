@@ -14,7 +14,7 @@ import (
 
 // Mirrors Selector.blank, including zero-width characters. Unlike a
 // selector, text to type or put on the clipboard may be empty.
-const blankChars = "\\x00-\\x20\u00a0\u1680\u2000-\u200d\u2028\u2029\u202f\u205f\u2060\u3000\ufeff"
+const blankChars = "\\x00-\\x20\\x85\u00a0\u1680\u2000-\u200d\u2028\u2029\u202f\u205f\u2060\u3000\ufeff"
 const visiblePattern = "[^" + blankChars + "]"
 
 // A single # introduces an id. A second # is part of the id itself.

@@ -60,6 +60,11 @@ done button instead. Every other key answers `unsupported` with the Android vers
 
 ## Arguments and migration
 
+After updating DroidPod, refresh the client's tool list. If a client caches
+definitions, reconnect. The phone serves the migration examples in
+`droidpod://guide` and `droidpod://script-api`. Clients without resource
+support can use this section and the [script guide](../tsfunnel/guides/script-api.md#options-and-migration).
+
 Use the `inputSchema` returned by `tools/list`. Omit optional properties for
 defaults. For an argument-free call, replace `"arguments":null` with
 `"arguments":{}` or omit `arguments`. Explicit
@@ -76,6 +81,13 @@ an object, and its contents may include any JSON values.
 | `phone_click {"target":{"text":"Next","index":null}}` | `{"target":{"text":"Next"}}` | Require an unambiguous match. Use `index:0` only to select the first match |
 | `phone_scroll {"max_scrolls":8}` | `{}` | Scroll down once. Add `until_text` for a search |
 | `phone_scripts {"action":"list","name":null}` | `{"action":"list"}` | List saved scripts |
+| `phone_read_list {"exact":false}` | `{}` | Use `exact` only with `stop_on_text` |
+| `phone_click {"text":"Next","within":"##list"}` | `{"text":"Next","within":"#list"}` | Select inside the ID `list`. A second `#` is part of the ID |
+
+Use visible text for selector labels. U+0085 and other whitespace alone fail
+validation. In scripts, replace Maps and typed arrays with plain option
+objects. When an intended selector or stop condition is `undefined`, fix the
+missing value before retrying. Removing it can change what the step does.
 
 Zero, false and empty strings retain their meanings. For example, `phone_type`
 with `{"text":"","return_tree":false}` clears the field and skips the tree.

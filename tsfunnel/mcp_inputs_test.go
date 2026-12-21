@@ -262,3 +262,78 @@ func TestPhoneAndScriptDefaults(t *testing.T) {
 		t.Fatalf("omission or explicit options changed: %v", p)
 	}
 }
+
+// Dropping an undefined selector or converting an exotic object to {} can
+// dispatch an input against a different target or scroll the wrong screen.
+func TestScriptInvalidOptionsNeverReachPhone(t *testing.T) {
+	app, b := newScriptApp(t, nil)
+	for _, expr := range []string{
+		`click({text:"Send",res_id:undefined})`, `click("Send",{index:undefined})`,
+		`click("Send",{desc:undefined})`, `click("Send",{class:undefined})`,
+		`click("Send",{text_regex:undefined})`, `click("Send",{hint:undefined})`,
+		`type("draft",{target:{editable:true,res_id:undefined}})`,
+		`click({x:1,y:2,coord_space:undefined})`,
+		`click({x:1,y:2,coord_space:"screenshot",screenshot_id:undefined})`,
+		`scroll({until_text:undefined})`, `scroll({direction:undefined})`,
+		`readList({stop_on_text:undefined})`, `readList({item_res_id:undefined})`,
+		`readList({stop_regex:undefined})`, `readList({group_selector:undefined})`,
+		`wait("Ready",{text_gone:undefined})`, `wait("Ready",{package:undefined})`,
+		`wait("Ready",{exact:undefined})`, `openUrl("https://example.org",{wait_package:undefined})`,
+		`scroll(new Uint8Array([1]))`, `scroll(new ArrayBuffer(3))`, `scroll(new Map())`,
+		`scroll(Object.create({direction:"up"}))`, `scroll(new (class Options {})())`,
+		`scroll({[Symbol()]:1})`, `click({target:Object.assign(new Map(),{text:"Send"})})`,
+		`readField("x",new Date(0))`, `readField("x",new Map())`, `readField("x",new Set())`,
+		`readField("x",new Uint8Array(0))`, `readField("x",{index:undefined})`,
+		`readField("x",{get index(){click("unexpected");return 0}})`,
+		`readField("x",Object.defineProperty({},"index",{get(){click("unexpected")}}))`,
+		`readField("x",new Proxy({},{getPrototypeOf(){click("unexpected")}}))`,
+	} {
+		t.Run(expr, func(t *testing.T) {
+			out := runTestScript(t, app, fullCaller, expr, nil)
+			if out["error_code"] != "invalid_args" || out["outcome"] != outcomeNotSent || len(b.list()) != 0 {
+				t.Fatalf("result=%v, calls=%v", out, b.list())
+			}
+		})
+	}
+}
+
+func TestScriptPlainOptions(t *testing.T) {
+	app, b := newScriptApp(t, nil)
+	out := runTestScript(t, app, fullCaller, `
+		const target = Object.create(null);
+		target.text = "Send";
+		click({target, return_tree:false});
+		scroll(Object.freeze({direction:"up"}));
+		return readField("Total", args.options);
+	`, map[string]any{"options": map[string]any{"take": "class", "index": 0}})
+	if out["ok"] != true || out["result"] != "TextView" || strings.Join(b.list(), ",") != "click,scroll,find" {
+		t.Fatalf("result=%v, calls=%v", out, b.list())
+	}
+}
+
+// Some clients expose tool descriptions and errors but no MCP resources.
+func TestMigrationWithoutResources(t *testing.T) {
+	app, bridge := newScriptApp(t, nil)
+	for _, tool := range mcpTools {
+		name := tool["name"].(string)
+		if name != "phone_script" && name != "phone_run_script" {
+			continue
+		}
+		props := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
+		desc := props["timeout_ms"].(map[string]any)["description"].(string)
+		if !strings.Contains(desc, "Omit timeout_ms") || !strings.Contains(tool["description"].(string), "droidpod://script-api") {
+			t.Errorf("%s lacks migration guidance", name)
+		}
+		args := maps.Clone(inputExamples(t).Valid[name][0])
+		args["timeout_ms"] = nil
+		msg, failed := callTool(t, app, withCaller(context.Background(), fullCaller), name, args)
+		reply := decode(t, msg)
+		hint, _ := reply["hint"].(string)
+		if !failed || !strings.Contains(msg, "timeout_ms") || !strings.Contains(hint, "Omit unused keys") || !strings.Contains(hint, "tools/list") {
+			t.Fatalf("%s: %s", name, msg)
+		}
+	}
+	if len(bridge.list()) != 0 || len(app.approvals) != 0 {
+		t.Fatal("invalid run requested approval or reached the phone")
+	}
+}

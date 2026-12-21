@@ -113,6 +113,8 @@ public class SelectorRowsTest {
         // A container that holds the target itself still works as before.
         assertEquals("android.widget.ImageButton@80",
                 resolve(a, "{\"desc\":\"Expand\",\"within\":\"#alarm_recycler_view\",\"index\":0}"));
+        assertEquals("a second # is part of the id", "no_match",
+                resolve(a, "{\"desc\":\"Expand\",\"within\":\"##alarm_recycler_view\",\"index\":0}"));
     }
 
     @Test
@@ -402,7 +404,7 @@ public class SelectorRowsTest {
         A11y a = new A11y();
         a.app("Clock", alarms());
         long deadline = android.os.SystemClock.uptimeMillis() + 20_000;
-        String[] blanks = {"\\u00a0", "\\u200a\\u200b", "\\u200c\\u200d\\u2060\\ufeff", " \\u3000 "};
+        String[] blanks = {"\\u0085", "\\u00a0", "\\u200a\\u200b", "\\u200c\\u200d\\u2060\\ufeff", " \\u3000 "};
         for (String b : blanks) {
             String[] calls = {
                 "find:{\"text\":\"" + b + "\",\"res_id\":\"onoff\"}",

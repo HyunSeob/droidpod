@@ -313,7 +313,7 @@ func TestMCPResourcesListReadAndErrors(t *testing.T) {
 		t.Fatalf("initialize missing resources capability: %v", caps)
 	}
 	inst := initRes["instructions"].(string)
-	for _, want := range []string{"droidpod` skill", "droidpod://guide", "droidpod://script-api"} {
+	for _, want := range []string{"Omit unused options", "tools/list", "migration", "droidpod` skill", "droidpod://guide", "droidpod://script-api"} {
 		if !strings.Contains(inst, want) {
 			t.Errorf("instructions missing %q: %s", want, inst)
 		}
@@ -337,8 +337,11 @@ func TestMCPResourcesListReadAndErrors(t *testing.T) {
 			if len(contents) != 1 || contents[0]["uri"] != uri || contents[0]["mimeType"] != "text/markdown" {
 				t.Fatalf("read %s unexpected contents: %v", uri, readResp)
 			}
-			if text, _ := contents[0]["text"].(string); len(text) < 200 {
-				t.Errorf("read %s text too short: %d bytes", uri, len(text))
+			body := contents[0]["text"].(string)
+			if !strings.Contains(r["description"].(string), "migration") ||
+				!strings.Contains(body, "migration") || !strings.Contains(body, "undefined") ||
+				!strings.Contains(body, "timeout_ms") {
+				t.Errorf("%s must advertise and explain input migration", uri)
 			}
 		}
 	}

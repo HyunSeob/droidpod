@@ -89,8 +89,34 @@ func (publicErrorLog) Write(p []byte) (int, error) {
 // Fixed-size, process-local counters. No peer, hostname, request, token or
 // error string is retained. A reused request may cross a reporting boundary.
 type transportStats struct {
-	mu     sync.Mutex
-	window transportWindow
+	mu       sync.Mutex
+	window   transportWindow
+	lifetime transportSnapshot
+}
+
+// These observations survive take(). Only the sealed control API reads them.
+type transportSnapshot struct {
+	AcceptedAt int64 `json:"accepted_at"`
+	OK         int64 `json:"ok"`
+	Failed     int64 `json:"failed"`
+	Timeouts   int64 `json:"timeouts"`
+	OKAt       int64 `json:"ok_at"`
+	FailedAt   int64 `json:"failed_at"`
+	HTTPAt     int64 `json:"http_at"`
+	MCPAt      int64 `json:"mcp_at"`
+}
+
+func (s *transportStats) snapshot() *transportSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.lifetime
+	return &v
+}
+
+func (s *transportStats) accept(at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lifetime.AcceptedAt = at.UnixMilli()
 }
 
 type transportWindow struct {
@@ -107,14 +133,19 @@ func (s *transportStats) handshake(t handshakeTiming, elapsed time.Duration, res
 	w.certMax = max(w.certMax, t.cert)
 	if err != nil {
 		w.failed++
+		s.lifetime.Failed++
+		s.lifetime.FailedAt = time.Now().UnixMilli()
 		w.failedMax = max(w.failedMax, elapsed)
 		var ne net.Error
 		if errors.As(err, &ne) && ne.Timeout() {
 			w.timedOut++
+			s.lifetime.Timeouts++
 		}
 		return
 	}
 	w.ok++
+	s.lifetime.OK++
+	s.lifetime.OKAt = time.Now().UnixMilli()
 	if resumed {
 		w.resumed++
 	}
@@ -122,9 +153,15 @@ func (s *transportStats) handshake(t handshakeTiming, elapsed time.Duration, res
 	w.longest = max(w.longest, elapsed)
 }
 
-func (s *transportStats) request(reused bool, proto int) {
+func (s *transportStats) request(reused bool, proto int, mcp, probe bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !probe {
+		s.lifetime.HTTPAt = time.Now().UnixMilli()
+		if mcp {
+			s.lifetime.MCPAt = s.lifetime.HTTPAt
+		}
+	}
 	if proto == 2 {
 		s.window.h2++
 	} else {

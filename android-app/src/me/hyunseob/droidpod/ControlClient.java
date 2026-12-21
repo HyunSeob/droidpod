@@ -42,6 +42,8 @@ final class ControlClient {
 
     /** Reads tsfunnel's state and makes its pause flag match the preference. */
     static synchronized void syncControl(Context ctx) {
+        BridgeState before = BridgeState.get();
+        long started = before.childStartedAt;
         try {
             JSONObject st = control("GET", "/control/status", null);
             InputPauseGuard state = InputPauseGuard.capture(ctx);
@@ -98,9 +100,15 @@ final class ControlClient {
             String runtimeAuthUrl = ts == null ? "" : SafeUrls.tailscaleOrEmpty(ts.optString("auth_url", "").trim());
             final String line = hookLine;
             final boolean ok = hookOk;
+            boolean sampled = Diagnostics.sample(ctx, before, st.optJSONObject("transport"), ts);
             // One answer, one change: a reader never sees the clients of this
             // answer with the scripts or the owner sessions of the last one.
-            BridgeState.update(bs -> {
+            BridgeState after = BridgeState.update(bs -> {
+                if (started == bs.childStartedAt) {
+                    bs.hasListenerSample = sampled;
+                    bs.controlResult = "ok";
+                    bs.controlCheckedAt = bs.controlOkAt = System.currentTimeMillis();
+                }
                 bs.connectedClients = Collections.unmodifiableList(list);
                 bs.clientNames = names.toString();
                 bs.clientCount = st.optInt("client_count", list.size());
@@ -132,9 +140,17 @@ final class ControlClient {
                     }
                 }
             });
+            if (started != 0 && started == after.childStartedAt && !"ok".equals(before.controlResult)) {
+                Diagnostics.record(ctx, Diagnostics.Event.CONTROL_OK);
+            }
         } catch (Exception e) {
             // tsfunnel is starting or restarting; the next poll asks again.
-            BridgeState.update(bs -> {
+            BridgeState after = BridgeState.update(bs -> {
+                if (started == bs.childStartedAt) {
+                    bs.hasListenerSample = false;
+                    bs.controlResult = Diagnostics.failure(e);
+                    bs.controlCheckedAt = System.currentTimeMillis();
+                }
                 bs.clientCount = -1;
                 bs.ownerSessionCount = -1;
                 bs.clientNames = "";
@@ -144,6 +160,10 @@ final class ControlClient {
                 bs.tempPolicyUntil = 0L;
                 bs.savedScripts = Collections.emptyList();
             });
+            if (started != 0 && started == after.childStartedAt
+                    && (before.controlResult == null || "ok".equals(before.controlResult))) {
+                Diagnostics.record(ctx, Diagnostics.Event.CONTROL_LOST);
+            }
         }
         BridgeService.refreshPowerAndDataState(ctx);
         BridgeService.refreshAlertNotification(ctx);

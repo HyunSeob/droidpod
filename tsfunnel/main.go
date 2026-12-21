@@ -131,11 +131,14 @@ type App struct {
 	authGen atomic.Uint64
 	// runs are the in-flight MCP requests and scripts, by client, so Revoke
 	// All and Revoke stop them where they stand.
-	runsMu   sync.Mutex
-	runs     map[uint64]activeRun
-	runSeq   uint64
-	net      *networkManager
-	watchdog atomic.Pointer[tsWatchdog]
+	runsMu         sync.Mutex
+	runs           map[uint64]activeRun
+	runSeq         uint64
+	net            *networkManager
+	watchdog       atomic.Pointer[tsWatchdog]
+	transport      atomic.Pointer[transportStats]
+	funnelMode     bool
+	checkingFunnel atomic.Bool
 }
 
 func randomB64(n int) string {
@@ -429,6 +432,7 @@ func main() {
 	emit("MODE=%s", mode)
 
 	app := newApp(stateDir, localRPC, localSecret)
+	app.funnelMode = mode == modeFunnel
 	// The app passes the persisted kill-switch state, so a restart of this
 	// process never silently resumes a paused server.
 	epoch, _ := strconv.ParseInt(os.Getenv("DROIDPOD_PAUSE_EPOCH"), 10, 64)
@@ -496,6 +500,8 @@ func main() {
 
 	serveErr := make(chan error, 2)
 	public := limitListener(ln, maxPublicConns)
+	// Publish only once the listener and publicBase are both set.
+	app.transport.Store(&public.stats)
 	go func() { serveErr <- newPublicServer(app).Serve(public) }()
 
 	// Monitor runtime Tailscale health: detect key expiry / NeedsLogin,

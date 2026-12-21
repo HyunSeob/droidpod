@@ -106,6 +106,9 @@ ScrollView
 -               Text "Revoke" color=#FFF87171 size=13 desc="Revoke Claude" pad=10,8,2,8 tappable
 +               Text "Revoking…" color=#FFF87171 size=13 desc="Revoke Claude" pad=10,8,2,8 disabled alpha=0.4 tappable
 > tsfunnel answers
+  state controlCheckedAt: 0 -> recorded
+  state controlOkAt: 0 -> recorded
+  state controlResult: null -> "ok"
   state clientCount: 2 -> 1
   state clientNames: "Claude, Cursor" -> "Cursor"
   state ownerSessionCount: -1 -> 0

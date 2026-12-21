@@ -264,6 +264,7 @@ public class BridgeService extends Service {
         running = true;
         BridgeState.update(bs -> bs.serviceRunning = true);
         instance = this;
+        Diagnostics.record(this, Diagnostics.Event.SERVICE_START);
         Prefs.getPairingCode(this);
         Prefs.webhookUrl(this);
         refreshPowerAndDataState(this);
@@ -324,6 +325,12 @@ public class BridgeService extends Service {
             if (am == null) return;
             List<ApplicationExitInfo> exits = am.getHistoricalProcessExitReasons(getPackageName(), 0, 5);
             if (exits == null || exits.isEmpty()) return;
+            for (ApplicationExitInfo exit : exits) {
+                if (getPackageName().equals(exit.getProcessName())) {
+                    Diagnostics.lastExit(this, exit);
+                    break;
+                }
+            }
             ApplicationExitInfo latest = exits.get(0);
             long ts = latest.getTimestamp();
             SharedPreferences sp = getSharedPreferences(Prefs.PREFS, MODE_PRIVATE);
@@ -388,6 +395,7 @@ public class BridgeService extends Service {
             while (running) {
                 try (ServerSocket server = new ServerSocket(LOCAL_RPC_PORT, 16, InetAddress.getByName("127.0.0.1"))) {
                     rpcServer = server;
+                    BridgeState.update(bs -> bs.rpcListening = running);
                     reported = false;
                     Log.i(TAG, "Local RPC server listening on 127.0.0.1:" + LOCAL_RPC_PORT);
                     while (running) {
@@ -403,7 +411,9 @@ public class BridgeService extends Service {
                     }
                 } catch (Exception e) {
                     if (!running) break;
+                    BridgeState.update(bs -> bs.rpcListening = false);
                     if (!reported) {
+                        Diagnostics.record(this, Diagnostics.Event.RPC_FAILED);
                         reported = true;
                         Log.e(TAG, "Local RPC server cannot listen on 127.0.0.1:" + LOCAL_RPC_PORT
                                 + " (is another app using the port?); retrying", e);
@@ -429,6 +439,7 @@ public class BridgeService extends Service {
                 if (!"POST".equals(method) || !"/rpc".equals(path)) {
                     return new LocalLink.Answer(404, "{\"ok\":false,\"error\":\"not_found\"}".getBytes(StandardCharsets.UTF_8));
                 }
+                BridgeState.update(bs -> bs.rpcLastAt = System.currentTimeMillis());
                 JSONObject resp = new JSONObject();
                 try {
                     JSONObject req = new JSONObject(new String(body, StandardCharsets.UTF_8));
@@ -479,6 +490,7 @@ public class BridgeService extends Service {
         UiStrings strings = AndroidStrings.of(this);
         BridgeState.update(bs -> out[0] = TsEvents.apply(bs, event, tailnetOnly, elapsedNow, strings));
         if (out[0].status != null) updateStatus(out[0].status);
+        Diagnostics.event(this, event);
         if (out[0].refreshAlert) refreshAlertNotification(this);
     }
 
@@ -608,6 +620,7 @@ public class BridgeService extends Service {
         if (instance == this) instance = null;
         BridgeState.update(bs -> {
             bs.serviceRunning = false;
+            bs.rpcListening = false;
             bs.clientCount = -1;
             bs.funnelReady = false;
         });
@@ -629,6 +642,7 @@ public class BridgeService extends Service {
             if (rpcServer != null) rpcServer.close();
         } catch (Exception ignored) {
         }
+        Diagnostics.record(this, Diagnostics.Event.SERVICE_STOP);
         rpcPool.shutdownNow();
         super.onDestroy();
     }

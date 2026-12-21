@@ -50,6 +50,7 @@ final class TsSupervisor {
                 try {
                     File bin = new File(svc.getApplicationInfo().nativeLibraryDir, "libtsfunnel.so");
                     if (!bin.exists()) {
+                        Diagnostics.record(svc, Diagnostics.Event.CHILD_FAILED);
                         svc.updateStatus(svc.getString(R.string.status_missing_binary, bin.getAbsolutePath()));
                         BridgeService.sleepMs(5000);
                         continue;
@@ -122,6 +123,7 @@ final class TsSupervisor {
                     svc.updateStatus(svc.getString(R.string.status_starting_hostname, hostname));
                     Log.i(TAG, "Launching " + bin.getAbsolutePath() + " hostname=" + hostname + " mode=" + mode);
                     Process proc = pb.start();
+                    long started = System.currentTimeMillis();
                     boolean abortForReset;
                     synchronized (tsProcessLock) {
                         tsProcess = proc;
@@ -133,6 +135,16 @@ final class TsSupervisor {
                             }
                         }
                     }
+
+                    BridgeState.update(bs -> {
+                        bs.childStartedAt = started;
+                        bs.childFunnel = Prefs.MODE_FUNNEL.equals(mode);
+                        bs.controlCheckedAt = bs.controlOkAt = 0;
+                        bs.controlResult = null;
+                        bs.hasListenerSample = false;
+                    });
+                    Diagnostics.record(svc, Prefs.MODE_FUNNEL.equals(mode)
+                            ? Diagnostics.Event.FUNNEL_START : Diagnostics.Event.TAILNET_START);
 
                     try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
                         String line;
@@ -149,10 +161,12 @@ final class TsSupervisor {
                         }
                     }
                     int code = proc.waitFor();
+                    Diagnostics.record(svc, code == 0 ? Diagnostics.Event.CHILD_EXIT : Diagnostics.Event.CHILD_ERROR);
                     synchronized (tsProcessLock) {
                         if (tsProcess == proc) tsProcess = null;
                     }
                     BridgeState.update(bs -> {
+                        if (bs.childStartedAt == started) bs.childStartedAt = 0;
                         bs.funnelReady = false;
                         bs.certProvisioning = false;
                         bs.certProvisioningSince = 0L;
@@ -163,7 +177,11 @@ final class TsSupervisor {
                     }
                     svc.updateStatus(svc.getString(R.string.status_ts_stopped, code));
                 } catch (Exception e) {
-                    BridgeState.update(bs -> bs.funnelReady = false);
+                    BridgeState.update(bs -> {
+                        bs.funnelReady = false;
+                        bs.childStartedAt = 0;
+                    });
+                    Diagnostics.record(svc, Diagnostics.Event.CHILD_FAILED);
                     Log.e(TAG, "tsfunnel supervisor error", e);
                     svc.updateStatus(svc.getString(R.string.status_supervisor_error, e.getMessage()));
                 }

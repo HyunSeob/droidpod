@@ -50,7 +50,8 @@ func newPublicServer(h http.Handler) *http.Server {
 	return &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if c, ok := r.Context().Value(tlsConnKey{}).(*limitedTLSConn); ok {
-				c.stats.request(c.used.Swap(true), r.ProtoMajor)
+				probe := r.URL.Path == "/health" && r.Header.Get(probeHeader) == "1"
+				c.stats.request(c.used.Swap(true), r.ProtoMajor, r.URL.Path == "/mcp", probe)
 			}
 			select {
 			case active <- struct{}{}:
@@ -162,7 +163,9 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 	}
 	lc := &limitedConn{Conn: c, release: func() { <-l.slots }}
 	if tc, ok := c.(*tls.Conn); ok {
-		return &limitedTLSConn{limitedConn: lc, conn: tc, stats: &l.stats, accepted: time.Now()}, nil
+		at := time.Now()
+		l.stats.accept(at)
+		return &limitedTLSConn{limitedConn: lc, conn: tc, stats: &l.stats, accepted: at}, nil
 	}
 	return lc, nil
 }

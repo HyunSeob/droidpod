@@ -89,6 +89,8 @@ and a client that supports remote MCP over Streamable HTTP with OAuth.
 
 You should see **56,088**. For Tailscale policy examples, client-specific instructions
 and help with blocked callbacks, see the [full setup guide](docs/setup.md).
+If a client loses its connection, open [Connection diagnostics](docs/setup.md#connection-diagnostics)
+under **Settings → Network** on the phone before restarting the server.
 
 <details>
 <summary>Have your agent walk you through setup</summary>

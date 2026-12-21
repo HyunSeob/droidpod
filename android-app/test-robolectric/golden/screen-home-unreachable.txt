@@ -4,6 +4,8 @@
 > tap "Revoke Claude"
   dialog: "Revoke Claude?" / "This client loses access right away. To connect again, it has to be approved with the pairing code." [Cancel | Revoke]
 > confirm the dialog ("Revoke")
+  state controlCheckedAt: 0 -> recorded
+  state controlResult: null -> "connect"
   state clientCount: 1 -> -1
   state clientNames: "Claude" -> ""
   state connectedClients: [c1|Claude|1765500000] -> []

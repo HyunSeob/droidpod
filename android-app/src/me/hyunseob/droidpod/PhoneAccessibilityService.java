@@ -1142,11 +1142,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private static final String ACTIVITY_LOG_ID = BridgeService.PACKAGE + ":id/activity_log";
 
-    /** A view of DroidPod's own that shows the activity log: what one client did is not for another to read. */
-    static boolean isActivityLogNode(AccessibilityNodeInfo n) {
+    private static final String DIAGNOSTICS_ID = BridgeService.PACKAGE + ":id/connection_diagnostics";
+
+    /** Owner-only activity log and connection report, independent of the app guard. */
+    static boolean isOwnerOnlyNode(AccessibilityNodeInfo n) {
         CharSequence pkg = n.getPackageName();
         return pkg != null && BridgeService.PACKAGE.contentEquals(pkg)
-                && ACTIVITY_LOG_ID.equals(n.getViewIdResourceName());
+                && (ACTIVITY_LOG_ID.equals(n.getViewIdResourceName())
+                        || DIAGNOSTICS_ID.equals(n.getViewIdResourceName()));
     }
 
     /**
@@ -1154,7 +1157,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * one a protected app put into somebody else's window, or the activity log.
      */
     static boolean isProtectedNode(AccessibilityNodeInfo n) {
-        if (isActivityLogNode(n)) return true;
+        if (isOwnerOnlyNode(n)) return true;
         if (!guardOn) return false;
         CharSequence pkg = n.getPackageName();
         return pkg != null && guardedApps.covers(pkg.toString());
@@ -1287,7 +1290,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 }
                 // A view the protected app itself put there, whatever it is
                 // called and however small: a widget, an autofill suggestion.
-                if (isActivityLogNode(n)) return true;
+                if (isOwnerOnlyNode(n)) return true;
                 found[0] = "blocked_app";
                 found[1] = str(n.getPackageName());
                 return false;

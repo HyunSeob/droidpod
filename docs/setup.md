@@ -171,6 +171,43 @@ Tailnet Only mode: it is not a device of your tailnet.
 The hostname still appears in public Certificate Transparency logs in both modes, because the certificate
 is a public one.
 
+### Connection diagnostics
+
+If a client cannot reconnect after an update, open **Settings → Network → Connection diagnostics**
+on the phone before restarting anything. Leave the screen open, retry a read-only request such as
+`phone_status` from the affected client, and allow a few seconds for the next local status poll.
+Compare the client's attempt time with the UTC times on the phone. A dash means no observation.
+
+- **Local control** shows the last sync with the embedded server. **RPC listening** and **Last RPC**
+  describe the opposite direction, from the server to Android. A local port can be open while the
+  two processes cannot communicate. A failed bind or a rejected local connection alone cannot tell
+  you which process owns a port.
+- **Listener ready** records startup on the phone. It cannot confirm that traffic reaches the phone.
+  The sample shows Tailscale health, the last accepted connection, TLS successes and failures
+  (including timeouts), and the latest HTTP and MCP arrivals. Counts cover one server run. If the
+  control link fails, the app labels its saved sample separately. Check its date and network mode.
+- **Last MCP request** advances even for a rejected request. Other clients can also move it.
+  An existing connection can carry requests without a new handshake. If the client times out and
+  none of the times change, the phone may never have seen that attempt.
+- **Check Public Funnel** makes a fresh, anonymous HTTPS request to this phone's own `/health`
+  endpoint, with a 15-second budget. It follows no redirects and sends no report. TCP and TLS
+  times are measured from the start of the check. If a stage fails, later times stay blank.
+  The check contributes to accepted connections and TLS counts. Its marked HTTP request is
+  excluded from **Last HTTP**, and it never calls MCP. A success only confirms the route from this
+  phone. DNS, routing and ingress can differ for another device or a cloud connector. A failure
+  can also be local, for example when DNS returns a private address. Tailnet Only has no public check.
+
+**Copy diagnostics** puts the displayed report on the clipboard, marked sensitive. Review it and
+paste it only where you choose. It contains versions, Android API level, times, counts and fixed
+status labels. It omits addresses, personal identifiers, credentials, request and screen contents,
+and raw logs. No diagnostic server receives it. The report is unavailable to MCP, including through
+DroidPod's own screen and clipboard tools.
+
+The app keeps up to 24 recent events and the latest listener sample in private storage across
+updates. Android 11 and later may also supply a previous app exit time and reason. Abrupt exits
+can leave gaps, and older versions cannot supply events they never recorded. Diagnostics do not
+restart the node, change network mode or reset pairing.
+
 ### Diagnosing TLS delays
 
 Public Funnel offers HTTP/2 and HTTP/1.1. With HTTP/2 a client can keep the MCP event stream open and

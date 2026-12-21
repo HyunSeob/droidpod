@@ -63,6 +63,9 @@ final class TestApp {
             e.certProvisioningSince = 0L;
             e.certError = "";
             e.serviceRunning = false;
+            e.controlCheckedAt = e.controlOkAt = e.childStartedAt = e.rpcLastAt = 0;
+            e.controlResult = null;
+            e.hasListenerSample = e.childFunnel = e.rpcListening = false;
             e.tsOnline = true;
             e.tsBackendState = "";
             e.tsKeyExpired = false;
@@ -145,7 +148,7 @@ final class TestApp {
     private static final String[] ACTIVITY_THREADS = {
         "droidpod-revoke-one", "droidpod-revoke", "droidpod-pairing-unlock", "droidpod-webhook-test",
         "droidpod-script-stop", "droidpod-script-policy", "droidpod-script-code", "droidpod-script-update", "droidpod-script-delete",
-        "droidpod-activity", "droidpod-activity-clear", "droidpod-guard-apps"
+        "droidpod-activity", "droidpod-activity-clear", "droidpod-guard-apps", "droidpod-funnel-check"
     };
 
     /**

@@ -72,6 +72,9 @@ ScrollView
               Text "Press Volume Down twice within 0.4 seconds to pause remote access. Volume still changes. Other keys are ignored. The shortcut may not work with the screen off." color=#FF9AA4B0 size=12 top=2
             Switch "" color=#FFFFFFFF size=14 off desc="Volume Down pause"
 > tsfunnel reports a call
+  state controlCheckedAt: 0 -> recorded
+  state controlOkAt: 0 -> recorded
+  state controlResult: null -> "ok"
   state ownerSessionCount: -1 -> 0
   state activityLastAt: 0 -> 1765500540000
   state activityLastClient: "" -> "Claude"

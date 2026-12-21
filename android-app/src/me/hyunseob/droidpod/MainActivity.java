@@ -11,7 +11,6 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.content.ClipData;
-import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
@@ -197,6 +196,11 @@ public class MainActivity extends Activity {
     private AlertDialog pendingSetupDialog;
     /** The activity log, or the question before it is cleared. */
     private AlertDialog activityDialog;
+    private AlertDialog diagnosticsDialog;
+    private TextView diagnosticsReport;
+    private String diagnosticsText;
+    private Button checkFunnel;
+    private boolean checkingFunnel;
     /** The list of protected apps, while it is showing. */
     private AlertDialog guardAppsDialog;
     private TextView webhookBadge;
@@ -317,6 +321,7 @@ public class MainActivity extends Activity {
         if (isFinishing()) LegacyScreenCapture.cancelConsent(legacyConsentGen);
         if (pendingSetupDialog != null) pendingSetupDialog.dismiss();
         if (activityDialog != null) activityDialog.dismiss();
+        if (diagnosticsDialog != null) diagnosticsDialog.dismiss();
         if (guardAppsDialog != null) guardAppsDialog.dismiss();
         if (updatePermissionDialog != null) updatePermissionDialog.dismiss();
         super.onDestroy();
@@ -795,6 +800,9 @@ public class MainActivity extends Activity {
         TextView modeHint = text(getString(R.string.settings_network_mode_hint), 12, TEXT_DIM, false);
         modeHint.setLineSpacing(dp(2), 1f);
         netCard.addView(modeHint, topMargin(8));
+        Button diagnostics = button(getString(R.string.diag_title), false);
+        diagnostics.setOnClickListener(v -> showDiagnostics());
+        netCard.addView(diagnostics, topMargin(12));
 
         addDivider(netCard, 16);
         netCard.addView(text(getString(R.string.settings_hostname_label), 13, TEXT_DIM, true), topMargin(14));
@@ -1206,6 +1214,7 @@ public class MainActivity extends Activity {
         bindStep(settingsSteps[4], ui.tsState, !ui.live,
                 ui.tsTitle, ui.tsDesc, ui.tsAction, ui.tsPrimary, tsRun, ui.tsSubDone, ui.tsSubProgress);
         renderScripts(ui.st);
+        renderDiagnostics(ui.st);
     }
 
     /** Gives a button its label and what a tap does; without an action it stays visible but off. */
@@ -1853,13 +1862,68 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---- Connection diagnostics ---------------------------------------------
+
+    private void showDiagnostics() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout content = new LinearLayout(this);
+        content.setId(R.id.connection_diagnostics);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(22), dp(8), dp(22), dp(16));
+        scroll.addView(content);
+        boolean funnel = Prefs.MODE_FUNNEL.equals(Prefs.networkMode(this));
+        content.addView(text(getString(funnel ? R.string.diag_note : R.string.diag_private), 13, TEXT_DIM, false));
+        checkFunnel = button(getString(R.string.diag_check), false);
+        checkFunnel.setVisibility(funnel ? View.VISIBLE : View.GONE);
+        content.addView(checkFunnel, topMargin(12));
+        Button copyReport = button(getString(R.string.diag_copy), true);
+        content.addView(copyReport, topMargin(8));
+        diagnosticsReport = text("", 13, TEXT, false);
+        diagnosticsReport.setId(R.id.connection_diagnostics);
+        diagnosticsReport.setLineSpacing(dp(3), 1f);
+        content.addView(diagnosticsReport, topMargin(16));
+        copyReport.setOnClickListener(v -> copy(getString(R.string.diag_title), diagnosticsText, true));
+        checkFunnel.setOnClickListener(v -> {
+            BridgeState s = BridgeState.get();
+            if (checkingFunnel || !Diagnostics.canCheck(this, s)) return;
+            checkingFunnel = true;
+            renderDiagnostics(s);
+            Context app = getApplicationContext();
+            new Thread(() -> {
+                try {
+                    Diagnostics.check(app, s.childStartedAt);
+                } finally {
+                    ControlClient.pollControl(app);
+                    handler.post(() -> {
+                        checkingFunnel = false;
+                        renderDiagnostics(BridgeState.get());
+                    });
+                }
+            }, "droidpod-funnel-check").start();
+        });
+        diagnosticsDialog = new AlertDialog.Builder(this).setTitle(R.string.diag_title).setView(scroll)
+                .setPositiveButton(R.string.action_close, null).create();
+        secure(diagnosticsDialog.getWindow());
+        diagnosticsDialog.show();
+        renderDiagnostics(BridgeState.get());
+        ControlClient.pollControl(this);
+    }
+
+    private void renderDiagnostics(BridgeState state) {
+        if (diagnosticsDialog == null || !diagnosticsDialog.isShowing()) return;
+        diagnosticsText = Diagnostics.report(this, state);
+        setText(diagnosticsReport, diagnosticsText);
+        setText(checkFunnel, getString(checkingFunnel ? R.string.diag_checking : R.string.diag_check));
+        setEnabled(checkFunnel, !checkingFunnel && Diagnostics.canCheck(this, state));
+    }
+
     // ---- Recent activity ----------------------------------------------------
 
     /** Opens the activity log. It is read from tsfunnel each time, never kept in the app. */
     private void showActivity() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        // Keeps the list out of what remote clients read; see isActivityLogNode.
+        // Keeps the list out of what remote clients read; see isOwnerOnlyNode.
         box.setId(R.id.activity_log);
         TextView note = text(getString(R.string.activity_note), 12, TEXT_DIM, false);
         note.setLineSpacing(dp(2), 1f);
@@ -2418,9 +2482,9 @@ public class MainActivity extends Activity {
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         if (cm == null || value == null || value.isEmpty()) return;
         ClipData clip = ClipData.newPlainText(what, value);
-        if (sensitive && Build.VERSION.SDK_INT >= 33) {
+        if (sensitive) {
             PersistableBundle extras = new PersistableBundle();
-            extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+            extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
             clip.getDescription().setExtras(extras);
         }
         cm.setPrimaryClip(clip);

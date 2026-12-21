@@ -25,9 +25,9 @@ func TestTransportReportsActiveWindowsWithoutPeerText(t *testing.T) {
 		stats.handshake(handshakeTiming{hello: 5 * time.Millisecond, cert: 3 * time.Millisecond}, 40*time.Millisecond, false, nil)
 		stats.handshake(handshakeTiming{}, 20*time.Millisecond, true, nil)
 		stats.handshake(handshakeTiming{}, time.Second, false, context.DeadlineExceeded)
-		stats.request(false, 1)
-		stats.request(false, 2)
-		stats.request(true, 2)
+		stats.request(false, 1, false, false)
+		stats.request(false, 2, false, false)
+		stats.request(true, 2, false, false)
 		time.Sleep(61 * time.Second) // one busy interval, then one empty interval
 		synctest.Wait()
 		if w := stats.take(); w != (transportWindow{}) {

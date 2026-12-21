@@ -1,5 +1,8 @@
 == pause and resume, the service not running
 > pause
+  state controlCheckedAt: 0 -> recorded
+  state controlOkAt: 0 -> recorded
+  state controlResult: null -> "ok"
   state clientCount: -1 -> 0
   state ownerSessionCount: -1 -> 0
   pref input_pause_epoch: null -> 1

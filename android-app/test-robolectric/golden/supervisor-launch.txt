@@ -5,6 +5,8 @@
   status notification: "Missing libtsfunnel.so at /tmp/droidpod-test-native/libtsfunnel.so"
 == the binary is there: the next try, 5 seconds after the last, launches it
   state lastStatus: "Missing libtsfunnel.so at /tmp/droidpod-test-native/libtsfunnel.so" -> "Starting Tailscale as \"pixel\"…"
+  state childStartedAt: 0 -> recorded
+  state childFunnel: false -> true
   status notification: "Starting Tailscale as \"pixel\"…"
   given: TS_HOSTNAME=pixel
   given: TS_AUTHKEY=tskey-auth-example
@@ -27,9 +29,12 @@
 == the process ends with code 7
   state funnelReady: true -> false
   state lastStatus: "Serving MCP over Tailscale Funnel." -> "Tailscale process stopped (7). Restarting…"
+  state childStartedAt: recorded -> 0
   status notification: "Tailscale process stopped (7). Restarting…"
 == 3 seconds later it is launched again, with what the settings say by then
   state lastStatus: "Tailscale process stopped (7). Restarting…" -> "Starting Tailscale as \"pixel-two\"…"
+  state childStartedAt: 0 -> recorded
+  state childFunnel: true -> false
   pref network_mode: null -> tailnet
   pref paused: null -> true
   pref ts_authkey: tskey-auth-example -> null
@@ -50,4 +55,5 @@
   given: ANDROID_DNS is not set
 == the service stops: the loop ends after the process does
   state lastStatus: "Starting Tailscale as \"pixel-two\"…" -> "Tailscale process stopped (7). Restarting…"
+  state childStartedAt: recorded -> 0
   launches: 2

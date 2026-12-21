@@ -14,12 +14,17 @@ import (
 
 // Mirrors Selector.blank, including zero-width characters. Unlike a
 // selector, text to type or put on the clipboard may be empty.
-const visiblePattern = "[^\x00-\x20\u00a0\u1680\u2000-\u200d\u2028\u2029\u202f\u205f\u2060\u3000\ufeff]"
+const blankChars = "\\x00-\\x20\u00a0\u1680\u2000-\u200d\u2028\u2029\u202f\u205f\u2060\u3000\ufeff"
+const visiblePattern = "[^" + blankChars + "]"
+
+// A single # introduces an id. A second # is part of the id itself.
+const resourcePattern = "[^#" + blankChars + "]|#[\\s\\S]*#"
 const codePattern = `[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]`
 const fileIDPattern = "^[A-Za-z0-9_-]{1,128}$"
 const shaPattern = "^[a-f0-9]{64}$"
 
 var visibleText = regexp.MustCompile(visiblePattern)
+var resourceText = regexp.MustCompile(resourcePattern)
 
 type argumentContract struct {
 	schema map[string]any
@@ -39,7 +44,10 @@ func buildContracts() map[string]argumentContract {
 			conditions = append(conditions, r.schema)
 		}
 		if len(conditions) > 0 {
-			s["allOf"] = conditions
+			// Some hosts reject top-level allOf, anyOf and oneOf. Scope the
+			// shared cross-field checks to object inputs under then.
+			s["if"] = map[string]any{"type": "object"}
+			s["then"] = map[string]any{"allOf": conditions}
 		}
 		contracts[action] = argumentContract{s, rules}
 	}
@@ -201,6 +209,10 @@ func checkProperty(path, key string, v any, p map[string]any) string {
 			if !visibleText.MatchString(s) {
 				return path + " is blank."
 			}
+		case resourcePattern:
+			if !resourceText.MatchString(s) {
+				return path + " needs a resource id."
+			}
 		case fileIDPattern:
 			if !isValidFileID(s) {
 				return path + " must be a valid file_id."
@@ -219,10 +231,6 @@ func checkProperty(path, key string, v any, p map[string]any) string {
 			}
 		}
 		switch key {
-		case "res_id", "item_res_id":
-			if !visibleText.MatchString(strings.TrimPrefix(strings.TrimSpace(s), "#")) {
-				return path + " needs a resource id."
-			}
 		case "filename":
 			return validateFilename(s)
 		case "text_regex", "stop_regex":
@@ -257,8 +265,8 @@ func checkProperty(path, key string, v any, p map[string]any) string {
 		// container or section header also accepts #res_id.
 		switch x := v.(type) {
 		case string:
-			if key == "within" || key == "group_selector" {
-				x = strings.TrimPrefix(strings.TrimSpace(x), "#")
+			if p["pattern"] == resourcePattern && !resourceText.MatchString(x) {
+				return path + " needs non-blank text or a resource id."
 			}
 			if !visibleText.MatchString(x) {
 				return path + " is blank."
@@ -312,7 +320,7 @@ func validateActionArgs(action, ctx string, m map[string]any) *phoneError {
 	}
 	for _, r := range c.rules {
 		if !r.matches(m) {
-			return &phoneError{outcomeNotSent, "invalid_args", r.message}
+			return &phoneError{outcomeNotSent, "invalid_args", r.message(m)}
 		}
 	}
 	return nil

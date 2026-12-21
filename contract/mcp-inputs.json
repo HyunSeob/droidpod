@@ -12,6 +12,7 @@
       {"x":0,"y":0,"coord_space":"screenshot","screenshot_id":"s"},
       {"text":"A","desc":"B","hint":"C","text_regex":" ","res_id":"id","class":"Button","editable":false,"clickable":false,"within":{"text":"row"},"index":0},
       {"target":"A"},
+      {"target":"#"},
       {"target":{"text":"A","index":0,"within":{"clickable":false}}}
     ],
     "phone_clipboard": [{"action":"read"},{"action":"write","text":""}],
@@ -45,7 +46,7 @@
     "phone_global_action": [{"action":"back","return_tree":false,"settle":"normal"}],
     "phone_list_apps": [{},{"query":""}],
     "phone_open_app": [{"app":"Maps","timeout_ms":0,"return_tree":false,"settle":"fast"}],
-    "phone_open_url": [{"url":"https://example.org","allow_deep_link":false,"wait_package":"app","timeout_ms":0,"return_tree":false,"settle":"fast"}],
+    "phone_open_url": [{"url":"https://example.org"},{"url":"https://example.org","allow_deep_link":false,"wait_package":"app","timeout_ms":0,"return_tree":false,"settle":"fast"}],
     "phone_release": [{}],
     "phone_notifications": [{},{"package_filter":"","limit":30,"only_replyable":false}],
     "phone_reply_notification": [{"reply_key":"r","message":"Hi","operation_id":"reply","allow_duplicate":false}],
@@ -56,6 +57,10 @@
     "phone_scripts": [{"action":"list"},{"action":"get","name":"job"},{"action":"delete","name":"job","approval_id":"a"},{"action":"save","name":"job","description":"","code":"return 0;","approval_id":"a"}]
   },
   "invalid": [
+    {"name":"phone_click","args":{"res_id":"#"}},
+    {"name":"phone_click","args":{"target":{"text":"A","within":" # "}}},
+    {"name":"phone_read_list","args":{"item_res_id":"#"}},
+    {"name":"phone_read_list","args":{"group_selector":"#"}},
     {"name":"phone_open_url","args":{"url":"https://example.org","timeout_ms":0}},
     {"name":"phone_open_app","args":{"app":"Maps","timeout_ms":10001}},
     {"name":"phone_click","args":{"node_id":2147483648}},

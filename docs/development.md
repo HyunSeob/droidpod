@@ -67,19 +67,25 @@ documents a value and leaves the instance unchanged.
    how to recover. Encode types, inclusive bounds, enums, required keys, modes
    and dependencies in the schema. Close option objects at every level with
    `additionalProperties: false`. Keep user data such as values inside script
-   `args` open, including arrays and nulls.
+   `args` open, including arrays and nulls. Keep `allOf`, `anyOf` and `oneOf`
+   below the schema root for [host compatibility](https://github.com/anthropics/claude-code/issues/84056).
+   DroidPod places cross-field rules under an object `if`/`then` guard so
+   standard validators can still check them.
 2. Apply defaults only to missing keys. Check presence before reading the value.
    Validate zero, false and empty strings as supplied. Document conditional
-   defaults such as the screenshot grid. Never insert every annotation into a
-   request, since some options belong to just one mode. Allow null only with a
+   defaults such as the screenshot grid in the property description. Use
+   `default` only when filling the missing key is valid in every mode. Test
+   clients that fill all published defaults. Allow null only with a
    documented meaning, a matching type such as `["integer","null"]` and handler
    tests. No current tool option accepts null.
 3. Check `mcp_tools.go`, `mcp_conditions.go` and `mcp_validate.go` together.
    Enforce the same rules before a phone RPC, screen lease or approval request.
    Validate each script step before dispatch. Keep Android checks and defaults
-   aligned, including integer width, Unicode length units and any device-only
-   checks such as live bounds or Android regex syntax. Name the failed option
-   and explain how to fix it. Preserve the outcome of earlier steps.
+   aligned. JSON Schema counts code points for `maxLength`. Document and check
+   stricter UTF-8 byte limits for scripts and UTF-16 limits for regexes in
+   code. Check live bounds and Android regex syntax on the device. Name the
+   failed option and explain how to fix it. Preserve the outcome of earlier
+   steps.
 4. Start with a valid call in each mode. Test omission, null, wrong types,
    both bounds and their neighbors, empty strings, false, conflicts and extra
    keys, including nested objects. Check the JS shorthands and intentional

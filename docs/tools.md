@@ -61,7 +61,8 @@ done button instead. Every other key answers `unsupported` with the Android vers
 ## Arguments and migration
 
 Use the `inputSchema` returned by `tools/list`. Omit optional properties for
-defaults. For an argument-free call, omit `arguments` or send `{}`. Explicit
+defaults. For an argument-free call, replace `"arguments":null` with
+`"arguments":{}` or omit `arguments`. Explicit
 `null`, unknown options, incorrect types and out-of-range values fail with
 `invalid_args` before dispatch. This includes nested selectors and crops.
 Send only the fields for the chosen mode or action. A script's `args` must be

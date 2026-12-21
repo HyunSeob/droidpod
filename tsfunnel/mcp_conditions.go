@@ -92,12 +92,14 @@ func when(test, consequence condition) condition {
 
 type argumentRule struct {
 	condition
-	message string
+	message func(map[string]any) string
 }
 
 func argumentRules(action string, props map[string]any) []argumentRule {
 	var rules []argumentRule
-	add := func(c condition, msg string) { rules = append(rules, argumentRule{c, msg}) }
+	add := func(c condition, msg string) {
+		rules = append(rules, argumentRule{c, func(map[string]any) string { return msg }})
+	}
 	// A different set of keys is meaningful for each operation.
 	operation := func(op string, required []string, optional ...string) {
 		var unused []string
@@ -112,7 +114,15 @@ func argumentRules(action string, props map[string]any) []argumentRule {
 			add(when(test, requires(required...)), op+" requires "+strings.Join(required, ", ")+".")
 		}
 		if len(unused) > 0 {
-			add(when(test, without(unused...)), op+" does not take "+strings.Join(unused, ", ")+".")
+			rules = append(rules, argumentRule{when(test, without(unused...)), func(m map[string]any) string {
+				var supplied []string
+				for _, k := range unused {
+					if _, ok := m[k]; ok {
+						supplied = append(supplied, k)
+					}
+				}
+				return op + " does not take " + strings.Join(supplied, ", ") + "."
+			}})
 		}
 	}
 	sel := selectorCondition

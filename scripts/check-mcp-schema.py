@@ -12,6 +12,9 @@ from jsonschema import Draft202012Validator
 def cases(schema, args):
     """Change one option at a time, preserving its enclosing mode."""
     yield args, True
+    defaults = {k: prop["default"] for k, prop in schema["properties"].items() if "default" in prop}
+    if defaults.keys() - args.keys():
+        yield {**defaults, **args}, True
     yield {**args, "unexpected": None}, False
     for key in schema.get("required", []):
         yield {k: v for k, v in args.items() if k != key}, False

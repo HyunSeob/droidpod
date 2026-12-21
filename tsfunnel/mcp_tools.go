@@ -112,6 +112,12 @@ func nonblank(desc string) map[string]any {
 	return p
 }
 
+func resourceIDProp() map[string]any {
+	p := nonempty("Resource id with an optional # prefix.")
+	p["pattern"] = resourcePattern
+	return p
+}
+
 func regexProp() map[string]any {
 	p := nonempty("Android regular expression, up to 500 UTF-16 units. Complexity limits apply.")
 	p["maxLength"] = 500
@@ -122,7 +128,7 @@ var screenshotIDProp = nonblank("JPEG id (requires coord_space:\"screenshot\")."
 var returnTreeProp = withDefault(prop("boolean", ""), true)
 var settleProp = enumProp("Default normal when returning a tree. Explicit settle also waits without a tree.", "normal", "fast", "none")
 var returnScreenshotProp = withDefault(prop("boolean", "Attach full-screen JPEG after sent action (Android 11+). Never repeat action on screenshot_error."), false)
-var coordSpaceProp = withDefault(enumProp("", "screen", "screenshot"), "screen")
+var coordSpaceProp = enumProp("With coordinates only. Defaults to screen.", "screen", "screenshot")
 var nodeProp = integer(1, math.MaxInt32, "ID from the current tree.")
 var coordProp = integer(0, math.MaxInt32, "Pixel inside the selected viewport.")
 var indexProp = integer(0, math.MaxInt32, "0-based reading order.")
@@ -133,7 +139,7 @@ func selectorFields() map[string]any {
 		"desc":       nonblank(""),
 		"hint":       nonblank(""),
 		"text_regex": regexProp(),
-		"res_id":     nonblank(""),
+		"res_id":     resourceIDProp(),
 		"class":      nonblank(""),
 		"editable":   prop("boolean", "Editable state."),
 		"clickable":  prop("boolean", "Node or clickable ancestor."),
@@ -152,6 +158,9 @@ func selectorProp(desc string, target bool) map[string]any {
 	p["type"] = []string{"string", "object"}
 	p["description"] = desc
 	p["pattern"] = visiblePattern
+	if !target {
+		p["pattern"] = resourcePattern
+	}
 	// required applies only to objects, so text shorthand remains valid.
 	p["anyOf"] = selectorCondition.schema["anyOf"]
 	return p
@@ -228,7 +237,7 @@ var mcpTools = []map[string]any{
 			"desc":              nonblank(""),
 			"hint":              nonblank(""),
 			"text_regex":        regexProp(),
-			"res_id":            nonblank(""),
+			"res_id":            resourceIDProp(),
 			"class":             nonblank(""),
 			"editable":          prop("boolean", "Editable state."),
 			"clickable":         prop("boolean", "Node or clickable ancestor."),
@@ -265,11 +274,11 @@ var mcpTools = []map[string]any{
 			"data_base64":  nonempty("Required for write: Base64 file content (<= 700 KiB raw)."),
 			"operation_id": map[string]any{"type": "string", "pattern": visiblePattern, "maxLength": 128, "description": "Idempotency key. Required for write, optional for copy."},
 			"sha256":       map[string]any{"type": "string", "pattern": shaPattern},
-			"location":     withDefault(enumProp("For list: inbox (owner-confirmed Share Inbox, default) or handles (this client's active handles).", "inbox", "handles"), "inbox"),
+			"location":     enumProp("For list: inbox (owner-confirmed Share Inbox, default) or handles (this client's active handles).", "inbox", "handles"),
 			"query":        prop("string", "Optional for list: filename substring filter."),
-			"limit":        bounded(1, 50, 20, ""),
+			"limit":        integer(1, 50, "For list only. Defaults to 20."),
 			"file_id":      fileIDProp,
-			"encoding":     withDefault(enumProp("Optional for get: base64 (default, <= 700 KiB) or metadata (use GET /files/{id} for binary download).", "base64", "metadata"), "base64"),
+			"encoding":     enumProp("Optional for get: base64 (default, <= 700 KiB) or metadata (use GET /files/{id} for binary download).", "base64", "metadata"),
 		}),
 	},
 	{
@@ -290,16 +299,16 @@ var mcpTools = []map[string]any{
 		"name":        "phone_scroll",
 		"description": "Scroll by direction (optionally node_id or until_text -> found/match.node_id) OR swipe by x1,y1,x2,y2 — do not mix modes.",
 		"inputSchema": schema(nil, map[string]any{
-			"direction":     withDefault(enumProp("", "down", "up", "left", "right"), "down"),
+			"direction":     enumProp("Directional scroll only. Defaults to down.", "down", "up", "left", "right"),
 			"node_id":       nodeProp,
 			"until_text":    nonblank("Scroll until visible (ignores input fields)."),
-			"exact":         withDefault(prop("boolean", "Requires until_text."), false),
-			"max_scrolls":   bounded(1, 25, 8, "With until_text only."),
+			"exact":         prop("boolean", "Requires until_text. Defaults to false."),
+			"max_scrolls":   integer(1, 25, "With until_text only. Defaults to 8."),
 			"x1":            coordProp,
 			"y1":            coordProp,
 			"x2":            coordProp,
 			"y2":            coordProp,
-			"duration_ms":   bounded(50, 3000, 300, ""),
+			"duration_ms":   integer(50, 3000, "Coordinate swipe only. Defaults to 300 ms."),
 			"coord_space":   coordSpaceProp,
 			"screenshot_id": screenshotIDProp,
 			"return_tree":   returnTreeProp,
@@ -364,7 +373,7 @@ var mcpTools = []map[string]any{
 			"desc":        nonblank(""),
 			"hint":        nonblank(""),
 			"text_regex":  regexProp(),
-			"res_id":      nonblank(""),
+			"res_id":      resourceIDProp(),
 			"class":       nonblank(""),
 			"editable":    prop("boolean", "Editable state (omit keeps default rule)."),
 			"clickable":   prop("boolean", "Node or clickable ancestor."),
@@ -407,7 +416,7 @@ var mcpTools = []map[string]any{
 			"url":             nonblank(""),
 			"allow_deep_link": withDefault(prop("boolean", ""), false),
 			"wait_package":    nonblank("Package of the app the link should end in."),
-			"timeout_ms":      bounded(0, 10000, 8000, "Foreground wait in ms. Zero checks immediately. Requires wait_package."),
+			"timeout_ms":      integer(0, 10000, "Requires wait_package. Defaults to 8000 ms. Zero checks immediately."),
 			"return_tree":     returnTreeProp,
 			"settle":          settleProp,
 		}),
@@ -444,9 +453,9 @@ var mcpTools = []map[string]any{
 			"max_scrolls":    bounded(0, 30, 10, "Zero reads the visible page."),
 			"max_items":      bounded(1, 500, 100, ""),
 			"within":         withinProp,
-			"item_res_id":    nonblank(""),
+			"item_res_id":    resourceIDProp(),
 			"stop_on_text":   nonblank(""),
-			"exact":          withDefault(prop("boolean", "Requires stop_on_text."), false),
+			"exact":          prop("boolean", "Requires stop_on_text. Defaults to false."),
 			"stop_regex":     regexProp(),
 			"group_selector": selectorProp("Section header text, #res_id or selector.", false),
 			"return_tree":    withDefault(prop("boolean", ""), false),

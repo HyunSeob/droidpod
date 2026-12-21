@@ -51,6 +51,11 @@ func TestSchemaMatchesValidator(t *testing.T) {
 				}
 			}
 			schema := tool["inputSchema"].(map[string]any)
+			for _, keyword := range []string{"allOf", "anyOf", "oneOf"} {
+				if _, present := schema[keyword]; present {
+					t.Errorf("host-incompatible top-level %s", keyword)
+				}
+			}
 			seen := map[string]bool{}
 			if len(examples[name]) == 0 {
 				t.Fatal("missing valid example")
@@ -80,6 +85,16 @@ func exerciseOptions(t *testing.T, s, m map[string]any, check func(map[string]an
 	if s["additionalProperties"] != false {
 		t.Fatal("open options schema")
 	}
+	// Clients sometimes populate all annotated defaults before sending.
+	filled := maps.Clone(m)
+	for k, prop := range props {
+		if _, present := m[k]; !present {
+			if value, ok := prop.(map[string]any)["default"]; ok {
+				filled[k] = value
+			}
+		}
+	}
+	check(filled, true)
 	bad := maps.Clone(m)
 	bad["unexpected"] = nil
 	check(bad, false)
@@ -100,7 +115,7 @@ func exerciseOptions(t *testing.T, s, m map[string]any, check func(map[string]an
 		if _, ok := p["minLength"]; ok {
 			try("", false)
 		}
-		if p["pattern"] == visiblePattern {
+		if p["pattern"] == visiblePattern || p["pattern"] == resourcePattern {
 			try(" \u200b", false)
 		}
 		if p["type"] == "integer" || p["type"] == "number" {
@@ -120,6 +135,13 @@ func exerciseOptions(t *testing.T, s, m map[string]any, check func(map[string]an
 		if child, ok := v.(map[string]any); ok {
 			exerciseOptions(t, p, child, func(next map[string]any, valid bool) { try(next, valid) })
 		}
+	}
+}
+
+func TestUnexpectedActionOptions(t *testing.T) {
+	pe := validateToolArgs("phone_files", map[string]any{"action": "get", "file_id": "file_a", "location": "inbox", "limit": 20})
+	if pe == nil || pe.Msg != "get does not take limit, location." {
+		t.Fatalf("expected only the supplied conflicting options, got %v", pe)
 	}
 }
 

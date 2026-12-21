@@ -53,92 +53,9 @@
         "description": "Visual fallback JPEG (canvas/WebView). Optional grid, centered zoom (center_x/center_y/zoom), or crop (not both). Reuse screenshot_id with coord_space:\"screenshot\" (invalidated on size/orientation/app/window change). Each capture also returns a short-lived file_id for phone_files.",
         "inputSchema": {
           "additionalProperties": false,
-          "allOf": [
-            {
-              "if": {
-                "required": [
-                  "screenshot_id"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "coord_space": {
-                    "const": "screenshot"
-                  }
-                },
-                "required": [
-                  "coord_space"
-                ]
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "grid": {
-                    "const": false
-                  }
-                },
-                "required": [
-                  "grid"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "grid_step": false
-                }
-              }
-            },
-            {
-              "if": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "center_x"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "center_y"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "zoom"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "coord_space"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "screenshot_id"
-                    ]
-                  }
-                ]
-              },
-              "then": {
-                "required": [
-                  "center_x",
-                  "center_y",
-                  "zoom"
-                ]
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "crop"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "zoom": false
-                }
-              }
-            }
-          ],
+          "if": {
+            "type": "object"
+          },
           "properties": {
             "center_x": {
               "description": "Pixel inside the selected viewport.",
@@ -153,7 +70,7 @@
               "type": "integer"
             },
             "coord_space": {
-              "default": "screen",
+              "description": "With coordinates only. Defaults to screen.",
               "enum": [
                 "screen",
                 "screenshot"
@@ -183,7 +100,7 @@
               ],
               "properties": {
                 "coord_space": {
-                  "default": "screen",
+                  "description": "With coordinates only. Defaults to screen.",
                   "enum": [
                     "screen",
                     "screenshot"
@@ -198,7 +115,7 @@
                 "screenshot_id": {
                   "description": "JPEG id (requires coord_space:\"screenshot\").",
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "width": {
@@ -252,7 +169,7 @@
             "screenshot_id": {
               "description": "JPEG id (requires coord_space:\"screenshot\").",
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "zoom": {
@@ -260,6 +177,94 @@
               "minimum": 1,
               "type": "number"
             }
+          },
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "screenshot_id"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "coord_space": {
+                      "const": "screenshot"
+                    }
+                  },
+                  "required": [
+                    "coord_space"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "grid": {
+                      "const": false
+                    }
+                  },
+                  "required": [
+                    "grid"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "grid_step": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "center_x"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "center_y"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "zoom"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "coord_space"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "screenshot_id"
+                      ]
+                    }
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "center_x",
+                    "center_y",
+                    "zoom"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "crop"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "zoom": false
+                  }
+                }
+              }
+            ]
           },
           "type": "object"
         },
@@ -269,237 +274,13 @@
         "description": "Click once by one mode only: node_id (preferred), top-level selector, target selector alias (same shape as phone_type.target; do not mix with top-level selector keys), or x/y. Multiple matches without index return ambiguous_selector with candidates[].node_id.",
         "inputSchema": {
           "additionalProperties": false,
-          "allOf": [
-            {
-              "if": {
-                "required": [
-                  "screenshot_id"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "coord_space": {
-                    "const": "screenshot"
-                  }
-                },
-                "required": [
-                  "coord_space"
-                ]
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "target"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "class": false,
-                  "clickable": false,
-                  "desc": false,
-                  "editable": false,
-                  "hint": false,
-                  "index": false,
-                  "res_id": false,
-                  "text": false,
-                  "text_regex": false,
-                  "within": false
-                }
-              }
-            },
-            {
-              "if": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "within"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "index"
-                    ]
-                  }
-                ]
-              },
-              "then": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "text"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "desc"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "hint"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "text_regex"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "res_id"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "class"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "editable"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "clickable"
-                    ]
-                  }
-                ]
-              }
-            },
-            {
-              "if": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "x"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "y"
-                    ]
-                  }
-                ]
-              },
-              "then": {
-                "required": [
-                  "x",
-                  "y"
-                ]
-              }
-            },
-            {
-              "if": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "coord_space"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "screenshot_id"
-                    ]
-                  }
-                ]
-              },
-              "then": {
-                "required": [
-                  "x",
-                  "y"
-                ]
-              }
-            },
-            {
-              "oneOf": [
-                {
-                  "required": [
-                    "node_id"
-                  ]
-                },
-                {
-                  "required": [
-                    "target"
-                  ]
-                },
-                {
-                  "anyOf": [
-                    {
-                      "required": [
-                        "text"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "desc"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "hint"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "text_regex"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "res_id"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "class"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "editable"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "clickable"
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "required": [
-                    "x",
-                    "y"
-                  ]
-                }
-              ]
-            },
-            {
-              "if": {
-                "properties": {
-                  "long_click": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "long_click"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "double_click": {
-                    "const": false
-                  }
-                }
-              }
-            }
-          ],
+          "if": {
+            "type": "object"
+          },
           "properties": {
             "class": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "clickable": {
@@ -507,7 +288,7 @@
               "type": "boolean"
             },
             "coord_space": {
-              "default": "screen",
+              "description": "With coordinates only. Defaults to screen.",
               "enum": [
                 "screen",
                 "screenshot"
@@ -516,7 +297,7 @@
             },
             "desc": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "double_click": {
@@ -530,7 +311,7 @@
             },
             "hint": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "index": {
@@ -551,8 +332,9 @@
               "type": "integer"
             },
             "res_id": {
+              "description": "Resource id with an optional # prefix.",
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
               "type": "string"
             },
             "return_screenshot": {
@@ -567,7 +349,7 @@
             "screenshot_id": {
               "description": "JPEG id (requires coord_space:\"screenshot\").",
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "settle": {
@@ -624,11 +406,11 @@
                 }
               ],
               "description": "Text or selector. Do not mix with top-level selector keys.",
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "properties": {
                 "class": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "clickable": {
@@ -637,7 +419,7 @@
                 },
                 "desc": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "editable": {
@@ -646,7 +428,7 @@
                 },
                 "hint": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "index": {
@@ -656,13 +438,14 @@
                   "type": "integer"
                 },
                 "res_id": {
+                  "description": "Resource id with an optional # prefix.",
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                   "type": "string"
                 },
                 "text": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "text_regex": {
@@ -716,11 +499,11 @@
                     }
                   ],
                   "description": "Container text, #res_id or selector.",
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                   "properties": {
                     "class": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "clickable": {
@@ -729,7 +512,7 @@
                     },
                     "desc": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "editable": {
@@ -738,17 +521,18 @@
                     },
                     "hint": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "res_id": {
+                      "description": "Resource id with an optional # prefix.",
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                       "type": "string"
                     },
                     "text": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "text_regex": {
@@ -771,7 +555,7 @@
             },
             "text": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "text_regex": {
@@ -825,11 +609,11 @@
                 }
               ],
               "description": "Container text, #res_id or selector.",
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
               "properties": {
                 "class": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "clickable": {
@@ -838,7 +622,7 @@
                 },
                 "desc": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "editable": {
@@ -847,17 +631,18 @@
                 },
                 "hint": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "res_id": {
+                  "description": "Resource id with an optional # prefix.",
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                   "type": "string"
                 },
                 "text": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "text_regex": {
@@ -885,6 +670,235 @@
               "type": "integer"
             }
           },
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "screenshot_id"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "coord_space": {
+                      "const": "screenshot"
+                    }
+                  },
+                  "required": [
+                    "coord_space"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "target"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "class": false,
+                    "clickable": false,
+                    "desc": false,
+                    "editable": false,
+                    "hint": false,
+                    "index": false,
+                    "res_id": false,
+                    "text": false,
+                    "text_regex": false,
+                    "within": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "within"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "index"
+                      ]
+                    }
+                  ]
+                },
+                "then": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "text"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "desc"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "hint"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "text_regex"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "res_id"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "class"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "editable"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "clickable"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "x"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "y"
+                      ]
+                    }
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "x",
+                    "y"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "coord_space"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "screenshot_id"
+                      ]
+                    }
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "x",
+                    "y"
+                  ]
+                }
+              },
+              {
+                "oneOf": [
+                  {
+                    "required": [
+                      "node_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "target"
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "text"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "desc"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "hint"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "text_regex"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "res_id"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "class"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "editable"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "clickable"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "required": [
+                      "x",
+                      "y"
+                    ]
+                  }
+                ]
+              },
+              {
+                "if": {
+                  "properties": {
+                    "long_click": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "long_click"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "double_click": {
+                      "const": false
+                    }
+                  }
+                }
+              }
+            ]
+          },
           "type": "object"
         },
         "name": "phone_click"
@@ -893,42 +907,9 @@
         "description": "Read or replace the phone's clipboard text only when requested. Read briefly takes focus on Android 10+ and refuses sensitive clips. Write overwrites the clipboard and may remain in keyboard history. It does not paste.",
         "inputSchema": {
           "additionalProperties": false,
-          "allOf": [
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "read"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "text": false
-                }
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "write"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "required": [
-                  "text"
-                ]
-              }
-            }
-          ],
+          "if": {
+            "type": "object"
+          },
           "properties": {
             "action": {
               "enum": [
@@ -945,6 +926,44 @@
           "required": [
             "action"
           ],
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "read"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "text": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "write"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "text"
+                  ]
+                }
+              }
+            ]
+          },
           "type": "object"
         },
         "name": "phone_clipboard"
@@ -953,161 +972,9 @@
         "description": "Transfer files between the agent and the phone (needs phone:control, no screen lease). Actions: \"copy\" saves a client-bound file_id (from phone_screenshot, return_screenshot, or POST /files) to \"gallery\" (Pictures/DroidPod, JPEG/PNG/WebP) or \"downloads\" (Download/DroidPod, images/PDF/TXT/CSV); \"write\" saves an inline Base64 file (<= 700 KiB) with unique operation_id for idempotent retries (never overwrites; upload larger files up to 8 MiB via POST /files then copy); \"list\" lists owner-confirmed Android Share Inbox files (location:\"inbox\") or this client's active handles (location:\"handles\"); \"get\" fetches an inbox file or caller handle (inline Base64 <= 700 KiB, or encoding:\"metadata\" + GET /files/{id} for larger files).",
         "inputSchema": {
           "additionalProperties": false,
-          "allOf": [
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "copy"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "required": [
-                  "source",
-                  "destination"
-                ]
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "copy"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "data_base64": false,
-                  "encoding": false,
-                  "file_id": false,
-                  "limit": false,
-                  "location": false,
-                  "mime_type": false,
-                  "query": false,
-                  "sha256": false
-                }
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "write"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "required": [
-                  "filename",
-                  "destination",
-                  "mime_type",
-                  "data_base64",
-                  "operation_id"
-                ]
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "write"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "encoding": false,
-                  "file_id": false,
-                  "limit": false,
-                  "location": false,
-                  "query": false,
-                  "source": false
-                }
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "list"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "data_base64": false,
-                  "destination": false,
-                  "encoding": false,
-                  "file_id": false,
-                  "filename": false,
-                  "mime_type": false,
-                  "operation_id": false,
-                  "sha256": false,
-                  "source": false
-                }
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "get"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "required": [
-                  "file_id"
-                ]
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "get"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "data_base64": false,
-                  "destination": false,
-                  "filename": false,
-                  "limit": false,
-                  "location": false,
-                  "mime_type": false,
-                  "operation_id": false,
-                  "query": false,
-                  "sha256": false,
-                  "source": false
-                }
-              }
-            }
-          ],
+          "if": {
+            "type": "object"
+          },
           "properties": {
             "action": {
               "description": "Operation: copy, write, list, or get.",
@@ -1133,7 +1000,6 @@
               "type": "string"
             },
             "encoding": {
-              "default": "base64",
               "description": "Optional for get: base64 (default, <= 700 KiB) or metadata (use GET /files/{id} for binary download).",
               "enum": [
                 "base64",
@@ -1153,13 +1019,12 @@
               "type": "string"
             },
             "limit": {
-              "default": 20,
+              "description": "For list only. Defaults to 20.",
               "maximum": 50,
               "minimum": 1,
               "type": "integer"
             },
             "location": {
-              "default": "inbox",
               "description": "For list: inbox (owner-confirmed Share Inbox, default) or handles (this client's active handles).",
               "enum": [
                 "inbox",
@@ -1182,7 +1047,7 @@
             "operation_id": {
               "description": "Idempotency key. Required for write, optional for copy.",
               "maxLength": 128,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "query": {
@@ -1202,6 +1067,163 @@
           "required": [
             "action"
           ],
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "copy"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "source",
+                    "destination"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "copy"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "data_base64": false,
+                    "encoding": false,
+                    "file_id": false,
+                    "limit": false,
+                    "location": false,
+                    "mime_type": false,
+                    "query": false,
+                    "sha256": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "write"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "filename",
+                    "destination",
+                    "mime_type",
+                    "data_base64",
+                    "operation_id"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "write"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "encoding": false,
+                    "file_id": false,
+                    "limit": false,
+                    "location": false,
+                    "query": false,
+                    "source": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "list"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "data_base64": false,
+                    "destination": false,
+                    "encoding": false,
+                    "file_id": false,
+                    "filename": false,
+                    "mime_type": false,
+                    "operation_id": false,
+                    "sha256": false,
+                    "source": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "get"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "file_id"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "get"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "data_base64": false,
+                    "destination": false,
+                    "filename": false,
+                    "limit": false,
+                    "location": false,
+                    "mime_type": false,
+                    "operation_id": false,
+                    "query": false,
+                    "sha256": false,
+                    "source": false
+                  }
+                }
+              }
+            ]
+          },
           "type": "object"
         },
         "name": "phone_files"
@@ -1210,56 +1232,9 @@
         "description": "Type Unicode text into focused field, node_id, or target selector (put selector keys inside target, never top-level). Replaces unless append:true. Check value_matches; never resend if submit_sent:true; on no_ime_action click Send.",
         "inputSchema": {
           "additionalProperties": false,
-          "allOf": [
-            {
-              "if": {
-                "required": [
-                  "target"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "node_id": false
-                }
-              }
-            },
-            {
-              "anyOf": [
-                {
-                  "required": [
-                    "text"
-                  ]
-                },
-                {
-                  "properties": {
-                    "submit": {
-                      "const": true
-                    }
-                  },
-                  "required": [
-                    "submit"
-                  ]
-                }
-              ]
-            },
-            {
-              "if": {
-                "properties": {
-                  "append": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "append"
-                ]
-              },
-              "then": {
-                "required": [
-                  "text"
-                ]
-              }
-            }
-          ],
+          "if": {
+            "type": "object"
+          },
           "properties": {
             "append": {
               "default": false,
@@ -1339,11 +1314,11 @@
                 }
               ],
               "description": "Input field text or selector.",
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "properties": {
                 "class": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "clickable": {
@@ -1352,7 +1327,7 @@
                 },
                 "desc": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "editable": {
@@ -1361,7 +1336,7 @@
                 },
                 "hint": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "index": {
@@ -1371,13 +1346,14 @@
                   "type": "integer"
                 },
                 "res_id": {
+                  "description": "Resource id with an optional # prefix.",
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                   "type": "string"
                 },
                 "text": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "text_regex": {
@@ -1431,11 +1407,11 @@
                     }
                   ],
                   "description": "Container text, #res_id or selector.",
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                   "properties": {
                     "class": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "clickable": {
@@ -1444,7 +1420,7 @@
                     },
                     "desc": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "editable": {
@@ -1453,17 +1429,18 @@
                     },
                     "hint": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "res_id": {
+                      "description": "Resource id with an optional # prefix.",
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                       "type": "string"
                     },
                     "text": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "text_regex": {
@@ -1489,6 +1466,58 @@
               "type": "string"
             }
           },
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "target"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "node_id": false
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "required": [
+                      "text"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "submit": {
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "submit"
+                    ]
+                  }
+                ]
+              },
+              {
+                "if": {
+                  "properties": {
+                    "append": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "append"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "text"
+                  ]
+                }
+              }
+            ]
+          },
           "type": "object"
         },
         "name": "phone_type"
@@ -1497,114 +1526,12 @@
         "description": "Scroll by direction (optionally node_id or until_text -> found/match.node_id) OR swipe by x1,y1,x2,y2 — do not mix modes.",
         "inputSchema": {
           "additionalProperties": false,
-          "allOf": [
-            {
-              "if": {
-                "required": [
-                  "screenshot_id"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "coord_space": {
-                    "const": "screenshot"
-                  }
-                },
-                "required": [
-                  "coord_space"
-                ]
-              }
-            },
-            {
-              "if": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "x1"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "x2"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "y1"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "y2"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "coord_space"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "screenshot_id"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "duration_ms"
-                    ]
-                  }
-                ]
-              },
-              "then": {
-                "required": [
-                  "x1",
-                  "y1",
-                  "x2",
-                  "y2"
-                ]
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "x1"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "direction": false,
-                  "exact": false,
-                  "max_scrolls": false,
-                  "node_id": false,
-                  "until_text": false
-                }
-              }
-            },
-            {
-              "if": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "max_scrolls"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "exact"
-                    ]
-                  }
-                ]
-              },
-              "then": {
-                "required": [
-                  "until_text"
-                ]
-              }
-            }
-          ],
+          "if": {
+            "type": "object"
+          },
           "properties": {
             "coord_space": {
-              "default": "screen",
+              "description": "With coordinates only. Defaults to screen.",
               "enum": [
                 "screen",
                 "screenshot"
@@ -1612,7 +1539,7 @@
               "type": "string"
             },
             "direction": {
-              "default": "down",
+              "description": "Directional scroll only. Defaults to down.",
               "enum": [
                 "down",
                 "up",
@@ -1622,19 +1549,17 @@
               "type": "string"
             },
             "duration_ms": {
-              "default": 300,
+              "description": "Coordinate swipe only. Defaults to 300 ms.",
               "maximum": 3000,
               "minimum": 50,
               "type": "integer"
             },
             "exact": {
-              "default": false,
-              "description": "Requires until_text.",
+              "description": "Requires until_text. Defaults to false.",
               "type": "boolean"
             },
             "max_scrolls": {
-              "default": 8,
-              "description": "With until_text only.",
+              "description": "With until_text only. Defaults to 8.",
               "maximum": 25,
               "minimum": 1,
               "type": "integer"
@@ -1652,7 +1577,7 @@
             "screenshot_id": {
               "description": "JPEG id (requires coord_space:\"screenshot\").",
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "settle": {
@@ -1667,7 +1592,7 @@
             "until_text": {
               "description": "Scroll until visible (ignores input fields).",
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "x1": {
@@ -1695,6 +1620,113 @@
               "type": "integer"
             }
           },
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "screenshot_id"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "coord_space": {
+                      "const": "screenshot"
+                    }
+                  },
+                  "required": [
+                    "coord_space"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "x1"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "x2"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "y1"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "y2"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "coord_space"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "screenshot_id"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "duration_ms"
+                      ]
+                    }
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "x1",
+                    "y1",
+                    "x2",
+                    "y2"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "x1"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "direction": false,
+                    "exact": false,
+                    "max_scrolls": false,
+                    "node_id": false,
+                    "until_text": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "max_scrolls"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "exact"
+                      ]
+                    }
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "until_text"
+                  ]
+                }
+              }
+            ]
+          },
           "type": "object"
         },
         "name": "phone_scroll"
@@ -1703,142 +1735,12 @@
         "description": "Drag from one start (from_node_id, from selector, or x1/y1) to one end (to_node_id, to selector, or x2/y2). Default hold_ms:500 for long-press drags; hold_ms:0 for sliders/canvases.",
         "inputSchema": {
           "additionalProperties": false,
-          "allOf": [
-            {
-              "if": {
-                "required": [
-                  "screenshot_id"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "coord_space": {
-                    "const": "screenshot"
-                  }
-                },
-                "required": [
-                  "coord_space"
-                ]
-              }
-            },
-            {
-              "if": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "x1"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "y1"
-                    ]
-                  }
-                ]
-              },
-              "then": {
-                "required": [
-                  "x1",
-                  "y1"
-                ]
-              }
-            },
-            {
-              "oneOf": [
-                {
-                  "required": [
-                    "from_node_id"
-                  ]
-                },
-                {
-                  "required": [
-                    "from"
-                  ]
-                },
-                {
-                  "required": [
-                    "x1",
-                    "y1"
-                  ]
-                }
-              ]
-            },
-            {
-              "if": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "x2"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "y2"
-                    ]
-                  }
-                ]
-              },
-              "then": {
-                "required": [
-                  "x2",
-                  "y2"
-                ]
-              }
-            },
-            {
-              "oneOf": [
-                {
-                  "required": [
-                    "to_node_id"
-                  ]
-                },
-                {
-                  "required": [
-                    "to"
-                  ]
-                },
-                {
-                  "required": [
-                    "x2",
-                    "y2"
-                  ]
-                }
-              ]
-            },
-            {
-              "if": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "coord_space"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "screenshot_id"
-                    ]
-                  }
-                ]
-              },
-              "then": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "x1"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "x2"
-                    ]
-                  }
-                ]
-              }
-            }
-          ],
+          "if": {
+            "type": "object"
+          },
           "properties": {
             "coord_space": {
-              "default": "screen",
+              "description": "With coordinates only. Defaults to screen.",
               "enum": [
                 "screen",
                 "screenshot"
@@ -1896,11 +1798,11 @@
                 }
               ],
               "description": "Start text or selector.",
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "properties": {
                 "class": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "clickable": {
@@ -1909,7 +1811,7 @@
                 },
                 "desc": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "editable": {
@@ -1918,7 +1820,7 @@
                 },
                 "hint": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "index": {
@@ -1928,13 +1830,14 @@
                   "type": "integer"
                 },
                 "res_id": {
+                  "description": "Resource id with an optional # prefix.",
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                   "type": "string"
                 },
                 "text": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "text_regex": {
@@ -1988,11 +1891,11 @@
                     }
                   ],
                   "description": "Container text, #res_id or selector.",
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                   "properties": {
                     "class": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "clickable": {
@@ -2001,7 +1904,7 @@
                     },
                     "desc": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "editable": {
@@ -2010,17 +1913,18 @@
                     },
                     "hint": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "res_id": {
+                      "description": "Resource id with an optional # prefix.",
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                       "type": "string"
                     },
                     "text": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "text_regex": {
@@ -2065,7 +1969,7 @@
             "screenshot_id": {
               "description": "JPEG id (requires coord_space:\"screenshot\").",
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "settle": {
@@ -2122,11 +2026,11 @@
                 }
               ],
               "description": "End text or selector.",
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "properties": {
                 "class": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "clickable": {
@@ -2135,7 +2039,7 @@
                 },
                 "desc": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "editable": {
@@ -2144,7 +2048,7 @@
                 },
                 "hint": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "index": {
@@ -2154,13 +2058,14 @@
                   "type": "integer"
                 },
                 "res_id": {
+                  "description": "Resource id with an optional # prefix.",
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                   "type": "string"
                 },
                 "text": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "text_regex": {
@@ -2214,11 +2119,11 @@
                     }
                   ],
                   "description": "Container text, #res_id or selector.",
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                   "properties": {
                     "class": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "clickable": {
@@ -2227,7 +2132,7 @@
                     },
                     "desc": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "editable": {
@@ -2236,17 +2141,18 @@
                     },
                     "hint": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "res_id": {
+                      "description": "Resource id with an optional # prefix.",
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                       "type": "string"
                     },
                     "text": {
                       "minLength": 1,
-                      "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                      "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                       "type": "string"
                     },
                     "text_regex": {
@@ -2298,6 +2204,141 @@
               "type": "integer"
             }
           },
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "screenshot_id"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "coord_space": {
+                      "const": "screenshot"
+                    }
+                  },
+                  "required": [
+                    "coord_space"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "x1"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "y1"
+                      ]
+                    }
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "x1",
+                    "y1"
+                  ]
+                }
+              },
+              {
+                "oneOf": [
+                  {
+                    "required": [
+                      "from_node_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "from"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "x1",
+                      "y1"
+                    ]
+                  }
+                ]
+              },
+              {
+                "if": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "x2"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "y2"
+                      ]
+                    }
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "x2",
+                    "y2"
+                  ]
+                }
+              },
+              {
+                "oneOf": [
+                  {
+                    "required": [
+                      "to_node_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "to"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "x2",
+                      "y2"
+                    ]
+                  }
+                ]
+              },
+              {
+                "if": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "coord_space"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "screenshot_id"
+                      ]
+                    }
+                  ]
+                },
+                "then": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "x1"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "x2"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
           "type": "object"
         },
         "name": "phone_drag"
@@ -2306,70 +2347,9 @@
         "description": "Two-finger pinch zoom (>1 zooms in, <1 zooms out; cannot be 1.0). Centers on node_id, center_x/center_y, or usable screen center.",
         "inputSchema": {
           "additionalProperties": false,
-          "allOf": [
-            {
-              "if": {
-                "required": [
-                  "screenshot_id"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "coord_space": {
-                    "const": "screenshot"
-                  }
-                },
-                "required": [
-                  "coord_space"
-                ]
-              }
-            },
-            {
-              "if": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "center_x"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "center_y"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "coord_space"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "screenshot_id"
-                    ]
-                  }
-                ]
-              },
-              "then": {
-                "required": [
-                  "center_x",
-                  "center_y"
-                ]
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "node_id"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "center_x": false,
-                  "center_y": false
-                }
-              }
-            }
-          ],
+          "if": {
+            "type": "object"
+          },
           "properties": {
             "center_x": {
               "description": "Pixel inside the selected viewport.",
@@ -2384,7 +2364,7 @@
               "type": "integer"
             },
             "coord_space": {
-              "default": "screen",
+              "description": "With coordinates only. Defaults to screen.",
               "enum": [
                 "screen",
                 "screenshot"
@@ -2424,7 +2404,7 @@
             "screenshot_id": {
               "description": "JPEG id (requires coord_space:\"screenshot\").",
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "settle": {
@@ -2440,6 +2420,72 @@
           "required": [
             "scale"
           ],
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "screenshot_id"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "coord_space": {
+                      "const": "screenshot"
+                    }
+                  },
+                  "required": [
+                    "coord_space"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "center_x"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "center_y"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "coord_space"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "screenshot_id"
+                      ]
+                    }
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "center_x",
+                    "center_y"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "node_id"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "center_x": false,
+                    "center_y": false
+                  }
+                }
+              }
+            ]
+          },
           "type": "object"
         },
         "name": "phone_pinch"
@@ -2448,27 +2494,9 @@
         "description": "Send special key (Android 13+; on Android 9–12 enter and backspace only): editor keys need an active non-password editor; dpad_* navigates editor or app focus. Refused on passwords/guards. On Android 9–12, backspace answers sent_count as the number of code points removed, 0 when nothing is before the cursor, and caret_restored: false if the text was removed but the cursor could not be moved back; a field with text and no usable cursor answers unknown_selection.",
         "inputSchema": {
           "additionalProperties": false,
-          "allOf": [
-            {
-              "if": {
-                "properties": {
-                  "key": {
-                    "const": "select_all"
-                  }
-                },
-                "required": [
-                  "key"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "repeat": {
-                    "const": 1
-                  }
-                }
-              }
-            }
-          ],
+          "if": {
+            "type": "object"
+          },
           "properties": {
             "key": {
               "enum": [
@@ -2514,6 +2542,29 @@
           "required": [
             "key"
           ],
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "select_all"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "repeat": {
+                      "const": 1
+                    }
+                  }
+                }
+              }
+            ]
+          },
           "type": "object"
         },
         "name": "phone_key"
@@ -2522,125 +2573,13 @@
         "description": "Wait up to timeout_ms until all conditions hold (text, text_gone, package, or selector keys). When editable is omitted, plain text ignores input fields unless hint/res_id/class is given; editable:true matches fields and editable:false excludes them. text_gone is always a separate whole-screen non-input check. Timeout returns matched:false.",
         "inputSchema": {
           "additionalProperties": false,
-          "allOf": [
-            {
-              "if": {
-                "required": [
-                  "within"
-                ]
-              },
-              "then": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "text"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "desc"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "hint"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "text_regex"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "res_id"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "class"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "editable"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "clickable"
-                    ]
-                  }
-                ]
-              }
-            },
-            {
-              "anyOf": [
-                {
-                  "anyOf": [
-                    {
-                      "required": [
-                        "text"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "desc"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "hint"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "text_regex"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "res_id"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "class"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "editable"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "clickable"
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "anyOf": [
-                    {
-                      "required": [
-                        "text_gone"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "package"
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ],
+          "if": {
+            "type": "object"
+          },
           "properties": {
             "class": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "clickable": {
@@ -2649,7 +2588,7 @@
             },
             "desc": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "editable": {
@@ -2662,17 +2601,18 @@
             },
             "hint": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "package": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "res_id": {
+              "description": "Resource id with an optional # prefix.",
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
               "type": "string"
             },
             "return_tree": {
@@ -2690,12 +2630,12 @@
             },
             "text": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "text_gone": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "text_regex": {
@@ -2756,11 +2696,11 @@
                 }
               ],
               "description": "Container text, #res_id or selector.",
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
               "properties": {
                 "class": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "clickable": {
@@ -2769,7 +2709,7 @@
                 },
                 "desc": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "editable": {
@@ -2778,17 +2718,18 @@
                 },
                 "hint": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "res_id": {
+                  "description": "Resource id with an optional # prefix.",
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                   "type": "string"
                 },
                 "text": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "text_regex": {
@@ -2803,6 +2744,123 @@
                 "object"
               ]
             }
+          },
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "within"
+                  ]
+                },
+                "then": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "text"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "desc"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "hint"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "text_regex"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "res_id"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "class"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "editable"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "clickable"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "text"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "desc"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "hint"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "text_regex"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "res_id"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "class"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "editable"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "clickable"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "text_gone"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "package"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
           },
           "type": "object"
         },
@@ -2867,7 +2925,7 @@
           "properties": {
             "app": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "return_tree": {
@@ -2902,20 +2960,9 @@
         "description": "Open http(s) URL and return the settled tree. If the link ends in an app, pass wait_package: it may pass through a browser first, and the call then waits for that app (launched), so no phone_wait or phone_get_tree is needed after it. App schemes need allow_deep_link:true; intent:/file:/content: and DroidPod's own host are refused.",
         "inputSchema": {
           "additionalProperties": false,
-          "allOf": [
-            {
-              "if": {
-                "required": [
-                  "timeout_ms"
-                ]
-              },
-              "then": {
-                "required": [
-                  "wait_package"
-                ]
-              }
-            }
-          ],
+          "if": {
+            "type": "object"
+          },
           "properties": {
             "allow_deep_link": {
               "default": false,
@@ -2935,27 +2982,42 @@
               "type": "string"
             },
             "timeout_ms": {
-              "default": 8000,
-              "description": "Foreground wait in ms. Zero checks immediately. Requires wait_package.",
+              "description": "Requires wait_package. Defaults to 8000 ms. Zero checks immediately.",
               "maximum": 10000,
               "minimum": 0,
               "type": "integer"
             },
             "url": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "wait_package": {
               "description": "Package of the app the link should end in.",
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             }
           },
           "required": [
             "url"
           ],
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "timeout_ms"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "wait_package"
+                  ]
+                }
+              }
+            ]
+          },
           "type": "object"
         },
         "name": "phone_open_url"
@@ -3008,12 +3070,12 @@
             "operation_id": {
               "description": "Idempotency key.",
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "reply_key": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             }
           },
@@ -3029,20 +3091,9 @@
         "description": "Scroll and merge a list in one call -> items[], count, scrolls, reached_end, stopped_by, truncated. Stops on app_changed, guards, limits, or stop conditions.",
         "inputSchema": {
           "additionalProperties": false,
-          "allOf": [
-            {
-              "if": {
-                "required": [
-                  "exact"
-                ]
-              },
-              "then": {
-                "required": [
-                  "stop_on_text"
-                ]
-              }
-            }
-          ],
+          "if": {
+            "type": "object"
+          },
           "properties": {
             "direction": {
               "default": "down",
@@ -3053,8 +3104,7 @@
               "type": "string"
             },
             "exact": {
-              "default": false,
-              "description": "Requires stop_on_text.",
+              "description": "Requires stop_on_text. Defaults to false.",
               "type": "boolean"
             },
             "group_selector": {
@@ -3102,11 +3152,11 @@
                 }
               ],
               "description": "Section header text, #res_id or selector.",
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
               "properties": {
                 "class": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "clickable": {
@@ -3115,7 +3165,7 @@
                 },
                 "desc": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "editable": {
@@ -3124,17 +3174,18 @@
                 },
                 "hint": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "res_id": {
+                  "description": "Resource id with an optional # prefix.",
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                   "type": "string"
                 },
                 "text": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "text_regex": {
@@ -3150,8 +3201,9 @@
               ]
             },
             "item_res_id": {
+              "description": "Resource id with an optional # prefix.",
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
               "type": "string"
             },
             "max_items": {
@@ -3182,7 +3234,7 @@
             },
             "stop_on_text": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "stop_regex": {
@@ -3236,11 +3288,11 @@
                 }
               ],
               "description": "Container text, #res_id or selector.",
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
               "properties": {
                 "class": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "clickable": {
@@ -3249,7 +3301,7 @@
                 },
                 "desc": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "editable": {
@@ -3258,17 +3310,18 @@
                 },
                 "hint": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "res_id": {
+                  "description": "Resource id with an optional # prefix.",
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^#\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]|#[\\s\\S]*#",
                   "type": "string"
                 },
                 "text": {
                   "minLength": 1,
-                  "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+                  "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
                   "type": "string"
                 },
                 "text_regex": {
@@ -3283,6 +3336,22 @@
                 "object"
               ]
             }
+          },
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "exact"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "stop_on_text"
+                  ]
+                }
+              }
+            ]
           },
           "type": "object"
         },
@@ -3304,7 +3373,7 @@
           "properties": {
             "approval_id": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "args": {
@@ -3341,7 +3410,7 @@
           "properties": {
             "approval_id": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "args": {
@@ -3372,117 +3441,9 @@
         "description": "Manage saved scripts (list, get, save, delete). save/delete need phone:control and owner approval unless policy is full. Name: ^[a-z0-9][a-z0-9_-]{0,63}$.",
         "inputSchema": {
           "additionalProperties": false,
-          "allOf": [
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "list"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "approval_id": false,
-                  "code": false,
-                  "description": false,
-                  "name": false
-                }
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "get"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "required": [
-                  "name"
-                ]
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "get"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "approval_id": false,
-                  "code": false,
-                  "description": false
-                }
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "save"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "required": [
-                  "name",
-                  "code"
-                ]
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "delete"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "required": [
-                  "name"
-                ]
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "action": {
-                    "const": "delete"
-                  }
-                },
-                "required": [
-                  "action"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "code": false,
-                  "description": false
-                }
-              }
-            }
-          ],
+          "if": {
+            "type": "object"
+          },
           "properties": {
             "action": {
               "enum": [
@@ -3495,7 +3456,7 @@
             },
             "approval_id": {
               "minLength": 1,
-              "pattern": "[^\u0000-    -‍\u2028\u2029  ⁠　﻿]",
+              "pattern": "[^\\x00-\\x20   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "code": {
@@ -3518,6 +3479,119 @@
           "required": [
             "action"
           ],
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "list"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "approval_id": false,
+                    "code": false,
+                    "description": false,
+                    "name": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "get"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "name"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "get"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "approval_id": false,
+                    "code": false,
+                    "description": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "save"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "name",
+                    "code"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "delete"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "name"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "delete"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "code": false,
+                    "description": false
+                  }
+                }
+              }
+            ]
+          },
           "type": "object"
         },
         "name": "phone_scripts"

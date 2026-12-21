@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -305,18 +306,25 @@ func TestScriptErgonomicsAndValidationParity(t *testing.T) {
 func TestMCPResourcesListReadAndErrors(t *testing.T) {
 	app := newApp(t.TempDir(), "http://127.0.0.1:1/rpc", "secret")
 
-	// initialize advertises resources capability and routes to skill + resources.
+	// Clients can discover resources without receiving upgrade instructions.
 	initResp := app.handleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize"})
 	initRes := initResp["result"].(map[string]any)
 	caps := initRes["capabilities"].(map[string]any)
 	if _, ok := caps["resources"].(map[string]any); !ok {
 		t.Fatalf("initialize missing resources capability: %v", caps)
 	}
-	inst := initRes["instructions"].(string)
-	for _, want := range []string{"Omit unused options", "tools/list", "migration", "droidpod` skill", "droidpod://guide", "droidpod://script-api"} {
-		if !strings.Contains(inst, want) {
-			t.Errorf("instructions missing %q: %s", want, inst)
+	if inst := initRes["instructions"].(string); strings.Contains(inst, "droidpod://") || strings.Contains(inst, "Omit unused options") {
+		t.Errorf("initialize should only contain basic usage: %s", inst)
+	}
+	for _, method := range []string{"initialize", "tools/list", "resources/list"} {
+		resp := app.handleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": method})
+		raw, err := json.Marshal(resp)
+		if err != nil || strings.Contains(strings.ToLower(string(raw)), "migration") {
+			t.Errorf("%s should not advertise migration advice (marshal error %v)", method, err)
 		}
+	}
+	if strings.Contains(guideResourceText, "## Input migration") {
+		t.Error("the installed skill should not include the migration appendix")
 	}
 
 	// resources/list returns guide and script-api for both read-only and full callers.
@@ -338,10 +346,9 @@ func TestMCPResourcesListReadAndErrors(t *testing.T) {
 				t.Fatalf("read %s unexpected contents: %v", uri, readResp)
 			}
 			body := contents[0]["text"].(string)
-			if !strings.Contains(r["description"].(string), "migration") ||
-				!strings.Contains(body, "migration") || !strings.Contains(body, "undefined") ||
+			if !strings.Contains(body, "migration") || !strings.Contains(body, "undefined") ||
 				!strings.Contains(body, "timeout_ms") {
-				t.Errorf("%s must advertise and explain input migration", uri)
+				t.Errorf("%s must explain input migration on request", uri)
 			}
 		}
 	}
@@ -377,7 +384,7 @@ func TestMCPResourcesListReadAndErrors(t *testing.T) {
 		t.Errorf("script status().resources = %v", scriptSt)
 	}
 	for code, want := range map[string]string{
-		"invalid_args":        "droidpod://guide",
+		"invalid_args":        "tools/list",
 		"script_error":        "droidpod://script-api",
 		"script_syntax_error": "droidpod://script-api",
 	} {

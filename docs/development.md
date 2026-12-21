@@ -92,7 +92,10 @@ documents a value and leaves the instance unchanged.
    defaults (`read` uses JSON and `wait` skips the tree). Verify refusal before
    effects. Refresh the [recording and examples](../contract/README.md), review
    the diff with an independent schema validator and update the tool and script
-   guides. Document a migration for previously accepted calls.
+   guides. Keep migration examples in documentation and resources that callers
+   request. Give a rejected call a correction specific to the failed option.
+   Keep upgrade instructions out of initialization, discovery, the installed
+   skill and successful responses.
 
 ### Request timeouts and tool deadlines
 

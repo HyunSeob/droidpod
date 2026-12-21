@@ -151,7 +151,17 @@ func checkObject(ctx string, m, s map[string]any) string {
 		}
 	}
 	for k, v := range m {
-		if msg := checkProperty(ctx+"."+k, k, v, props[k].(map[string]any)); msg != "" {
+		path := ctx + "." + k
+		if msg := checkProperty(path, k, v, props[k].(map[string]any)); msg != "" {
+			if v == nil && !slices.Contains(required, k) {
+				switch path {
+				case "phone_script.timeout_ms", "phone_run_script.timeout_ms":
+					return path + " does not accept null. Omit it to run without a deadline."
+				case "phone_script.args", "phone_run_script.args":
+					return msg + " Omit args for an empty object. Null is allowed inside args."
+				}
+				msg += " If unused, omit this key instead of sending null."
+			}
 			return msg
 		}
 	}

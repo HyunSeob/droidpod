@@ -5,13 +5,11 @@ import "math"
 // mcpInstructions is sent once at initialize; keep it within 150 words.
 const mcpInstructions = "DroidPod drives a real Android phone. " +
 	"Inputs return `outcome`: `sent` (once), `not_sent` (fix `error_code`/`hint`, retry) or `unknown` (check screen or `phone_status.last_actions`, never blindly resend). " +
-	"Omit unused options, including nested keys. Only script `args` contents allow null. Check `tools/list` for limits. " +
 	"Trees list `[node_id] Class \"text\" #res_id flags [l,t,r,b]`; inputs already return the settled tree (`return_tree:false` skips it; `settle:\"fast\"|\"none\"` speeds up rapid steps). " +
 	"`node_id` is valid only for the latest tree (`stale_node` otherwise). " +
 	"Selectors use `{text,desc,hint,text_regex,res_id,class,editable,clickable,within,index}` (nested under `target` in `phone_type`, optional `target` alias in `phone_click`); unknown/conflicting args fail with `invalid_args`. " +
 	"Prefer `phone_wait` over polling, `phone_read_list` for lists, `phone_reply_notification` with a unique `operation_id`, and `phone_script`/`phone_run_script` for multi-step flows (on `approval_url`, share link and retry with `approval_id`). " +
-	"Once done with the screen, call `phone_release`. " +
-	"For migration and workflows, read `droidpod://guide` and `droidpod://script-api` or load the `droidpod` skill."
+	"Once done with the screen, call `phone_release`."
 
 type toolSpec struct {
 	action   string
@@ -172,7 +170,7 @@ var scriptArgsProp = map[string]any{
 	"type": "object", "additionalProperties": true, "default": map[string]any{},
 	"description": "Frozen global `args`. Arbitrary JSON values, including null.",
 }
-var scriptTimeoutProp = integer(1, maxScriptTimeoutMS, "Positive milliseconds for the whole run. Omit timeout_ms for no deadline. Zero and null are invalid.")
+var scriptTimeoutProp = integer(1, maxScriptTimeoutMS, "Positive milliseconds for the whole run. Omit timeout_ms for no deadline.")
 var scriptNameProp = map[string]any{"type": "string", "pattern": scriptNamePattern.String()}
 var scriptCodeProp = map[string]any{"type": "string", "minLength": 1, "pattern": codePattern, "maxLength": maxScriptCodeBytes, "description": "Non-blank JS body (<= 32 KiB UTF-8)."}
 var fileIDProp = map[string]any{"type": "string", "pattern": fileIDPattern, "description": "A file_id from the phone."}
@@ -470,7 +468,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_script",
-		"description": "Run sync JS (ES5.1+, no async) in one call; `return` sets result. Globals: status, read (unwrapped JSON nodes[].node_id), find, readField, click, type (selector in target), scroll, drag, pinch, key, wait (return_tree:false; throws wait_timeout), globalAction, openApp, openUrl, apps, notifications, replyNotification, readList, sleep, log/console.log, output, args. Pass settle:\"fast\"|\"none\" for faster steps. Non-fatal errors throw catchable Error; timeout, pause, unknown outcome, owner stop, and guards abort immediately. `outcome` tracks inputs only (not_sent on read-only success). On approval_url, share link and retry with approval_id. Use plain JS options. Stop if a target value is undefined. See droidpod://script-api for migration and examples.",
+		"description": "Run sync JS (ES5.1+, no async) in one call; `return` sets result. Globals: status, read (unwrapped JSON nodes[].node_id), find, readField, click, type (selector in target), scroll, drag, pinch, key, wait (return_tree:false; throws wait_timeout), globalAction, openApp, openUrl, apps, notifications, replyNotification, readList, sleep, log/console.log, output, args. Pass settle:\"fast\"|\"none\" for faster steps. Non-fatal errors throw catchable Error; timeout, pause, unknown outcome, owner stop, and guards abort immediately. `outcome` tracks inputs only (not_sent on read-only success). On approval_url, share link and retry with approval_id. Use plain JS options. Stop if a target value is undefined.",
 		"inputSchema": schema([]string{"code"}, map[string]any{
 			"code":        scriptCodeProp,
 			"args":        scriptArgsProp,
@@ -480,7 +478,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_run_script",
-		"description": "Run saved script by name (same API/result as phone_script). On invalid_args, check earlier steps before retrying. See droidpod://script-api for migration. Unapproved/disabled scripts return approval_url; retry with approval_id.",
+		"description": "Run saved script by name (same API/result as phone_script). On invalid_args, check earlier steps before retrying. Unapproved/disabled scripts return approval_url; retry with approval_id.",
 		"inputSchema": schema([]string{"name"}, map[string]any{
 			"name":        scriptNameProp,
 			"args":        scriptArgsProp,

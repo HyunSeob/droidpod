@@ -276,7 +276,11 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 				"this connection was approved for " + scopeRead + " only, so it cannot use " + name})
 		}
 		if hasArgs && !okArgs {
-			return errorResult(id, spec.mutating, &phoneError{outcomeNotSent, "invalid_args", "arguments must be an object."})
+			msg := "arguments must be an object."
+			if rawArgs == nil {
+				msg += " For a call without options, omit arguments or send {}."
+			}
+			return errorResult(id, spec.mutating, &phoneError{outcomeNotSent, "invalid_args", msg})
 		}
 		if !hasCaller {
 			caller = rpcCaller{}

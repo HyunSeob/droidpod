@@ -3367,7 +3367,7 @@
         "name": "phone_update"
       },
       {
-        "description": "Run sync JS (ES5.1+, no async) in one call; `return` sets result. Globals: status, read (unwrapped JSON nodes[].node_id), find, readField, click, type (selector in target), scroll, drag, pinch, key, wait (return_tree:false; throws wait_timeout), globalAction, openApp, openUrl, apps, notifications, replyNotification, readList, sleep, log/console.log, output, args. Pass settle:\"fast\"|\"none\" for faster steps. Non-fatal errors throw catchable Error; timeout, pause, unknown outcome, owner stop, and guards abort immediately. `outcome` tracks inputs only (not_sent on read-only success). On approval_url, share link and retry with approval_id. Use plain JS options. Stop if a target value is undefined. See droidpod://script-api for migration and examples.",
+        "description": "Run sync JS (ES5.1+, no async) in one call; `return` sets result. Globals: status, read (unwrapped JSON nodes[].node_id), find, readField, click, type (selector in target), scroll, drag, pinch, key, wait (return_tree:false; throws wait_timeout), globalAction, openApp, openUrl, apps, notifications, replyNotification, readList, sleep, log/console.log, output, args. Pass settle:\"fast\"|\"none\" for faster steps. Non-fatal errors throw catchable Error; timeout, pause, unknown outcome, owner stop, and guards abort immediately. `outcome` tracks inputs only (not_sent on read-only success). On approval_url, share link and retry with approval_id. Use plain JS options. Stop if a target value is undefined.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -3390,7 +3390,7 @@
               "type": "string"
             },
             "timeout_ms": {
-              "description": "Positive milliseconds for the whole run. Omit timeout_ms for no deadline. Zero and null are invalid.",
+              "description": "Positive milliseconds for the whole run. Omit timeout_ms for no deadline.",
               "maximum": 9223372036854,
               "minimum": 1,
               "type": "integer"
@@ -3404,7 +3404,7 @@
         "name": "phone_script"
       },
       {
-        "description": "Run saved script by name (same API/result as phone_script). On invalid_args, check earlier steps before retrying. See droidpod://script-api for migration. Unapproved/disabled scripts return approval_url; retry with approval_id.",
+        "description": "Run saved script by name (same API/result as phone_script). On invalid_args, check earlier steps before retrying. Unapproved/disabled scripts return approval_url; retry with approval_id.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -3424,7 +3424,7 @@
               "type": "string"
             },
             "timeout_ms": {
-              "description": "Positive milliseconds for the whole run. Omit timeout_ms for no deadline. Zero and null are invalid.",
+              "description": "Positive milliseconds for the whole run. Omit timeout_ms for no deadline.",
               "maximum": 9223372036854,
               "minimum": 1,
               "type": "integer"

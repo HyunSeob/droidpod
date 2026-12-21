@@ -68,7 +68,7 @@ var errorHints = map[string]string{
 	"update_not_official":            "Nothing was installed. This copy does not come from the official releases, so the user has to update it the way they installed it.",
 	"paused":                         "DroidPod is paused on the phone. Ask the user to tap Resume in the DroidPod app.",
 	"screenshot_consent":             "On Android 10 and older, screenshots need the user's consent in the DroidPod app. Ask the user to open DroidPod on the phone and tap Enable screenshots, then retry. While that consent dialog is showing, remote reads and inputs are refused (protected_ui) until the user answers it.",
-	"invalid_args":                   "Nothing was sent. Check tools/list for allowed options and ranges. Omit unused keys instead of sending null. See droidpod://guide or droidpod://script-api for migration.",
+	"invalid_args":                   "Nothing was sent. Check tools/list for allowed options and ranges.",
 	"wait_timeout":                   "The condition did not hold within timeout_ms. Check the screen or screen_summary for dialogs or an unexpected screen.",
 }
 

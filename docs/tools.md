@@ -60,8 +60,9 @@ done button instead. Every other key answers `unsupported` with the Android vers
 
 ## Arguments and migration
 
-After updating DroidPod, refresh the client's tool list. If a client caches
-definitions, reconnect. The phone serves the migration examples in
+If a previously valid call fails with `invalid_args`, check the named option
+and refresh `tools/list`. Reconnect if your client caches tool definitions.
+Request migration examples through `resources/read` with
 `droidpod://guide` and `droidpod://script-api`. Clients without resource
 support can use this section and the [script guide](../tsfunnel/guides/script-api.md#options-and-migration).
 

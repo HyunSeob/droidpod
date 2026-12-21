@@ -151,6 +151,12 @@ func TestMalformedCallsNeverDispatch(t *testing.T) {
 	for name := range toolActions {
 		for _, args := range []any{nil, false, 0, "", []any{}, map[string]any{"extra": nil}} {
 			resp := app.handleRPC(ctx, map[string]any{"id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+			if args == nil {
+				body, _ := json.Marshal(resp)
+				if !strings.Contains(string(body), "omit arguments or send {}") {
+					t.Errorf("%s missing correction for arguments:null", name)
+				}
+			}
 			if resp["result"].(map[string]any)["isError"] != true {
 				t.Errorf("%s(%v): %v", name, args, resp)
 			}
@@ -312,28 +318,38 @@ func TestScriptPlainOptions(t *testing.T) {
 }
 
 // Some clients expose tool descriptions and errors but no MCP resources.
-func TestMigrationWithoutResources(t *testing.T) {
+func TestInputCorrectionsWithoutResources(t *testing.T) {
 	app, bridge := newScriptApp(t, nil)
-	for _, tool := range mcpTools {
-		name := tool["name"].(string)
-		if name != "phone_script" && name != "phone_run_script" {
-			continue
-		}
-		props := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
-		desc := props["timeout_ms"].(map[string]any)["description"].(string)
-		if !strings.Contains(desc, "Omit timeout_ms") || !strings.Contains(tool["description"].(string), "droidpod://script-api") {
-			t.Errorf("%s lacks migration guidance", name)
-		}
-		args := maps.Clone(inputExamples(t).Valid[name][0])
-		args["timeout_ms"] = nil
-		msg, failed := callTool(t, app, withCaller(context.Background(), fullCaller), name, args)
+	ctx := withCaller(context.Background(), fullCaller)
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"phone_script", map[string]any{"code": "return 1", "timeout_ms": nil}, "timeout_ms does not accept null. Omit it to run without a deadline."},
+		{"phone_run_script", map[string]any{"name": "sync", "timeout_ms": nil}, "timeout_ms does not accept null. Omit it to run without a deadline."},
+		{"phone_script", map[string]any{"code": "return 1", "args": nil}, "Omit args for an empty object."},
+		{"phone_wait", map[string]any{"text": "Ready", "timeout_ms": nil}, "timeout_ms must be an integer. If unused, omit this key"},
+		{"phone_click", map[string]any{"target": map[string]any{"text": "Next", "index": nil}}, "target.index must be an integer. If unused, omit this key"},
+		{"phone_script", map[string]any{"code": nil}, "code must be a string."},
+		{"phone_script", map[string]any{"code": "return 1", "timeout_ms": 0}, "integer range 1 to"},
+		{"phone_status", map[string]any{"extra": true}, "Unknown argument"},
+	} {
+		msg, failed := callTool(t, app, ctx, tc.name, tc.args)
 		reply := decode(t, msg)
 		hint, _ := reply["hint"].(string)
-		if !failed || !strings.Contains(msg, "timeout_ms") || !strings.Contains(hint, "Omit unused keys") || !strings.Contains(hint, "tools/list") {
-			t.Fatalf("%s: %s", name, msg)
+		if !failed || reply["error_code"] != "invalid_args" || !strings.Contains(msg, tc.want) ||
+			strings.Contains(hint, "null") || strings.Contains(hint, "migration") ||
+			strings.Contains(msg, "without a deadline") != strings.Contains(tc.want, "without a deadline") ||
+			strings.Contains(msg, "If unused") != strings.Contains(tc.want, "If unused") {
+			t.Errorf("%s %v: %s", tc.name, tc.args, msg)
 		}
 	}
 	if len(bridge.list()) != 0 || len(app.approvals) != 0 {
-		t.Fatal("invalid run requested approval or reached the phone")
+		t.Fatal("invalid call requested approval or reached the phone")
+	}
+	msg, failed := callTool(t, app, ctx, "phone_status", map[string]any{})
+	if failed || strings.Contains(msg, "migration") || strings.Contains(msg, "Omit unused") {
+		t.Fatalf("unexpected status response: %s", msg)
 	}
 }

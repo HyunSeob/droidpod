@@ -4,13 +4,47 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
+
+func TestFunnelCheckDoesNotTimeDoHAsFunnelTLS(t *testing.T) {
+	for _, tc := range []struct {
+		want string
+		code dnsmessage.RCode
+	}{{"dns", dnsmessage.RCodeNameError}, {"tcp", dnsmessage.RCodeSuccess}} {
+		t.Run(tc.want, func(t *testing.T) {
+			var hits atomic.Int32
+			doh := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q, _ := io.ReadAll(r.Body)
+				answer, err := buildTestDNSAnswer(q, tc.code, false, []byte{127, 0, 0, 1}, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				hits.Add(1)
+				w.Write(answer)
+			}))
+			defer doh.Close()
+			resolver := newAndroidDNSResolver()
+			resolver.publicDNS = nil
+			resolver.dohEndpoints = []string{doh.URL}
+			resolver.dohClient = doh.Client()
+			d := &net.Dialer{Resolver: &net.Resolver{PreferGo: true, Dial: resolver.Dial}, Control: publicProbeAddress}
+			got := checkFunnel(t.Context(), &http.Transport{DialContext: d.DialContext}, "https://node.example.test./health")
+			if hits.Load() == 0 || got.Result != tc.want || got.Connected != -1 || got.Secure != -1 {
+				t.Fatalf("DoH requests %d, check %+v", hits.Load(), got)
+			}
+		})
+	}
+}
 
 func TestTransportSampleIsLocalAndSurvivesReporting(t *testing.T) {
 	app, _, _ := newTestApp(t)

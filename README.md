@@ -208,6 +208,13 @@ MCP Registry: `io.github.HyunSeob/droidpod`
 
 ## Star History
 
+<a href="https://trendshift.io/repositories/412730?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-412730" target="_blank" rel="noopener noreferrer">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/412730/daily?language=Java&amp;theme=dark">
+    <img src="https://trendshift.io/api/badge/trendshift/repositories/412730/daily?language=Java" alt="HyunSeob/droidpod | Trendshift" width="250" height="55">
+  </picture>
+</a>
+
 <a href="https://www.star-history.com/#HyunSeob/droidpod&amp;Date">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=HyunSeob/droidpod&amp;type=Date&amp;theme=dark">

@@ -85,6 +85,9 @@ final class TsSupervisor {
                     ProcessBuilder pb = new ProcessBuilder(bin.getAbsolutePath());
                     pb.redirectErrorStream(true);
                     Map<String, String> env = pb.environment();
+                    // Keep ProcessBuilder's stdin pipe open for the child's lifetime.
+                    // Its EOF tells tsfunnel that Android has ended this app process.
+                    env.put("DROIDPOD_SUPERVISED", "1");
                     env.put("TS_HOSTNAME", hostname);
                     env.put("TS_STATE_DIR", stateDir.getAbsolutePath());
                     env.put("LOCAL_RPC_URL", "http://127.0.0.1:" + BridgeService.LOCAL_RPC_PORT + "/rpc");

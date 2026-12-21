@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"net"
@@ -403,7 +404,20 @@ func classifyStartError(err error) string {
 	return "start_failed"
 }
 
+// Android can replace the app without calling Service.onDestroy. A quiet
+// child could otherwise keep the control port and the same tsnet identity
+// until its next log write. Only the app keeps stdin open as a lifetime pipe.
+func watchSupervisor() {
+	if os.Getenv("DROIDPOD_SUPERVISED") == "1" {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			os.Exit(0)
+		}()
+	}
+}
+
 func main() {
+	watchSupervisor()
 	setupAndroidNetworkEnv()
 
 	hostname := os.Getenv("TS_HOSTNAME")

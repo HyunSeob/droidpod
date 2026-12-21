@@ -255,7 +255,6 @@ func (a *App) serveMCPStream(w http.ResponseWriter, r *http.Request) {
 	setCORS(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
 	flusher, _ := w.(http.Flusher)
 	_, _ = w.Write([]byte(": connected\n\n"))
 	if flusher != nil {

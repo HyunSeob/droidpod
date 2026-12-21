@@ -499,6 +499,7 @@ func main() {
 	// still fails so BridgeService brings up a clean session.
 	watchdogCtx, watchdogCancel := context.WithCancel(context.Background())
 	defer watchdogCancel()
+	go public.stats.report(watchdogCtx)
 	wd := newTSWatchdog(
 		app.now,
 		app.net.isOnline,
@@ -537,8 +538,9 @@ func main() {
 // instead of exiting, which would tear the tsnet node down every few seconds.
 func listenFunnel(srv *tsnet.Server, lc *local.Client) net.Listener {
 	lastMsg := ""
+	cfg := funnelTLSConfig(lc.GetCertificate)
 	for {
-		ln, err := srv.ListenFunnel("tcp", ":443")
+		ln, err := srv.ListenFunnel("tcp", ":443", tsnet.FunnelTLSConfig(cfg))
 		if err == nil {
 			emit("FUNNEL_LISTENING")
 			return ln

@@ -167,6 +167,35 @@ Tailnet Only mode: it is not a device of your tailnet.
 The hostname still appears in public Certificate Transparency logs in both modes, because the certificate
 is a public one.
 
+### Diagnosing TLS delays
+
+Public Funnel offers HTTP/2 and HTTP/1.1. With HTTP/2 a client can keep the MCP event stream open and
+send commands on the same connection. Both network modes support HTTP/1.1 keep-alive. If you control
+the client, use one HTTP client with a connection pool across calls. A new process per call loses the pool.
+
+With Android debugging available, reproduce the delay and look for the next 30-second summary.
+Only active intervals produce a line. Share only the numeric summary, never the full device log.
+
+```sh
+adb logcat -s DroidPod:I | grep -F '[Transport] tls_ok='
+```
+
+- `http1` and `http2` count requests. `reused` counts every request after the first on a connection,
+  even if the first was in an earlier interval. All clients and routes contribute. A client can open
+  a connection in advance and never send a request, so use `reused / (http1 + http2)` to estimate
+  the share of requests that reused a connection when there is traffic.
+- `tls_ok` counts completed handshakes, including `resumed` sessions on new connections.
+  `tls_avg_ms` and `tls_max_ms` measure successful handshakes from acceptance on the phone.
+  `failed` includes the `timeout` subset. Only errors reported as timeouts on the phone count toward
+  `timeout`. A slow certificate lookup can end in another error even after the socket deadline.
+  `failed_max_ms` measures the longest failed attempt.
+- In Public Funnel mode, `hello_max_ms` measures time from acceptance to processing ClientHello,
+  and `cert_max_ms` measures the certificate lookup. These maxima may come from different connections.
+  Tailnet Only leaves both fields at zero.
+
+Compare these timings with the client's TLS timing. The phone cannot measure delays before it accepts
+a connection. A client can time out before the phone sees an attempt at all.
+
 ## Updating
 
 DroidPod looks for a new release on GitHub once a day. When there is one, a notification and a card on

@@ -20,10 +20,13 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   the app shows the lockout under the code, and **Unlock** lifts it and clears the count. Someone who keeps
   sending wrong codes can lock it again, so unlock right before you enter the code. Regenerating the code
   takes effect immediately and does not disconnect approved clients.
-- **Bounded requests.** Everything on the public listener is limited before a token is needed: request
-  bodies (64 KB for OAuth, 1 MB for an MCP request), 30 seconds for a body to arrive, 10 seconds for the
-  headers, 256 open connections, and idle connections are closed after 2 minutes. The MCP event stream and
-  running tool calls have no time limit.
+- **Bounded requests.** The server limits request bodies to 64 KB for OAuth and 1 MB for MCP.
+  It allows 30 seconds to receive a body, 10 seconds to read HTTP/1.x headers and 10 seconds for TLS
+  handshake I/O. Certificate lookup has its own timeout and may outlast the socket deadline.
+  The server accepts up to 256 open connections. In Public Funnel mode each HTTP/2
+  connection can carry up to eight concurrent streams. Across both protocols the server runs at most 256
+  request handlers at once. Idle connections close after 2 minutes. The server imposes no overall time
+  limit on the MCP event stream or running tool calls.
 - **Scopes are enforced.** A client asks for `phone:read`, `phone:control` or both, and the consent page says
   in words what it will be able to do. A token approved for `phone:read` alone can read the screen, apps and
   notifications; the tools that tap, type, scroll, open apps or links, or reply are left out of its tool list

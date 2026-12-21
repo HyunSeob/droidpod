@@ -548,6 +548,7 @@
     <string name="diag_unavailable">Prueba no disponible</string>
     <string name="diag_online">En línea</string>
     <string name="diag_offline">Sin conexión</string>
+    <string name="diag_stopped">Detenido</string>
     <string name="diag_expired">Clave caducada</string>
     <string name="diag_login">Se requiere iniciar sesión</string>
     <string name="diag_milestones">Desde el inicio · TCP %1$s · TLS %2$s</string>

@@ -94,32 +94,39 @@ final class Diagnostics {
     }
 
     /** Keep the last listener sample even if the next process never reaches listen. */
-    static synchronized boolean sample(Context ctx, BridgeState state, JSONObject stats, JSONObject ts) {
+    static synchronized boolean sample(Context ctx, BridgeState state, JSONObject stats, JSONObject ts, long observedAt) {
         long started = state.childStartedAt;
         if (stats == null || started == 0) return false;
 
         try {
-            SharedPreferences p = store(ctx);
-            SharedPreferences.Editor edit = p.edit();
-            boolean changed = p.getLong("run", 0) != started;
+            SharedPreferences.Editor edit = store(ctx).edit();
             for (String key : METRICS) {
                 Object value = stats.opt(key);
                 if (!(value instanceof Long || value instanceof Integer)) return false;
                 long n = ((Number) value).longValue();
                 if (n < 0) return false;
-                changed |= p.getLong(key, -1) != n;
                 edit.putLong(key, n);
             }
-            String status = ts == null ? "" : ts.optBoolean("key_expired") ? "expired"
-                    : "NeedsLogin".equals(ts.optString("backend_state")) ? "login"
-                    : ts.optBoolean("online") ? "online" : "offline";
-            if (changed || !status.equals(p.getString("ts", ""))) {
-                edit.putLong("run", started).putLong("sample", System.currentTimeMillis())
-                        .putBoolean("funnel", state.childFunnel).putString("ts", status).apply();
-            }
+            // An unchanged sample confirms the absence of new traffic up to this
+            // poll. The app might be replaced without another lifecycle callback.
+            edit.putLong("run", started).putLong("sample", observedAt)
+                    .putBoolean("funnel", state.childFunnel).putString("ts", healthCode(ts)).apply();
             return true;
         } catch (RuntimeException ignored) {
             return false;
+        }
+    }
+
+    // Match tsWatchdog: an online node alone does not mean the backend is running.
+    private static String healthCode(JSONObject ts) {
+        if (ts == null) return "";
+        if (ts.optBoolean("key_expired")) return "expired";
+        switch (ts.optString("backend_state")) {
+            case "NeedsLogin": return "login";
+            case "Starting": return "starting";
+            case "Stopped": return "stopped";
+            case "Running": return ts.optBoolean("online") ? "online" : "offline";
+            default: return "";
         }
     }
 
@@ -207,6 +214,8 @@ final class Diagnostics {
         switch (status) {
             case "online": return R.string.diag_online;
             case "offline": return R.string.diag_offline;
+            case "starting": return R.string.status_starting;
+            case "stopped": return R.string.diag_stopped;
             case "expired": return R.string.diag_expired;
             case "login": return R.string.diag_login;
             default: return R.string.diag_unknown;
@@ -244,7 +253,7 @@ final class Diagnostics {
             boolean current = run == s.childStartedAt && s.hasListenerSample;
             out.append("\n\n").append(ctx.getString(current ? R.string.diag_sample : R.string.diag_cached))
                     .append("\n").append(mode(ctx, p.getBoolean("funnel", false))).append(" · ")
-                    .append(time(current ? s.controlOkAt : p.getLong("sample", 0)))
+                    .append(time(p.getLong("sample", 0)))
                     .append("\nTailscale · ").append(ctx.getString(health(p.getString("ts", ""))));
             out.append("\n").append(ctx.getString(R.string.diag_stats, time(p.getLong("accepted_at", 0)),
                     p.getLong("ok", 0), time(p.getLong("ok_at", 0)), p.getLong("failed", 0),

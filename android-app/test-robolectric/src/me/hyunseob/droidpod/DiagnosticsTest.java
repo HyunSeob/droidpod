@@ -8,6 +8,7 @@ import android.content.SharedPreferences;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
+import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -72,6 +73,38 @@ public class DiagnosticsTest {
         assertTrue(report().contains("TLS failures 2"));
         assertTrue(report().contains("Saved sample"));
         assertTrue(report().contains("Listener ready ·"));
+    }
+
+    @Test public void unchangedTrafficKeepsLatestObservationAfterDisconnectAndRestart() throws Exception {
+        JSONObject status = new JSONObject(STATUS);
+        assertTrue(Diagnostics.sample(ctx, BridgeState.get(), status.getJSONObject("transport"),
+                status.getJSONObject("tailscale"), 1000L));
+        assertTrue(report().contains("Public Funnel · 1970-01-01 00:00:01"));
+        try (FakeTsfunnel server = new FakeTsfunnel().status(STATUS)) {
+            ControlClient.syncControl(ctx);
+        }
+        long last = BridgeState.get().controlOkAt;
+        assertTrue(last > 1000);
+        ControlClient.syncControl(ctx);
+        assertTrue(report().contains("Saved sample"));
+        TestApp.reset();
+        assertEquals(last, ctx.getSharedPreferences("connection_history", Context.MODE_PRIVATE).getLong("sample", 0));
+        assertFalse(report().contains("Public Funnel · 1970-01-01 00:00:01"));
+        assertTrue(report().contains("TLS successes 3"));
+    }
+
+    @Test public void onlineRequiresARunningBackendAndValidKey() throws Exception {
+        try (FakeTsfunnel server = new FakeTsfunnel()) {
+            for (String[] pair : new String[][]{{"Starting", "Starting…"}, {"Stopped", "Stopped"},
+                    {"NeedsLogin", "Sign-in required"}, {"Private", "Unknown"}, {"Running", "Online"}}) {
+                server.status(STATUS.replace("Running", pair[0]));
+                ControlClient.syncControl(ctx);
+                assertTrue(report().contains("Tailscale · " + pair[1]));
+            }
+            server.status(STATUS.replace("\"online\":true", "\"online\":true,\"key_expired\":true"));
+            ControlClient.syncControl(ctx);
+            assertTrue(report().contains("Tailscale · Key expired"));
+        }
     }
 
     @Test public void historyIsBoundedAndRevalidatesPersistedStrings() {

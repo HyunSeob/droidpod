@@ -566,6 +566,7 @@
     <string name="diag_unavailable">Check unavailable</string>
     <string name="diag_online">Online</string>
     <string name="diag_offline">Offline</string>
+    <string name="diag_stopped">Stopped</string>
     <string name="diag_expired">Key expired</string>
     <string name="diag_login">Sign-in required</string>
     <string name="diag_milestones">Since start · TCP %1$s · TLS %2$s</string>

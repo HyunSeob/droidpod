@@ -540,6 +540,7 @@
     <string name="diag_unavailable">진단할 수 없음</string>
     <string name="diag_online">온라인</string>
     <string name="diag_offline">오프라인</string>
+    <string name="diag_stopped">중지됨</string>
     <string name="diag_expired">키 만료</string>
     <string name="diag_login">로그인 필요</string>
     <string name="diag_milestones">시작 후 경과 · TCP %1$s · TLS %2$s</string>

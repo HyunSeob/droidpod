@@ -179,13 +179,17 @@ on the phone before restarting anything. Leave the screen open, retry a read-onl
 Compare the client's attempt time with the UTC times on the phone. A dash means no observation.
 
 - **Local control** shows the last sync with the embedded server. **RPC listening** and **Last RPC**
-  describe the opposite direction, from the server to Android. A local port can be open while the
+  describe the opposite direction, from the server to Android. Authenticated file uploads and
+  downloads also count as RPC arrivals. A local port can be open while the
   two processes cannot communicate. A failed bind or a rejected local connection alone cannot tell
   you which process owns a port.
 - **Listener ready** records startup on the phone. It cannot confirm that traffic reaches the phone.
   The sample shows Tailscale health, the last accepted connection, TLS successes and failures
   (including timeouts), and the latest HTTP and MCP arrivals. Counts cover one server run. If the
-  control link fails, the app labels its saved sample separately. Check its date and network mode.
+  control link fails, the app labels its saved sample separately. Its timestamp is the last
+  successful observation, even if the counters stayed the same. Check its date and network mode.
+  Tailscale shows **Online** only when the backend is running, the node is online and its key
+  has not expired.
 - **Last MCP request** advances even for a rejected request. Other clients can also move it.
   An existing connection can carry requests without a new handshake. If the client times out and
   none of the times change, the phone may never have seen that attempt.

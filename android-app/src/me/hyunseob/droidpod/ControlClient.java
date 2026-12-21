@@ -100,14 +100,15 @@ final class ControlClient {
             String runtimeAuthUrl = ts == null ? "" : SafeUrls.tailscaleOrEmpty(ts.optString("auth_url", "").trim());
             final String line = hookLine;
             final boolean ok = hookOk;
-            boolean sampled = Diagnostics.sample(ctx, before, st.optJSONObject("transport"), ts);
+            long observedAt = System.currentTimeMillis();
+            boolean sampled = Diagnostics.sample(ctx, before, st.optJSONObject("transport"), ts, observedAt);
             // One answer, one change: a reader never sees the clients of this
             // answer with the scripts or the owner sessions of the last one.
             BridgeState after = BridgeState.update(bs -> {
                 if (started == bs.childStartedAt) {
                     bs.hasListenerSample = sampled;
                     bs.controlResult = "ok";
-                    bs.controlCheckedAt = bs.controlOkAt = System.currentTimeMillis();
+                    bs.controlCheckedAt = bs.controlOkAt = observedAt;
                 }
                 bs.connectedClients = Collections.unmodifiableList(list);
                 bs.clientNames = names.toString();

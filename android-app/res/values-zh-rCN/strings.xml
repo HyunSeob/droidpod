@@ -543,6 +543,7 @@
     <string name="diag_unavailable">无法检测</string>
     <string name="diag_online">在线</string>
     <string name="diag_offline">离线</string>
+    <string name="diag_stopped">已停止</string>
     <string name="diag_expired">密钥已过期</string>
     <string name="diag_login">需要登录</string>
     <string name="diag_milestones">自开始起 · TCP %1$s · TLS %2$s</string>

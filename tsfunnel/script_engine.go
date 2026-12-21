@@ -493,6 +493,10 @@ func (s *scriptRun) canExposeScreen() bool {
 // was switched off, no time is left, or the read itself was refused (a
 // protected app, DroidPod's own screen, a locked phone).
 func (s *scriptRun) failureScreen(ab *scriptAbort) string {
+	// An invalid first step needs no diagnostic RPC either.
+	if ab.Code == "invalid_args" && s.calls == 0 {
+		return ""
+	}
 	// The checks come before any screen is shown, the one the failing step
 	// already brought included: a pause or revoke after it hides it too.
 	if !s.canExposeScreen() {
@@ -725,7 +729,19 @@ func (e *exporter) object(obj *goja.Object, depth int) (any, error) {
 	for _, k := range keys {
 		v, ok := e.prop(obj, k)
 		if !ok {
+			if e.rejectUndefinedKeys != nil {
+				return nil, undefinedPropError{key: k}
+			}
 			continue
+		}
+		if e.rejectUndefinedKeys != nil && !goja.IsUndefined(v) {
+			if obj, ok := v.(*goja.Object); ok {
+				if obj.ClassName() != "Object" || obj.ExportType() == proxyExportType {
+					return nil, fmt.Errorf("%s must be a JSON option", k)
+				}
+			} else if _, bigInt := v.Export().(*big.Int); bigInt {
+				return nil, fmt.Errorf("%s must be a JSON option", k)
+			}
 		}
 		if e.rejectUndefinedKeys[k] && (v == nil || goja.IsUndefined(v)) {
 			return nil, undefinedPropError{key: k}
@@ -735,6 +751,9 @@ func (e *exporter) object(obj *goja.Object, depth int) (any, error) {
 			return nil, err
 		}
 		if _, omit := x.(exportOmit); omit {
+			if e.rejectUndefinedKeys != nil && !goja.IsUndefined(v) {
+				return nil, undefinedPropError{key: k}
+			}
 			continue
 		}
 		if err := e.spend(len(k) + 4); err != nil {
@@ -812,6 +831,19 @@ func (s *scriptRun) install() error {
 			if !s.preflight(name, mutating) {
 				return goja.Undefined()
 			}
+			// Reject a stray options argument instead of dropping it.
+			maxArgs := 2
+			switch action {
+			case "status", "get_tree", "drag", "list_apps", "get_notifications", "reply_notification", "read_list":
+				maxArgs = 1
+			}
+			if len(call.Arguments) > maxArgs {
+				outcome := ""
+				if mutating {
+					outcome = outcomeNotSent
+				}
+				s.throw(name, "invalid_args", outcome, fmt.Sprintf("expected at most %d arguments.", maxArgs), nil)
+			}
 			params := build(call)
 			res := s.call(name, action, mutating, params)
 			if res == nil {
@@ -869,7 +901,7 @@ func (s *scriptRun) install() error {
 		"type": phone("type", "type", true, func(call goja.FunctionCall) map[string]any {
 			p := map[string]any{}
 			arg0 := call.Argument(0)
-			if arg0 != nil && !goja.IsUndefined(arg0) && !goja.IsNull(arg0) {
+			if arg0 != nil && !goja.IsUndefined(arg0) {
 				if _, isObj := arg0.(*goja.Object); isObj {
 					p = s.objArg("type", true, arg0)
 				} else if str, ok := arg0.Export().(string); ok {
@@ -896,7 +928,7 @@ func (s *scriptRun) install() error {
 		}, nil),
 		"pinch": phone("pinch", "pinch", true, func(call goja.FunctionCall) map[string]any {
 			p := map[string]any{}
-			if arg := call.Argument(0); arg != nil && !goja.IsUndefined(arg) && !goja.IsNull(arg) {
+			if arg := call.Argument(0); arg != nil && !goja.IsUndefined(arg) {
 				if _, isObj := arg.(*goja.Object); isObj {
 					p = s.objArg("pinch", true, arg)
 				} else if x, ok := arg.Export().(int64); ok {
@@ -990,8 +1022,13 @@ const scriptPrelude = `
   g.console = Object.freeze({ log: log, info: log, warn: log, error: log, debug: log });
   var hasOwn = Object.prototype.hasOwnProperty;
   g.readField = function (selector, opts) {
-    if (opts !== undefined && opts !== null) {
-      if (typeof opts !== 'object' || Array.isArray(opts)) {
+    if (arguments.length > 2) {
+      var extra = new Error('readField: expected at most two arguments');
+      extra.code = 'invalid_args'; extra.call = 'readField';
+      throw extra;
+    }
+    if (opts !== undefined) {
+      if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) {
         var badOpts = new Error('readField: options must be an object');
         badOpts.code = 'invalid_args'; badOpts.call = 'readField';
         throw badOpts;
@@ -1008,27 +1045,41 @@ const scriptPrelude = `
     }
     opts = opts || {};
     var take = opts.take;
-    if (take !== undefined && take !== null &&
+    if (take !== undefined &&
         ['text', 'desc', 'hint', 'res_id', 'class'].indexOf(take) < 0) {
       var bad = new Error('readField: take must be one of text, desc, hint, res_id, class');
       bad.code = 'invalid_args'; bad.call = 'readField';
       throw bad;
     }
-    if (opts.index !== undefined && opts.index !== null &&
-        (typeof opts.index !== 'number' || opts.index < 0 || Math.floor(opts.index) !== opts.index)) {
+    if (opts.index !== undefined &&
+        (typeof opts.index !== 'number' || opts.index < 0 || opts.index > 2147483647 || Math.floor(opts.index) !== opts.index)) {
       var badIdx = new Error('readField: index must be an integer >= 0');
       badIdx.code = 'invalid_args'; badIdx.call = 'readField';
       throw badIdx;
     }
-    if (opts.regex !== undefined && opts.regex !== null && typeof opts.regex !== 'string') {
+    if (opts.regex !== undefined && typeof opts.regex !== 'string') {
       var badRe = new Error('readField: regex must be a string');
       badRe.code = 'invalid_args'; badRe.call = 'readField';
       throw badRe;
     }
-    if (opts.flags !== undefined && opts.flags !== null && typeof opts.flags !== 'string') {
+    if (opts.flags !== undefined && typeof opts.flags !== 'string') {
       var badFl = new Error('readField: flags must be a string');
       badFl.code = 'invalid_args'; badFl.call = 'readField';
       throw badFl;
+    }
+    var re;
+    if (opts.flags !== undefined && opts.regex === undefined) {
+      var missing = new Error('readField: flags require regex');
+      missing.code = 'invalid_args'; missing.call = 'readField';
+      throw missing;
+    }
+    if (opts.regex !== undefined) {
+      try { re = new RegExp(opts.regex, opts.flags); }
+      catch (err) {
+        var invalid = new Error('readField: invalid regex or flags');
+        invalid.code = 'invalid_args'; invalid.call = 'readField';
+        throw invalid;
+      }
     }
     var r = g.find(selector);
     var i = opts.index || 0;
@@ -1039,8 +1090,8 @@ const scriptPrelude = `
     }
     var m = r.matches[i];
     var v = take ? (m[take] || '') : (m.text || m.desc || '');
-    if (opts.regex) {
-      var mm = new RegExp(opts.regex, opts.flags || '').exec(v);
+    if (re) {
+      var mm = re.exec(v);
       if (!mm) return null;
       return mm.length > 1 && mm[1] !== undefined ? mm[1] : mm[0];
     }
@@ -1078,12 +1129,12 @@ func (s *scriptRun) mergeOpts(name string, mutating bool, dst, src map[string]an
 	mergeInto(dst, src)
 }
 
-// objArg reads an options object. Anything other than undefined/null or a
+// objArg reads an options object. Anything other than undefined or a
 // plain JS object (such as a string, number, boolean or Array), explicit
 // undefined on targeting/coordinate/text keys (strictDefinedKeys), or an object
 // too large to send is thrown as invalid_args.
 func (s *scriptRun) objArg(name string, mutating bool, v goja.Value) map[string]any {
-	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+	if v == nil || goja.IsUndefined(v) {
 		return map[string]any{}
 	}
 	outcome := ""
@@ -1124,7 +1175,7 @@ func (s *scriptRun) objArg(name string, mutating bool, v goja.Value) map[string]
 // string as the value of key. Other types (such as booleans, arrays or a number
 // where node_id is not accepted) are rejected as invalid_args.
 func (s *scriptRun) selectorArg(name string, mutating bool, v goja.Value, key string, allowNodeID bool) map[string]any {
-	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+	if v == nil || goja.IsUndefined(v) {
 		return map[string]any{}
 	}
 	outcome := ""
@@ -1389,14 +1440,18 @@ func (s *scriptRun) sleep(call goja.FunctionCall) goja.Value {
 		s.stop("revoked", errAccessRevoked.Error(), "sleep")
 		return goja.Undefined()
 	}
-	ms := call.Argument(0).ToInteger()
-	if ms <= 0 {
+	arg := call.Argument(0)
+	if _, obj := arg.(*goja.Object); obj || len(call.Arguments) != 1 {
+		s.throw("sleep", "invalid_args", "", "expected one integer in milliseconds.", nil)
+	}
+	ms, ok := asFloat64(arg.Export())
+	if !ok || ms < 0 || ms > float64(maxScriptSleep.Milliseconds()) || ms != math.Trunc(ms) {
+		s.throw("sleep", "invalid_args", "", "milliseconds must be an integer from 0 to 5000.", nil)
+	}
+	if ms == 0 {
 		return goja.Undefined()
 	}
 	d := time.Duration(ms) * time.Millisecond
-	if d > maxScriptSleep {
-		d = maxScriptSleep
-	}
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {

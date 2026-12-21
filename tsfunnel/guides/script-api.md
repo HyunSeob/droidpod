@@ -10,6 +10,24 @@ Both run tools accept an optional positive integer `timeout_ms` for the whole ru
 
 Give every loop a way to finish. For example, select only unchecked items, verify each change, and stop if the remaining count fails to decrease on a fixed list. On a retry, inspect the current state and skip completed work. Never repeat an input with an unknown outcome without checking its effect.
 
+## Options and migration
+
+Use the corresponding tool's `inputSchema` for phone options, including nested
+selectors. Omit optional keys to use defaults. Replace `wait("Ready", null)`
+with `wait("Ready")` and `read({max_nodes:500})` with `read({max_nodes:300})`.
+Extra arguments, null options and out-of-range values throw `invalid_args`
+before that step. Earlier inputs may already have been sent. Optional
+non-target options set to JS `undefined` can be omitted. Never pass undefined
+targeting keys. Use `type("")` to clear a field, `hold_ms:0` to drag immediately
+and `return_tree:false` to skip the tree.
+
+For both run tools, remove `timeout_ms:null` or set an integer from 1 to
+9223372036854. The optional `args` object defaults to `{}`. Data such as
+`{"args":{"row":null}}` stays intact. `wait`, `openApp` and `openUrl`
+accept 0–10000 ms, with zero requesting an immediate check. `openUrl` needs
+`wait_package` for a timeout. Use `scroll`'s `max_scrolls` and `exact` with
+`until_text`, and `readList`'s `exact` with `stop_on_text`.
+
 ## Globals
 
 | Function / Global | Signature | Defaults & Notes |
@@ -17,12 +35,12 @@ Give every loop a way to finish. For example, select only unchecked items, verif
 | `status()` | `status()` | Same as `phone_status` (includes `screen_lease`, `scripts`, `resources`). |
 | `read(opts)` | `read({format?, only_interactive?, max_nodes?, settle?})` | Calls `get_tree` defaulting to `format:"json"` and returns the **unwrapped** `screen` object with `nodes[]` (`node_id`, `class`, `enabled` always boolean, `checked` boolean when checkable, optional flags/text/desc/hint/res_id, `bounds`). Folds labels inside a clickable row into that row's `text` (`"a \| b"`). Pass `{format:"compact"}` for line-per-node `tree`. |
 | `find(sel, opts)` | `find("text" \| selector, {editable?, clickable?, within?, index?, max?, settle?})` | Read-only `{package, count, matches:[{node_id, text, desc, hint, res_id, class, bounds, clickable, editable, enabled, checked?, password?}]}`. Reports each node's **own** unfolded `text`/`desc` (unlike `read()`'s folded row text), always-boolean `enabled`, `checked` boolean when checkable (omitted otherwise), and effective `clickable` (node or clickable ancestor). `max`: 1–200 (default 50). On an unchanged screen, earlier `node_id`s stay valid. Does not accept a numeric `node_id`. |
-| `readField(sel, opts)` | `readField(sel, {take?, regex?, flags?, index?})` | Reads `take` (`text`, `desc`, `hint`, `res_id`, `class`; default `text \|\| desc`) from match `index` (default 0). With `regex`, returns capture group 1 or group 0 (or `null` if regex fails). Throws `no_match` when no node matches; `invalid_args` on unknown options or invalid `take`. |
-| `click(target, opts)` | `click("text" \| nodeId \| selector \| {target} \| coords, opts)` | One targeting mode only (`node_id` OR top-level selector OR `target` selector alias compatible with `type()` OR `{x, y}`). Do not mix `target` with top-level selector keys. Accepts `long_click` or `double_click` (not both), `coord_space`, `screenshot_id`, `return_tree` (default `true`), `settle` (`"normal"\|"fast"\|"none"`). `return_screenshot` is rejected inside scripts. |
+| `readField(sel, opts)` | `readField(sel, {take?, regex?, flags?, index?})` | Reads `take` (`text`, `desc`, `hint`, `res_id`, `class`; default `text \|\| desc`) from match `index` (default 0). `flags` requires a valid JS `regex`. With `regex`, returns capture group 1 or group 0 (or `null` if regex fails). Throws `no_match` when no node matches; `invalid_args` on unknown options or invalid `take`. |
+| `click(target, opts)` | `click("text" \| nodeId \| selector \| {target} \| coords, opts)` | One targeting mode only (`node_id` OR top-level selector OR `target` selector alias compatible with `type()` OR `{x, y}`). Do not mix `target` with top-level selector keys. Accepts `long_click` or `double_click` (not both), `coord_space`, `screenshot_id`, `return_tree` (default `true`), `settle` (`"normal"\|"fast"\|"none"`). `return_screenshot:true` is rejected inside scripts. |
 | `type(text\|opts, opts)` | `type("text", opts)` or `type({text?, node_id?, target?, append?, ime_fallback?, submit?, return_tree?, settle?})` | Put selector keys inside `target: {...}`, never at top level. Do not combine `node_id` and `target`. Replaces text unless `append:true`. |
 | `scroll(dir\|opts, opts)` | `scroll("down" \| opts, opts)` | Directional (`direction`, `node_id`, `until_text`, `exact`, `max_scrolls`) OR coordinate swipe (`x1, y1, x2, y2`, `duration_ms`, `coord_space`, `screenshot_id`). Supports `return_tree`, `settle`. Do not mix modes. |
-| `drag(opts)` | `drag({from_node_id\|from\|x1/y1, to_node_id\|to\|x2/y2, hold_ms?, duration_ms?, coord_space?, screenshot_id?, return_tree?, settle?})` | Default `hold_ms:500` (long-press drag); `0` for immediate drags. `return_screenshot` is rejected inside scripts. |
-| `pinch(scale\|opts, opts)` | `pinch(2.0, {node_id\|center_x/center_y?, duration_ms?, coord_space?, screenshot_id?, return_tree?, settle?})` | `scale` 0.1–10.0 (`!= 1.0`). `return_screenshot` is rejected inside scripts. |
+| `drag(opts)` | `drag({from_node_id\|from\|x1/y1, to_node_id\|to\|x2/y2, hold_ms?, duration_ms?, coord_space?, screenshot_id?, return_tree?, settle?})` | Default `hold_ms:500` (long-press drag); `0` for immediate drags. `return_screenshot:true` is rejected inside scripts. |
+| `pinch(scale\|opts, opts)` | `pinch(2.0, {node_id\|center_x/center_y?, duration_ms?, coord_space?, screenshot_id?, return_tree?, settle?})` | `scale` 0.1–10.0 (`!= 1.0`). `return_screenshot:true` is rejected inside scripts. |
 | `key(name, opts)` | `key("backspace", {repeat?, return_tree?, settle?})` | Special keys (`repeat` 1–20; `select_all` cannot repeat). Android 9–12 send `enter` and `backspace` only. |
 | `wait(text\|sel, opts)` | `wait("text" \| selector, {timeout_ms?, exact?, editable?, clickable?, text_gone?, package?, return_tree?, settle?})` | Defaults to `return_tree: false` (unlike MCP `phone_wait`'s `true`). **Throws `wait_timeout`** if the condition does not hold within `timeout_ms` (default 5000, max 10000). When `editable` is omitted, plain text ignores input fields unless `hint`/`res_id`/`class` is given; `editable:true` matches fields and `editable:false` excludes them. `text_gone` is always an independent whole-screen non-input check. |
 | `globalAction(name, opts)` | `globalAction("back"\|"home"\|"recents"\|"notifications"\|"quick_settings"\|"dismiss_notifications"\|"wake"\|"lock", {return_tree?, settle?})` | Same as `phone_global_action`. |
@@ -32,7 +50,7 @@ Give every loop a way to finish. For example, select only unchecked items, verif
 | `notifications(opts)` | `notifications({package_filter?, limit?, only_replyable?})` | Same as `phone_notifications`. `opts` must be an object when passed. |
 | `replyNotification(opts)` | `replyNotification({reply_key, message, operation_id?, allow_duplicate?})` | Same as `phone_reply_notification`. |
 | `readList(opts)` | `readList({direction?, max_scrolls?, max_items?, within?, item_res_id?, stop_on_text?, exact?, stop_regex?, group_selector?, return_tree?, settle?})` | Same as `phone_read_list` (`return_tree` defaults to `false`). |
-| `sleep(ms)` | `sleep(500)` | Sleeps up to 5000 ms; interrupted immediately by timeout/pause/revoke. |
+| `sleep(ms)` | `sleep(500)` | Takes an integer from 0 to 5000 ms. Timeout, pause and revocation interrupt sleep. |
 | `log(...)` / `console.log(...)` | `log("msg", obj)` | Appends formatted lines to `logs`. |
 | `output(key, value)` | `output("total", 12000)` | Stores JSON value in `outputs[key]`; preserved even if a later step fails. |
 | `args` | `args.query` | Deeply frozen copy of the call's `args` object. |

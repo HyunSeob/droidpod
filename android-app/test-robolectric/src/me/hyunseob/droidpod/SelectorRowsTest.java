@@ -3,6 +3,7 @@ package me.hyunseob.droidpod;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -12,6 +13,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
+import org.junit.function.ThrowingRunnable;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.util.ReflectionHelpers;
@@ -369,6 +371,31 @@ public class SelectorRowsTest {
                 resolve(a, "{\"class\":\"Switch\",\"within\":\"Wi-Fi\"}"));
     }
 
+    @Test
+    public void invalidOptionsFailBeforeReadingOrDeliveringInput() {
+        PhoneAccessibilityService ax = new A11y().service;
+        long deadline = android.os.SystemClock.uptimeMillis() + 20_000;
+        ThrowingRunnable[] bad = {
+            () -> ax.getTree(new JSONObject("{\"max_nodes\":9}")),
+            () -> ax.getTree(new JSONObject("{\"only_interactive\":\"true\"}")),
+            () -> ax.find(new JSONObject("{\"text\":\"A\",\"max\":201}")),
+            () -> ax.click(new JSONObject("{\"target\":{\"text\":\"A\",\"index\":null}}")),
+            () -> ax.click(new JSONObject("{\"text\":\"A\",\"within\":{\"desc\":null,\"editable\":false}}")),
+            () -> ax.typeText(new JSONObject("{\"text\":null,\"submit\":true}"), deadline),
+            () -> ax.scroll(new JSONObject("{\"until_text\":\"A\",\"max_scrolls\":0}"), deadline),
+            () -> ax.scroll(new JSONObject("{\"x1\":0,\"y1\":0,\"x2\":1,\"y2\":1,\"duration_ms\":49}"), deadline),
+            () -> ax.drag(new JSONObject("{\"from_node_id\":1,\"to_node_id\":2,\"hold_ms\":null}")),
+            () -> ax.pinch(new JSONObject("{\"scale\":2,\"center_x\":0.5,\"center_y\":1}")),
+            () -> ax.pressKey(new JSONObject("{\"key\":\"enter\",\"repeat\":null}"), deadline),
+            () -> ax.waitFor(new JSONObject("{\"text\":\"A\",\"timeout_ms\":10001}"), deadline),
+            () -> ax.performGlobal(new JSONObject("{\"action\":\"wake\",\"return_tree\":null}")),
+            () -> ax.readList(new JSONObject("{\"max_items\":501}"), deadline)
+        };
+        for (ThrowingRunnable call : bad) {
+            assertEquals("invalid_args", assertThrows(BridgeException.class, call).code);
+        }
+    }
+
     /** A key that shows nothing (NBSP, hair space, zero-width characters) is refused, not matched everywhere. */
     @Test
     public void blankTextsAreRefused() throws Exception {
@@ -378,6 +405,7 @@ public class SelectorRowsTest {
         String[] blanks = {"\\u00a0", "\\u200a\\u200b", "\\u200c\\u200d\\u2060\\ufeff", " \\u3000 "};
         for (String b : blanks) {
             String[] calls = {
+                "find:{\"text\":\"" + b + "\",\"res_id\":\"onoff\"}",
                 "find:{\"text\":\"" + b + "\"}",
                 "find:{\"desc\":\"" + b + "\"}",
                 "find:{\"hint\":\"" + b + "\"}",
@@ -436,8 +464,6 @@ public class SelectorRowsTest {
                 assertEquals(c, "invalid_args", e.code);
             }
         }
-        // A blank key beside a real one is just left out.
-        assertEquals(2, find(a, "{\"text\":\"\\u00a0\",\"res_id\":\"onoff\"}").getInt("count"));
     }
 
     /** One row left in a list is one item, however many labels it has; a wrapper of rows is opened. */

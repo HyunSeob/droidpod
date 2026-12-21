@@ -55,7 +55,7 @@ final class PhoneFiles {
 
     private static JSONObject handleCopy(Context ctx, PhoneAccessibilityService ax, String caller,
             JSONObject p) throws Exception {
-        PhoneAccessibilityService.rejectUnknownKeys(p, COPY_KEYS, true, "phone_files", null);
+        PhoneAccessibilityService.validateOptions(p, COPY_KEYS, true, "phone_files", null);
         Object sourceVal = p.opt("source");
         if (!(sourceVal instanceof String) || ((String) sourceVal).trim().isEmpty()) {
             throw BridgeException.notSent("invalid_args",
@@ -97,7 +97,7 @@ final class PhoneFiles {
     }
 
     private static JSONObject handleWrite(Context ctx, String caller, JSONObject p) throws Exception {
-        PhoneAccessibilityService.rejectUnknownKeys(p, WRITE_KEYS, true, "phone_files", null);
+        PhoneAccessibilityService.validateOptions(p, WRITE_KEYS, true, "phone_files", null);
         Object fnVal = p.opt("filename");
         if (!(fnVal instanceof String)) {
             throw BridgeException.notSent("invalid_args", "filename must be a string.");
@@ -118,6 +118,9 @@ final class PhoneFiles {
             throw BridgeException.notSent("invalid_args", "mime_type must be a string.");
         }
         String mimeType = FileRules.normalizeMime((String) mimeVal);
+        if (!mimeType.equals(mimeVal)) {
+            throw BridgeException.notSent("invalid_args", "Use the exact mime_type from the tool schema.");
+        }
         if (!FileRules.isMimeAllowedForDestination(mimeType, destination)) {
             throw BridgeException.notSent("invalid_file_type",
                     "File type " + mimeType + " is not allowed for destination \"" + destination + "\".");
@@ -171,7 +174,7 @@ final class PhoneFiles {
 
     private static JSONObject handleList(Context ctx, PhoneAccessibilityService ax, String caller,
             JSONObject p) throws Exception {
-        PhoneAccessibilityService.rejectUnknownKeys(p, LIST_KEYS, true, "phone_files", null);
+        PhoneAccessibilityService.validateOptions(p, LIST_KEYS, true, "phone_files", null);
         String location = FileRules.LOC_INBOX;
         if (p.has("location") && !p.isNull("location")) {
             Object locVal = p.opt("location");
@@ -249,7 +252,7 @@ final class PhoneFiles {
 
     private static JSONObject handleGet(Context ctx, PhoneAccessibilityService ax, String caller,
             JSONObject p) throws Exception {
-        PhoneAccessibilityService.rejectUnknownKeys(p, GET_KEYS, true, "phone_files", null);
+        PhoneAccessibilityService.validateOptions(p, GET_KEYS, true, "phone_files", null);
         Object idVal = p.opt("file_id");
         if (!(idVal instanceof String) || !FileRules.isValidFileId((String) idVal)) {
             throw BridgeException.notSent("invalid_args", "file_id must be a valid handle.");
@@ -452,11 +455,11 @@ final class PhoneFiles {
             throw BridgeException.notSent("invalid_args",
                     "operation_id is required for idempotent retries.");
         }
-        String op = ((String) opVal).trim();
-        if (op.length() > MAX_OPERATION_ID_LEN) {
+        String op = (String) opVal;
+        if (op.codePointCount(0, op.length()) > MAX_OPERATION_ID_LEN) {
             throw BridgeException.notSent("invalid_args", "operation_id is too long.");
         }
-        return op;
+        return op.trim();
     }
 
     private static String optionalOperationId(JSONObject p) throws BridgeException {
@@ -465,11 +468,11 @@ final class PhoneFiles {
         if (!(opVal instanceof String) || ((String) opVal).trim().isEmpty()) {
             throw BridgeException.notSent("invalid_args", "operation_id must be a non-blank string.");
         }
-        String op = ((String) opVal).trim();
-        if (op.length() > MAX_OPERATION_ID_LEN) {
+        String op = (String) opVal;
+        if (op.codePointCount(0, op.length()) > MAX_OPERATION_ID_LEN) {
             throw BridgeException.notSent("invalid_args", "operation_id is too long.");
         }
-        return op;
+        return op.trim();
     }
 
     private static LocalLink.Answer jsonError(int status, String code, String msg) {

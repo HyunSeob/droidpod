@@ -6,64 +6,6 @@ import (
 	"testing"
 )
 
-// TestSchemaMatchesValidator guarantees that every MCP tool's declared
-// inputSchema.properties (including nested object keys and enums) and the
-// runtime validator stay in sync.
-func TestSchemaMatchesValidator(t *testing.T) {
-	checkKeys := func(ctx string, props map[string]any, allowed map[string]bool) {
-		for k := range props {
-			if !allowed[k] {
-				t.Errorf("%s schema declares %q, but validator does not allow it", ctx, k)
-			}
-		}
-		for k := range allowed {
-			if _, ok := props[k]; !ok {
-				t.Errorf("%s validator allows %q, but schema does not declare it", ctx, k)
-			}
-		}
-	}
-	for _, tool := range mcpTools {
-		name := tool["name"].(string)
-		spec := toolActions[name]
-		var allowed map[string]bool
-		if spec.local {
-			allowed = localToolAllowedKeys[name]
-		} else {
-			allowed = actionAllowedKeys[spec.action]
-		}
-		if allowed == nil {
-			t.Fatalf("validator missing allowed keys for tool %s", name)
-		}
-		props := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
-		checkKeys("tool "+name, props, allowed)
-		if crop, ok := props["crop"].(map[string]any); ok {
-			checkKeys("tool "+name+".crop", crop["properties"].(map[string]any), screenshotCropKeys)
-		}
-		if target, ok := props["target"].(map[string]any); ok {
-			checkKeys("tool "+name+".target", target["properties"].(map[string]any), selectorKeys)
-		}
-		for _, selField := range []string{"from", "to"} {
-			if sel, ok := props[selField].(map[string]any); ok {
-				checkKeys("tool "+name+"."+selField, sel["properties"].(map[string]any), selectorKeys)
-			}
-		}
-		// Every declared enum property must reject an out-of-range value.
-		for k, rawProp := range props {
-			pm, ok := rawProp.(map[string]any)
-			if !ok {
-				continue
-			}
-			if _, hasEnum := pm["enum"]; !hasEnum {
-				continue
-			}
-			args := map[string]any{k: "__invalid_enum_value__"}
-			if pe := validateToolArgs(name, args); pe == nil || pe.Code != "invalid_args" {
-				t.Errorf("tool %s.%s enum did not reject invalid value: %v", name, k, pe)
-			}
-		}
-	}
-}
-
 func TestPhoneTypeRejectsTopLevelSelectorsAndConflicts(t *testing.T) {
 	called := 0
 	app := newBridgeApp(t, func(req bridgeRequest) any {

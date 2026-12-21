@@ -63,7 +63,7 @@ final class RpcDispatcher {
      * phone. The wait ends as soon as the app is there.
      */
     private static final long OPEN_WAIT_MS = 8000;
-    private static final long OPEN_WAIT_MAX_MS = 10000;
+    private static final int OPEN_WAIT_MAX_MS = 10000;
     private static final Set<String> NOTIFICATIONS_KEYS = new HashSet<>(Arrays.asList(
             "package_filter", "limit", "only_replyable"));
     private static final int JOURNAL_SIZE = 5;
@@ -408,7 +408,7 @@ final class RpcDispatcher {
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
 
         if ("status".equals(action)) {
-            PhoneAccessibilityService.rejectUnknownKeys(p, NO_KEYS, false, "phone_status", null);
+            PhoneAccessibilityService.validateOptions(p, NO_KEYS, false, "phone_status", null);
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
             BridgeService.refreshPowerAndDataState(ctx);
             boolean accessibilityEnabled = ax != null;
@@ -491,23 +491,23 @@ final class RpcDispatcher {
         }
 
         if ("list_apps".equals(action)) {
-            PhoneAccessibilityService.rejectUnknownKeys(p, LIST_APPS_KEYS, false, "phone_list_apps", null);
+            PhoneAccessibilityService.validateOptions(p, LIST_APPS_KEYS, false, "phone_list_apps", null);
             return listApps(p.optString("query", ""));
         }
 
         if ("open_app".equals(action)) {
-            PhoneAccessibilityService.rejectUnknownKeys(p, OPEN_APP_KEYS, true, "phone_open_app", null);
+            PhoneAccessibilityService.validateOptions(p, OPEN_APP_KEYS, true, "phone_open_app", null);
             return openApp(p, deadline);
         }
 
         if ("open_url".equals(action)) {
-            PhoneAccessibilityService.rejectUnknownKeys(p, OPEN_URL_KEYS, true, "phone_open_url", null);
+            PhoneAccessibilityService.validateOptions(p, OPEN_URL_KEYS, true, "phone_open_url", null);
             return openUrl(p, deadline);
         }
 
         if ("release".equals(action)) {
             // The client gave the screen up (phone_release); tsfunnel holds the lease itself.
-            PhoneAccessibilityService.rejectUnknownKeys(p, RELEASE_KEYS, false, "phone_release", null);
+            PhoneAccessibilityService.validateOptions(p, RELEASE_KEYS, false, "phone_release", null);
             // An input goes on when the client that sent it hangs up, and the
             // screen is not free before it has ended.
             if (!inputLock.tryLock()) {
@@ -524,7 +524,7 @@ final class RpcDispatcher {
         }
 
         if ("update".equals(action)) {
-            PhoneAccessibilityService.rejectUnknownKeys(p, NO_KEYS, true, "phone_update", null);
+            PhoneAccessibilityService.validateOptions(p, NO_KEYS, true, "phone_update", null);
             // Leaves a second to answer in after a check that took all it could.
             return Updater.fromAgent(ctx, p.optString(PARAM_CALLER_ID, ""),
                     Math.max(1000L, deadline - SystemClock.uptimeMillis() - 1000L));
@@ -547,10 +547,10 @@ final class RpcDispatcher {
                         : BridgeException.failed("notification_listener_disabled", msg);
             }
             if (reply) return ns.reply(p, p.optString(PARAM_CALLER_ID, ""));
-            PhoneAccessibilityService.rejectUnknownKeys(p, NOTIFICATIONS_KEYS, false, "phone_notifications", null);
+            PhoneAccessibilityService.validateOptions(p, NOTIFICATIONS_KEYS, false, "phone_notifications", null);
             return ns.getNotifications(
                     p.optString("package_filter", ""),
-                    p.optInt("limit", 30),
+                    PhoneAccessibilityService.boundedInt(p, "limit", 30, 1, 100, false),
                     p.optBoolean("only_replyable", false));
         }
 
@@ -587,7 +587,7 @@ final class RpcDispatcher {
             return ax.click(p);
         }
         if ("clipboard".equals(action)) {
-            PhoneAccessibilityService.rejectUnknownKeys(p, CLIPBOARD_KEYS, true, "phone_clipboard", null);
+            PhoneAccessibilityService.validateOptions(p, CLIPBOARD_KEYS, true, "phone_clipboard", null);
             ax.guardInput(false);
             if ("read".equals(p.opt("action")) && !p.has("text")) {
                 return ClipboardActivity.read(ax, deadline);
@@ -701,7 +701,7 @@ final class RpcDispatcher {
      * since both normally take a fraction of their limit.
      */
     private static long openWaitEnd(JSONObject p, Integer timeoutMs, long deadline) throws BridgeException {
-        long timeout = timeoutMs == null ? OPEN_WAIT_MS : Math.max(0, Math.min(timeoutMs, OPEN_WAIT_MAX_MS));
+        long timeout = timeoutMs == null ? OPEN_WAIT_MS : timeoutMs;
         long now = SystemClock.uptimeMillis();
         long left = Math.max(0, deadline - now);
         return now + Math.min(timeout, Math.max(left - PhoneAccessibilityService.finishReserveMs(p), left / 2));
@@ -713,9 +713,10 @@ final class RpcDispatcher {
 
     private JSONObject openApp(JSONObject p, long deadline) throws Exception {
         PhoneAccessibilityService.parseSettle(p, true);
-        Integer timeoutMs = PhoneAccessibilityService.strictInt(p, "timeout_ms", true);
+        Integer timeoutMs = p.has("timeout_ms")
+                ? PhoneAccessibilityService.boundedInt(p, "timeout_ms", 0, 0, OPEN_WAIT_MAX_MS, true) : null;
         String appQuery = p.optString("app", "");
-        if (appQuery.trim().isEmpty()) throw BridgeException.notSent("invalid_args", "app is required.");
+        if (Selector.blank(appQuery)) throw BridgeException.notSent("invalid_args", "app is required.");
         boolean guard = Prefs.sensitiveGuardEnabled(ctx);
         // Checked on the request as well, so a protected package is refused
         // the same way whether or not it is installed.
@@ -754,7 +755,8 @@ final class RpcDispatcher {
 
     private JSONObject openUrl(JSONObject p, long deadline) throws Exception {
         PhoneAccessibilityService.SettleMode settleMode = PhoneAccessibilityService.parseSettle(p, true);
-        Integer timeoutMs = PhoneAccessibilityService.strictInt(p, "timeout_ms", true);
+        Integer timeoutMs = p.has("timeout_ms")
+                ? PhoneAccessibilityService.boundedInt(p, "timeout_ms", 0, 0, OPEN_WAIT_MAX_MS, true) : null;
         String url = p.optString("url", "").trim();
         if (url.isEmpty()) throw BridgeException.notSent("invalid_args", "url is required.");
         String waitPkg = p.isNull("wait_package") ? null : p.optString("wait_package").trim();

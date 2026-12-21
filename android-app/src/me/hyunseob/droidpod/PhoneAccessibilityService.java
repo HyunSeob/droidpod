@@ -88,7 +88,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /** Loops (wait, scroll-until) stop this long before the RPC deadline so a tree still fits. */
     private static final long TREE_RESERVE_MS = 1500;
     private static final long SCROLL_LOOP_BUDGET_MS = 12000;
-    private static final long WAIT_MAX_MS = 10000;
+    private static final int WAIT_MAX_MS = 10000;
     /** How long an app that was gone for a moment has to stay before it counts as where a link ended. */
     private static final long GIVE_WAY_MS = 700;
 
@@ -389,7 +389,64 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return p != null && p.has(key) && !p.isNull(key);
     }
 
-    static void rejectUnknownKeys(JSONObject p, Set<String> allowed, boolean input, String context,
+    // The public contract is enforced in Go before the lease or RPC. Check
+    // the sealed request again before optString/optBoolean can coerce a value.
+    private static void validateOption(JSONObject p, String key, boolean input, String context)
+            throws BridgeException {
+        Object v = p.opt(key);
+        boolean valid;
+        switch (key) {
+            case "grid": case "only_interactive": case "editable": case "clickable":
+            case "long_click": case "double_click": case "return_tree": case "return_screenshot":
+            case "append": case "ime_fallback": case "submit": case "exact": case "allow_deep_link":
+            case "only_replyable": case "allow_duplicate":
+                strictBool(p, key, input);
+                return;
+            case "node_id": case "from_node_id": case "to_node_id":
+            case "width": case "height":
+                valid = strictInt(p, key, input) > 0;
+                break;
+            case "index": case "x": case "y": case "x1": case "y1": case "x2": case "y2":
+            case "center_x": case "center_y":
+                valid = strictInt(p, key, input) >= 0;
+                break;
+            case "max_nodes": case "max": case "limit": case "max_scrolls": case "max_items":
+            case "duration_ms": case "hold_ms": case "repeat": case "timeout_ms":
+            case "max_width": case "quality": case "grid_step":
+                strictInt(p, key, input);
+                return;
+            case "scale": case "zoom":
+                valid = v instanceof Number;
+                break;
+            case "crop":
+                valid = v instanceof JSONObject;
+                break;
+            case "target": case "from": case "to": case "within": case "group_selector":
+                valid = v instanceof JSONObject || (v instanceof String && !Selector.blank((String) v));
+                break;
+            case "text":
+                valid = v instanceof String && ("phone_type".equals(context) || "phone_clipboard".equals(context)
+                        || !Selector.blank((String) v));
+                break;
+            case "query": case "package_filter": case "app":
+                valid = v instanceof String;
+                break;
+            case "message": case "text_regex": case "stop_regex":
+                valid = v instanceof String && !((String) v).isEmpty();
+                break;
+            case "res_id": case "item_res_id":
+                valid = v instanceof String && !Selector.blank(((String) v).trim().replaceFirst("^#", ""));
+                break;
+            default:
+                valid = v instanceof String && !Selector.blank((String) v);
+        }
+        if (!valid) {
+            String msg = "Invalid " + context + "." + key + ".";
+            throw input ? BridgeException.notSent("invalid_args", msg) : BridgeException.failed("invalid_args", msg);
+        }
+    }
+
+    static void validateOptions(JSONObject p, Set<String> allowed, boolean input, String context,
             Set<String> targetHintKeys) throws BridgeException {
         if (p == null) return;
         List<String> unknown = null;
@@ -397,7 +454,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         java.util.Iterator<String> it = p.keys();
         while (it.hasNext()) {
             String k = it.next();
-            if (RpcDispatcher.PARAM_CALLER_ID.equals(k) || allowed.contains(k)) continue;
+            if (RpcDispatcher.PARAM_CALLER_ID.equals(k)) continue;
+            if (allowed.contains(k)) {
+                validateOption(p, k, input, context);
+                continue;
+            }
             if (unknown == null) unknown = new ArrayList<>();
             unknown.add(k);
             if (targetHintKeys != null && targetHintKeys.contains(k)) hintTarget = true;
@@ -419,7 +480,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     static Integer strictInt(JSONObject p, String key, boolean input) throws BridgeException {
-        if (!hasValue(p, key)) return null;
+        if (!p.has(key)) return null;
         Object v = p.opt(key);
         if (v instanceof Number) {
             double d = ((Number) v).doubleValue();
@@ -437,15 +498,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (v instanceof Boolean) return (Boolean) v;
         String msg = key + " must be a boolean.";
         throw input ? BridgeException.notSent("invalid_args", msg) : BridgeException.failed("invalid_args", msg);
-    }
-
-    private static Integer optInt(JSONObject p, String key) {
-        if (!p.has(key) || p.isNull(key)) return null;
-        try {
-            return p.getInt(key);
-        } catch (Exception e) {
-            return null;
-        }
     }
 
     private static String optStr(JSONObject p, String key) {
@@ -483,7 +535,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             String msg = "settle must be normal, fast or none.";
             throw input ? BridgeException.notSent("invalid_args", msg) : BridgeException.failed("invalid_args", msg);
         }
-        String s = ((String) raw).trim().toLowerCase(Locale.ROOT);
+        String s = (String) raw;
         switch (s) {
             case "normal":
                 return SettleMode.NORMAL;
@@ -1773,7 +1825,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     public JSONObject getTree(JSONObject p) throws Exception {
-        rejectUnknownKeys(p, GET_TREE_KEYS, false, "phone_get_tree", null);
+        validateOptions(p, GET_TREE_KEYS, false, "phone_get_tree", null);
+        boundedInt(p, "max_nodes", 120, 10, 300, false);
         if (hasValue(p, "format")) {
             Object fmt = p.opt("format");
             if (!(fmt instanceof String) || (!"compact".equals(fmt) && !"json".equals(fmt))) {
@@ -1967,7 +2020,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     }
                 } else if (w instanceof JSONObject) {
                     JSONObject o = (JSONObject) w;
-                    rejectUnknownKeys(o, SELECTOR_BASE_KEYS, input, "within", null);
+                    validateOptions(o, SELECTOR_BASE_KEYS, input, "within", null);
                     within = new Selector(optStr(o, "text"), optStr(o, "desc"), optStr(o, "hint"),
                             optStr(o, "text_regex"), optStr(o, "res_id"), optStr(o, "class"),
                             strictBool(o, "editable", input), strictBool(o, "clickable", input), null, null);
@@ -2007,7 +2060,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         Selector sel;
         if (t instanceof JSONObject) {
             JSONObject to = (JSONObject) t;
-            rejectUnknownKeys(to, SELECTOR_KEYS, true, context, null);
+            validateOptions(to, SELECTOR_KEYS, true, context, null);
             sel = selectorFrom(to, true);
         } else if (t instanceof String) {
             if (Selector.blank((String) t)) {
@@ -2339,15 +2392,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * matches.
      */
     public JSONObject find(JSONObject p) throws Exception {
-        rejectUnknownKeys(p, FIND_KEYS, false, "find", null);
+        validateOptions(p, FIND_KEYS, false, "find", null);
         SettleMode settleMode = parseSettle(p, false);
         Selector sel = selectorFrom(p, false);
         if (sel == null) {
             throw BridgeException.failed("invalid_args",
                     "Give a selector: text, desc, hint, text_regex, res_id, class, editable or clickable.");
         }
-        Integer maxOpt = strictInt(p, "max", false);
-        int max = Math.max(1, Math.min(maxOpt == null ? 50 : maxOpt, 200));
+        int max = boundedInt(p, "max", 50, 1, 200, false);
         steadyScreen(settleMode);
         JSONObject out = new JSONObject();
         AccessibilityNodeInfo root = getActiveRoot();
@@ -2740,7 +2792,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     // ---------------------------------------------------------------- click
 
     public JSONObject click(JSONObject p) throws Exception {
-        rejectUnknownKeys(p, CLICK_KEYS, true, "phone_click", null);
+        validateOptions(p, CLICK_KEYS, true, "phone_click", null);
         SettleMode settleMode = parseSettle(p, true);
         boolean longClick = p.optBoolean("long_click", false);
         boolean doubleClick = p.optBoolean("double_click", false);
@@ -3200,7 +3252,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     public JSONObject typeText(JSONObject p, long deadline) throws Exception {
-        rejectUnknownKeys(p, TYPE_KEYS, true, "phone_type", TYPE_SELECTOR_HINT_KEYS);
+        validateOptions(p, TYPE_KEYS, true, "phone_type", TYPE_SELECTOR_HINT_KEYS);
         SettleMode settleMode = parseSettle(p, true);
         String text = null;
         if (hasValue(p, "text")) {
@@ -3219,6 +3271,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
         if (targetSel != null && Boolean.FALSE.equals(targetSel.editable)) {
             throw BridgeException.notSent("invalid_args", "phone_type target cannot use editable:false.");
+        }
+        if (append && text == null) {
+            throw BridgeException.notSent("invalid_args", "append requires text.");
         }
         if (text == null && !submit) {
             throw BridgeException.notSent("invalid_args", "text is required unless submit is true.");
@@ -3717,7 +3772,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     public JSONObject scroll(JSONObject p, long deadline) throws Exception {
-        rejectUnknownKeys(p, SCROLL_KEYS, true, "phone_scroll", null);
+        validateOptions(p, SCROLL_KEYS, true, "phone_scroll", null);
         boolean hasSwipe = hasValue(p, "x1") || hasValue(p, "y1") || hasValue(p, "x2") || hasValue(p, "y2");
         if (hasSwipe) {
             if (hasValue(p, "direction") || hasValue(p, "node_id") || hasValue(p, "until_text")
@@ -3732,14 +3787,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throw BridgeException.notSent("invalid_args", "Coordinate swipes need x1, y1, x2 and y2.");
         }
 
-        String dir = p.optString("direction", "down").toLowerCase(Locale.ROOT);
+        String dir = p.optString("direction", "down");
         if (!dir.equals("down") && !dir.equals("up") && !dir.equals("left") && !dir.equals("right")) {
             throw BridgeException.notSent("invalid_args", "direction must be down, up, left or right.");
         }
         String untilText = optQuery(p, "until_text", true);
         boolean exact = p.optBoolean("exact", false);
-        Integer maxScrollsOpt = strictInt(p, "max_scrolls", true);
-        int maxScrolls = Math.max(1, Math.min(maxScrollsOpt == null ? 8 : maxScrollsOpt, 25));
+        int maxScrolls = boundedInt(p, "max_scrolls", 8, 1, 25, true);
+        if (untilText == null && (p.has("max_scrolls") || p.has("exact"))) {
+            throw BridgeException.notSent("invalid_args", "max_scrolls and exact require until_text.");
+        }
         Integer nodeId = strictInt(p, "node_id", true);
         guardInput(false);
 
@@ -3960,7 +4017,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
         } else if (v instanceof JSONObject) {
             JSONObject o = (JSONObject) v;
-            rejectUnknownKeys(o, SELECTOR_BASE_KEYS, true, key, null);
+            validateOptions(o, SELECTOR_BASE_KEYS, true, key, null);
             sel = selectorFrom(o);
         } else {
             throw BridgeException.notSent("invalid_args", key + " must be a string or an object.");
@@ -4220,16 +4277,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * checked every round.
      */
     public JSONObject readList(JSONObject p, long deadline) throws Exception {
-        rejectUnknownKeys(p, READ_LIST_KEYS, true, "phone_read_list", null);
+        validateOptions(p, READ_LIST_KEYS, true, "phone_read_list", null);
         SettleMode settleMode = parseSettle(p, true);
-        String dir = p.optString("direction", "down").toLowerCase(Locale.ROOT);
+        String dir = p.optString("direction", "down");
         if (!dir.equals("down") && !dir.equals("up")) {
             throw BridgeException.notSent("invalid_args", "direction must be down or up.");
         }
-        Integer maxScrollsOpt = strictInt(p, "max_scrolls", true);
-        Integer maxItemsOpt = strictInt(p, "max_items", true);
-        int maxScrolls = Math.max(0, Math.min(maxScrollsOpt == null ? 10 : maxScrollsOpt, READ_LIST_MAX_SCROLLS));
-        int maxItems = Math.max(1, Math.min(maxItemsOpt == null ? 100 : maxItemsOpt, READ_LIST_MAX_ITEMS));
+        int maxScrolls = boundedInt(p, "max_scrolls", 10, 0, READ_LIST_MAX_SCROLLS, true);
+        int maxItems = boundedInt(p, "max_items", 100, 1, READ_LIST_MAX_ITEMS, true);
+        if (p.has("exact") && !p.has("stop_on_text")) {
+            throw BridgeException.notSent("invalid_args", "exact requires stop_on_text.");
+        }
         String stopText = optQuery(p, "stop_on_text", true);
         boolean exact = p.optBoolean("exact", false);
         java.util.regex.Pattern stopRe;
@@ -4552,8 +4610,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (x1 == null || y1 == null || x2 == null || y2 == null) {
             throw BridgeException.notSent("invalid_args", "A coordinate swipe needs x1, y1, x2 and y2.");
         }
-        Integer durOpt = strictInt(p, "duration_ms", true);
-        int duration = Math.max(50, Math.min(durOpt == null ? 300 : durOpt, 3000));
+        int duration = boundedInt(p, "duration_ms", 300, 50, 3000, true);
         guardInput(true);
         Screenshot.ScreenContext ctx = screenContext();
         Screenshot shot = Screenshot.forCoordinates(lastScreenshotFor(p), p, p, ctx);
@@ -4587,15 +4644,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     // ---------------------------------------------------------------- drag & pinch
 
-    private static int optBoundedInt(JSONObject p, String key, int def, int min, int max) throws BridgeException {
-        if (!p.has(key) || p.isNull(key)) return def;
-        Object v = p.opt(key);
-        if (v instanceof Number) {
-            double n = ((Number) v).doubleValue();
-            if (n >= min && n <= max && n == (int) n) return (int) n;
-        }
-        throw BridgeException.notSent("invalid_args",
-                key + " must be an integer from " + min + " to " + max + ".");
+    static int boundedInt(JSONObject p, String key, int def, int min, int max, boolean input)
+            throws BridgeException {
+        Integer n = strictInt(p, key, input);
+        if (n == null) return def;
+        if (n >= min && n <= max) return n;
+        String msg = key + " must be an integer from " + min + " to " + max + ".";
+        throw input ? BridgeException.notSent("invalid_args", msg) : BridgeException.failed("invalid_args", msg);
     }
 
     private Selector dragSelector(JSONObject p, String key) throws BridgeException {
@@ -4607,7 +4662,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         Object v = p.opt(key);
         if (v instanceof JSONObject) {
             JSONObject vo = (JSONObject) v;
-            rejectUnknownKeys(vo, SELECTOR_KEYS, true, "phone_drag." + key, null);
+            validateOptions(vo, SELECTOR_KEYS, true, "phone_drag." + key, null);
             Selector s = selectorFrom(vo, true);
             if (s == null) {
                 throw BridgeException.notSent("invalid_args",
@@ -4629,11 +4684,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     public JSONObject drag(JSONObject p) throws Exception {
-        rejectUnknownKeys(p, DRAG_KEYS, true, "phone_drag", null);
+        validateOptions(p, DRAG_KEYS, true, "phone_drag", null);
         SettleMode settleMode = parseSettle(p, true);
-        Integer fromNodeId = optInt(p, "from_node_id");
+        Integer fromNodeId = strictInt(p, "from_node_id", true);
         Selector fromSel = dragSelector(p, "from");
-        Integer x1 = optInt(p, "x1"), y1 = optInt(p, "y1");
+        Integer x1 = strictInt(p, "x1", true), y1 = strictInt(p, "y1", true);
         boolean fromByNode = fromNodeId != null || fromSel != null;
         if ((fromNodeId != null && fromSel != null) || (fromByNode && (x1 != null || y1 != null))) {
             throw BridgeException.notSent("invalid_args",
@@ -4644,9 +4699,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     "Provide a drag start: from_node_id, from selector, or x1 and y1.");
         }
 
-        Integer toNodeId = optInt(p, "to_node_id");
+        Integer toNodeId = strictInt(p, "to_node_id", true);
         Selector toSel = dragSelector(p, "to");
-        Integer x2 = optInt(p, "x2"), y2 = optInt(p, "y2");
+        Integer x2 = strictInt(p, "x2", true), y2 = strictInt(p, "y2", true);
         boolean toByNode = toNodeId != null || toSel != null;
         if ((toNodeId != null && toSel != null) || (toByNode && (x2 != null || y2 != null))) {
             throw BridgeException.notSent("invalid_args",
@@ -4662,8 +4717,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throw BridgeException.notSent("invalid_args",
                     "Use coord_space and screenshot_id only with x1/y1 or x2/y2.");
         }
-        int holdMs = optBoundedInt(p, "hold_ms", 500, 0, 3000);
-        int durationMs = optBoundedInt(p, "duration_ms", 500, 50, 5000);
+        int holdMs = boundedInt(p, "hold_ms", 500, 0, 3000, true);
+        int durationMs = boundedInt(p, "duration_ms", 500, 50, 5000, true);
         guardInput(false);
 
         Screenshot.ScreenContext ctx = screenContext();
@@ -4751,7 +4806,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     public JSONObject pinch(JSONObject p) throws Exception {
-        rejectUnknownKeys(p, PINCH_KEYS, true, "phone_pinch", null);
+        validateOptions(p, PINCH_KEYS, true, "phone_pinch", null);
         SettleMode settleMode = parseSettle(p, true);
         Object scaleObj = p.opt("scale");
         double scale = scaleObj instanceof Number ? ((Number) scaleObj).doubleValue() : Double.NaN;
@@ -4760,10 +4815,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throw BridgeException.notSent("invalid_args",
                     "scale must be a number from 0.1 to 10.0 and not equal to 1.0 (>1 zooms in, <1 zooms out).");
         }
-        int durationMs = optBoundedInt(p, "duration_ms", 400, 100, 2000);
-        Integer nodeId = optInt(p, "node_id");
-        Integer centerX = optInt(p, "center_x");
-        Integer centerY = optInt(p, "center_y");
+        int durationMs = boundedInt(p, "duration_ms", 400, 100, 2000, true);
+        Integer nodeId = strictInt(p, "node_id", true);
+        Integer centerX = strictInt(p, "center_x", true);
+        Integer centerY = strictInt(p, "center_y", true);
         boolean hasCenter = centerX != null || centerY != null;
         if (nodeId != null && hasCenter) {
             throw BridgeException.notSent("invalid_args", "Use either node_id or center_x/center_y, not both.");
@@ -4901,9 +4956,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     public JSONObject pressKey(JSONObject p, long deadline) throws Exception {
-        rejectUnknownKeys(p, KEY_KEYS, true, "phone_key", null);
+        validateOptions(p, KEY_KEYS, true, "phone_key", null);
         parseSettle(p, true);
-        String key = p.optString("key", "").trim().toLowerCase(Locale.ROOT);
+        String key = p.optString("key", "");
         boolean selectAll = "select_all".equals(key);
         int keyCode = editorKeyCode(key);
         int dpadAction = globalDpadAction(key);
@@ -4912,7 +4967,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (!selectAll && keyCode == 0 && !isDpad) {
             throw BridgeException.notSent("invalid_args", "Unsupported key: " + key);
         }
-        int repeat = optBoundedInt(p, "repeat", 1, 1, 20);
+        int repeat = boundedInt(p, "repeat", 1, 1, 20, true);
         if (selectAll && repeat != 1) {
             throw BridgeException.notSent("invalid_args", "select_all cannot be repeated.");
         }
@@ -5297,7 +5352,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within"};
 
     public JSONObject waitFor(JSONObject p, long deadline) throws Exception {
-        rejectUnknownKeys(p, WAIT_KEYS, false, "phone_wait", null);
+        validateOptions(p, WAIT_KEYS, false, "phone_wait", null);
         SettleMode settleMode = parseSettle(p, false);
         String text = optQuery(p, "text", false);
         String textGone = optQuery(p, "text_gone", false);
@@ -5325,7 +5380,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // editable:false always excludes input fields (also enforced by sel.match).
         boolean fieldsCount = sel != null && (Boolean.TRUE.equals(sel.editable)
                 || (sel.editable == null && (sel.hint != null || sel.resId != null || sel.cls != null)));
-        long timeout = Math.max(0, Math.min(p.optLong("timeout_ms", 5000), WAIT_MAX_MS));
+        long timeout = boundedInt(p, "timeout_ms", 5000, 0, WAIT_MAX_MS, false);
         long start = now();
         long end = Math.min(start + timeout, deadline - TREE_RESERVE_MS);
 
@@ -5384,9 +5439,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
     // ---------------------------------------------------------------- global actions
 
     public JSONObject performGlobal(JSONObject p) throws Exception {
-        rejectUnknownKeys(p, GLOBAL_ACTION_KEYS, true, "phone_global_action", null);
+        validateOptions(p, GLOBAL_ACTION_KEYS, true, "phone_global_action", null);
         SettleMode settleMode = parseSettle(p, true);
-        String a = p.optString("action", "").toLowerCase(Locale.ROOT);
+        String a = p.optString("action", "");
         JSONObject out = new JSONObject();
         if ("wake".equals(a)) {
             boolean wasOn = isScreenOn();

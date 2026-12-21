@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"math"
@@ -70,14 +71,16 @@ func optString(args map[string]any, key string) string {
 	return strings.TrimSpace(s)
 }
 
+const maxScriptTimeoutMS = math.MaxInt64 / int64(time.Millisecond)
+
 // Zero means the caller omitted the deadline. Validate before converting
 // milliseconds so a large number cannot wrap into an unlimited run.
 func scriptTimeout(args map[string]any) (time.Duration, string) {
-	if !nonNil(args, "timeout_ms") {
+	if _, present := args["timeout_ms"]; !present {
 		return 0, ""
 	}
-	ms, ok := asFloat64(args["timeout_ms"])
-	if !ok || ms < 1 || ms > float64(math.MaxInt64/int64(time.Millisecond)) || ms != math.Trunc(ms) {
+	ms, ok := wholeNumber(args["timeout_ms"])
+	if !ok || ms < 1 || ms > float64(maxScriptTimeoutMS) {
 		return 0, "timeout_ms must be a positive whole number of milliseconds within the duration range."
 	}
 	return time.Duration(ms) * time.Millisecond, ""
@@ -85,11 +88,24 @@ func scriptTimeout(args map[string]any) (time.Duration, string) {
 
 func scriptArgs(args map[string]any) (map[string]any, bool) {
 	raw, has := args["args"]
-	if !has || raw == nil {
+	if !has {
 		return map[string]any{}, true
 	}
 	m, ok := raw.(map[string]any)
-	return m, ok
+	if !ok || m == nil {
+		return nil, false
+	}
+	// Keep the same JSON number semantics for the JS global and approval
+	// digest as before decodeMCP began preserving option number literals.
+	data, err := json.Marshal(m)
+	if err != nil {
+		return nil, false
+	}
+	var argsObject map[string]any
+	if json.Unmarshal(data, &argsObject) != nil {
+		return nil, false
+	}
+	return argsObject, true
 }
 
 // handleScriptTool answers phone_script, phone_run_script and phone_scripts.

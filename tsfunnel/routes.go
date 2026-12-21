@@ -276,6 +276,20 @@ func (a *App) serveMCPStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// Keep the decimal spelling until integer validation. A float64 can
+// round a fractional node_id or timeout into a valid integer.
+func decodeMCP(raw []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(raw[dec.InputOffset():])) != 0 {
+		return errors.New("unexpected data after JSON-RPC message")
+	}
+	return nil
+}
+
 // serveMCPPost answers one JSON-RPC message or a batch of them.
 func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCaller) {
 	raw, err := readBody(w, r, maxMCPBody, a.bodyTimeout)
@@ -298,7 +312,7 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) > 0 && trimmed[0] == '[' {
 		var batch []map[string]any
-		if err := json.Unmarshal(trimmed, &batch); err != nil {
+		if err := decodeMCP(trimmed, &batch); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": err.Error()}})
 			return
 		}
@@ -329,7 +343,7 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 		return
 	}
 	var single map[string]any
-	if err := json.Unmarshal(trimmed, &single); err != nil {
+	if err := decodeMCP(trimmed, &single); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": err.Error()}})
 		return
 	}

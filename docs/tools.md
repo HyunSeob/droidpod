@@ -58,6 +58,42 @@ selection that changed in the meantime is also `not_sent` / `field_changed`, so 
 overwritten. A field without an IME action answers `no_ime_action`: tap the app's own send, search or
 done button instead. Every other key answers `unsupported` with the Android version it needs.
 
+## Arguments and migration
+
+Use the `inputSchema` returned by `tools/list`. Omit optional properties for
+defaults. For an argument-free call, omit `arguments` or send `{}`. Explicit
+`null`, unknown options, incorrect types and out-of-range values fail with
+`invalid_args` before dispatch. This includes nested selectors and crops.
+Send only the fields for the chosen mode or action. A script's `args` must be
+an object, and its contents may include any JSON values.
+
+| Earlier call | Send now | Effect |
+| --- | --- | --- |
+| `phone_run_script {"name":"sync","timeout_ms":null}` | `{"name":"sync"}` | No script deadline |
+| `phone_script {"code":"return args.x","args":null}` | `{"code":"return args.x","args":{"x":null}}` | Pass a null data value. Omit `args` for an empty object |
+| `phone_screenshot {"max_width":1600,"crop":null}` | `{"max_width":1080}` | Full screen at the largest supported width |
+| `phone_click {"target":{"text":"Next","index":null}}` | `{"target":{"text":"Next"}}` | Require an unambiguous match. Use `index:0` only to select the first match |
+| `phone_scroll {"max_scrolls":8}` | `{}` | Scroll down once. Add `until_text` for a search |
+| `phone_scripts {"action":"list","name":null}` | `{"action":"list"}` | List saved scripts |
+
+Zero, false and empty strings retain their meanings. For example, `phone_type`
+with `{"text":"","return_tree":false}` clears the field and skips the tree.
+An empty clipboard write is valid. An empty query matches all entries.
+Blank selector labels, empty reply messages and empty operation IDs fail.
+
+| Options | Inclusive limits and defaults |
+| --- | --- |
+| `phone_get_tree` | `max_nodes` 10–300 (120), `only_interactive` true, `format` compact |
+| `phone_screenshot` | `max_width` 240–1080 (720), `quality` 30–95 (75), `grid_step` 10–200 implies grid, `zoom` 1–16 |
+| Coordinates and IDs | Nonnegative integer pixels within the chosen image or screen. Width, height and node IDs are positive. Android integers are at most 2147483647 |
+| `phone_scroll` | With `until_text`, `max_scrolls` 1–25 (8) and optional `exact`. For coordinate swipes, `duration_ms` 50–3000 (300) |
+| `phone_drag` | `hold_ms` 0–3000 (500), `duration_ms` 50–5000 (500) |
+| `phone_pinch` | `scale` 0.1–10 excluding 1, `duration_ms` 100–2000 (400) |
+| `phone_key` | `repeat` 1–20 (1), only 1 for `select_all` |
+| `phone_wait`, `phone_open_app`, `phone_open_url` | `timeout_ms` 0–10000 (5000 for conditions, 8000 for foreground waits). Zero checks immediately. A URL timeout requires `wait_package` |
+| `phone_notifications`, `phone_files` list | `limit` 1–100 (30) and 1–50 (20), respectively |
+| `phone_read_list` | `max_scrolls` 0–30 (10), `max_items` 1–500 (100). Zero scrolls reads the visible page. `exact` requires `stop_on_text` |
+
 ## The outcome contract
 
 Every tool that changes something on the phone returns one of three outcomes:
@@ -197,7 +233,7 @@ Dense grids label only major lines.
 `crop` takes a top-left corner and positive dimensions inside the screen. Its `coord_space` defaults
 to `screen`. Use `screenshot` to select part of the previous JPEG, including a previous crop.
 The response always describes the actual crop in screen pixels. Each crop scales proportionally to
-`max_width` (default 720, clamped to 240–1080), with a height limit of 2400 pixels. Omit `crop`
+`max_width` (default 720, allowed range 240–1080), with a height limit of 2400 pixels. Omit `crop`
 to return to the full screen.
 
 Each client keeps its own latest screenshot geometry (never pixels); a capture by another client does
@@ -231,6 +267,7 @@ changed, while `screenshot_id` remains the coordinate mapping and is replaced by
   ```json
   {"action": "copy", "source": "<file_id>", "destination": "gallery", "filename": "cover.png"}
   ```
+- File names and file `operation_id` values allow up to 128 Unicode code points. Use the exact MIME type listed in the schema, for example `image/jpeg`.
 - **`write`** saves a small file (<= 700 KiB raw) inline as Base64 in one MCP call, with required `operation_id` for idempotent retries and optional lowercase hex `sha256` verification. Never overwrites existing files.
   ```json
   {"action": "write", "filename": "openchat-cover.png", "mime_type": "image/png", "destination": "gallery", "operation_id": "cover-001", "data_base64": "<base64>"}
@@ -296,14 +333,17 @@ candidate, an ambiguous window or a missing session keeps the usual `no_focused_
 ## Selectors
 
 `phone_click`, the `target` of `phone_type`, `phone_wait`, `within` and `group_selector` of `phone_read_list`,
-and `find()` / `click()` / `wait()` in scripts name a node by what it shows. Every key given must match:
+and `find()` / `click()` / `wait()` in scripts name a node by what it shows.
+`target`, `from` and `to` accept a text string or a selector object. `within` and
+`group_selector` accept text, `"#id"` or a selector without `within` or `index`.
+`phone_wait` also excludes `index`. Every key given must match.
 
 | Key | Matches |
 | --- | --- |
 | `text` | Text or description, case-insensitive; an exact match ranks above a substring match |
 | `desc` | Description only, exact or substring |
 | `hint` | An input field's hint, exact or substring |
-| `text_regex` | A Java regular expression searched in the text, then the description. A bad pattern is `not_sent` / `invalid_regex`; a pattern that runs too long is cut off the same way |
+| `text_regex` | A nonempty Java regular expression (up to 500 UTF-16 units) searched in the text, then the description. A bad pattern is `not_sent` / `invalid_regex`; a pattern that runs too long is cut off the same way |
 | `res_id` | The resource id, short (`send`) or full (`com.app:id/send`) |
 | `class` | The class name, full, short as the tree shows it (`EditText`, `Outer$Inner`), or the inner class alone (`Inner`) |
 | `editable` | Boolean filter on the node's editable state (`true` matches only input fields, `false` excludes input fields; omitting it leaves editability unfiltered) |
@@ -313,8 +353,7 @@ and `find()` / `click()` / `wait()` in scripts name a node by what it shows. Eve
 
 `text`, `desc` and `hint` compare Unicode spaces (no-break, thin, hair, narrow, ideographic) as one plain
 space, so `"7:45 AM"` matches a clock that writes a narrow no-break space; `text_regex` sees the text as it is.
-A key that shows nothing (only spaces or zero-width characters) is left out; with no other key, the call is
-`invalid_args`. The same goes for `phone_wait`'s `text` / `text_gone`, `phone_scroll`'s `until_text`,
+A blank label (only spaces or zero-width characters) fails with `invalid_args` even beside another valid key. The same goes for `phone_wait`'s `text` / `text_gone`, `phone_scroll`'s `until_text`,
 `phone_read_list`'s `stop_on_text`, and a string `within`.
 `editable` and `clickable` distinguish explicit `false` from omission (`null` or non-boolean values fail with `invalid_args`).
 Several distinct targets and no `index` give `not_sent` / `ambiguous_selector` with `candidates[]`; nothing
@@ -374,7 +413,7 @@ DroidPod: no network, files, timers or modules, only the phone functions below. 
 round trips into one call, and `return` gives its result.
 
 **Run duration.** Both `phone_script` and `phone_run_script` accept a positive integer `timeout_ms`
-for the whole run. For example, `120000` allows two minutes. Omit it for no script deadline.
+from 1 to 9223372036854 for the whole run. Zero and null are invalid. For example, `120000` allows two minutes. Omit it for no script deadline.
 Neither input attempts nor delivered inputs have a quota. `mutating_calls` excludes `not_sent` inputs.
 Each Android call still has its own timeout. The caller must keep the request open. Client timeouts can
 cancel it, and other clients wait for screen access while it runs.
@@ -404,7 +443,7 @@ return {total: total, count: items.length};
 | `wait(text or selector, opts)` | `phone_wait`; `wait("Done")` is `wait({text: "Done"})`, an object may hold selector keys, and `opts` adds `timeout_ms` / `settle`. Defaults to `return_tree: false` (unlike `phone_wait`'s `true`) and throws `wait_timeout` when the condition did not hold |
 | `globalAction(name, opts)`, `openApp(app, opts)`, `openUrl(url, opts)`, `apps(query)` | As the tools of the same name (`opts` accepts e.g. `{return_tree: false, settle: "fast"}`) |
 | `notifications(opts)`, `replyNotification(opts)`, `readList(opts)` | As the tools of the same name |
-| `sleep(ms)` | At most 5000 ms at a time |
+| `sleep(ms)` | Integer from 0 to 5000 ms per call |
 | `log(...)`, `console.log(...)`, `output(key, value)` | Collected into `logs` (200 lines) and `outputs` (100 keys) |
 | `args` | The call's `args`, frozen |
 

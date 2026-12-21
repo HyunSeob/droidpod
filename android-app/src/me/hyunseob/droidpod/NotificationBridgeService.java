@@ -459,7 +459,7 @@ public class NotificationBridgeService extends NotificationListenerService {
             "reply_key", "message", "operation_id", "allow_duplicate")));
 
     public JSONObject reply(JSONObject p, String client) throws Exception {
-        PhoneAccessibilityService.rejectUnknownKeys(p, REPLY_KEYS, true, "phone_reply_notification", null);
+        PhoneAccessibilityService.validateOptions(p, REPLY_KEYS, true, "phone_reply_notification", null);
         String opId = p.optString("operation_id", "").trim();
         if (opId.isEmpty()) return doReply(p);
 

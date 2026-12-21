@@ -31,7 +31,7 @@ var mcpResources = []mcpResource{
 		URI:         "droidpod://guide",
 		Name:        "guide",
 		Title:       "DroidPod Usage Guide",
-		Description: "Workflows, navigation, selectors, image zoom/crop, direct IME fallback, lists, notification replies, and outcome recovery.",
+		Description: "Workflows, navigation, selectors, image zoom/crop, direct IME fallback, lists, notification replies, connection diagnostics, and outcome recovery.",
 		MimeType:    "text/markdown",
 		Text:        guideResourceText + "\n" + migrationResourceText,
 	},

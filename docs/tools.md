@@ -547,6 +547,9 @@ again.
 
 DroidPod then restarts, so the connection drops for about a minute. Read `phone_status.update` afterwards:
 `current` is the new version, or `error_code` says what went wrong.
+If `phone_status` still cannot reconnect, ask the user to open **Settings → Network → [Connection diagnostics](setup.md#connection-diagnostics)**
+on the phone before restarting. The user can review the report and choose **Copy diagnostics** to share it.
+MCP exposes only the instructions for finding the report.
 
 - **Android 12 and newer** normally install the update without asking.
 - **Android 9 to 11** always ask on the phone's screen first: `state` is `waiting_for_confirmation`. The agent

@@ -4,7 +4,7 @@
   "result": {
     "resources": [
       {
-        "description": "Workflows, navigation, selectors, image zoom/crop, direct IME fallback, lists, notification replies, and outcome recovery.",
+        "description": "Workflows, navigation, selectors, image zoom/crop, direct IME fallback, lists, notification replies, connection diagnostics, and outcome recovery.",
         "mimeType": "text/markdown",
         "name": "guide",
         "title": "DroidPod Usage Guide",

@@ -2,6 +2,11 @@ package main
 
 import "math"
 
+// Give clients the phone-side steps while they can still reach the server.
+// Some clients expose only tool descriptions, including read-only clients.
+const connectionHelp = "If reconnection keeps failing, ask the user to open Settings → Network → Connection diagnostics in DroidPod before restarting. " +
+	"Suggest “Check Public Funnel” if available. They can review the report, tap “Copy diagnostics” and paste what they choose."
+
 // mcpInstructions is sent once at initialize; keep it within 150 words.
 const mcpInstructions = "DroidPod drives a real Android phone. " +
 	"Inputs return `outcome`: `sent` (once), `not_sent` (fix `error_code`/`hint`, retry) or `unknown` (check screen or `phone_status.last_actions`, never blindly resend). " +
@@ -9,7 +14,7 @@ const mcpInstructions = "DroidPod drives a real Android phone. " +
 	"`node_id` is valid only for the latest tree (`stale_node` otherwise). " +
 	"Selectors use `{text,desc,hint,text_regex,res_id,class,editable,clickable,within,index}` (nested under `target` in `phone_type`, optional `target` alias in `phone_click`); unknown/conflicting args fail with `invalid_args`. " +
 	"Prefer `phone_wait` over polling, `phone_read_list` for lists, `phone_reply_notification` with a unique `operation_id`, and `phone_script`/`phone_run_script` for multi-step flows (on `approval_url`, share link and retry with `approval_id`). " +
-	"Once done with the screen, call `phone_release`."
+	"Once done with the screen, call `phone_release`. " + connectionHelp
 
 type toolSpec struct {
 	action   string
@@ -184,7 +189,7 @@ func inputTargetProp() map[string]any {
 var mcpTools = []map[string]any{
 	{
 		"name":        "phone_status",
-		"description": "Phone & service state (screen/lock/IME/foreground/windows/issues/guard/lease/scripts/last_actions). Check last_actions after `unknown` before retrying.",
+		"description": "Phone & service state (screen/lock/IME/foreground/windows/issues/guard/lease/scripts/last_actions). Check last_actions after `unknown` before retrying. " + connectionHelp,
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
@@ -463,7 +468,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_update",
-		"description": "Update the DroidPod app itself to its latest official release. Returns sent with from/to once the download starts, or up_to_date. DroidPod then installs it and restarts: the connection drops for about a minute, and phone_status.update shows the new version or an error_code. Call it between tasks, never during one. state waiting_for_confirmation: Android asks on the phone screen first.",
+		"description": "Update DroidPod to its latest official release between tasks only. Returns sent with from/to when the download starts, or up_to_date. Android asks on the phone if state is waiting_for_confirmation. Expect about a minute offline during restart. Retry phone_status to check update.current or update.error_code. " + connectionHelp,
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{

@@ -26,6 +26,12 @@ Give the last successful step, the failed step, a safe HTTP status or standard e
 - **Discovery failed** — for DNS errors check the exact hostname including suffixes. For TLS errors check certificate issuance on the phone. For timeouts check LIVE and whether the caller is inside the tailnet. Explain public exposure before suggesting Public Funnel.
 - **Discovery succeeded** — distinguish registration, device authorization, consent, token exchange and MCP errors. If the native connector failed but discovery worked, report both results. On denied consent, stop. If MCP returns an error, check the tool result even when HTTP returned 200.
 
+### If the phone stays unreachable
+
+After an update, allow about a minute for the restart and retry `phone_status` if available. If the phone remains unreachable, ask the user to open **Settings → Network → Connection diagnostics** in DroidPod before restarting or changing pairing. If **Check Public Funnel** is available, the user can run it on the phone. It cannot confirm access from your network or MCP authentication. Leave Tailnet Only private.
+
+If the user wants to share the result, ask them to review it, tap **Copy diagnostics** and paste only what they choose to share. Keep raw logs, pairing codes and screenshots of DroidPod out of chat.
+
 ## Device Flow for direct HTTP clients (RFC 8628)
 
 Use this when you can run HTTPS requests (for example via `curl` or Python in your shell or sandbox), keep credentials private across calls (such as in a `chmod 600` workspace file), and POST JSON-RPC requests to `/mcp` with the resulting bearer token. Do not create a localhost listener. Keep device codes, tokens and secrets out of chat, logs and command output.

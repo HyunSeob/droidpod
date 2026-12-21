@@ -1,6 +1,6 @@
 ---
 name: droidpod
-description: Use DroidPod MCP tools on a connected Android phone to navigate apps, search screens, enter text, read notifications, send inline replies and verify results.
+description: Use DroidPod MCP tools to navigate Android apps, search screens, enter text, read notifications, send inline replies and verify results. Help the user diagnose a lost DroidPod connection.
 ---
 
 # Use a connected Android phone
@@ -94,12 +94,20 @@ Match the app, sender and conversation in `phone_notifications`. If the user ask
 
 A result can end with a note from DroidPod that a new version is out; `phone_status.update` says the same. Finish the current task first, then call `phone_update` (no arguments) and tell the user. The connection drops for about a minute: call `phone_status` again and compare `update.current`, or read `update.error_code`. On `waiting_for_confirmation`, Android asks on the phone screen: read it with `phone_get_tree` and confirm, or ask the user to. On `update_permission_missing`, ask the user to tap **Allow** in the DroidPod app under **Settings → Updates**.
 
+## If the phone stays unreachable
+
+If `phone_status` still cannot connect after the expected downtime, leave the node and pairing intact. Collect evidence before suggesting a restart.
+
+1. Ask the user to open **Settings → Network → Connection diagnostics** in DroidPod. If available, have them tap **Check Public Funnel**. This tests HTTPS from the phone itself. Success cannot confirm access from your network or MCP authentication. Keep Tailnet Only private.
+2. With the screen open, try `phone_status` once if possible. Give the user the attempt time in UTC to compare with the last MCP request. A saved sample can predate the failure.
+3. If the user wants help interpreting the report, ask them to review it, tap **Copy diagnostics** and paste only what they choose to share. The report is unavailable over MCP. Never request raw logs, screenshots of DroidPod, pairing codes or tokens.
+
 ## Recover without duplicating actions
 
 | Outcome | Next step |
 | --- | --- |
 | `sent` | Check the intended effect, such as a changed toggle or a saved item. Input delivery alone does not prove success. |
 | `not_sent` | Read `error_code` and `hint`. Correct the cause before retrying. |
-| `unknown` or lost connection | Inspect the current screen or `phone_status.last_actions` before doing anything else. If a consequential result remains uncertain, stop and tell the user what you could verify. This holds for a script whose `outcome` is `unknown`: do not run it again until you have checked. |
+| `unknown` or lost connection | Once connected, inspect the current screen or `phone_status.last_actions` before doing anything else. If a consequential result remains uncertain, stop and tell the user what you could verify. This holds for a script whose `outcome` is `unknown`: do not run it again until you have checked. |
 
 Respect `blocked_app`, `blocked_notification`, `protected_ui` and `server_paused`. Do not try another input or capture method to bypass a protection. Ask the user to handle the protected step locally.

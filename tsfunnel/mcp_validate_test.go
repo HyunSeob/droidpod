@@ -346,6 +346,9 @@ func TestMCPResourcesListReadAndErrors(t *testing.T) {
 				t.Fatalf("read %s unexpected contents: %v", uri, readResp)
 			}
 			body := contents[0]["text"].(string)
+			if uri == "droidpod://guide" {
+				checkConnectionHelp(t, uri, body)
+			}
 			if !strings.Contains(body, "migration") || !strings.Contains(body, "undefined") ||
 				!strings.Contains(body, "timeout_ms") {
 				t.Errorf("%s must explain input migration on request", uri)

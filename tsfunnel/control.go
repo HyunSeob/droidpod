@@ -84,20 +84,19 @@ func (a *App) syncPause(paused bool, epoch *int64) bool {
 	a.runsMu.Lock()
 	defer a.runsMu.Unlock()
 	changed := a.paused.Swap(paused) != paused
-	if (changed && paused) || (epoch != nil && *epoch != a.pauseEpoch.Load()) {
-		a.cancelRunsLocked("", errScriptPaused)
-	}
+	interrupted := (changed && paused) || (epoch != nil && *epoch != a.pauseEpoch.Load())
 	if epoch != nil {
 		a.pauseEpoch.Store(*epoch)
 	}
-	if !changed {
-		return false
-	}
-	if paused {
+	if interrupted {
+		a.cancelRunsLocked("", errScriptPaused)
 		a.take.interrupt()
 		a.mu.Lock()
 		clear(a.passkeyFlows)
 		a.mu.Unlock()
+	}
+	if !changed {
+		return false
 	}
 	log.Printf("[Control] paused=%v", paused)
 	return true

@@ -16,7 +16,8 @@ import (
 // handleHealth answers "/" and "/health". Without a valid token it says only
 // that the service is up; the phone's status is for paired clients.
 func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if !a.checkBearer(r) {
+	caller, ok := a.authenticateBearer(r)
+	if !ok {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
 			"service": "droidpod",
@@ -31,12 +32,16 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if !a.take.enter(a.take.epoch.Load()) {
+	epoch := a.take.epoch.Load()
+	ctx, untrack := a.trackRun(r.Context(), caller.ClientID)
+	defer untrack()
+	if !a.take.enter(epoch) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "owner_control": true})
 		return
 	}
 	defer a.take.leave()
-	st, err := a.callPhoneRPC(r.Context(), "status", nil)
+	defer interruptWriteOnCancel(ctx, w)()
+	st, err := a.callPhoneRPC(ctx, "status", nil)
 	if a.take.blocked() {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "owner_control": true})
 		return
@@ -318,6 +323,7 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 	admitted := a.take.enter(epoch)
 	if admitted {
 		defer a.take.leave()
+		defer interruptWriteOnCancel(ctx, w)()
 	} else {
 		ctx = context.WithValue(ctx, takeDeniedKey{}, true)
 	}

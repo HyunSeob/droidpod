@@ -104,7 +104,7 @@
   "take_setup": "Configurar el control con una llave de acceso",
   "take_claim": "Tomar el control",
   "take_script": "Activa JavaScript para tomar el control.",
-  "take_private": "La sesión durará hasta 30 días. Usa un dispositivo personal. Nunca inicies sesión en el teléfono Android con DroidPod.",
+  "take_private": "Por defecto, la sesión dura hasta una hora. Usa un dispositivo personal. Nunca inicies sesión en el teléfono Android con DroidPod.",
   "take_signin": "Iniciar sesión con una llave de acceso",
   "take_use_code": "Usar el código de emparejamiento del teléfono",
   "take_privacy": "Este navegador puede controlar el teléfono desbloqueado, incluidos los ajustes de DroidPod y las aplicaciones protegidas frente a los agentes. Los agentes y los webhooks de notificaciones seguirán en pausa hasta que devuelvas el control.",

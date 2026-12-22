@@ -61,6 +61,22 @@ func (t *takeControl) enter(epoch uint64) bool {
 	return true
 }
 
+// Cancelling a tracked RPC does not stop an HTTP write already in progress.
+// Allow a short final error response, but never wait on a stalled client for
+// the lifetime of a claim. Join the callback before returning the writer.
+func interruptWriteOnCancel(ctx context.Context, w http.ResponseWriter) func() {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Second))
+	})
+	return func() {
+		if !stop() {
+			<-done
+		}
+	}
+}
+
 func (t *takeControl) leave() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -224,7 +240,12 @@ func (a *App) controlTakeEnd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t := &a.take
-	t.interrupt()
+	// A local return stops the viewer but keeps the original client's lease
+	// destination. Pause and revocation still clear it through interrupt.
+	t.mu.Lock()
+	t.freezeLocked()
+	clear(t.pending)
+	t.mu.Unlock()
 	t.op.Lock()
 	defer t.op.Unlock()
 	if t.blocked() {

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -333,4 +335,121 @@ func TestTakeWaitingStatusIsCallerSpecific(t *testing.T) {
 	check("other", false)
 	takeDo(t, a, "release", takeClaim(t, a, key), "")
 	check("agent", false)
+}
+
+func TestTakeLocalReturnRestoresRequestingClient(t *testing.T) {
+	a := takeTestApp(t, nil)
+	takeClaim(t, a, takeLink(t, a))
+	if status, _ := control(t, newControlServer(t, a), "secret", "POST", "/control/take-end", "{}"); status != 200 {
+		t.Fatalf("local release: %d", status)
+	}
+	if s := a.lease.snapshot("agent"); s == nil || !*s.Mine || a.take.blocked() {
+		t.Fatal("local return lost the original lease")
+	}
+}
+
+func TestTakePauseEpochInterruptsWithoutAVisiblePause(t *testing.T) {
+	a := takeTestApp(t, nil)
+	key := takeLink(t, a)
+	view := takeClaim(t, a, key)
+	a.passkeyFlows = map[string]passkeyFlow{"pending": {}}
+	epoch := a.pauseEpoch.Load() + 1
+	a.syncPause(false, &epoch)
+	if !a.take.blocked() || len(a.passkeyFlows) != 0 || a.take.request != "" || a.take.client.ClientID != "" {
+		t.Fatal("pause between polls must freeze the viewer and clear pending authentication and return address")
+	}
+	takeDo(t, a, "frame", view, "disconnected")
+	next := takeClaim(t, a, "")
+	a.syncPause(false, &epoch)
+	takeDo(t, a, "frame", next, "")
+}
+
+func TestTakeDoesNotWaitForUploadBody(t *testing.T) {
+	a := takeTestApp(t, nil)
+	body, sender := io.Pipe()
+	defer sender.Close()
+	defer body.Close()
+	r := httptest.NewRequest("POST", a.publicBase+"/files", body)
+	r.Header.Set("Authorization", "Bearer example")
+	r.Header.Set("Content-Type", "text/plain")
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { defer close(done); a.ServeHTTP(w, r) }()
+	// The read has begun, but the client has not finished sending its body.
+	if _, err := sender.Write([]byte("pending")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	result, code := a.takeOperation(ctx, "claim", "owner", takeMessage{})
+	if code != "" {
+		t.Fatalf("upload delayed claim: %s", code)
+	}
+	takeDo(t, a, "release", takeMessage{Session: result.(map[string]string)["session"]}, "")
+	sender.Close()
+	<-done
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "owner_control") {
+		t.Fatalf("old upload crossed handoff: %d", w.Code)
+	}
+}
+
+type stalledTakeResponse struct {
+	*httptest.ResponseRecorder
+	started  chan struct{}
+	deadline chan time.Time
+}
+
+func (w *stalledTakeResponse) SetWriteDeadline(d time.Time) error {
+	w.deadline <- d
+	return nil
+}
+
+func (w *stalledTakeResponse) Write(p []byte) (int, error) {
+	close(w.started)
+	select {
+	case d := <-w.deadline:
+		if !d.IsZero() && time.Until(d) <= 2*time.Second {
+			return 0, context.DeadlineExceeded
+		}
+	case <-time.After(4 * time.Second):
+	}
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestTakeStopsStalledAgentResponses(t *testing.T) {
+	for _, path := range []string{"/files/file_uploaded01", "/mcp", "/health"} {
+		t.Run(path, func(t *testing.T) {
+			a := takeTestApp(t, nil)
+			bridge := linkedBridge("secret", func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/rpc/file-download" {
+					payload, _ := encodeFileFrame([]byte(`{"filename":"test.txt","mime_type":"text/plain"}`), []byte("hello"))
+					_, _ = w.Write(payload)
+					return
+				}
+				_, _ = io.WriteString(w, `{"ok":true,"result":{"ok":true}}`)
+			})
+			defer bridge.Close()
+			a.localRPCURL = bridge.URL + "/rpc"
+			r := httptest.NewRequest("GET", a.publicBase+path, nil)
+			if path == "/mcp" {
+				r = httptest.NewRequest("POST", a.publicBase+path, strings.NewReader(`{"id":1,"method":"tools/list"}`))
+			}
+			r.Header.Set("Authorization", "Bearer example")
+			w := &stalledTakeResponse{httptest.NewRecorder(), make(chan struct{}), make(chan time.Time, 1)}
+			done := make(chan struct{})
+			go func() { defer close(done); a.ServeHTTP(w, r) }()
+			select {
+			case <-w.started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("write never started")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			_, code := a.takeOperation(ctx, "claim", "owner", takeMessage{})
+			<-done
+			if code != "" || w.Code != 200 || w.Body.Len() != 0 {
+				t.Fatalf("write not interrupted: %s, status %d, bytes %d", code, w.Code, w.Body.Len())
+			}
+		})
+	}
 }

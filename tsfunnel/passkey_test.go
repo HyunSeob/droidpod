@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/fxamacker/cbor/v2"
 )
@@ -240,5 +241,42 @@ func TestPasskeyRequiresSameOrigin(t *testing.T) {
 		if rec.Code != test.want || len(a.passkeyFlows) != 0 {
 			t.Errorf("%+v got %d", test, rec.Code)
 		}
+	}
+}
+
+func TestTakeRememberBrowserIsOptIn(t *testing.T) {
+	a, _, _ := newTestApp(t)
+	a.publicBase = passkeyOrigin
+	check := func(cookie *http.Cookie, remember bool) {
+		t.Helper()
+		ttl, age := time.Hour, 0
+		if remember {
+			ttl, age = ownerSessionTTL, int(ownerSessionTTL/time.Second)
+		}
+		if cookie == nil || cookie.MaxAge != age || !cookie.Expires.IsZero() {
+			t.Fatal("unexpected browser persistence")
+		}
+		record := a.state.OwnerSessions[tokenHash(cookie.Value)]
+		if record.ExpiresAt-record.CreatedAt != ttl.Milliseconds() {
+			t.Fatal("unexpected server persistence")
+		}
+	}
+	var phone testPasskey
+	for _, remember := range []bool{false, true} {
+		body := map[string]any{"pairing_code": testCode}
+		if remember {
+			body["remember_owner"] = true
+		}
+		pair := passkeyCall(t, a, "pair", body, nil, 200)
+		check(pair.Cookie, remember)
+		if !remember {
+			reg := passkeyCall(t, a, "register-begin", nil, pair.Cookie, 200)
+			passkeyCall(t, a, "register-finish", phone.response(t, reg, true), pair.Cookie, 200)
+		}
+		login := phone.response(t, passkeyCall(t, a, "login-begin", nil, nil, 200), true)
+		if remember {
+			login["remember_owner"] = true
+		}
+		check(passkeyCall(t, a, "login-finish", login, nil, 200).Cookie, remember)
 	}
 }

@@ -436,7 +436,7 @@ func TestRevokeAllDuringAnApproval(t *testing.T) {
 		t.Errorf("consent page: %d, cookie %v, %d codes", resp.StatusCode, ownerCookie(resp), len(app.authCodes))
 	}
 	w := httptest.NewRecorder()
-	if status, _ := app.ownerLogin(w, httptest.NewRequest("POST", "/approve/"+req.ID, nil), defaultCatalog, testCode); status != http.StatusUnauthorized || ownerCookie(w.Result()) != nil {
+	if status, _ := app.ownerLogin(w, httptest.NewRequest("POST", "/approve/"+req.ID, nil), defaultCatalog, testCode, true); status != http.StatusUnauthorized || ownerCookie(w.Result()) != nil {
 		t.Errorf("owner page: %d, cookie %v", status, ownerCookie(w.Result()))
 	}
 	if n := app.ownerSessionCount(); n != 0 {

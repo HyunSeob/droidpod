@@ -333,11 +333,6 @@ func (a *App) authenticateBearer(r *http.Request) (rpcCaller, bool) {
 	return caller, true
 }
 
-func (a *App) checkBearer(r *http.Request) bool {
-	_, ok := a.authenticateBearer(r)
-	return ok
-}
-
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/take" || strings.HasPrefix(r.URL.Path, "/take/") {
 		w.Header().Set("Cache-Control", "no-store")

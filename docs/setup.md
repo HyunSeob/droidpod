@@ -149,7 +149,8 @@ the picture.
 
 1. Before leaving home, approve the connection in your personal browser.
    Select **Remember this browser** if you want to stay signed in for up to
-   30 days. After Device Flow approval, choose **Set up Take Control with a
+   30 days. A direct sign-in on `/take` without that choice lasts at most
+   one hour and sets a session cookie. After Device Flow approval, choose **Set up Take Control with a
    passkey**. You can also replace `/mcp` in the phone’s HTTPS URL with
    `/take#setup`. If signed out, privately enter the phone’s pairing code.
 2. Choose **Save a passkey**. On a PC, choose to save on another device if

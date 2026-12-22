@@ -772,3 +772,41 @@ test('canceling the compact return button keeps the session and screen', async (
   assert.equal(el.screen.hidden, false);
   assert.equal(calls.some(c => c.op === 'release'), false);
 });
+
+for (const binary of [false,true]) {
+  test('late text refusal preserves the new frame and patch base, binary=' + binary, async () => {
+    const {el, api, push, claim, calls, tap} = await viewer('', {binary});
+    await claim();
+    let finish;
+    api.input = new Promise(resolve => { finish = resolve; });
+    el.draft.value = 'edit';
+    el.send.onclick();
+    await flush();
+    push({...frame, seq:1, screenshot_id:'updated'});
+    await flush();
+    finish({error:'no_focused_field'});
+    await flush();
+    push({...frame, seq:1, screenshot_id:'current', base64:undefined, unchanged:true});
+    await flush();
+    assert.equal(el.screen.hidden, false);
+    assert.ok(!calls.some(c => c.op === 'disconnect'));
+    api.input = {ok:true};
+    tap();
+    assert.equal(calls.at(-1).screenshot_id, 'current');
+  });
+}
+
+test('only explicitly remembered sign-ins request a long session', async () => {
+  for (const remember of [false,true]) {
+    const {el, calls, api, navigator} = await viewer('', {status:{error:'unauthorized'}});
+    if (remember) el.remember.checked = true;
+    el.code.value = '123 456';
+    el.pair.onsubmit({preventDefault() {}});
+    await flush();
+    assert.equal(calls.find(c => c.op === 'pair').remember_owner, remember);
+    api['login-begin'] = {flow:'f',publicKey:{challenge:'AQ'}};
+    navigator.credentials.get = async () => ({toJSON: () => ({id:'mock'})});
+    await el.signin.onclick();
+    assert.equal(calls.find(c => c.op === 'login-finish').remember_owner, remember);
+  }
+});

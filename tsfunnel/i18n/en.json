@@ -104,7 +104,7 @@
   "take_setup": "Set up Take Control with a passkey",
   "take_claim": "Take control",
   "take_script": "Enable JavaScript to use Take Control.",
-  "take_private": "This browser will stay signed in for up to 30 days. Use a personal device. Never sign in on the Android phone running DroidPod.",
+  "take_private": "Sign-in lasts up to one hour by default. Use a personal device. Never sign in on the Android phone running DroidPod.",
   "take_signin": "Sign in with a passkey",
   "take_use_code": "Use the phone’s pairing code",
   "take_privacy": "This browser can control the unlocked phone, including DroidPod settings and apps protected from agents. Agents and notification webhooks stay paused until you return control.",

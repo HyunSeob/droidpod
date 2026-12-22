@@ -104,7 +104,7 @@
   "take_setup": "使用通行密钥设置接管操作",
   "take_claim": "接管操作",
   "take_script": "请启用 JavaScript 以接管操作。",
-  "take_private": "此浏览器将保持登录状态最多 30 天。请使用个人设备，切勿在运行 DroidPod 的安卓手机上登录。",
+  "take_private": "默认登录时长最多为 1 小时。请使用个人设备，切勿在运行 DroidPod 的安卓手机上登录。",
   "take_signin": "使用通行密钥登录",
   "take_use_code": "使用手机配对码",
   "take_privacy": "此浏览器可以操控已解锁的手机，包括 DroidPod 设置和禁止代理访问的应用。在你交还控制权之前，代理访问和通知 Webhook 将保持暂停。",

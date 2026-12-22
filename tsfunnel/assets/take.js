@@ -102,20 +102,21 @@ function credentialJSON(key) {
 }
 
 async function authenticate(op) {
-  const buttons = document.querySelectorAll('#gate button');
+  const buttons = document.querySelectorAll('#gate button, #remember');
   buttons.forEach(b => b.disabled = true);
   notice(labels.take_connecting);
+  const remember_owner = $('remember').checked === true;
   try {
     if (op === 'pair') {
       const pairing_code = $('code').value.replace(/ /g, '');
       $('code').value = '';
-      await post('auth/pair', {pairing_code});
+      await post('auth/pair', {pairing_code, remember_owner});
     } else {
       if (!window.PublicKeyCredential || !navigator.credentials) throw new Error('unsupported');
       const {flow, publicKey} = await post('auth/' + op + '-begin', {});
       const register = op === 'register';
       const key = await navigator.credentials[register ? 'create' : 'get']({publicKey: options(publicKey, register)});
-      await post('auth/' + op + '-finish', {flow, credential: credentialJSON(key)});
+      await post('auth/' + op + '-finish', {flow, credential: credentialJSON(key), remember_owner});
     }
     if (op === 'register') {
       $('setup').open = false;
@@ -640,8 +641,11 @@ async function input(action, screenshot_id = live?.frame) {
     if (live !== v) return;
     if (seq === v.seq) v.sentAt = null;
     if (err.message === 'busy' || err.message === 'stale_input') disconnect(v, labels.take_check);
-    else if (err.message === 'stale_screenshot') {
-      if (v.displayed !== seq) v.frame = null;
+    else if (['stale_screenshot', 'no_focused_field', 'node_disabled', 'not_editable',
+              'set_text_failed', 'invalid_args'].includes(err.message)) {
+      // A newer frame can arrive before this rejection. Keep the patch
+      // base even when the next frame has not finished decoding yet.
+      if (v.displayed < seq) v.frame = null;
       warn(labels.take_input_failed);
     } else failure(v, err, true);
   } finally {

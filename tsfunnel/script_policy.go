@@ -484,6 +484,15 @@ func (a *App) unlessRevoked(gen uint64, fn func()) bool {
 // issue one if the owner ticked remember_owner. The caller runs it in unlessRevoked,
 // so a racing Revoke All cannot be outlived by a newly minted session.
 func (a *App) issueOwnerSession(w http.ResponseWriter, r *http.Request, label string) {
+	a.startOwnerSession(w, r, label, true)
+}
+
+// A session cookie may survive browser restoration. Cap it on the server too.
+func (a *App) startOwnerSession(w http.ResponseWriter, r *http.Request, label string, remember bool) {
+	ttl, maxAge := time.Hour, 0
+	if remember {
+		ttl, maxAge = ownerSessionTTL, int(ownerSessionTTL/time.Second)
+	}
 	if a.isPaused() {
 		return
 	}
@@ -493,7 +502,7 @@ func (a *App) issueOwnerSession(w http.ResponseWriter, r *http.Request, label st
 	a.state.OwnerSessions[tokenHash(raw)] = OwnerSessionRecord{
 		CreatedAt:  now.UnixMilli(),
 		LastUsedAt: now.UnixMilli(),
-		ExpiresAt:  now.Add(ownerSessionTTL).UnixMilli(),
+		ExpiresAt:  now.Add(ttl).UnixMilli(),
 		Label:      clipRunes(label, 64),
 	}
 	a.purgeOwnerSessionsLocked(now)
@@ -504,7 +513,7 @@ func (a *App) issueOwnerSession(w http.ResponseWriter, r *http.Request, label st
 		Name:     ownerCookieName,
 		Value:    raw,
 		Path:     "/",
-		MaxAge:   int(ownerSessionTTL / time.Second),
+		MaxAge:   maxAge,
 		HttpOnly: true,
 		Secure:   a.requestIsHTTPS(r),
 		SameSite: http.SameSiteStrictMode,

@@ -87,11 +87,11 @@ func (a *App) recordFileHTTP(caller rpcCaller, detail string, startedMs int64, o
 // handleFileUpload handles POST /files (raw binary or multipart/form-data) and
 // returns a short-lived client-bound file_id (up to 8 MiB) for phone_files copy.
 func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
-	if !a.take.enter(a.take.epoch.Load()) {
+	epoch := a.take.epoch.Load()
+	if epoch&1 != 0 {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "owner_control"})
 		return
 	}
-	defer a.take.leave()
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
 		return
@@ -127,6 +127,14 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, status, resp)
 		return
 	}
+	// Body receipt does not access the phone. A slow sender must not hold
+	// up a claim, and its payload cannot cross a claim and return.
+	if !a.take.enter(epoch) {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "owner_control"})
+		return
+	}
+	defer a.take.leave()
+	defer interruptWriteOnCancel(ctx, w)()
 	if rawFilename == "" {
 		rawFilename = partFilename
 	}
@@ -305,11 +313,11 @@ func (a *App) readUploadPayload(w http.ResponseWriter, r *http.Request) (data []
 // handleFileDownload handles GET /files/{id} and streams back the exact bytes
 // of an owner-confirmed inbox file or a handle belonging to this client.
 func (a *App) handleFileDownload(w http.ResponseWriter, r *http.Request) {
-	if !a.take.enter(a.take.epoch.Load()) {
+	epoch := a.take.epoch.Load()
+	if epoch&1 != 0 {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "owner_control"})
 		return
 	}
-	defer a.take.leave()
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
 		return
@@ -326,6 +334,12 @@ func (a *App) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !a.take.enter(epoch) {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "owner_control"})
+		return
+	}
+	defer a.take.leave()
+	defer interruptWriteOnCancel(ctx, w)()
 	fileID := strings.TrimPrefix(r.URL.Path, "/files/")
 	if !isValidFileID(fileID) {
 		a.recordFileHTTP(caller, "download", started, false, "invalid_args")

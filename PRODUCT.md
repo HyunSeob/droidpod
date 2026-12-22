@@ -21,9 +21,16 @@ Success means:
 2. When opened weeks later, the owner sees server health, endpoint URL, 6-digit pairing code, and emergency controls (`Pause` / `Revoke All`) within a glance.
 3. The OAuth consent page in the browser feels unmistakably like the same trusted device and prevents accidental or unauthorized pairing.
 
+## Planned product work
+
+Start with the [DroidPod 1.0 design](plans/droidpod-1.0.md) for the proposed script-first MCP interface, typed help, compatibility and release criteria.
+
+- [Remote Take Control](plans/take-control.md) already supports the physical phone. Extend the owner experience to the managed browser.
+- [DroidPod Browser](plans/droidpod-browser.md) requires same-tab handoff at launch. A Pickle user must be able to complete a manual step while the Android display stays off.
+
 ## Positioning
 
-Every moving part lives inside one Android APK (`me.hyunseob.droidpod`): an embedded Tailscale `tsnet` node with on-device ACME Let's Encrypt TLS, an OAuth 2.0 server (PKCE S256 or Device Flow + dynamic client registration + 6-digit pairing code), a 13-tool agent-first Accessibility/Notification MCP bridge, and an outbound signed notification webhook sender that survives reboots and updates.
+Every moving part lives inside one Android APK (`me.hyunseob.droidpod`): an embedded Tailscale `tsnet` node with on-device ACME Let's Encrypt TLS, an OAuth 2.0 server (PKCE S256 or Device Flow + dynamic client registration + 6-digit pairing code), an [Accessibility/Notification MCP bridge](docs/tools.md), and an outbound signed notification webhook sender that survives reboots and updates.
 
 ## Operating Context
 

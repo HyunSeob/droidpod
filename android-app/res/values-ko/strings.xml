@@ -174,6 +174,15 @@
     <string name="guard_apps_refused">보호할 수 없음: 모든 화면에 나오는 앱(%1$s)</string>
     <string name="hardware_pause_title">볼륨 낮추기 버튼으로 일시정지</string>
     <string name="hardware_pause_desc">0.4초 안에 볼륨 낮추기 버튼을 두 번 누르면 원격 접근이 일시정지됩니다. 볼륨은 평소처럼 줄어듭니다. 다른 키 입력은 무시됩니다. 화면이 꺼져 있으면 이 기능이 작동하지 않을 수 있습니다.</string>
+    <string name="keep_screen_on_title">제어 중 화면 유지</string>
+    <string name="keep_screen_on_detail">잠금 해제된 화면을 제어할 때마다 최대 30초간 켜 둡니다. 화면을 읽을 때는 연장되지 않으며 일시정지하면 바로 해제됩니다.</string>
+    <string name="settings_display_title">디스플레이</string>
+    <string name="black_screen_title">AMOLED 블랙 스크린</string>
+    <string name="black_screen_start">시작</string>
+    <string name="black_screen_detail">화면이 꺼질 때까지 원격 제어가 계속됩니다. 두 번 탭하면 검은 화면이 해제되고, 볼륨 낮추기 버튼을 두 번 누르면 원격 접근도 일시정지됩니다.</string>
+    <string name="black_screen_idle">DroidPod · 대기 중</string>
+    <string name="black_screen_hint">두 번 탭하여 해제\n볼륨 낮추기 두 번으로 일시정지</string>
+    <string name="black_screen_unavailable">블랙 스크린을 시작할 수 없습니다. DroidPod 접근성 서비스가 켜져 있고 원격 접근이 일시정지되지 않았는지 확인하세요.</string>
     <string name="overlay_title">제어 표시기</string>
     <string name="overlay_desc">에이전트가 제어하는 동안 화면 테두리 빛, 상태 라벨, 탭과 스와이프를 따라 이동하는 커서를 표시합니다. 입력은 커서를 위해 최대 0.3초 대기합니다.</string>
     <string name="overlay_controlling">%1$s 제어 중</string>

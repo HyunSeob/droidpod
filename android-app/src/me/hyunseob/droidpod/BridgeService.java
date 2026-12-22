@@ -298,6 +298,7 @@ public class BridgeService extends Service {
                 @Override
                 public void onReceive(Context context, Intent intent) {
                     if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                        PhoneAccessibilityService.dismissBlackScreenNow();
                         PhoneAccessibilityService.releaseScreenHold();
                         PhoneAccessibilityService.clearScreenshotsNow();
                         return;
@@ -632,6 +633,7 @@ public class BridgeService extends Service {
             bs.clientCount = -1;
             bs.funnelReady = false;
         });
+        PhoneAccessibilityService.dismissBlackScreenNow();
         PhoneAccessibilityService.releaseScreenHold();
         LegacyScreenCapture.release(this);
         PhoneAccessibilityService.clearScreenshotsNow();

@@ -25,6 +25,8 @@ import android.hardware.HardwareBuffer;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
@@ -120,13 +122,72 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private volatile long lastStructuralEventAt;
     private volatile String lastAppPackage = "";
     private volatile AgentOverlay overlay;
+    volatile BlackScreen blackScreen;
     final ControlScreenHold screenHold = new ControlScreenHold(this);
     private final VolumePause volumePause = new VolumePause();
+
+    /** Only MainActivity's local action starts this session. Never restore it on reconnect. */
+    boolean startBlackScreen() {
+        if (Build.VERSION.SDK_INT < 33 || blackScreen != null || overlay == null || !canCover()) return false;
+        BlackScreen screen = new BlackScreen(this);
+        try {
+            screen.show();
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+        blackScreen = screen;
+        overlay.curtainChanged();
+        updateHardwarePause();
+        return true;
+    }
+
+    // The curtain is intentionally excluded from windowsSafe(). Inspect only its input region here.
+    boolean hasCurtainRegion(Region expected) {
+        Region actual = new Region();
+        for (AccessibilityWindowInfo window : getWindows()) {
+            if (window.getType() != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+                    || !AgentOverlay.WINDOW_TITLE.equals(window.getTitle())) continue;
+            window.getRegionInScreen(actual);
+            if (expected.equals(actual)) return true;
+        }
+        return false;
+    }
+
+    private boolean canCover() {
+        return instance == this && BridgeState.get().serviceRunning && !Prefs.isPaused(this)
+                && isScreenOn() && !isLocked() && !LockScreen.needsCredential(this)
+                && !LegacyScreenCapture.consentPending() && sensitiveOnScreen() == null;
+    }
+
+    void dismissBlackScreen(BlackScreen screen) {
+        closeBlackScreen(screen, false);
+    }
+
+    void closeBlackScreen(BlackScreen screen, boolean restoreIndicator) {
+        if (screen == null || screen != blackScreen) return;
+        if (Looper.myLooper() != getMainLooper()) {
+            new Handler(getMainLooper()).post(() -> closeBlackScreen(screen, restoreIndicator));
+            return;
+        }
+        blackScreen = null;
+        screen.remove();
+        if (overlay != null) {
+            if (restoreIndicator) overlay.curtainChanged();
+            else overlay.hideNow();
+        }
+        updateHardwarePause();
+    }
+
+    static void dismissBlackScreenNow() {
+        PhoneAccessibilityService ax = instance;
+        if (ax != null) ax.dismissBlackScreen(ax.blackScreen);
+    }
 
     // ---------------------------------------------------------------- lifecycle
 
     @Override
     protected void onServiceConnected() {
+        dismissBlackScreen(blackScreen);
         super.onServiceConnected();
         instance = this;
         Diagnostics.record(this, Diagnostics.Event.ACCESS_CONNECTED);
@@ -147,7 +208,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         AccessibilityServiceInfo info = getServiceInfo();
         if (info == null) return;
         int flag = AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
-        boolean enabled = Prefs.hardwarePauseEnabled(this);
+        boolean enabled = blackScreen != null || Prefs.hardwarePauseEnabled(this);
         if (enabled == ((info.flags & flag) != 0)) return;
         info.flags = enabled ? info.flags | flag : info.flags & ~flag;
         setServiceInfo(info);
@@ -156,7 +217,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
         // Never consume a key. Ignore all other key codes without storing or logging them.
-        if (event.getKeyCode() != KeyEvent.KEYCODE_VOLUME_DOWN || !Prefs.hardwarePauseEnabled(this)) {
+        if (event.getKeyCode() != KeyEvent.KEYCODE_VOLUME_DOWN
+                || (blackScreen == null && !Prefs.hardwarePauseEnabled(this))) {
             return false;
         }
         int action = event.getAction();
@@ -197,6 +259,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             // A protected secondary window can appear without changing the foreground package.
             screenHold.checkWindow(pkg);
+            if (blackScreen != null && (!canCover()
+                    || (Prefs.sensitiveGuardEnabled(this) && Prefs.sensitiveApps(this).covers(pkg)))) {
+                dismissBlackScreen(blackScreen);
+            }
         }
     }
 
@@ -209,12 +275,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
+        dismissBlackScreen(blackScreen);
         screenHold.cancel();
         LegacyScreenCapture.release(this);
         volumePause.reset();
     }
 
     private void disconnected(Diagnostics.Event event) {
+        dismissBlackScreen(blackScreen);
         Diagnostics.record(this, event);
         // A late destroy of an old instance must not invalidate the new connection.
         if (instance != this) return;
@@ -247,7 +315,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     public void overlayActionStart(String callerName, String action) {
         AgentOverlay ov = overlay;
-        if (ov != null && Prefs.showOverlayEnabled(this)) {
+        if (ov != null && (blackScreen != null || Prefs.showOverlayEnabled(this))) {
             ov.onActionStart(callerName, action);
         }
     }
@@ -260,6 +328,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     public void hideOverlay() {
+        dismissBlackScreen(blackScreen);
         AgentOverlay ov = overlay;
         if (ov != null) ov.hideNow();
     }
@@ -899,7 +968,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private AccessibilityNodeInfo getActiveRoot() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root != null) return root;
+        // A local tap can temporarily make our touchable curtain the active window.
+        if (root != null && (blackScreen == null || !BridgeService.PACKAGE.contentEquals(str(root.getPackageName())))) {
+            return root;
+        }
         List<AccessibilityWindowInfo> windows = windowsSafe();
         // 1. Focused window (covers dialogs/popups)
         for (AccessibilityWindowInfo w : windows) {
@@ -2520,14 +2592,26 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private enum Gesture { COMPLETED, CANCELLED, REJECTED, TIMEOUT }
 
-    private Gesture runGesture(Path path, long durationMs) throws BridgeException {
+    private Gesture runGesture(Path path, long durationMs, int x, int y) throws BridgeException {
         GestureDescription gd = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(path, 0, durationMs))
                 .build();
-        return runGesture(gd, durationMs);
+        return runGesture(gd, durationMs, x, y);
     }
 
-    private Gesture runGesture(GestureDescription gd, long totalDurationMs) throws BridgeException {
+    private Gesture runGesture(GestureDescription gd, long totalDurationMs, int... starts) throws BridgeException {
+        BlackScreen screen = blackScreen;
+        try (BlackScreen.Pass pass = screen == null ? null : screen.allow(starts)) {
+            if (pass != null) {
+                recheckScreen();
+                guardInput(false);
+            }
+            Gesture result = dispatchAndWait(gd, totalDurationMs);
+            return pass != null && pass.intercepted ? Gesture.CANCELLED : result;
+        }
+    }
+
+    private Gesture dispatchAndWait(GestureDescription gd, long totalDurationMs) throws BridgeException {
         CountDownLatch latch = new CountDownLatch(1);
         AtomicReference<Gesture> result = new AtomicReference<>(Gesture.TIMEOUT);
         InputPauseGuard.beforeInput(this);
@@ -2580,7 +2664,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private Gesture tap(int x, int y, boolean longPress) throws BridgeException {
         Path p = new Path();
         p.moveTo(x, y);
-        return runGesture(p, longPress ? LONG_PRESS_MS : TAP_MS);
+        return runGesture(p, longPress ? LONG_PRESS_MS : TAP_MS, x, y);
     }
 
     private Gesture doubleTap(int x, int y) throws BridgeException {
@@ -2593,14 +2677,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 .addStroke(new GestureDescription.StrokeDescription(
                         p2, DOUBLE_TAP_STROKE_MS + DOUBLE_TAP_GAP_MS, DOUBLE_TAP_STROKE_MS))
                 .build();
-        return runGesture(gd, DOUBLE_TAP_TOTAL_MS);
+        return runGesture(gd, DOUBLE_TAP_TOTAL_MS, x, y);
     }
 
     private Gesture swipe(int x1, int y1, int x2, int y2, long durationMs) throws BridgeException {
         Path p = new Path();
         p.moveTo(x1, y1);
         p.lineTo(x2, y2);
-        return runGesture(p, durationMs);
+        return runGesture(p, durationMs, x1, y1);
     }
 
     /**
@@ -2617,9 +2701,22 @@ public class PhoneAccessibilityService extends AccessibilityService {
         movePath.lineTo(x2, y2);
         if (holdMs <= 0) {
             cursorDrag(x1, y1, x2, y2, durationMs);
-            requireCompleted(runGesture(movePath, durationMs));
+            requireCompleted(runGesture(movePath, durationMs, x1, y1));
             return;
         }
+        BlackScreen screen = blackScreen;
+        try (BlackScreen.Pass pass = screen == null ? null : screen.allow(x1, y1)) {
+            if (pass != null) {
+                recheckScreen();
+                guardInput(false);
+            }
+            holdAndDrag(x1, y1, x2, y2, toWinId, holdMs, durationMs, movePath);
+            if (pass != null && pass.intercepted) requireCompleted(Gesture.CANCELLED);
+        }
+    }
+
+    private void holdAndDrag(int x1, int y1, int x2, int y2, int toWinId, long holdMs,
+            long durationMs, Path movePath) throws BridgeException {
         Path holdPath = new Path();
         holdPath.moveTo(x1, y1);
         GestureDescription.StrokeDescription holdStroke =
@@ -2731,7 +2828,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 .addStroke(new GestureDescription.StrokeDescription(p1, 0, durationMs))
                 .addStroke(new GestureDescription.StrokeDescription(p2, 0, durationMs))
                 .build();
-        return runGesture(gd, durationMs);
+        return runGesture(gd, durationMs, f1x1, f1y1, f2x1, f2y1);
     }
 
     // ---------------------------------------------------------------- screenshot
@@ -2792,6 +2889,31 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
+    // A display capture would show the curtain. Never lift it for the camera or
+    // capture behind a dialog, keyboard or another app. Require screen coordinates.
+    private void checkCurtainWindow(Screenshot.ScreenContext ctx) throws BridgeException {
+        if (Build.VERSION.SDK_INT < 34) {
+            throw BridgeException.failed("unsupported", "Screenshots with black screen require Android 14 or later.");
+        }
+        guardInput(false);
+        boolean found = false;
+        Rect bounds = new Rect();
+        for (AccessibilityWindowInfo w : windowsSafe()) {
+            w.getBoundsInScreen(bounds);
+            if (w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM && !w.isFocused() && !w.isActive()
+                    && SYSTEM_UI.equals(windowPackage(w))
+                    && (bounds.height() <= ctx.height / 10 || bounds.width() <= ctx.width / 10)) continue;
+            if (found || w.getId() != ctx.windowId || !w.isFocused()
+                    || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION
+                    || ctx.fgPkg == null || !ctx.fgPkg.equals(windowPackage(w))
+                    || !bounds.equals(new Rect(0, 0, ctx.width, ctx.height))) {
+                throw BridgeException.failed("screenshot_failed", "Black screen needs one full-screen app to capture.");
+            }
+            found = true;
+        }
+        if (!found) throw BridgeException.failed("screenshot_failed", "No full-screen app to capture.");
+    }
+
     public JSONObject takeScreenshotBase64(JSONObject p) throws Exception {
         if (Build.VERSION.SDK_INT < 30) {
             throw BridgeException.failed("unsupported", "takeScreenshot requires Android 11+ (API 30)");
@@ -2803,13 +2925,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
         AtomicReference<Screenshot.Encoded> outRef = new AtomicReference<>();
         AtomicReference<BridgeException> errRef = new AtomicReference<>();
 
-        AgentOverlay ov = overlay;
+        BlackScreen curtain = blackScreen;
+        if (curtain != null) checkCurtainWindow(ctx);
+        AgentOverlay ov = curtain == null ? overlay : null;
         if (ov != null) ov.suppressForScreenshot(true);
         try {
             // Copying, scaling and compressing a full-screen bitmap takes long
             // enough to stall the main thread, which also delivers this
             // service's accessibility events; the callback runs elsewhere.
-            takeScreenshot(Display.DEFAULT_DISPLAY, SHOT_EXECUTOR, new TakeScreenshotCallback() {
+            TakeScreenshotCallback callback = new TakeScreenshotCallback() {
                 @Override
                 public void onSuccess(ScreenshotResult screenshot) {
                     Bitmap soft = null;
@@ -2831,7 +2955,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     errRef.set(BridgeException.failed("screenshot_failed", "takeScreenshot failed with errorCode=" + errorCode));
                     latch.countDown();
                 }
-            });
+            };
+            if (curtain != null) takeScreenshotOfWindow(ctx.windowId, SHOT_EXECUTOR, callback);
+            else takeScreenshot(Display.DEFAULT_DISPLAY, SHOT_EXECUTOR, callback);
 
             if (!latch.await(10, TimeUnit.SECONDS)) {
                 throw BridgeException.failed("screenshot_timeout", "takeScreenshot timed out");
@@ -2842,9 +2968,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (errRef.get() != null) {
             throw errRef.get();
         }
+        if (blackScreen != curtain) {
+            throw BridgeException.failed("stale_screenshot", "Black screen changed during capture.");
+        }
         // A callback that arrives after the timeout must not replace the last delivered geometry.
         recheckScreen();
         guardPixels();
+        if (curtain != null) checkCurtainWindow(ctx);
         shot.checkContext(screenContext());
         JSONObject out = deliver(shot, outRef.get());
         recordScreenshot(p, shot);

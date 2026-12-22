@@ -175,6 +175,13 @@
     <string name="guard_apps_refused">无法保护：%1$s 会出现在所有屏幕上</string>
     <string name="hardware_pause_title">按音量减键暂停</string>
     <string name="hardware_pause_desc">在 0.4 秒内连按两次音量减键即可暂停远程访问。音量仍会降低。此快捷方式会忽略其他按键，息屏时可能无法使用。</string>
+    <string name="settings_display_title">显示</string>
+    <string name="black_screen_title">AMOLED 黑屏</string>
+    <string name="black_screen_start">启动</string>
+    <string name="black_screen_detail">屏幕休眠前仍可远程操控。双击退出黑屏，连按两次音量减键可同时暂停远程访问。</string>
+    <string name="black_screen_idle">DroidPod · 待机中</string>
+    <string name="black_screen_hint">双击退出黑屏\n连按两次音量减键暂停访问</string>
+    <string name="black_screen_unavailable">无法启动黑屏。请检查 DroidPod 无障碍服务是否已开启，以及远程访问是否已暂停。</string>
     <string name="overlay_title">操控指示器</string>
     <string name="overlay_desc">智能体操控期间显示发光的屏幕边框、状态标签，以及滑向每次点按和滑动位置的光标。输入会等待光标最多 0.3 秒。</string>
     <string name="overlay_controlling">%1$s 正在操控</string>

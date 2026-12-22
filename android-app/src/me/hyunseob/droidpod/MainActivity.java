@@ -843,7 +843,16 @@ public class MainActivity extends Activity {
         keepScreen.setContentDescription(keepTitle);
         keepScreen.setChecked(Prefs.keepScreenOn(this));
         keepScreen.setOnCheckedChangeListener((v, on) -> Prefs.setKeepScreenOn(this, on));
-        displayCard.addView(settingRow(keepTitle, keepDesc, keepScreen));
+        displayCard.addView(text(getString(R.string.settings_display_title), 16, TEXT, true));
+        displayCard.addView(settingRow(keepTitle, keepDesc, keepScreen), topMargin(14));
+        if (Build.VERSION.SDK_INT >= 33) {
+            addDivider(displayCard, 16);
+            TextView detail = text(getString(R.string.black_screen_detail), 12, TEXT_DIM, false);
+            detail.setLineSpacing(dp(2), 1f);
+            Button start = button(getString(R.string.black_screen_start), false);
+            start.setOnClickListener(v -> startBlackScreen());
+            displayCard.addView(settingRow(getString(R.string.black_screen_title), detail, start), topMargin(14));
+        }
         container.addView(displayCard, topMargin(14));
 
         // 2) Notification Webhook Card
@@ -1416,6 +1425,19 @@ public class MainActivity extends Activity {
     private void openInstallPermission() {
         open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri()),
                 new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri()));
+    }
+
+    private void startBlackScreen() {
+        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+        if (ax == null || !ax.startBlackScreen()) {
+            Toast.makeText(this, R.string.black_screen_unavailable, Toast.LENGTH_LONG).show();
+            return;
+        }
+        // Return to the previous app. DroidPod's own UI must remain protected.
+        if (!moveTaskToBack(true)) {
+            ax.dismissBlackScreen(ax.blackScreen);
+            Toast.makeText(this, R.string.black_screen_unavailable, Toast.LENGTH_LONG).show();
+        }
     }
 
     private void setPaused(boolean pause) {
@@ -2620,6 +2642,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        PhoneAccessibilityService.dismissBlackScreenNow();
         if (!BridgeState.get().serviceRunning) BridgeService.ensureStarted(this);
         BridgeService.refreshPowerAndDataState(this);
         BridgeService.refreshAlertNotification(this);

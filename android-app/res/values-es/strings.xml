@@ -178,6 +178,13 @@
     <string name="guard_apps_refused">No se puede proteger: %1$s está en todas las pantallas</string>
     <string name="keep_screen_on_title">Mantener pantalla encendida al controlar</string>
     <string name="keep_screen_on_detail">Mantiene encendida una pantalla desbloqueada hasta 30 segundos después de cada acción de control. Leer no lo extiende. Pausar la libera de inmediato.</string>
+    <string name="settings_display_title">Pantalla</string>
+    <string name="black_screen_title">Pantalla negra AMOLED</string>
+    <string name="black_screen_start">Iniciar</string>
+    <string name="black_screen_detail">El control remoto continúa hasta que la pantalla se apague. Toca dos veces para salir. Pulsa dos veces Bajar volumen para pausar el acceso.</string>
+    <string name="black_screen_idle">DroidPod · En espera</string>
+    <string name="black_screen_hint">Toca dos veces para salir\nPulsa dos veces Bajar volumen para pausar</string>
+    <string name="black_screen_unavailable">No se pudo iniciar la pantalla negra. Comprueba que la accesibilidad de DroidPod esté activada y el acceso no esté en pausa.</string>
     <string name="overlay_title">Indicador de control</string>
     <string name="overlay_desc">Muestra un borde luminoso en la pantalla, una etiqueta de estado y un cursor que se desliza hasta cada toque y deslizamiento mientras un agente tiene el control. La entrada espera al cursor hasta 0,3 s.</string>
     <string name="overlay_controlling">%1$s tiene el control</string>

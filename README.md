@@ -149,6 +149,16 @@ and can request a screenshot when it needs visual context.
   the timer; reads and failed inputs do not. **Pause**, revoking access, screen-off, or a
   protected app appearing in any window releases the hold. This does not unlock the phone
   or change the system timeout.
+- **AMOLED black screen** (Android 13+). Tap **Start** in **Settings → Display** to put
+  DroidPod in the background and cover the display in black. A dim, moving label shows
+  who has control or that the phone is on standby. Double-tap to uncover the display
+  without pausing. Press Volume Down twice within 0.4 seconds to uncover it and pause
+  remote access. This shortcut is enabled for the session even if the Home switch is off.
+  The screen can still sleep. Screen-off, locking, Pause, revocation, a protected app or
+  service shutdown ends the session. Only the owner can start another one.
+  The phone remains unlocked. Android can still show system UI, and a touch
+  at the exact start point of a remote gesture can reach the app during that gesture.
+  [Screenshot availability](docs/tools.md#amoled-black-screen) depends on the Android version.
 - **Stop access from the phone.** **Pause** blocks requests across restarts.
   **Revoke All** removes paired clients and invalidates their tokens.
 - **See what agents did.** **Recent activity** on the Home tab lists tool calls, results and access
@@ -162,8 +172,9 @@ and can request a screenshot when it needs visual context.
   Pausing blocks further input, but cannot undo an action already sent to Android.
   The shortcut is off by default. DroidPod declares its ability to request key events, so older
   Android versions may warn about observing keys even when the shortcut is off. DroidPod only
-  requests events when enabled, ignores other keys and never consumes them. Delivery with the
-  screen off is not guaranteed. Test it on your device and keep the on-screen **Pause** as a fallback.
+  requests events while this setting or AMOLED black screen is active, ignores other keys
+  and never consumes them. Delivery with the screen off is not guaranteed. Test it on your
+  device and keep the on-screen **Pause** as a fallback.
 - **Webhooks are optional.** Enabling one sends notification content to the destination you configure.
 - **Updates come from GitHub Releases.** DroidPod checks for a new version once a day and installs it
   from the app, or when an agent with control access asks for it. It accepts only a newer DroidPod

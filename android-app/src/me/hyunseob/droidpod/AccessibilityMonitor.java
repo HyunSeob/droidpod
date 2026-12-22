@@ -14,6 +14,8 @@ import android.text.TextUtils;
 final class AccessibilityMonitor {
     private static final int ALERT_ID = 4;
     private static final long GRACE_MS = 15_000;
+    private static final long RETRY_MS = 5_000;
+    private static final int MAX_RETRIES = 2;
     private final Context ctx;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable check = this::warnIfStillUnbound;
@@ -21,7 +23,9 @@ final class AccessibilityMonitor {
         @Override public void onChange(boolean selfChange) { refresh(); }
     };
     private boolean running;
-    private boolean waitingForConnection;
+    private boolean pending;
+    private boolean posted;
+    private int retriesLeft;
 
     AccessibilityMonitor(Context ctx) {
         this.ctx = ctx;
@@ -64,35 +68,50 @@ final class AccessibilityMonitor {
 
     void stop() {
         running = false;
-        waitingForConnection = false;
         try {
             ctx.getContentResolver().unregisterContentObserver(observer);
         } catch (RuntimeException ignored) {}
-        handler.removeCallbacks(check);
-        cancel();
+        reset();
     }
 
     void refresh() {
         if (!running) return;
-        if (PhoneAccessibilityService.instance != null || !Boolean.TRUE.equals(configured(ctx))) {
-            waitingForConnection = false;
-            handler.removeCallbacks(check);
-            cancel();
-        } else if (!waitingForConnection) {
+        if (PhoneAccessibilityService.instance != null || Boolean.FALSE.equals(configured(ctx))) {
+            reset();
+        } else if (!pending && !posted) {
             // Changes to other services must neither restart the timer nor repeat a dismissed alert.
-            waitingForConnection = true;
-            handler.postDelayed(check, GRACE_MS);
+            retriesLeft = MAX_RETRIES;
+            pending = handler.postDelayed(check, GRACE_MS);
         }
     }
 
-    private void cancel() {
+    private void reset() {
+        handler.removeCallbacks(check);
+        pending = false;
+        posted = false;
         try {
             ctx.getSystemService(NotificationManager.class).cancel(ALERT_ID);
         } catch (RuntimeException ignored) {}
     }
 
     private void warnIfStillUnbound() {
-        if (!running || PhoneAccessibilityService.instance != null || !Boolean.TRUE.equals(configured(ctx))) return;
+        pending = false;
+        if (!running) return;
+        Boolean enabled = configured(ctx);
+        if (PhoneAccessibilityService.instance != null || Boolean.FALSE.equals(enabled)) {
+            reset();
+            return;
+        }
+        // An unreadable setting is neither permission to prompt nor evidence of a switch-off.
+        if (Boolean.TRUE.equals(enabled) && post()) {
+            posted = true;
+        } else if (retriesLeft > 0) {
+            retriesLeft--;
+            pending = handler.postDelayed(check, RETRY_MS);
+        }
+    }
+
+    private boolean post() {
         try {
             String body = ctx.getString(R.string.accessibility_unbound_desc);
             Notification alert = new Notification.Builder(ctx, BridgeService.ALERT_CHANNEL_ID)
@@ -105,6 +124,9 @@ final class AccessibilityMonitor {
                     .setAutoCancel(true)
                     .build();
             ctx.getSystemService(NotificationManager.class).notify(ALERT_ID, alert);
-        } catch (RuntimeException ignored) {} // Recovery guidance also appears in the app.
+            return true;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
     }
 }

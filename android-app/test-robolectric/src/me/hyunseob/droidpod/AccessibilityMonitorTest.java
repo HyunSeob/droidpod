@@ -6,7 +6,9 @@ import static org.robolectric.Shadows.shadowOf;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.ComponentName;
+import android.content.ContentResolver;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.os.Looper;
 import android.provider.Settings;
@@ -55,6 +57,78 @@ public class AccessibilityMonitorTest {
 
     private void advance(int seconds) {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds));
+    }
+
+    private static final class FailingContext extends ContextWrapper {
+        boolean failRead, failPost;
+        int postAttempts;
+
+        FailingContext(Context base) { super(base); }
+
+        @Override public ContentResolver getContentResolver() {
+            if (failRead) throw new SecurityException();
+            return super.getContentResolver();
+        }
+
+        @Override public Object getSystemService(String name) {
+            if (NOTIFICATION_SERVICE.equals(name) && failPost) {
+                postAttempts++;
+                throw new IllegalStateException();
+            }
+            return super.getSystemService(name);
+        }
+    }
+
+    private FailingContext startUnbound() {
+        settings(own.flattenToString());
+        FailingContext context = new FailingContext(ctx);
+        monitor = new AccessibilityMonitor(context);
+        monitor.start();
+        return context;
+    }
+
+    @Test public void transientReadFailureRetriesButDismissalIsFinalForThisDisconnect() {
+        FailingContext context = startUnbound();
+        context.failRead = true;
+        advance(15);
+        assertNull(alert());
+        context.failRead = false;
+        advance(5);
+        assertNotNull(alert());
+        ctx.getSystemService(NotificationManager.class).cancel(
+                ReflectionHelpers.getStaticField(AccessibilityMonitor.class, "ALERT_ID"));
+        settings(own.flattenToString() + ":other.app/.Service");
+        advance(60);
+        assertNull(alert());
+    }
+
+    @Test public void transientPostFailureRetriesOnlyWhileEnabled() {
+        FailingContext context = startUnbound();
+        context.failPost = true;
+        advance(15);
+        assertNull(alert());
+        context.failPost = false;
+        advance(5);
+        assertNotNull(alert());
+        settings("");
+        settings(own.flattenToString());
+        context.failPost = true;
+        advance(15);
+        context.failPost = false;
+        settings("");
+        advance(60);
+        assertNull(alert());
+    }
+
+    @Test public void persistentFailureStopsRetryingAndNextRefreshCanRecover() {
+        FailingContext context = startUnbound();
+        context.failPost = true;
+        advance(120);
+        assertEquals(3, context.postAttempts);
+        context.failPost = false;
+        monitor.refresh();
+        advance(15);
+        assertNotNull(alert());
     }
 
     @Test @Config(sdk = {28, 35}) public void exactComponentAndStatusOnlyExposeOwnState() throws Exception {

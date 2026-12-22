@@ -1083,6 +1083,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private List<AccessibilityWindowInfo> windowsSafe(long deadline) {
+        if (now() >= deadline) return Collections.emptyList();
         try {
             List<AccessibilityWindowInfo> ws = getWindows();
             if (ws == null || ws.isEmpty()) return Collections.emptyList();
@@ -2092,13 +2093,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * it was taken, and no protected app on screen. Otherwise null. Ids keep
      * their own check (resolveNode), so a node that changed is still stale.
      */
-    private Generation reusableGeneration(List<AccessibilityWindowInfo> ws, AccessibilityNodeInfo root) {
+    private Generation reusableGeneration(List<AccessibilityWindowInfo> ws, AccessibilityNodeInfo root, long deadline) {
         Generation g = current;
         if (g == null || g.snap == null || root == null || g.windowId != root.getWindowId()) return null;
         if (g.inputMark != inputSeq.get()) return null;
-        Snapshot now = snapshot(ws, root);
+        WindowPackages pkgs = new WindowPackages(deadline);
+        pkgs.seed(ws, root);
+        Snapshot now = snapshot(ws, root, pkgs);
         if (!g.snap.sameWindow(now) || !eq(g.snap.fgPkg, now.fgPkg)) return null;
-        if (sensitiveOnScreen(ws) != null) return null;
+        if (sensitiveOnScreen(ws, pkgs) != null) return null;
+        if (guardOn && !guardedApps.added().isEmpty() && pkgs.hasUncheckedWindow()) return null;
         return g;
     }
 
@@ -2217,7 +2221,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 else screen.put("nodes", new JSONArray());
                 return cap;
             }
-            if (guardOn && !guardedApps.added().isEmpty() && pkgs.hasUncheckedWindow()) {
+            if ((root == null && now() >= deadline)
+                    || (guardOn && !guardedApps.added().isEmpty() && pkgs.hasUncheckedWindow())) {
                 current = new Generation(nextGen(), -1);
                 screen.put("truncated", false);
                 screen.put("node_count", 0);
@@ -2959,10 +2964,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
         int max = boundedInt(p, "max", 50, 1, 200, false);
         steadyScreen(settleMode, deadline);
+        if (now() >= deadline) {
+            throw BridgeException.failed("deadline_exceeded",
+                    "The request ran out of time before searching the screen.");
+        }
         JSONObject out = new JSONObject();
         AccessibilityNodeInfo root = getActiveRoot(deadline);
-        List<AccessibilityWindowInfo> ws = windowsSafe();
-        Generation g = reusableGeneration(ws, root);
+        List<AccessibilityWindowInfo> ws = windowsSafe(deadline);
+        Generation g = reusableGeneration(ws, root, deadline);
         // A tree with too few ids left for this answer is not added to: the
         // matches start a fresh one instead of coming back without ids.
         if (g != null && g.free() < max) g = null;
@@ -2977,9 +2986,22 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if ("blocked_app".equals(err)) {
                 throw BridgeException.blockedApp(cap.screen.optString("blocked_package", ""));
             }
+            if ("deadline_exceeded".equals(err)) {
+                throw BridgeException.failed("deadline_exceeded",
+                        "The request ran out of time before searching the screen.");
+            }
             out.put("package", cap.snap.fgPkg);
             root = getActiveRoot(deadline);
-            if (root == null || !err.isEmpty()) {
+            if (root == null) {
+                if (now() >= deadline) {
+                    throw BridgeException.failed("deadline_exceeded",
+                            "The request ran out of time before searching the screen.");
+                }
+                out.put("count", 0);
+                out.put("matches", new JSONArray());
+                return out;
+            }
+            if (!err.isEmpty()) {
                 out.put("count", 0);
                 out.put("matches", new JSONArray());
                 return out;

@@ -835,11 +835,37 @@ public class SettleLatencyTest {
         a.service.captureScreen(new JSONObject());
 
         long t0 = SystemClock.uptimeMillis();
-        // Already-tight deadline must cut the inner child loop cleanly without scanning all 4000 children.
-        JSONObject found = a.service.find(new JSONObject("{\"text\":\"NeverMatches\"}"), t0 + 1);
+        // Tight deadline lets reusableGeneration succeed, then cuts the inner 4000-child loop cleanly.
+        JSONObject found = a.service.find(new JSONObject("{\"text\":\"NeverMatches\"}"), t0 + 30);
         long elapsed = SystemClock.uptimeMillis() - t0;
         assertEquals(0, found.getInt("count"));
         assertTrue("find must stop promptly on tight deadline (was " + elapsed + "ms)", elapsed < 200);
+    }
+
+    @Test
+    @Config(shadows = FlakyWindowShadow.class)
+    public void expiredDeadlineSkipsWindowIpcAndFailsFindWithDeadlineExceeded() throws Exception {
+        FlakyWindowShadow.stallMs = 0;
+        FlakyWindowShadow.nullFirstCalls = 0;
+        A11y a = new A11y();
+        Node root = buttonScreen("Submit", 100);
+        a.app("Live", root);
+        a.window(AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY, "OtherOverlay", new Rect(0, 0, 50, 50), null);
+
+        long expired = SystemClock.uptimeMillis() - 1;
+        FlakyWindowShadow.calls.set(0);
+        JSONObject treeRes = a.service.getTree(new JSONObject(), expired);
+        assertEquals("deadline_exceeded", treeRes.getJSONObject("screen").optString("error"));
+        assertEquals("expired deadline must not start any window getRoot() IPCs", 0, FlakyWindowShadow.calls.get());
+
+        FlakyWindowShadow.calls.set(0);
+        try {
+            a.service.find(new JSONObject("{\"text\":\"Submit\"}"), expired);
+            fail("find() must throw deadline_exceeded rather than returning count:0 when deadline has passed");
+        } catch (BridgeException expected) {
+            assertEquals("deadline_exceeded", expected.code);
+        }
+        assertEquals("expired find() must not start any window getRoot() IPCs", 0, FlakyWindowShadow.calls.get());
     }
 
     @Test

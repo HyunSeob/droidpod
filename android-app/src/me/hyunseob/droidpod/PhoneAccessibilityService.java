@@ -47,6 +47,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -84,6 +85,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final int MIN_LOOP_SETTLE_MAX_MS = 250;
     private static final int LAYOUT_POLL_MS = 90;
     private static final int LAYOUT_SAMPLE_NODES = 80;
+    /** Total child inspections per layout sample (visible + invisible), bounding huge WebView/GeckoView trees. */
+    private static final int LAYOUT_MAX_INSPECT = 320;
+    /** Wall-clock budget per layout sample so slow Binder IPCs cannot push settle past the RPC deadline. */
+    private static final long LAYOUT_SAMPLE_BUDGET_MS = 250;
     /** A performAction() that fails only after this long may still have been delivered. */
     private static final int SLOW_ACTION_MS = 2000;
     static final int MAX_VISIT = 2000;
@@ -738,6 +743,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // Without this the client-side node cache can still answer with the
         // pre-action state right after an input.
         if (Build.VERSION.SDK_INT >= 33) {
+            Diagnostics.RpcTrace trace = Diagnostics.currentRpc();
+            if (trace != null) trace.clearCacheCalls++;
             try {
                 clearCache();
             } catch (Throwable ignored) {
@@ -775,10 +782,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * live tickers) leaves the signature unchanged once geometry settles.
      */
     private String layoutSignature() {
+        return layoutSignature(Long.MAX_VALUE);
+    }
+
+    private String layoutSignature(long sampleDeadline) {
         String winSig = windowsSignature();
         if (winSig == null) return null;
         StringBuilder sb = new StringBuilder(winSig);
+        long limit = Math.min(now() + LAYOUT_SAMPLE_BUDGET_MS, sampleDeadline);
         AccessibilityNodeInfo root = getActiveRoot();
+        int inspected = 0;
+        boolean capped = false;
         if (root != null) {
             Rect b = new Rect();
             int hash = 17;
@@ -787,7 +801,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             int opened = 0;
             ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
             q.add(root);
-            while (!q.isEmpty()) {
+            while (!q.isEmpty() && sampled < LAYOUT_SAMPLE_NODES && inspected < LAYOUT_MAX_INSPECT && now() < limit) {
                 AccessibilityNodeInfo n = q.poll();
                 int cc = n.getChildCount();
                 if (n == root || n.isVisibleToUser()) {
@@ -799,6 +813,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     hash = 31 * hash + cc;
                 }
                 for (int i = 0; i < cc && sampled < LAYOUT_SAMPLE_NODES; i++) {
+                    if (inspected >= LAYOUT_MAX_INSPECT || now() >= limit) {
+                        capped = true;
+                        break;
+                    }
+                    inspected++;
                     AccessibilityNodeInfo c = n.getChild(i);
                     if (c == null) continue;
                     if (c.isVisibleToUser()) {
@@ -812,6 +831,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             sb.append("r:").append(root.getWindowId()).append(':').append(sampled).append(':').append(hash);
         }
+        Diagnostics.RpcTrace trace = Diagnostics.currentRpc();
+        if (trace != null) {
+            trace.layoutInspected += inspected;
+            if (capped) trace.layoutCapped++;
+        }
         sb.append(":s").append(lastStructuralEventAt);
         return sb.toString();
     }
@@ -823,88 +847,106 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * updates (timers, spinners, live feeds) exit once structure stops moving.
      */
     private void settleLayout(long actionAt, int quietMs, int churnSettleMs, int maxMs, boolean checkLayout) {
+        settleLayout(actionAt, quietMs, churnSettleMs, maxMs, checkLayout, Long.MAX_VALUE);
+    }
+
+    private void settleLayout(long actionAt, int quietMs, int churnSettleMs, int maxMs, boolean checkLayout,
+            long rpcDeadline) {
         long start = now();
         int pollMs = quietMs > 0 ? Math.min(LAYOUT_POLL_MS, Math.max(40, quietMs / 2)) : LAYOUT_POLL_MS;
         long minEnd = checkLayout ? start + Math.max(quietMs, pollMs * 2L + 40L) : start;
         long end = Math.max(actionAt + maxMs, minEnd);
+        if (rpcDeadline < Long.MAX_VALUE) {
+            end = Math.min(end, Math.max(start, rpcDeadline));
+        }
         String prevSig = null;
         long prevSampleAt = Long.MIN_VALUE;
         boolean layoutStable = !checkLayout;
         boolean refreshed = false;
         boolean sleptForLayout = false;
 
-        while (true) {
-            long t = now();
-            long quietFor = t - Math.max(lastUiEventAt, actionAt);
-            long structuralQuietFor = t - Math.max(lastStructuralEventAt, actionAt);
-            boolean allQuiet = quietFor >= quietMs;
-            boolean churnSettled = structuralQuietFor >= quietMs && (t - actionAt) >= churnSettleMs;
+        try {
+            while (true) {
+                long t = now();
+                long quietFor = t - Math.max(lastUiEventAt, actionAt);
+                long structuralQuietFor = t - Math.max(lastStructuralEventAt, actionAt);
+                boolean allQuiet = quietFor >= quietMs;
+                boolean churnSettled = structuralQuietFor >= quietMs && (t - actionAt) >= churnSettleMs;
 
-            boolean readyToSample = checkLayout
-                    && (allQuiet || churnSettled || (t - actionAt) >= Math.max(0, quietMs - pollMs));
-            if (readyToSample) {
-                boolean spaced = prevSampleAt == Long.MIN_VALUE
-                        || (t - prevSampleAt) >= pollMs
-                        || sleptForLayout;
-                if (spaced) {
-                    refreshCache();
-                    refreshed = true;
-                    String sig = layoutSignature();
-                    layoutStable = prevSampleAt != Long.MIN_VALUE && sig != null && sig.equals(prevSig);
-                    prevSig = sig;
-                    prevSampleAt = t;
-                    sleptForLayout = false;
-                } else if ((allQuiet || churnSettled) && layoutStable) {
-                    refreshCache();
-                    refreshed = true;
-                    String sig = layoutSignature();
-                    if (sig == null || !sig.equals(prevSig)) {
-                        layoutStable = false;
+                boolean readyToSample = checkLayout && t < end
+                        && (allQuiet || churnSettled || (t - actionAt) >= Math.max(0, quietMs - pollMs));
+                if (readyToSample) {
+                    boolean spaced = prevSampleAt == Long.MIN_VALUE
+                            || (t - prevSampleAt) >= pollMs
+                            || sleptForLayout;
+                    if (spaced) {
+                        refreshCache();
+                        refreshed = true;
+                        String sig = layoutSignature(end);
+                        layoutStable = prevSampleAt != Long.MIN_VALUE && sig != null && sig.equals(prevSig);
                         prevSig = sig;
-                        prevSampleAt = t;
+                        prevSampleAt = now();
+                        sleptForLayout = false;
+                    } else if ((allQuiet || churnSettled) && layoutStable) {
+                        refreshCache();
+                        refreshed = true;
+                        String sig = layoutSignature(end);
+                        if (sig == null || !sig.equals(prevSig)) {
+                            layoutStable = false;
+                            prevSig = sig;
+                            prevSampleAt = now();
+                        }
                     }
                 }
-            }
 
-            if ((allQuiet || churnSettled) && layoutStable) {
-                if (!refreshed) refreshCache();
-                return;
-            }
-            if (t >= end) {
-                if (!refreshed) refreshCache();
-                return;
-            }
+                long after = now();
+                if ((allQuiet || churnSettled) && layoutStable) {
+                    if (!refreshed) refreshCache();
+                    return;
+                }
+                if (after >= end) {
+                    if (!refreshed) refreshCache();
+                    return;
+                }
 
-            long sleepMs;
-            if (allQuiet || churnSettled) {
-                long sinceSample = prevSampleAt == Long.MIN_VALUE ? 0 : Math.max(0, t - prevSampleAt);
-                sleepMs = Math.max(15, pollMs - sinceSample);
-                sleptForLayout = true;
-            } else {
-                long untilQuiet = quietMs - quietFor;
-                long untilChurn = Math.max(quietMs - structuralQuietFor, churnSettleMs - (t - actionAt));
-                long nextEventGoal = Math.min(untilQuiet, untilChurn);
-                long untilSampleStart = checkLayout && prevSampleAt == Long.MIN_VALUE
-                        ? Math.max(0, quietMs - pollMs) - (t - actionAt)
-                        : Long.MAX_VALUE;
-                long nextGoal = untilSampleStart > 0 ? Math.min(nextEventGoal, untilSampleStart) : nextEventGoal;
-                sleepMs = Math.min(45, Math.max(15, nextGoal));
+                long sleepMs;
+                if (allQuiet || churnSettled) {
+                    long sinceSample = prevSampleAt == Long.MIN_VALUE ? 0 : Math.max(0, after - prevSampleAt);
+                    sleepMs = Math.max(15, pollMs - sinceSample);
+                    sleptForLayout = true;
+                } else {
+                    long untilQuiet = quietMs - quietFor;
+                    long untilChurn = Math.max(quietMs - structuralQuietFor, churnSettleMs - (after - actionAt));
+                    long nextEventGoal = Math.min(untilQuiet, untilChurn);
+                    long untilSampleStart = checkLayout && prevSampleAt == Long.MIN_VALUE
+                            ? Math.max(0, quietMs - pollMs) - (after - actionAt)
+                            : Long.MAX_VALUE;
+                    long nextGoal = untilSampleStart > 0 ? Math.min(nextEventGoal, untilSampleStart) : nextEventGoal;
+                    sleepMs = Math.min(45, Math.max(15, nextGoal));
+                }
+                sleepMs = Math.min(sleepMs, Math.max(1, end - after));
+                refreshed = false;
+                sleep(sleepMs);
             }
-            sleepMs = Math.min(sleepMs, Math.max(1, end - t));
-            refreshed = false;
-            sleep(sleepMs);
+        } finally {
+            Diagnostics.RpcTrace trace = Diagnostics.currentRpc();
+            if (trace != null) trace.steadyMs += Math.max(0L, now() - start);
         }
     }
 
     private void settleForAction(long actionAt, SettleMode mode, boolean checkLayout) {
+        settleForAction(actionAt, mode, checkLayout, Long.MAX_VALUE);
+    }
+
+    private void settleForAction(long actionAt, SettleMode mode, boolean checkLayout, long rpcDeadline) {
         if (mode == SettleMode.NONE) {
             if (checkLayout) refreshCache();
             return;
         }
         if (mode == SettleMode.FAST) {
-            settleLayout(actionAt, FAST_SETTLE_QUIET_MS, FAST_SETTLE_CHURN_MS, FAST_SETTLE_MAX_MS, checkLayout);
+            settleLayout(actionAt, FAST_SETTLE_QUIET_MS, FAST_SETTLE_CHURN_MS, FAST_SETTLE_MAX_MS, checkLayout, rpcDeadline);
         } else {
-            settleLayout(actionAt, SETTLE_QUIET_MS, SETTLE_CHURN_MS, SETTLE_MAX_MS, checkLayout);
+            settleLayout(actionAt, SETTLE_QUIET_MS, SETTLE_CHURN_MS, SETTLE_MAX_MS, checkLayout, rpcDeadline);
         }
     }
 
@@ -1066,13 +1108,40 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return null;
     }
 
-    private static String windowPackage(AccessibilityWindowInfo w) {
+    /**
+     * Per-pass cache of {@link AccessibilityWindowInfo#getRoot()} package lookups,
+     * scoped strictly to one window snapshot so one RPC never repeats the same
+     * cross-process Binder IPC (and any 5 s interaction timeout) multiple times.
+     */
+    private static final class WindowPackages {
+        private final Map<AccessibilityWindowInfo, String> packages = new IdentityHashMap<>();
+
+        String of(AccessibilityWindowInfo w) {
+            if (packages.containsKey(w)) return packages.get(w);
+            String pkg = fetchWindowPackage(w);
+            packages.put(w, pkg);
+            return pkg;
+        }
+    }
+
+    private static String fetchWindowPackage(AccessibilityWindowInfo w) {
+        Diagnostics.RpcTrace trace = Diagnostics.currentRpc();
+        if (trace != null) trace.rootCalls++;
         try {
             AccessibilityNodeInfo r = w.getRoot();
-            if (r != null && r.getPackageName() != null) return r.getPackageName().toString();
+            if (r == null) {
+                if (trace != null) trace.rootNulls++;
+                return null;
+            }
+            if (r.getPackageName() != null) return r.getPackageName().toString();
         } catch (Exception ignored) {
+            if (trace != null) trace.rootNulls++;
         }
         return null;
+    }
+
+    private static String windowPackage(AccessibilityWindowInfo w) {
+        return fetchWindowPackage(w);
     }
 
     /**
@@ -1081,7 +1150,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * keyboard emit events all the time.
      */
     private String foregroundPackage(List<AccessibilityWindowInfo> ws) {
-        String pkg = listedApp(ws);
+        return foregroundPackage(ws, new WindowPackages());
+    }
+
+    private String foregroundPackage(List<AccessibilityWindowInfo> ws, WindowPackages pkgs) {
+        String pkg = listedApp(ws, pkgs);
         if (pkg != null) {
             lastAppPackage = pkg;
             return pkg;
@@ -1093,12 +1166,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /** The same from the windows alone: null while no app window is listed. */
     private static String listedApp(List<AccessibilityWindowInfo> ws) {
+        return listedApp(ws, new WindowPackages());
+    }
+
+    private static String listedApp(List<AccessibilityWindowInfo> ws, WindowPackages pkgs) {
         for (int pass = 0; pass < 3; pass++) {
             for (AccessibilityWindowInfo w : ws) {
                 if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
                 if (pass == 0 && !w.isActive()) continue;
                 if (pass == 1 && !w.isFocused()) continue;
-                String pkg = windowPackage(w);
+                String pkg = pkgs.of(w);
                 if (pkg != null) return pkg;
             }
         }
@@ -1127,10 +1204,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     /** @param guard leave out the title of a protected app's window, which the app chooses freely */
-    private JSONObject windowJson(AccessibilityWindowInfo w, boolean guard) throws Exception {
+    private JSONObject windowJson(AccessibilityWindowInfo w, boolean guard, WindowPackages pkgs) throws Exception {
         JSONObject o = new JSONObject();
         o.put("type", windowTypeName(w.getType()));
-        String pkg = windowPackage(w);
+        String pkg = pkgs.of(w);
         if (pkg != null) o.put("package", pkg);
         String title = str(w.getTitle());
         if (!title.isEmpty() && !(guard && Prefs.sensitiveApps(this).covers(pkg))) o.put("title", clip(title, 60));
@@ -1142,12 +1219,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private JSONArray windowsJson(List<AccessibilityWindowInfo> ws, int max) {
+        return windowsJson(ws, max, new WindowPackages());
+    }
+
+    private JSONArray windowsJson(List<AccessibilityWindowInfo> ws, int max, WindowPackages pkgs) {
         boolean guard = Prefs.sensitiveGuardEnabled(this);
         JSONArray arr = new JSONArray();
         for (AccessibilityWindowInfo w : ws) {
             if (arr.length() >= max) break;
             try {
-                arr.put(windowJson(w, guard));
+                arr.put(windowJson(w, guard, pkgs));
             } catch (Exception ignored) {
             }
         }
@@ -1204,7 +1285,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         BridgeException e = BridgeException.notSent("obscured",
                 "Point (" + x + "," + y + ") is covered by a " + windowTypeName(type) + " window.");
         try {
-            e.put("covered_by", windowJson(top, Prefs.sensitiveGuardEnabled(this)));
+            e.put("covered_by", windowJson(top, Prefs.sensitiveGuardEnabled(this), new WindowPackages()));
         } catch (Exception ignored) {
         }
         throw e.withScreen();
@@ -1223,6 +1304,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private String sensitiveOnScreen(List<AccessibilityWindowInfo> ws) {
+        return sensitiveOnScreen(ws, new WindowPackages());
+    }
+
+    private String sensitiveOnScreen(List<AccessibilityWindowInfo> ws, WindowPackages pkgs) {
         boolean on = Prefs.sensitiveGuardEnabled(this);
         // Every path that reads the screen comes through here first, so this
         // is where the per-node checks below learn the current setting.
@@ -1231,13 +1316,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         guardedApps = apps;
         hiddenTexts = on ? NotificationBridgeService.protectedTexts() : Collections.<String>emptySet();
         if (!on) return null;
-        String fg = foregroundPackage(ws);
+        String fg = foregroundPackage(ws, pkgs);
         if (apps.covers(fg)) {
             clearScreenshots();
             return fg;
         }
         for (AccessibilityWindowInfo w : ws) {
-            String pkg = windowPackage(w);
+            String pkg = pkgs.of(w);
             if (apps.covers(pkg)) {
                 clearScreenshots();
                 return pkg;
@@ -1262,11 +1347,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     "DroidPod is asking for screenshot permission on the phone.");
         }
         List<AccessibilityWindowInfo> ws = windowsSafe();
-        String blocked = sensitiveOnScreen(ws);
+        WindowPackages pkgs = new WindowPackages();
+        String blocked = sensitiveOnScreen(ws, pkgs);
         if (blocked != null) throw BridgeException.blockedApp(blocked);
         if (!alsoOwnUi) return;
         for (AccessibilityWindowInfo w : ws) {
-            if (BridgeService.PACKAGE.equals(windowPackage(w))) {
+            if (BridgeService.PACKAGE.equals(pkgs.of(w))) {
                 throw BridgeException.guarded("protected_ui",
                         "DroidPod's own screen cannot be operated or captured remotely.");
             }
@@ -1569,8 +1655,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private Snapshot snapshot(List<AccessibilityWindowInfo> ws, AccessibilityNodeInfo root) {
+        return snapshot(ws, root, new WindowPackages());
+    }
+
+    private Snapshot snapshot(List<AccessibilityWindowInfo> ws, AccessibilityNodeInfo root, WindowPackages pkgs) {
         Snapshot s = new Snapshot();
-        s.fgPkg = foregroundPackage(ws);
+        s.fgPkg = foregroundPackage(ws, pkgs);
         if (root != null) {
             s.windowId = root.getWindowId();
             s.rootPkg = str(root.getPackageName());
@@ -1584,21 +1674,33 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return s;
     }
 
-    public void fillStatus(JSONObject out) throws Exception {
-        List<AccessibilityWindowInfo> ws = windowsSafe();
-        out.put("foreground_package", foregroundPackage(ws));
-        out.put("ime_visible", imeBounds(ws) != null);
-        int[] size = screenSize();
-        out.put("screen_size", new JSONArray().put(size[0]).put(size[1]));
-        out.put("windows", windowsJson(ws, 5));
-        // What the system actually granted this service, as opposed to what the XML asks for.
-        AccessibilityServiceInfo info = getServiceInfo();
-        if (info != null) {
-            if (Build.VERSION.SDK_INT >= 31) out.put("accessibility_tool", info.isAccessibilityTool());
-            if (Build.VERSION.SDK_INT >= 33) {
-                out.put("ime_editor", (info.flags & AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR) != 0
-                        && getInputMethod() != null);
+    /**
+     * Fills the accessibility portion of phone_status in a single window pass,
+     * returning whether Sensitive App Guard currently sees a protected app.
+     */
+    public boolean fillStatus(JSONObject out) throws Exception {
+        long start = now();
+        try {
+            List<AccessibilityWindowInfo> ws = windowsSafe();
+            WindowPackages pkgs = new WindowPackages();
+            out.put("foreground_package", foregroundPackage(ws, pkgs));
+            out.put("ime_visible", imeBounds(ws) != null);
+            int[] size = screenSize();
+            out.put("screen_size", new JSONArray().put(size[0]).put(size[1]));
+            out.put("windows", windowsJson(ws, 5, pkgs));
+            // What the system actually granted this service, as opposed to what the XML asks for.
+            AccessibilityServiceInfo info = getServiceInfo();
+            if (info != null) {
+                if (Build.VERSION.SDK_INT >= 31) out.put("accessibility_tool", info.isAccessibilityTool());
+                if (Build.VERSION.SDK_INT >= 33) {
+                    out.put("ime_editor", (info.flags & AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR) != 0
+                            && getInputMethod() != null);
+                }
             }
+            return sensitiveOnScreen(ws, pkgs) != null;
+        } finally {
+            Diagnostics.RpcTrace trace = Diagnostics.currentRpc();
+            if (trace != null) trace.statusMs += Math.max(0L, now() - start);
         }
     }
 
@@ -1872,99 +1974,110 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     public JSONObject captureScreen(JSONObject p) throws Exception {
-        return capture(p).screen;
+        return capture(p, Long.MAX_VALUE).screen;
     }
 
     private Capture capture(JSONObject p) throws Exception {
-        if (LegacyScreenCapture.consentPending()) {
-            throw BridgeException.guarded("protected_ui",
-                    "DroidPod is asking for screenshot permission on the phone.");
-        }
-        boolean compact = !"json".equals(p.optString("format", "compact"));
-        boolean onlyInteractive = p.optBoolean("only_interactive", true);
-        int limit = Math.max(10, Math.min(p.optInt("max_nodes", 120), 300));
+        return capture(p, Long.MAX_VALUE);
+    }
 
-        List<AccessibilityWindowInfo> ws = windowsSafe();
-        AccessibilityNodeInfo root = getActiveRoot();
-        Capture cap = new Capture();
-        cap.snap = snapshot(ws, root);
+    private Capture capture(JSONObject p, long deadline) throws Exception {
+        long start = now();
+        try {
+            if (LegacyScreenCapture.consentPending()) {
+                throw BridgeException.guarded("protected_ui",
+                        "DroidPod is asking for screenshot permission on the phone.");
+            }
+            boolean compact = !"json".equals(p.optString("format", "compact"));
+            boolean onlyInteractive = p.optBoolean("only_interactive", true);
+            int limit = Math.max(10, Math.min(p.optInt("max_nodes", 120), 300));
 
-        JSONObject screen = new JSONObject();
-        cap.screen = screen;
-        screen.put("format", compact ? "compact" : "json");
-        screen.put("package", cap.snap.fgPkg);
-        if (root != null && !cap.snap.rootPkg.isEmpty() && !cap.snap.rootPkg.equals(cap.snap.fgPkg)) {
-            screen.put("tree_package", cap.snap.rootPkg);
-        }
-        screen.put("screen_on", isScreenOn());
-        screen.put("is_locked", isLocked());
-        screen.put("ime_visible", imeBounds(ws) != null);
-        screen.put("windows", windowsJson(ws, 5));
+            List<AccessibilityWindowInfo> ws = windowsSafe();
+            WindowPackages pkgs = new WindowPackages();
+            AccessibilityNodeInfo root = getActiveRoot();
+            Capture cap = new Capture();
+            cap.snap = snapshot(ws, root, pkgs);
 
-        // Every tree a client ever receives is built here, so this one check
-        // also covers the screen an allowed input led into (a tap on a
-        // launcher icon, a link, the back button).
-        String blocked = sensitiveOnScreen(ws);
-        if (blocked != null) {
-            current = new Generation(nextGen(), -1);
-            screen.put("truncated", false);
-            screen.put("node_count", 0);
-            screen.put("error", "blocked_app");
-            screen.put("blocked_package", blocked);
-            if (compact) screen.put("tree", "");
-            else screen.put("nodes", new JSONArray());
-            return cap;
-        }
+            JSONObject screen = new JSONObject();
+            cap.screen = screen;
+            screen.put("format", compact ? "compact" : "json");
+            screen.put("package", cap.snap.fgPkg);
+            if (root != null && !cap.snap.rootPkg.isEmpty() && !cap.snap.rootPkg.equals(cap.snap.fgPkg)) {
+                screen.put("tree_package", cap.snap.rootPkg);
+            }
+            screen.put("screen_on", isScreenOn());
+            screen.put("is_locked", isLocked());
+            screen.put("ime_visible", imeBounds(ws) != null);
+            screen.put("windows", windowsJson(ws, 5, pkgs));
 
-        if (root == null) {
-            current = new Generation(nextGen(), -1);
-            screen.put("truncated", false);
-            screen.put("node_count", 0);
-            screen.put("error", "no_active_window");
-            if (compact) screen.put("tree", "");
-            else screen.put("nodes", new JSONArray());
-            return cap;
-        }
+            // Every tree a client ever receives is built here, so this one check
+            // also covers the screen an allowed input led into (a tap on a
+            // launcher icon, a link, the back button).
+            String blocked = sensitiveOnScreen(ws, pkgs);
+            if (blocked != null) {
+                current = new Generation(nextGen(), -1);
+                screen.put("truncated", false);
+                screen.put("node_count", 0);
+                screen.put("error", "blocked_app");
+                screen.put("blocked_package", blocked);
+                if (compact) screen.put("tree", "");
+                else screen.put("nodes", new JSONArray());
+                return cap;
+            }
 
-        boolean[] truncated = {false};
-        int[] hidden = {0};
-        List<ScreenTree.N> kept = ScreenTree.lines(root, onlyInteractive, truncated, hidden);
+            if (root == null) {
+                current = new Generation(nextGen(), -1);
+                screen.put("truncated", false);
+                screen.put("node_count", 0);
+                screen.put("error", "no_active_window");
+                if (compact) screen.put("tree", "");
+                else screen.put("nodes", new JSONArray());
+                return cap;
+            }
 
-        int omitted = 0;
-        if (kept.size() > limit) {
-            omitted = kept.size() - limit;
-            kept = ScreenTree.trim(kept, limit, screenSize()[1]);
-            truncated[0] = true;
-        }
+            boolean[] truncated = {false};
+            int[] hidden = {0};
+            List<ScreenTree.N> kept = ScreenTree.lines(root, onlyInteractive, truncated, hidden, deadline);
 
-        Generation g = new Generation(nextGen(), root.getWindowId(), inputSeq.get(), cap.snap);
-        StringBuilder lines = new StringBuilder();
-        JSONArray nodes = new JSONArray();
-        int count = 0;
-        for (ScreenTree.N n : kept) {
-            int id = g.idFor(n);
-            if (id < 0) {
+            int omitted = 0;
+            if (kept.size() > limit) {
+                omitted = kept.size() - limit;
+                kept = ScreenTree.trim(kept, limit, screenSize()[1]);
                 truncated[0] = true;
-                break;
             }
-            count++;
-            if (compact) {
-                if (lines.length() > 0) lines.append('\n');
-                ScreenTree.appendLine(lines, id, n);
-            } else {
-                nodes.put(ScreenTree.nodeJson(id, n));
-            }
-        }
-        current = g;
 
-        screen.put("truncated", truncated[0]);
-        screen.put("node_count", count);
-        if (omitted > 0) screen.put("omitted", omitted);
-        // Says only that something was left out, never what.
-        if (hidden[0] > 0) screen.put("hidden_protected", hidden[0]);
-        if (compact) screen.put("tree", lines.toString());
-        else screen.put("nodes", nodes);
-        return cap;
+            Generation g = new Generation(nextGen(), root.getWindowId(), inputSeq.get(), cap.snap);
+            StringBuilder lines = new StringBuilder();
+            JSONArray nodes = new JSONArray();
+            int count = 0;
+            for (ScreenTree.N n : kept) {
+                int id = g.idFor(n);
+                if (id < 0) {
+                    truncated[0] = true;
+                    break;
+                }
+                count++;
+                if (compact) {
+                    if (lines.length() > 0) lines.append('\n');
+                    ScreenTree.appendLine(lines, id, n);
+                } else {
+                    nodes.put(ScreenTree.nodeJson(id, n));
+                }
+            }
+            current = g;
+
+            screen.put("truncated", truncated[0]);
+            screen.put("node_count", count);
+            if (omitted > 0) screen.put("omitted", omitted);
+            // Says only that something was left out, never what.
+            if (hidden[0] > 0) screen.put("hidden_protected", hidden[0]);
+            if (compact) screen.put("tree", lines.toString());
+            else screen.put("nodes", nodes);
+            return cap;
+        } finally {
+            Diagnostics.RpcTrace trace = Diagnostics.currentRpc();
+            if (trace != null) trace.captureMs += Math.max(0L, now() - start);
+        }
     }
 
     /** A selectable target, addressed by an id from the generation attached to the same result. */
@@ -1997,8 +2110,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * and reports bounds that are still moving.
      */
     private void steadyScreen(SettleMode mode) {
+        steadyScreen(mode, Long.MAX_VALUE);
+    }
+
+    private void steadyScreen(SettleMode mode, long deadline) {
         if (mode == SettleMode.NONE) return;
         long t = now();
+        long settleDeadline = deadline == Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(t, deadline - TREE_RESERVE_MS);
         int windowMs = mode == SettleMode.FAST ? 80 : 150;
         boolean structuralBusy = lastStructuralEventAt > 0 && t - lastStructuralEventAt < windowMs;
         boolean contentBusy = mode == SettleMode.NORMAL && lastUiEventAt > 0 && t - lastUiEventAt < 150;
@@ -2007,19 +2125,23 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (mode == SettleMode.FAST) {
             int quiet = structuralBusy ? 80 : 0;
             int churn = structuralBusy ? 150 : 0;
-            settleLayout(t, quiet, churn, 350, true);
+            settleLayout(t, quiet, churn, 350, true, settleDeadline);
         } else if (structuralBusy || winSig == null) {
             int quiet = structuralBusy ? 150 : 0;
             int churn = structuralBusy ? 350 : 0;
-            settleLayout(t, quiet, churn, 900, true);
+            settleLayout(t, quiet, churn, 900, true, settleDeadline);
         } else {
             // Content-only events without a structural change: confirm two spaced
             // layout samples agree rather than stalling for a timer or spinner.
-            settleLayout(t, 120, 120, 450, true);
+            settleLayout(t, 120, 120, 450, true, settleDeadline);
         }
     }
 
     public JSONObject getTree(JSONObject p) throws Exception {
+        return getTree(p, Long.MAX_VALUE);
+    }
+
+    public JSONObject getTree(JSONObject p, long deadline) throws Exception {
         validateOptions(p, GET_TREE_KEYS, false, "phone_get_tree", null);
         boundedInt(p, "max_nodes", 120, 10, 300, false);
         if (hasValue(p, "format")) {
@@ -2029,8 +2151,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
         }
         SettleMode mode = parseSettle(p, false);
-        steadyScreen(mode);
-        return new JSONObject().put("screen", captureScreen(p));
+        steadyScreen(mode, deadline);
+        return new JSONObject().put("screen", capture(p, deadline).screen);
     }
 
     /**
@@ -2038,22 +2160,34 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * and app_changed are observations of what the input led to, not errors.
      */
     public void finishAction(JSONObject out, Snapshot before, long actionAt, JSONObject p) throws Exception {
-        finishAction(out, before, actionAt, p, false);
+        finishAction(out, before, actionAt, p, false, Long.MAX_VALUE);
+    }
+
+    public void finishAction(JSONObject out, Snapshot before, long actionAt, JSONObject p, long deadline)
+            throws Exception {
+        finishAction(out, before, actionAt, p, false, deadline);
     }
 
     private void finishAction(JSONObject out, Snapshot before, long actionAt, JSONObject p, boolean alreadySettled)
             throws Exception {
+        finishAction(out, before, actionAt, p, alreadySettled, Long.MAX_VALUE);
+    }
+
+    private void finishAction(JSONObject out, Snapshot before, long actionAt, JSONObject p, boolean alreadySettled,
+            long deadline) throws Exception {
         boolean tree = p.optBoolean("return_tree", true);
         SettleMode mode = parseSettle(p, true);
         boolean wantSettle = wantsSettle(p, mode);
         if (!tree && !wantSettle) return;
         if (wantSettle && !alreadySettled) {
-            settleForAction(actionAt, mode, true);
+            long settleDeadline = deadline == Long.MAX_VALUE ? Long.MAX_VALUE
+                    : Math.max(now(), deadline - (tree ? TREE_RESERVE_MS : 100));
+            settleForAction(actionAt, mode, true, settleDeadline);
         } else if (tree && !alreadySettled) {
             refreshCache();
         }
         if (!tree) return;
-        Capture cap = capture(p);
+        Capture cap = capture(p, deadline);
         if (before != null) {
             out.put("window_changed", !before.sameWindow(cap.snap));
             out.put("app_changed", !eq(before.fgPkg, cap.snap.fgPkg));
@@ -2594,6 +2728,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * matches.
      */
     public JSONObject find(JSONObject p) throws Exception {
+        return find(p, Long.MAX_VALUE);
+    }
+
+    public JSONObject find(JSONObject p, long deadline) throws Exception {
         validateOptions(p, FIND_KEYS, false, "find", null);
         SettleMode settleMode = parseSettle(p, false);
         Selector sel = selectorFrom(p, false);
@@ -2602,7 +2740,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     "Give a selector: text, desc, hint, text_regex, res_id, class, editable or clickable.");
         }
         int max = boundedInt(p, "max", 50, 1, 200, false);
-        steadyScreen(settleMode);
+        steadyScreen(settleMode, deadline);
         JSONObject out = new JSONObject();
         AccessibilityNodeInfo root = getActiveRoot();
         List<AccessibilityWindowInfo> ws = windowsSafe();
@@ -2616,7 +2754,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             out.put("package", g.snap.fgPkg);
         } else {
             JSONObject treeParams = new JSONObject().put("format", "json").put("max_nodes", 300);
-            Capture cap = capture(treeParams);
+            Capture cap = capture(treeParams, deadline);
             String err = cap.screen.optString("error", "");
             if ("blocked_app".equals(err)) {
                 throw BridgeException.blockedApp(cap.screen.optString("blocked_package", ""));
@@ -2630,7 +2768,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             g = current;
         }
-        List<Hit> hits = collectMatches(root, sel);
+        List<Hit> hits = collectMatches(root, sel, Math.min(now() + CAPTURE_BUDGET_MS, deadline));
         List<AccessibilityNodeInfo> nodes = new ArrayList<>();
         if (hits != null) for (Hit h : bestQuality(hits)) nodes.add(h.node);
         sortReading(nodes);

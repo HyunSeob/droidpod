@@ -173,4 +173,20 @@ public class DiagnosticsTest {
         assertEquals(View.GONE, box.getChildAt(1).getVisibility());
         screen.confirmDialog();
     }
+
+    @Test public void slowRpcDiagnosticsExcludeSecretsAndRevalidatePersistedFields() {
+        assertFalse(report().contains("Last slow RPC"));
+        Diagnostics.recordSlowRpc(ctx, "get_tree", "steady", 15400L, true, 4, 2, 480, 2);
+        String r = report();
+        assertTrue(r, r.contains("Last slow RPC · "));
+        assertTrue(r, r.contains("get_tree · 15400 ms · phase steady · root timeouts 2 · over budget 1"));
+
+        SharedPreferences p = ctx.getSharedPreferences("connection_history", Context.MODE_PRIVATE);
+        p.edit()
+                .putString("rpc_slow_action", "https://private.invalid/secret")
+                .putString("rpc_slow_phase", "Private")
+                .commit();
+        String sanitized = report();
+        assertTrue(sanitized, sanitized.contains("other · 15400 ms · phase none · root timeouts 2 · over budget 1"));
+    }
 }

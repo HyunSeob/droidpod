@@ -696,4 +696,87 @@ public class SettleLatencyTest {
         assertFalse("explicit settle with return_tree:false still omits screen", withSettle.has("screen"));
         assertTrue("explicit settle:fast must wait for sliding window to settle", settled.get());
     }
+
+    @Test
+    public void layoutSignatureCapsHugeInvisibleSubtreeUnderChurn() throws Exception {
+        A11y a = new A11y();
+        Node root = Node.of(APP, "android.widget.FrameLayout", 0, 0, 320, 470);
+        // Mirror a long GeckoView/WebView page: ~15 visible nodes followed by thousands of off-screen children.
+        for (int i = 0; i < 15; i++) {
+            root.add(Node.of(APP, "android.view.View", 0, i * 30, 320, (i + 1) * 30).click().text("Row " + i));
+        }
+        for (int i = 0; i < 2000; i++) {
+            root.add(Node.of(APP, "android.view.View", 0, 0, 0, 0).click().text("Hidden " + i).invisible());
+        }
+        a.app("Browser", root);
+        onTick = () -> a.service.onAccessibilityEvent(contentEvent());
+        a.service.onAccessibilityEvent(contentEvent());
+
+        Diagnostics.RpcTrace trace = Diagnostics.beginRpc("get_tree", 15_000);
+        long t0 = SystemClock.uptimeMillis();
+        JSONObject res;
+        try {
+            res = a.service.getTree(new JSONObject(), t0 + 15_000);
+        } finally {
+            trace.finish(TestApp.app());
+        }
+        long elapsed = SystemClock.uptimeMillis() - t0;
+        assertTrue(res.has("screen"));
+        assertTrue("huge off-screen subtree must stay fast (was " + elapsed + "ms)", elapsed < 800);
+        assertTrue("layoutSignature must hit inspection cap instead of walking all 2000 invisible children",
+                trace.layoutCapped > 0);
+        assertTrue("total layoutSignature child inspections must stay bounded (was " + trace.layoutInspected + ")",
+                trace.layoutInspected <= 320 * 4);
+    }
+
+    @Test
+    public void statusQueriesEachWindowRootOncePerPass() throws Exception {
+        A11y a = new A11y();
+        a.app("Live", buttonScreen("Start", 100));
+        PhoneAccessibilityService.instance = a.service;
+        RpcDispatcher rpc = new RpcDispatcher(TestApp.app());
+
+        Diagnostics.RpcTrace trace = Diagnostics.beginRpc("status", 15_000);
+        JSONObject st;
+        try {
+            st = rpc.dispatch("status", new JSONObject(), SystemClock.uptimeMillis() + 15_000, "test", 0);
+        } finally {
+            trace.finish(TestApp.app());
+        }
+        assertEquals(APP, st.getString("foreground_package"));
+        assertFalse(st.getBoolean("sensitive_app_active"));
+        assertEquals("status must query each window root at most once per pass", 1, trace.rootCalls);
+
+        // Protected app is still detected accurately in the same single pass.
+        A11y b = new A11y();
+        b.app("Vault", Node.of("com.x8bit.bitwarden", "android.widget.FrameLayout", 0, 0, 320, 470));
+        PhoneAccessibilityService.instance = b.service;
+        Diagnostics.RpcTrace guardedTrace = Diagnostics.beginRpc("status", 15_000);
+        JSONObject guardedSt;
+        try {
+            guardedSt = rpc.dispatch("status", new JSONObject(), SystemClock.uptimeMillis() + 15_000, "test", 0);
+        } finally {
+            guardedTrace.finish(TestApp.app());
+        }
+        assertTrue(guardedSt.getBoolean("sensitive_app_active"));
+        assertEquals(1, guardedTrace.rootCalls);
+    }
+
+    @Test
+    public void getTreeRespectsTightRpcDeadline() throws Exception {
+        A11y a = new A11y();
+        Node root = buttonScreen("Loading", 100);
+        // Active window stays off-screen (never settles on its own).
+        AccessibilityWindowInfo win = a.window(
+                AccessibilityWindowInfo.TYPE_APPLICATION, "Live", new Rect(-40, 0, 280, 470), root);
+        shadowOf(win).setActive(true);
+        shadowOf(win).setFocused(true);
+        shadowOf(a.service).setRootInActiveWindow(root.info);
+
+        long t0 = SystemClock.uptimeMillis();
+        JSONObject res = a.service.getTree(new JSONObject(), t0 + 200);
+        long elapsed = SystemClock.uptimeMillis() - t0;
+        assertTrue(res.has("screen"));
+        assertTrue("getTree must respect tight RPC deadline (was " + elapsed + "ms)", elapsed < 250);
+    }
 }

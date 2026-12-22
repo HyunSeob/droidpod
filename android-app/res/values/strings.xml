@@ -535,6 +535,7 @@
     <string name="diag_note">The check calls this phone’s own HTTPS service. It cannot confirm access from other networks or MCP sign-in. TLS counts include checks. Copy puts the report below on your clipboard. Nothing is sent automatically.</string>
     <string name="diag_private">Public checks are off in Tailnet Only. Copy puts the report below on your clipboard. Nothing is sent automatically.</string>
     <string name="diag_local">%1$s · Paused %2$s\nService running %3$s\ntsfunnel started %4$s\nRPC listening %5$s · Last RPC %6$s</string>
+    <string name="diag_rpc_slow">Last slow RPC · %1$s · %2$s · %3$d ms · phase %4$s · root timeouts %5$d · over budget %6$d</string>
     <string name="diag_control">Local control · %1$s · %2$s\nLast success %3$s</string>
     <string name="diag_listener">Listener ready %1$s · Obtaining certificate %2$s</string>
     <string name="diag_result">On this phone · %1$s\n%2$s · %3$s</string>

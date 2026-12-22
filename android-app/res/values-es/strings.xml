@@ -517,6 +517,7 @@
     <string name="diag_note">La prueba conecta con el servicio HTTPS del propio teléfono. No confirma el acceso desde otras redes ni la autenticación MCP. Los recuentos TLS incluyen las pruebas. Copiar guarda el informe en el portapapeles. No se envía automáticamente.</string>
     <string name="diag_private">Las pruebas públicas están desactivadas en Solo Tailnet. Copiar guarda el informe en el portapapeles. No se envía automáticamente.</string>
     <string name="diag_local">%1$s · En pausa %2$s\nServicio activo %3$s\nInicio de tsfunnel %4$s\nRPC en escucha %5$s · Última RPC %6$s</string>
+    <string name="diag_rpc_slow">Última RPC lenta · %1$s · %2$s · %3$d ms · fase %4$s · raíces sin respuesta %5$d · fuera de límite %6$d</string>
     <string name="diag_control">Control local · %1$s · %2$s\nÚltimo éxito %3$s</string>
     <string name="diag_listener">Servidor listo %1$s · Obteniendo certificado %2$s</string>
     <string name="diag_result">En este teléfono · %1$s\n%2$s · %3$s</string>

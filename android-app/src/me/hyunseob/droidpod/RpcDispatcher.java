@@ -484,17 +484,18 @@ final class RpcDispatcher {
             out.put("post_notifications_granted", postNotifsGranted);
             out.put("screen_on", pm != null && pm.isInteractive());
             LockScreen.describe(ctx, out);
+            boolean sensitiveActive;
             if (ax != null) {
-                ax.fillStatus(out);
+                sensitiveActive = ax.fillStatus(out);
             } else {
                 out.put("foreground_package", PhoneAccessibilityService.lastPackage);
+                sensitiveActive = Prefs.sensitiveGuardEnabled(ctx)
+                        && Prefs.sensitiveApps(ctx).covers(PhoneAccessibilityService.lastPackage);
             }
             boolean guard = Prefs.sensitiveGuardEnabled(ctx);
             out.put("sensitive_guard", guard);
             // Says only that a protected app is up, never what it shows.
-            out.put("sensitive_app_active", ax != null
-                    ? ax.sensitiveOnScreen() != null
-                    : guard && Prefs.sensitiveApps(ctx).covers(PhoneAccessibilityService.lastPackage));
+            out.put("sensitive_app_active", sensitiveActive);
             if (inputLock.isLocked()) out.put("busy_with", "phone_" + busyWith);
 
             JSONArray issues = collectStatusIssues(accessibilityEnabled, accessibilityConfigured,
@@ -614,10 +615,10 @@ final class RpcDispatcher {
         }
 
         if ("get_tree".equals(action)) {
-            return ax.getTree(p);
+            return ax.getTree(p, deadline);
         }
         if ("find".equals(action)) {
-            return ax.find(p);
+            return ax.find(p, deadline);
         }
         if ("screenshot".equals(action)) {
             ax.guardPixels();
@@ -792,7 +793,7 @@ final class RpcDispatcher {
         if (ax != null) {
             // startActivity only queues the launch; say whether the app really came up.
             out.put("launched", ax.waitForForeground(targetPkg, until(openWaitEnd(p, timeoutMs, deadline))));
-            ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
+            ax.finishAction(out, before, SystemClock.uptimeMillis(), p, deadline);
         }
         return out;
     }
@@ -882,7 +883,7 @@ final class RpcDispatcher {
                         openWaitEnd(p, timeoutMs, deadline));
             } else {
                 if (waitChange) ax.waitForChange(before, PhoneAccessibilityService.changeWaitMs(settleMode));
-                ax.finishAction(out, before, SystemClock.uptimeMillis(), p);
+                ax.finishAction(out, before, SystemClock.uptimeMillis(), p, deadline);
             }
         }
         return out;

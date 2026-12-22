@@ -512,6 +512,7 @@
     <string name="diag_note">检测会从本机访问自己的 HTTPS 服务，无法确认其他网络能否访问或 MCP 能否通过认证。TLS 统计包含自检。点击复制只会将下方报告放入剪贴板，不会自动发送。</string>
     <string name="diag_private">仅 Tailnet 模式下不检测公网连接。点击复制只会将下方报告放入剪贴板，不会自动发送。</string>
     <string name="diag_local">%1$s · 暂停 %2$s\n服务运行中 %3$s\ntsfunnel 启动 %4$s\nRPC 监听 %5$s · 上次 RPC %6$s</string>
+    <string name="diag_rpc_slow">上次慢 RPC · %1$s · %2$s · %3$d ms · 阶段 %4$s · 根超时 %5$d · 超时预算 %6$d</string>
     <string name="diag_control">本地控制 · %1$s · %2$s\n上次成功 %3$s</string>
     <string name="diag_listener">监听就绪 %1$s · 正在获取证书 %2$s</string>
     <string name="diag_result">本机检测 · %1$s\n%2$s · %3$s</string>

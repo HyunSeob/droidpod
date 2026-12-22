@@ -94,6 +94,7 @@ type App struct {
 	httpClient *http.Client
 	// longHTTPClient waits for the actions with a longer budget (read_list).
 	longHTTPClient *http.Client
+	rpcInFlight    atomic.Int64
 
 	// pairingCode returns the 6-digit code currently shown in the Android app.
 	// It is looked up on every approval so rotating it in the app takes effect

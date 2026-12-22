@@ -208,6 +208,19 @@ public class TakeControlTest {
         assertTrue(call("take_end", new JSONObject()).getBoolean("ok"));
     }
 
+    @Test public void ownerFieldEditHonorsTheInputPauseEpoch() throws Exception {
+        begin();
+        JSONObject text = viewer().put("action", "text").put("text", "edit").put("screenshot_id", frameID());
+        shadowOf(field.info).setOnPerformActionListener((action, args) -> {
+            fail("A queued edit reached the app after a pause");
+            return false;
+        });
+        Runnable queued = InputPauseGuard.atArrival(service, () -> refusal(call("take_input", text), "paused"));
+        InputPauseGuard.setPaused(service, true);
+        InputPauseGuard.setPaused(service, false);
+        queued.run();
+    }
+
     @Test public void onlyActiveViewerCanOperateProtectedAppsAndDroidPod() throws Exception {
         TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
         long seq = 0;

@@ -3092,6 +3092,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         BlackScreen curtain = blackScreen;
         Screenshot.ScreenContext ctx = null;
         if (curtain != null) {
+            // Keep the viewer connected until the owner lifts the curtain locally.
+            // Android 13 cannot capture an individual window behind it.
+            if (owner && Build.VERSION.SDK_INT < 34) {
+                throw BridgeException.failed("screenshot_failed", "Black screen is active.");
+            }
             ctx = screenContext();
             shot.checkContext(ctx);
             checkCurtainWindow(ctx);
@@ -3667,6 +3672,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
         checkOwnerLayout(layout);
         long at = now();
+        InputPauseGuard.beforeInput(this);
         if (field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return;
         if (now() - at > SLOW_ACTION_MS) {
             throw BridgeException.unknown("action_timeout", "The edit may have been applied.");

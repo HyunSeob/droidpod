@@ -290,7 +290,8 @@ final class TakeControl {
         frames.clear();
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
         if (ax != null) {
-            ax.hideOverlay();
+            // A handoff ends the agent indicator, never the owner's black screen.
+            ax.hideIndicator();
             ax.screenHold.cancel();
             ax.invalidateScreenReferences();
         }

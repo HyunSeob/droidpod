@@ -357,6 +357,27 @@ public class BlackScreenTest {
         assertEquals("stale_screenshot", e.code);
     }
 
+    @Test @Config(sdk = {33, 35}) public void handoffDoesNotUncoverThePhone() throws Exception {
+        BlackScreen screen = start();
+        RpcDispatcher rpc = new RpcDispatcher(service);
+        JSONObject viewer = new JSONObject().put("session", "viewer");
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        for (String action : new String[]{"take_begin", "take_begin", "take_frame", "take_end"}) {
+            JSONObject result = rpc.dispatch(action, viewer, deadline, "", 0);
+            shadowOf(Looper.getMainLooper()).idle();
+            assertSame(action, screen, service.blackScreen);
+            if (!action.equals("take_frame")) {
+                assertTrue(result.toString(), result.optBoolean("ok"));
+            } else if (android.os.Build.VERSION.SDK_INT == 33) {
+                assertEquals("screenshot_failed", result.optString("error_code"));
+                assertEquals(-1, service.captured);
+            } else {
+                assertTrue(result.has("screenshot_id"));
+                assertEquals(1, service.captured);
+            }
+        }
+    }
+
     @Test @Config(sdk = 33) public void neverExposeDisplayOnAndroid13() {
         BlackScreen screen = start();
         BridgeException e = assertThrows(BridgeException.class, () -> service.takeScreenshotBase64(new JSONObject()));

@@ -141,6 +141,12 @@ a browser you trust. Android still hides secure windows, including the
 DroidPod window on Android 11 and 12. Take Control cannot dismiss a lock
 screen or approve screen capture permission for you.
 
+Taking and returning control leave the phone's AMOLED black screen in place.
+On Android 13 the viewer waits until someone double-taps the phone to exit
+black screen mode. On Android 14 and later the viewer can show a single
+full-screen app while this mode is active. A keyboard or dialog can interrupt
+the picture.
+
 1. Before leaving home, approve the connection in your personal browser.
    Select **Remember this browser** if you want to stay signed in for up to
    30 days. After Device Flow approval, choose **Set up Take Control with a

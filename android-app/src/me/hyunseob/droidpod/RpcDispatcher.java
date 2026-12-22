@@ -530,7 +530,7 @@ final class RpcDispatcher {
             if (ax == null) {
                 throw AccessibilityMonitor.disconnected(ctx);
             }
-            ax.guardScreen(true);
+            ax.guardScreen(true, deadline);
             ax.guardPixels();
             return ax.takeLegacyScreenshotBase64(p);
         }
@@ -611,7 +611,7 @@ final class RpcDispatcher {
         // is redacted); capturing its pixels or operating it is not.
         boolean readsTree = "get_tree".equals(action) || "wait".equals(action) || "find".equals(action);
         if (readsTree || SCREEN_INPUTS.contains(action)) {
-            ax.guardScreen(!readsTree);
+            ax.guardScreen(!readsTree, deadline);
         }
 
         if ("get_tree".equals(action)) {

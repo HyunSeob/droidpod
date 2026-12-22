@@ -836,9 +836,13 @@ public class SettleLatencyTest {
 
         long t0 = SystemClock.uptimeMillis();
         // Tight deadline lets reusableGeneration succeed, then cuts the inner 4000-child loop cleanly.
-        JSONObject found = a.service.find(new JSONObject("{\"text\":\"NeverMatches\"}"), t0 + 30);
+        try {
+            JSONObject found = a.service.find(new JSONObject("{\"text\":\"NeverMatches\"}"), t0 + 30);
+            assertEquals(0, found.getInt("count"));
+        } catch (BridgeException expected) {
+            assertEquals("deadline_exceeded", expected.code);
+        }
         long elapsed = SystemClock.uptimeMillis() - t0;
-        assertEquals(0, found.getInt("count"));
         assertTrue("find must stop promptly on tight deadline (was " + elapsed + "ms)", elapsed < 200);
     }
 
@@ -851,6 +855,8 @@ public class SettleLatencyTest {
         Node root = buttonScreen("Submit", 100);
         a.app("Live", root);
         a.window(AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY, "OtherOverlay", new Rect(0, 0, 50, 50), null);
+        PhoneAccessibilityService.instance = a.service;
+        RpcDispatcher rpc = new RpcDispatcher(TestApp.app());
 
         long expired = SystemClock.uptimeMillis() - 1;
         FlakyWindowShadow.calls.set(0);
@@ -858,14 +864,27 @@ public class SettleLatencyTest {
         assertEquals("deadline_exceeded", treeRes.getJSONObject("screen").optString("error"));
         assertEquals("expired deadline must not start any window getRoot() IPCs", 0, FlakyWindowShadow.calls.get());
 
+        // Through RpcDispatcher (including guardScreen before find), an expired deadline returns deadline_exceeded with 0 IPCs.
         FlakyWindowShadow.calls.set(0);
+        JSONObject rpcFind = rpc.dispatch("find", new JSONObject("{\"text\":\"Submit\"}"), expired, "test", 0);
+        assertEquals("deadline_exceeded", rpcFind.optString("error_code"));
+        assertEquals("expired RPC find() must not start any window getRoot() IPCs in guardScreen",
+                0, FlakyWindowShadow.calls.get());
+
+        // Mid-flight expiration during reusableGeneration (after priming a generation) must throw deadline_exceeded, not count:0.
+        a.service.captureScreen(new JSONObject());
+        a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Second", new Rect(0, 200, 320, 470),
+                Node.of("com.example.other", "android.widget.FrameLayout", 0, 200, 320, 470));
+        FlakyWindowShadow.calls.set(0);
+        FlakyWindowShadow.stallMs = 120;
         try {
-            a.service.find(new JSONObject("{\"text\":\"Submit\"}"), expired);
-            fail("find() must throw deadline_exceeded rather than returning count:0 when deadline has passed");
+            a.service.find(new JSONObject("{\"text\":\"Submit\"}"), SystemClock.uptimeMillis() + 60);
+            fail("find() must throw deadline_exceeded when deadline expires during reusableGeneration");
         } catch (BridgeException expected) {
             assertEquals("deadline_exceeded", expected.code);
+        } finally {
+            FlakyWindowShadow.stallMs = 0;
         }
-        assertEquals("expired find() must not start any window getRoot() IPCs", 0, FlakyWindowShadow.calls.get());
     }
 
     @Test

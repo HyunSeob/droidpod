@@ -1448,14 +1448,25 @@ public class PhoneAccessibilityService extends AccessibilityService {
      *     capture its pixels or operate it.
      */
     public void guardScreen(boolean alsoOwnUi) throws BridgeException {
+        guardScreen(alsoOwnUi, Long.MAX_VALUE);
+    }
+
+    public void guardScreen(boolean alsoOwnUi, long deadline) throws BridgeException {
         // The legacy consent dialog is DroidPod's own permission flow: no
         // remote read or input may reach it, whatever started earlier.
         if (LegacyScreenCapture.consentPending()) {
             throw BridgeException.guarded("protected_ui",
                     "DroidPod is asking for screenshot permission on the phone.");
         }
-        List<AccessibilityWindowInfo> ws = windowsSafe();
-        WindowPackages pkgs = new WindowPackages();
+        if (now() >= deadline) {
+            throw alsoOwnUi
+                    ? BridgeException.notSent("deadline_exceeded",
+                            "The request ran out of time before checking the screen.")
+                    : BridgeException.failed("deadline_exceeded",
+                            "The request ran out of time before checking the screen.");
+        }
+        List<AccessibilityWindowInfo> ws = windowsSafe(deadline);
+        WindowPackages pkgs = new WindowPackages(deadline);
         String blocked = sensitiveOnScreen(ws, pkgs);
         if (blocked != null) throw BridgeException.blockedApp(blocked);
         if (!alsoOwnUi && !guardOn) return;
@@ -1478,7 +1489,24 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 }
             }
         }
+        if (pkgs.hasUncheckedWindow() && (alsoOwnUi || (guardOn && !guardedApps.added().isEmpty()))) {
+            throw alsoOwnUi
+                    ? BridgeException.notSent("deadline_exceeded",
+                            "The request ran out of time before checking the screen.")
+                    : BridgeException.failed("deadline_exceeded",
+                            "The request ran out of time before checking the screen.");
+        }
         if (anyAppNull) {
+            if (now() >= deadline) {
+                if (alsoOwnUi || (guardOn && !guardedApps.added().isEmpty())) {
+                    throw alsoOwnUi
+                            ? BridgeException.notSent("deadline_exceeded",
+                                    "The request ran out of time before checking the screen.")
+                            : BridgeException.failed("deadline_exceeded",
+                                    "The request ran out of time before checking the screen.");
+                }
+                return;
+            }
             AccessibilityNodeInfo active = getRootInActiveWindow();
             String activePkg = active != null ? str(active.getPackageName()) : "";
             if (!activePkg.isEmpty()) {
@@ -3008,7 +3036,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             g = current;
         }
+        if (now() >= deadline) {
+            throw BridgeException.failed("deadline_exceeded",
+                    "The request ran out of time before searching the screen.");
+        }
         List<Hit> hits = collectMatches(root, sel, Math.min(now() + CAPTURE_BUDGET_MS, deadline));
+        if (now() >= deadline) {
+            throw BridgeException.failed("deadline_exceeded",
+                    "The request ran out of time while searching the screen.");
+        }
         List<AccessibilityNodeInfo> nodes = new ArrayList<>();
         if (hits != null) for (Hit h : bestQuality(hits)) nodes.add(h.node);
         sortReading(nodes);

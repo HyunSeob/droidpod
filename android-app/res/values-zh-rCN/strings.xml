@@ -412,6 +412,7 @@
     <string name="activity_tool_open_app">打开应用</string>
     <string name="activity_tool_open_url">打开链接</string>
     <string name="activity_tool_release">结束使用屏幕</string>
+    <string name="activity_tool_notification_action">执行通知操作</string>
     <string name="activity_tool_reply_notification">回复通知</string>
     <string name="activity_tool_read_list">读取列表</string>
     <string name="activity_tool_run_script">运行脚本</string>

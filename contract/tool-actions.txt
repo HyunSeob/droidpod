@@ -28,6 +28,7 @@ phone_global_action | global_action | yes | control
 phone_open_app | open_app | yes | control
 phone_open_url | open_url | yes | control
 phone_release | release | no | none
+phone_notification_action | notification_action | yes | control
 phone_reply_notification | reply_notification | yes | none
 phone_read_list | read_list | yes | control
 phone_update | update | yes | control

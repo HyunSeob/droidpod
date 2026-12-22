@@ -103,7 +103,7 @@ public class TakeControlTest {
         assertNull(ReflectionHelpers.getField(service, "current"));
         assertTrue(TakeControl.blocked(service));
         for (String action : new String[]{"screenshot", "get_tree", "click", "open_url", "files",
-                "get_notifications", "reply_notification", "update", "release", "clipboard", "wait"}) {
+                "get_notifications", "reply_notification", "notification_action", "update", "release", "clipboard", "wait"}) {
             refusal(call(action, new JSONObject()), "owner_control");
         }
         assertEquals(1, call("status", new JSONObject()).length());

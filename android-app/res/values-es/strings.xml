@@ -415,6 +415,7 @@
     <string name="activity_tool_open_app">Abrió una app</string>
     <string name="activity_tool_open_url">Abrió un enlace</string>
     <string name="activity_tool_release">Terminó de usar la pantalla</string>
+    <string name="activity_tool_notification_action">Pulsó un botón de notificación</string>
     <string name="activity_tool_reply_notification">Respondió a una notificación</string>
     <string name="activity_tool_read_list">Leyó una lista</string>
     <string name="activity_tool_run_script">Ejecutó un script</string>

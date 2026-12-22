@@ -36,6 +36,7 @@ Try these prompts with a paired agent. The examples depend on the apps and accou
 | Ask your agent | What happens on Android |
 | --- | --- |
 | “What did I miss while I was away?” | The agent reads recent notifications and summarizes them. |
+| “Use the Open button on the report download.” | It checks the active notification and [sends the selected button](docs/tools.md#notification-buttons) without opening the shade. |
 | “Reply to Mina that I’ll be ten minutes late.” | It uses the notification’s inline reply if the app offers one. |
 | “Find tonight’s reservation and send the address to Family.” | It reads the booking, switches to the chat app and sends the details. |
 | “Compare the two coupons and show me the total before I order.” | It checks the cart and reports the discounted price. |
@@ -196,7 +197,7 @@ and capture restrictions still apply. Closing the tab keeps agents blocked.
 | Guide | Contents |
 | --- | --- |
 | [Setup and troubleshooting](docs/setup.md) | Permissions, Tailscale policy, client setup, Device Flow and updates |
-| [MCP tools](docs/tools.md) | All 25 tools, selectors, list reading, scripts, screen trees, action results and safety checks |
+| [MCP tools](docs/tools.md) | All 26 tools, selectors, list reading, scripts, screen trees, action results and safety checks |
 | [Notification webhook](docs/webhook.md) | App filters, payloads and signature verification |
 | [Security and privacy](docs/security.md) | OAuth scopes, pairing, token lifetime and data protection |
 | [Development](docs/development.md) | Architecture, tests, APK builds, signing and releases |

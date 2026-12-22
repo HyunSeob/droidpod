@@ -216,6 +216,7 @@ public class BridgeService extends Service {
             LegacyScreenCapture.release(app);
             PhoneAccessibilityService.clearScreenshotsNow();
             FileTransferStore.shared().clear();
+            NotificationBridgeService.clearActions(null);
             Updater.cancelAgentUpdate(null);
         }
         BridgeService svc = instance;

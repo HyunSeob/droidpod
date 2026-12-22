@@ -181,11 +181,13 @@ final class ControlClient {
      */
     public static boolean revokeClient(Context ctx, String clientId) throws Exception {
         TakeControl.freeze();
+        NotificationBridgeService.clearActions(clientId);
         JSONObject res;
         try {
             res = controlCall("POST", "/control/revoke", new JSONObject().put("client_id", clientId), 4000);
         } finally {
             // Whatever the answer: tsfunnel also cuts a client off when it cannot write that down.
+            NotificationBridgeService.clearActions(clientId);
             Updater.cancelAgentUpdate(clientId);
             FileTransferStore.shared().clearClient(clientId);
         }
@@ -253,10 +255,12 @@ final class ControlClient {
      */
     public static int revokeAll(Context ctx) throws Exception {
         TakeControl.freeze();
+        NotificationBridgeService.clearActions(null);
         JSONObject res;
         try {
             res = control("POST", "/control/revoke_all", new JSONObject());
         } finally {
+            NotificationBridgeService.clearActions(null);
             Updater.cancelAgentUpdate(null);
             FileTransferStore.shared().clear();
         }

@@ -29,7 +29,7 @@ final class Diagnostics {
     private static final Set<String> KNOWN_ACTIONS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "status", "get_tree", "find", "screenshot", "wait", "click", "type", "clipboard", "scroll",
             "drag", "pinch", "key", "global_action", "open_app", "open_url", "list_apps",
-            "get_notifications", "reply_notification", "read_list", "files", "release", "update",
+            "get_notifications", "reply_notification", "notification_action", "read_list", "files", "release", "update",
             "pairing_code", "take_begin", "take_frame", "take_input", "take_end")));
     private static final Set<String> KNOWN_PHASES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "none", "steady", "capture", "status")));

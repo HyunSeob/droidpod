@@ -68,7 +68,7 @@ Scripts have no default deadline or input count limit. Set a positive `timeout_m
 | `wait(text\|sel, opts)` | Defaults to `return_tree:false` (unlike `phone_wait`'s `true`) and throws `wait_timeout` on timeout. |
 | `globalAction(name, opts)` | `back`, `home`, `recents`, `notifications`, `quick_settings`, `dismiss_notifications`, `wake`, `lock`; `opts` supports `{return_tree, settle}`. |
 | `openApp(app, opts)` / `openUrl(url, opts)` | Same as `phone_open_app` / `phone_open_url`. |
-| `apps(query)` / `notifications(opts)` / `replyNotification(opts)` / `readList(opts)` | Same as the matching MCP tools (pass an object for `opts`, never a bare string). |
+| `apps(query)` / `notifications(opts)` / `notificationAction(opts)` / `replyNotification(opts)` / `readList(opts)` | Same as the matching MCP tools (pass an object for `opts`, never a bare string). |
 | `sleep(ms)` / `log(...)` / `output(k, v)` / `args` | `sleep` takes an integer from 0 to 5000 ms; `log`/`console.log` -> `logs`; `output` -> `outputs`; `args` is deeply frozen. |
 
 - Keep scripts short, use `try`/`catch` only for optional dialogs, `click(target, {return_tree:false})` for taps that change no screen, `{return_tree:false, settle:"fast"}` to settle intermediate navigation steps without building a tree, and end with the final state (`return read()` or the last `click()`).
@@ -83,6 +83,14 @@ Scripts have no default deadline or input count limit. Set a positive `timeout_m
 Open the app, tap Search, then identify the editable field in the returned tree. For example, if its current ID is 7012, call `phone_type` with `{"node_id":7012,"text":"train tickets","submit":true}`. Typing replaces existing content by default. Use `append:true` to preserve a draft. If `submit_sent:false`, inspect the screen for a Search button. Verify the results or empty state before reporting what you found.
 
 If a custom editor has no editable candidates on Android 13+, check that the intended app and keyboard are visible. After tapping the field, try `phone_type` with `{"text":"train tickets","ime_fallback":true}` without `node_id` or `target`. This replaces the draft unless you pass `append:true`. Check `value_matches` and the returned screen. On `ime_unverified`, inspect the field with `phone_screenshot`. Repeating an append can duplicate text. When `submit_sent:true`, do not resend based on `none_observed` alone.
+
+### Use a notification button
+
+For an authorized action, match the active notification's app, message and `actions[].title`.
+Pass its single-use `action_key` to `phone_notification_action` as `{"action_key":"…"}`.
+It needs control access, accessibility and an unlocked, lit screen. It takes the screen lease and
+can open an app. Recheck the notification if the key is stale. `sent` only confirms dispatch.
+On `unknown`, inspect the app and `phone_status.last_actions` before using any new key.
 
 ### Example — reply without opening a chat
 

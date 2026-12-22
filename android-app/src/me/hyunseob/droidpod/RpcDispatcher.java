@@ -36,10 +36,10 @@ final class RpcDispatcher {
     static final String PARAM_CALLER_ID = "_caller_id";
     private static final Set<String> MUTATING = new HashSet<>(Arrays.asList(
             "click", "type", "clipboard", "files", "scroll", "drag", "pinch", "key", "global_action", "open_app",
-            "open_url", "reply_notification", "read_list", "update"));
+            "open_url", "notification_action", "reply_notification", "read_list", "update"));
     private static final Set<String> OVERLAY_ACTIONS = new HashSet<>(Arrays.asList(
             "get_tree", "screenshot", "wait", "click", "type", "clipboard", "scroll", "drag", "pinch", "key", "global_action",
-            "open_app", "open_url", "read_list", "update"));
+            "open_app", "open_url", "notification_action", "read_list", "update"));
 
     /** Actions that capture or touch whatever is on screen right now. */
     private static final Set<String> SCREEN_INPUTS = new HashSet<>(Arrays.asList(
@@ -575,8 +575,9 @@ final class RpcDispatcher {
                     Math.max(1000L, deadline - SystemClock.uptimeMillis() - 1000L));
         }
 
-        if ("get_notifications".equals(action) || "reply_notification".equals(action)) {
-            boolean reply = "reply_notification".equals(action);
+        if ("get_notifications".equals(action) || "reply_notification".equals(action)
+                || "notification_action".equals(action)) {
+            boolean input = !"get_notifications".equals(action);
             NotificationBridgeService ns = NotificationBridgeService.instance;
             if (ns == null) {
                 if (NotificationBridgeService.isGranted(ctx)) {
@@ -584,19 +585,21 @@ final class RpcDispatcher {
                             + "connected the listener. Right after an update this can take a moment. "
                             + "If it stays, turn Notification access for DroidPod off and on again "
                             + "on the phone.";
-                    throw reply ? BridgeException.notSent("notification_listener_unbound", msg)
+                    throw input ? BridgeException.notSent("notification_listener_unbound", msg)
                             : BridgeException.failed("notification_listener_unbound", msg);
                 }
                 String msg = "Notification access is not enabled for DroidPod on the phone.";
-                throw reply ? BridgeException.notSent("notification_listener_disabled", msg)
+                throw input ? BridgeException.notSent("notification_listener_disabled", msg)
                         : BridgeException.failed("notification_listener_disabled", msg);
             }
-            if (reply) return ns.reply(p, p.optString(PARAM_CALLER_ID, ""));
+            String client = p.optString(PARAM_CALLER_ID, "");
+            if ("reply_notification".equals(action)) return ns.reply(p, client);
+            if ("notification_action".equals(action)) return ns.actions.send(ns, ax, p, client, deadline);
             PhoneAccessibilityService.validateOptions(p, NOTIFICATIONS_KEYS, false, "phone_notifications", null);
             return ns.getNotifications(
                     p.optString("package_filter", ""),
                     PhoneAccessibilityService.boundedInt(p, "limit", 30, 1, 100, false),
-                    p.optBoolean("only_replyable", false));
+                    p.optBoolean("only_replyable", false), client);
         }
 
         if ("files".equals(action)) {

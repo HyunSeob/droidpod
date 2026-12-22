@@ -1015,6 +1015,38 @@ public class SettleLatencyTest {
         } catch (BridgeException expected) {
             assertEquals("blocked_app", expected.code);
         }
+
+        // 7. Fast repeated null on an app window while protected apps are configured must still omit its title.
+        A11y unknown = new A11y();
+        unknown.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Secret Bank", new Rect(0, 0, 320, 470), null);
+        FlakyWindowShadow.calls.set(0);
+        FlakyWindowShadow.nullFirstCalls = 10;
+        JSONObject unknownScreen = unknown.service.captureScreen(new JSONObject());
+        assertFalse("unverified app window title must be omitted when guard has protected apps",
+                unknownScreen.getJSONArray("windows").getJSONObject(0).has("title"));
+
+        // 8. guardPixels() must still detect a System UI protected notification when pkgs.of(w) returned
+        //    transient null and only fetchWindowRoot(w) resolved the com.android.systemui root.
+        ReflectionHelpers.setStaticField(NotificationBridgeService.class, "protectedTexts",
+                java.util.Collections.singleton(GuardText.normalize("Your login code is 998877")));
+        A11y shade = new A11y();
+        Node sysRoot = Node.of(PhoneAccessibilityService.SYSTEM_UI, "android.widget.FrameLayout", 0, 0, 320, 470)
+                .add(Node.of(PhoneAccessibilityService.SYSTEM_UI, "android.widget.TextView", 0, 0, 320, 40)
+                        .text("Your login code is 998877"));
+        shade.window(AccessibilityWindowInfo.TYPE_SYSTEM, "Notification shade", new Rect(0, 0, 320, 470), sysRoot);
+        // Call 1 (sensitiveOnScreen ws loop)->null, Call 2 (guardPixels pkgs.of)->null, Call 3 (fetchWindowRoot)->sysRoot.
+        FlakyWindowShadow.calls.set(0);
+        FlakyWindowShadow.nullFirstCalls = 2;
+        try {
+            shade.service.guardPixels();
+            fail("guardPixels() must use rootPkg when detecting System UI protected notifications");
+        } catch (BridgeException expected) {
+            assertEquals("blocked_notification", expected.code);
+        } finally {
+            ReflectionHelpers.setStaticField(NotificationBridgeService.class, "protectedTexts",
+                    java.util.Collections.emptySet());
+        }
+
         FlakyWindowShadow.stallMs = 0;
         FlakyWindowShadow.nullFirstCalls = 0;
     }

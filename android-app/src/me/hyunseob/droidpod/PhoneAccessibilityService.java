@@ -1154,8 +1154,18 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * retried by guard checks while hung windows never repeat a 5 s stall.
      */
     private static final class WindowPackages {
+        private final long deadline;
         private final Map<AccessibilityWindowInfo, String> packages = new IdentityHashMap<>();
         private final Set<AccessibilityWindowInfo> slowNulls = Collections.newSetFromMap(new IdentityHashMap<>());
+        private boolean deadlineSkipped;
+
+        WindowPackages() {
+            this(Long.MAX_VALUE);
+        }
+
+        WindowPackages(long deadline) {
+            this.deadline = deadline;
+        }
 
         void seed(List<AccessibilityWindowInfo> ws, AccessibilityNodeInfo root) {
             if (root == null || root.getPackageName() == null) return;
@@ -1173,6 +1183,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
         String of(AccessibilityWindowInfo w) {
             if (packages.containsKey(w)) return packages.get(w);
+            if (now() >= deadline) {
+                deadlineSkipped = true;
+                return null;
+            }
             long start = now();
             AccessibilityNodeInfo r = fetchWindowRoot(w);
             if (r != null && r.getPackageName() != null) {
@@ -1191,6 +1205,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
         boolean wasSlowNull(AccessibilityWindowInfo w) {
             return slowNulls.contains(w);
+        }
+
+        boolean hasUncheckedWindow() {
+            return deadlineSkipped;
         }
 
         String peek(AccessibilityWindowInfo w) {
@@ -1293,7 +1311,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         String pkg = pkgs.of(w);
         if (pkg != null) o.put("package", pkg);
         String title = str(w.getTitle());
-        if (!title.isEmpty() && !(guard && (pkgs.wasSlowNull(w) || Prefs.sensitiveApps(this).covers(pkg)))) {
+        SensitiveApps apps = guard ? Prefs.sensitiveApps(this) : null;
+        boolean hideTitle = guard && (apps.covers(pkg)
+                || (pkg == null && w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
+                        && (pkgs.wasSlowNull(w) || !apps.added().isEmpty())));
+        if (!title.isEmpty() && !hideTitle) {
             o.put("title", clip(title, 60));
         }
         Rect b = new Rect();
@@ -1613,7 +1635,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         "A window did not respond in time to check it for protected apps, so the screen is not"
                                 + " captured. phone_get_tree still reads it.");
             }
-            final boolean systemUi = SYSTEM_UI.equals(pkgs.of(w));
+            final String cachedPkg = pkgs.of(w);
             AccessibilityNodeInfo root = fetchWindowRoot(w);
             if (root == null) {
                 if (app) {
@@ -1636,6 +1658,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 clearScreenshots();
                 throw BridgeException.blockedApp(rootPkg);
             }
+            final boolean systemUi = SYSTEM_UI.equals(rootPkg) || SYSTEM_UI.equals(cachedPkg);
             final String[] found = new String[2];
             walk(root, n -> {
                 String text = isPasswordNode(n) ? "" : str(n.getText());
@@ -2146,8 +2169,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             boolean onlyInteractive = p.optBoolean("only_interactive", true);
             int limit = Math.max(10, Math.min(p.optInt("max_nodes", 120), 300));
 
-            List<AccessibilityWindowInfo> ws = windowsSafe();
-            WindowPackages pkgs = new WindowPackages();
+            List<AccessibilityWindowInfo> ws = windowsSafe(deadline);
+            WindowPackages pkgs = new WindowPackages(deadline);
             AccessibilityNodeInfo root = getActiveRoot(deadline);
             pkgs.seed(ws, root);
             // Every tree a client ever receives is built here, so run the guard check
@@ -2190,6 +2213,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 screen.put("node_count", 0);
                 screen.put("error", "blocked_app");
                 screen.put("blocked_package", blocked);
+                if (compact) screen.put("tree", "");
+                else screen.put("nodes", new JSONArray());
+                return cap;
+            }
+            if (guardOn && !guardedApps.added().isEmpty() && pkgs.hasUncheckedWindow()) {
+                current = new Generation(nextGen(), -1);
+                screen.put("truncated", false);
+                screen.put("node_count", 0);
+                screen.put("error", "deadline_exceeded");
                 if (compact) screen.put("tree", "");
                 else screen.put("nodes", new JSONArray());
                 return cap;
@@ -2287,10 +2319,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (mode == SettleMode.NONE) return;
         long t = now();
         long settleDeadline = deadline == Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(t, deadline - TREE_RESERVE_MS);
+        if (t >= settleDeadline) return;
         int windowMs = mode == SettleMode.FAST ? 80 : 150;
         boolean structuralBusy = lastStructuralEventAt > 0 && t - lastStructuralEventAt < windowMs;
         boolean contentBusy = mode == SettleMode.NORMAL && lastUiEventAt > 0 && t - lastUiEventAt < 150;
-        String winSig = windowsSignature();
+        String winSig = windowsSignature(settleDeadline);
         if (!structuralBusy && !contentBusy && winSig != null) return;
         if (mode == SettleMode.FAST) {
             int quiet = structuralBusy ? 80 : 0;

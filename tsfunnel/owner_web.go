@@ -94,11 +94,11 @@ func (a *App) readOwnerForm(w http.ResponseWriter, r *http.Request) (url.Values,
 // ownerLogin checks the pairing code from a sign-in form, with the same
 // attempt limit as the consent page, and starts a session when it matches.
 // It returns the status and message to show when it does not.
-func (a *App) ownerLogin(w http.ResponseWriter, r *http.Request, cat *catalog, code string, remember bool) (int, string) {
+func (a *App) ownerLogin(w http.ResponseWriter, r *http.Request, cat *catalog, code string) (int, string) {
 	gen := a.authGen.Load()
 	switch res, wait := a.checkPairingCode(code); res {
 	case pairingOK:
-		if !a.unlessRevoked(gen, func() { a.startOwnerSession(w, r, "owner page", remember) }) {
+		if !a.unlessRevoked(gen, func() { a.issueOwnerSession(w, r, "owner page") }) {
 			return http.StatusUnauthorized, ""
 		}
 		log.Printf("[Owner] signed in on an owner page")
@@ -302,7 +302,7 @@ func (a *App) handleApprove(w http.ResponseWriter, r *http.Request) {
 			notFound()
 			return
 		}
-		if status, msg := a.ownerLogin(w, r, cat, form.Get("pairing_code"), true); status != 0 {
+		if status, msg := a.ownerLogin(w, r, cat, form.Get("pairing_code")); status != 0 {
 			writeOwnerPage(w, status, cat, cat.T("owner_login_heading"), loginForm(cat, self, msg))
 			return
 		}

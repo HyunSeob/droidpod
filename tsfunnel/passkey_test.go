@@ -244,39 +244,31 @@ func TestPasskeyRequiresSameOrigin(t *testing.T) {
 	}
 }
 
-func TestTakeRememberBrowserIsOptIn(t *testing.T) {
-	a, _, _ := newTestApp(t)
+func TestTakeSignInLastsThirtyDays(t *testing.T) {
+	a, clock, _ := newTestApp(t)
 	a.publicBase = passkeyOrigin
-	check := func(cookie *http.Cookie, remember bool) {
-		t.Helper()
-		ttl, age := time.Hour, 0
-		if remember {
-			ttl, age = ownerSessionTTL, int(ownerSessionTTL/time.Second)
-		}
-		if cookie == nil || cookie.MaxAge != age || !cookie.Expires.IsZero() {
-			t.Fatal("unexpected browser persistence")
-		}
-		record := a.state.OwnerSessions[tokenHash(cookie.Value)]
-		if record.ExpiresAt-record.CreatedAt != ttl.Milliseconds() {
-			t.Fatal("unexpected server persistence")
-		}
-	}
+	pair := passkeyCall(t, a, "pair", map[string]string{"pairing_code": testCode}, nil, 200)
+	reg := passkeyCall(t, a, "register-begin", nil, pair.Cookie, 200)
 	var phone testPasskey
-	for _, remember := range []bool{false, true} {
-		body := map[string]any{"pairing_code": testCode}
-		if remember {
-			body["remember_owner"] = true
+	passkeyCall(t, a, "register-finish", phone.response(t, reg, true), pair.Cookie, 200)
+	login := passkeyCall(t, a, "login-begin", nil, nil, 200)
+	signedIn := passkeyCall(t, a, "login-finish", phone.response(t, login, true), nil, 200)
+
+	const ttl = 30 * 24 * time.Hour
+	start := clock.t
+	for method, cookie := range map[string]*http.Cookie{"pair": pair.Cookie, "passkey": signedIn.Cookie} {
+		if cookie == nil || cookie.MaxAge != int(ttl/time.Second) {
+			t.Fatalf("%s did not set a 30-day browser cookie", method)
 		}
-		pair := passkeyCall(t, a, "pair", body, nil, 200)
-		check(pair.Cookie, remember)
-		if !remember {
-			reg := passkeyCall(t, a, "register-begin", nil, pair.Cookie, 200)
-			passkeyCall(t, a, "register-finish", phone.response(t, reg, true), pair.Cookie, 200)
+		req := httptest.NewRequest("POST", passkeyOrigin+"/take/api/status", nil)
+		req.AddCookie(cookie)
+		clock.t = start.Add(ttl - time.Millisecond)
+		if a.ownerSession(req) == "" {
+			t.Fatalf("%s session expired early", method)
 		}
-		login := phone.response(t, passkeyCall(t, a, "login-begin", nil, nil, 200), true)
-		if remember {
-			login["remember_owner"] = true
+		clock.t = start.Add(ttl)
+		if a.ownerSession(req) != "" {
+			t.Fatalf("%s session outlived its original 30 days", method)
 		}
-		check(passkeyCall(t, a, "login-finish", login, nil, 200).Cookie, remember)
 	}
 }

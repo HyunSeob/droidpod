@@ -30,9 +30,7 @@ p, label { color: #bcc5cf }
 #request bdi { text-align: end }
 #notice { color: #56d364; background: #16281e }
 #notice.error, #warning { background: #292014; color: #f0b072 }
-#login label[for="remember"] { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-bottom: 12px }
-#remember { width: 20px; height: 20px; flex: none; margin: 0; accent-color: #1f7a31 }
-button, #code, textarea {
+button, input, textarea {
   width: 100%;
   min-height: 46px;
   border: 1px solid #353d47;

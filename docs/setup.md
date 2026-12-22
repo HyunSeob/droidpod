@@ -148,11 +148,12 @@ full-screen app while this mode is active. A keyboard or dialog can interrupt
 the picture.
 
 1. Before leaving home, approve the connection in your personal browser.
-   Select **Remember this browser** if you want to stay signed in for up to
-   30 days. A direct sign-in on `/take` without that choice lasts at most
-   one hour and sets a session cookie. After Device Flow approval, choose **Set up Take Control with a
-   passkey**. You can also replace `/mcp` in the phone’s HTTPS URL with
-   `/take#setup`. If signed out, privately enter the phone’s pairing code.
+   On the client approval form, select **Remember this browser** to sign in
+   as the owner at the same time. After Device Flow approval, choose **Set
+   up Take Control with a passkey**. You can also replace `/mcp` in the
+   phone’s HTTPS URL with `/take#setup`. If signed out, privately enter the
+   phone’s pairing code. Signing in directly on `/take` with a pairing code
+   or passkey keeps this browser signed in for up to 30 days.
 2. Choose **Save a passkey**. On a PC, choose to save on another device if
    the browser offers it, then scan the system QR code with your iPhone.
    A key saved only on the PC might not be available on the phone.

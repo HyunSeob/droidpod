@@ -796,17 +796,17 @@ for (const binary of [false,true]) {
   });
 }
 
-test('only explicitly remembered sign-ins request a long session', async () => {
-  for (const remember of [false,true]) {
-    const {el, calls, api, navigator} = await viewer('', {status:{error:'unauthorized'}});
-    if (remember) el.remember.checked = true;
-    el.code.value = '123 456';
-    el.pair.onsubmit({preventDefault() {}});
-    await flush();
-    assert.equal(calls.find(c => c.op === 'pair').remember_owner, remember);
-    api['login-begin'] = {flow:'f',publicKey:{challenge:'AQ'}};
-    navigator.credentials.get = async () => ({toJSON: () => ({id:'mock'})});
-    await el.signin.onclick();
-    assert.equal(calls.find(c => c.op === 'login-finish').remember_owner, remember);
-  }
+test('code and passkey sign-in need no remember choice', async () => {
+  const {el, calls, api, navigator} = await viewer('', {status:{error:'unauthorized'}});
+  assert.equal(el.remember, undefined);
+  el.code.value = '123 456';
+  el.pair.onsubmit({preventDefault() {}});
+  await flush();
+  assert.deepEqual(calls.find(c => c.op === 'pair'), {op:'pair', pairing_code:'123456'});
+  api['login-begin'] = {flow:'f', publicKey:{challenge:'AQ'}};
+  navigator.credentials.get = async () => ({toJSON: () => ({id:'mock'})});
+  await el.signin.onclick();
+  assert.deepEqual(calls.find(c => c.op === 'login-finish'), {
+    op:'login-finish', flow:'f', credential:{id:'mock'},
+  });
 });

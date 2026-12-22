@@ -109,9 +109,9 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   own address on the phone (`protected_ui`).
 - **[Take Control](setup.md#take-control).** A signed-in owner can explicitly
   take over an unlocked phone from a separate browser. A remembered owner
-  session grants this ability too. Pairing and passkey sign-in on `/take` use a
-  session cookie capped at one hour on the server unless the owner explicitly
-  chooses to remember the browser for 30 days. The viewer can see the pairing code, change
+  session grants this ability too. Signing in directly on `/take` with a pairing
+  code or passkey starts a 30-day owner session for both Take Control and script
+  approvals. Using it does not extend the expiry. The viewer can see the pairing code, change
   settings in DroidPod, and use apps and notifications protected from agents.
   Android still enforces the lock screen, capture consent and secure windows.
   Only the active viewer receives private frames. Agent reads, inputs, scripts

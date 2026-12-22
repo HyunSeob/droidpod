@@ -102,21 +102,20 @@ function credentialJSON(key) {
 }
 
 async function authenticate(op) {
-  const buttons = document.querySelectorAll('#gate button, #remember');
+  const buttons = document.querySelectorAll('#gate button');
   buttons.forEach(b => b.disabled = true);
   notice(labels.take_connecting);
-  const remember_owner = $('remember').checked === true;
   try {
     if (op === 'pair') {
       const pairing_code = $('code').value.replace(/ /g, '');
       $('code').value = '';
-      await post('auth/pair', {pairing_code, remember_owner});
+      await post('auth/pair', {pairing_code});
     } else {
       if (!window.PublicKeyCredential || !navigator.credentials) throw new Error('unsupported');
       const {flow, publicKey} = await post('auth/' + op + '-begin', {});
       const register = op === 'register';
       const key = await navigator.credentials[register ? 'create' : 'get']({publicKey: options(publicKey, register)});
-      await post('auth/' + op + '-finish', {flow, credential: credentialJSON(key), remember_owner});
+      await post('auth/' + op + '-finish', {flow, credential: credentialJSON(key)});
     }
     if (op === 'register') {
       $('setup').open = false;

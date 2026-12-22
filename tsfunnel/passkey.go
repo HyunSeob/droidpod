@@ -42,7 +42,6 @@ type passkeyFlow struct {
 }
 
 type passkeyRequest struct {
-	Remember    bool            `json:"remember_owner"`
 	PairingCode string          `json:"pairing_code"`
 	Flow        string          `json:"flow"`
 	Credential  json.RawMessage `json:"credential"`
@@ -86,7 +85,7 @@ func (a *App) handlePasskey(w http.ResponseWriter, r *http.Request) {
 	}
 	op := strings.TrimPrefix(r.URL.Path, "/take/auth/")
 	if op == "pair" {
-		switch status, _ := a.ownerLogin(w, r, catalogForRequest(r), req.PairingCode, req.Remember); status {
+		switch status, _ := a.ownerLogin(w, r, catalogForRequest(r), req.PairingCode); status {
 		case 0:
 			_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 		case 429:
@@ -227,7 +226,7 @@ func (a *App) finishPasskey(w http.ResponseWriter, r *http.Request, rp *wa.WebAu
 		}
 		a.mu.Unlock()
 		if saved && session == "" {
-			a.startOwnerSession(w, r, "passkey", req.Remember)
+			a.issueOwnerSession(w, r, "passkey")
 		}
 	}) || !saved {
 		passkeyError(w, 401, "authentication_failed")

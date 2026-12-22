@@ -129,6 +129,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        Diagnostics.record(this, Diagnostics.Event.ACCESS_CONNECTED);
+        BridgeService.accessibilityChanged();
         updateHardwarePause();
         overlay = new AgentOverlay(this);
         // Loads the pairing code so it is redacted from the first tree on.
@@ -212,11 +214,25 @@ public class PhoneAccessibilityService extends AccessibilityService {
         volumePause.reset();
     }
 
+    private void disconnected(Diagnostics.Event event) {
+        Diagnostics.record(this, event);
+        // A late destroy of an old instance must not invalidate the new connection.
+        if (instance != this) return;
+        instance = null;
+        BridgeService.accessibilityChanged();
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        disconnected(Diagnostics.Event.ACCESS_UNBOUND);
+        return super.onUnbind(intent);
+    }
+
     @Override
     public void onDestroy() {
+        disconnected(Diagnostics.Event.ACCESS_DESTROYED);
         currentEditor = null;
         clearScreenshots();
-        if (instance == this) instance = null;
         screenHold.cancel();
         LegacyScreenCapture.release(this);
         volumePause.reset();

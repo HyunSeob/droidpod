@@ -7,7 +7,7 @@ line per node.
 
 | Tool | What it does |
 | --- | --- |
-| `phone_status` | Screen / lock / keyboard state (`credential_required` while only the user can unlock), `screen_size`, `foreground_package`, top windows, service health (`battery_optimization_ignored`, `post_notifications_granted`, `notification_listener_enabled` for a connected listener, `notification_listener_granted: true` only when access is granted but Android has not connected it, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `screenshot_consent` (`granted`/`not_granted`, Android 10 and older only), `last_actions` (the 5 most recent inputs with their outcome), `update` (see [updating DroidPod](#updating-droidpod)) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
+| `phone_status` | Screen / lock / keyboard state (`credential_required` while only the user can unlock), `screen_size`, `foreground_package`, top windows, service health ([accessibility connection](#accessibility-connection), `battery_optimization_ignored`, `post_notifications_granted`, `notification_listener_enabled` for a connected listener, `notification_listener_granted: true` only when access is granted but Android has not connected it, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `screenshot_consent` (`granted`/`not_granted`, Android 10 and older only), `last_actions` (the 5 most recent inputs with their outcome), `update` (see [updating DroidPod](#updating-droidpod)) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
 | `phone_get_tree` | The current screen as a compact tree (`format: "json"` for one object per node). `only_interactive`, `max_nodes` |
 | `phone_screenshot` | Visual fallback for canvases, WebViews and images: a JPEG with optional `grid`, `grid_step`, `zoom` and `crop`, plus a short-lived `file_id` for `phone_files`. See [image coordinates](#image-coordinates). On Android 10 and older the user has to enable it first, as described below |
 | `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`), `package` and/or a node matching [selector](#selectors) keys (`desc`, `hint`, `text_regex`, `res_id`, `class`, `editable`, `clickable`, `within`), then return the screen. Use instead of polling |
@@ -57,6 +57,21 @@ password or protected field, or the request ran out of time, the call is `not_se
 selection that changed in the meantime is also `not_sent` / `field_changed`, so a newer edit is never
 overwritten. A field without an IME action answers `no_ime_action`: tap the app's own send, search or
 done button instead. Every other key answers `unsupported` with the Android version it needs.
+
+## Accessibility connection
+
+`phone_status.accessibility_enabled` indicates a connected service. When false, `foreground_package`
+can be stale. Screen tools still return `accessibility_disabled`. Check `phone_status.issues` or
+the script equivalent `status().issues` before asking the owner to change settings.
+
+| Issue | `accessibility_configured` | Owner action |
+| --- | --- | --- |
+| `accessibility_unbound` | `true` | Allow time for Android to reconnect. If it persists, switch DroidPod off and on in Accessibility settings. |
+| `accessibility_disabled` | `false` | Enable DroidPod under Accessibility if screen access is wanted. |
+| `accessibility_unavailable` | omitted | DroidPod could not read the setting. Check it locally. |
+
+The extra field is omitted while connected. The [local report](setup.md#connection-diagnostics)
+keeps connection events and process exit history on the phone.
 
 ## Arguments and migration
 

@@ -27,6 +27,8 @@
     <string name="setup_step_notifications_action">알림 허용</string>
 
     <string name="setup_step_accessibility_title">접근성 서비스</string>
+    <string name="accessibility_unbound_title">접근성 서비스 연결 끊김</string>
+    <string name="accessibility_unbound_desc">접근성 설정에서 DroidPod이 켜져 있지만 Android가 서비스를 연결하지 못했습니다. 계속 연결되지 않으면 접근성 설정에서 DroidPod을 껐다가 다시 켜세요.</string>
     <string name="setup_step_accessibility_desc">연결된 에이전트가 화면을 읽고 탭할 수 있도록 합니다. DroidPod 접근성을 켜세요.</string>
     <string name="setup_step_accessibility_action">접근성 설정 열기</string>
 
@@ -504,6 +506,10 @@
     <string name="diag_stats">마지막 연결 수락 %1$s\nTLS 성공 %2$d회 · 최근 %3$s\nTLS 실패 %4$d회 · 최근 %5$s\n실패 중 시간 초과 %6$d회\n자가진단 제외 마지막 HTTP %7$s\n마지막 MCP 요청 %8$s</string>
     <string name="diag_history">최근 이력 · 최신순</string>
     <string name="diag_app_exit">마지막 앱 종료 · %1$s · %2$s</string>
+    <string name="diag_access">접근성 · 설정에서 활성화 %1$s · 연결됨 %2$s</string>
+    <string name="diag_access_connected">접근성 서비스 연결됨</string>
+    <string name="diag_access_unbound">접근성 서비스 연결 해제됨</string>
+    <string name="diag_access_destroyed">접근성 서비스 종료됨</string>
     <string name="diag_app">앱 시작</string>
     <string name="diag_from">업데이트 전 버전</string>
     <string name="diag_service_start">서비스 시작</string>

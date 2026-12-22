@@ -424,6 +424,7 @@ final class RpcDispatcher {
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
             BridgeService.refreshPowerAndDataState(ctx);
             boolean accessibilityEnabled = ax != null;
+            Boolean accessibilityConfigured = accessibilityEnabled ? Boolean.TRUE : AccessibilityMonitor.configured(ctx);
             boolean notifListenerEnabled = NotificationBridgeService.instance != null;
             boolean notifListenerGranted = NotificationBridgeService.isGranted(ctx);
             boolean batteryOptIgnored = pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
@@ -440,6 +441,9 @@ final class RpcDispatcher {
             out.put("network_mode", Prefs.networkMode(ctx));
             out.put("mcp_url", st.mcpUrl);
             out.put("accessibility_enabled", accessibilityEnabled);
+            if (!accessibilityEnabled && accessibilityConfigured != null) {
+                out.put("accessibility_configured", accessibilityConfigured);
+            }
             out.put("notification_listener_enabled", notifListenerEnabled);
             // Only in the granted-but-not-connected state, so the normal
             // response is unchanged; enabled keeps meaning "tools work".
@@ -465,7 +469,8 @@ final class RpcDispatcher {
                     : guard && Prefs.sensitiveApps(ctx).covers(PhoneAccessibilityService.lastPackage));
             if (inputLock.isLocked()) out.put("busy_with", "phone_" + busyWith);
 
-            JSONArray issues = collectStatusIssues(accessibilityEnabled, notifListenerEnabled,
+            JSONArray issues = collectStatusIssues(accessibilityEnabled, accessibilityConfigured,
+                    notifListenerEnabled,
                     notifListenerGranted, batteryOptIgnored, postNotifsGranted);
             if (issues.length() > 0) out.put("issues", issues);
 
@@ -494,8 +499,7 @@ final class RpcDispatcher {
         // path stays untouched. Same guards as the screenshot case below.
         if ("screenshot".equals(action) && LegacyScreenCapture.isLegacy()) {
             if (ax == null) {
-                throw BridgeException.notSent("accessibility_disabled",
-                        "The DroidPod accessibility service is not enabled on the phone.");
+                throw AccessibilityMonitor.disconnected(ctx);
             }
             ax.guardScreen(true);
             ax.guardPixels();
@@ -571,8 +575,7 @@ final class RpcDispatcher {
         }
 
         if (ax == null) {
-            throw BridgeException.notSent("accessibility_disabled",
-                    "The DroidPod accessibility service is not enabled on the phone.");
+            throw AccessibilityMonitor.disconnected(ctx);
         }
 
         // Reading the tree of DroidPod's own screen is allowed (the pairing code
@@ -868,12 +871,13 @@ final class RpcDispatcher {
 
     private static JSONArray collectStatusIssues(
             boolean accessibilityEnabled,
+            Boolean accessibilityConfigured,
             boolean notifListenerEnabled,
             boolean notifListenerGranted,
             boolean batteryOptIgnored,
             boolean postNotifsGranted) throws Exception {
         JSONArray issues = new JSONArray();
-        for (StatusIssues.Issue issue : StatusIssues.collect(BridgeState.get(), accessibilityEnabled,
+        for (StatusIssues.Issue issue : StatusIssues.collect(BridgeState.get(), accessibilityEnabled, accessibilityConfigured,
                 notifListenerEnabled, notifListenerGranted, batteryOptIgnored, postNotifsGranted,
                 System.currentTimeMillis() / 1000L)) {
             issues.put(new JSONObject().put("code", issue.code).put("user_action", issue.userAction));

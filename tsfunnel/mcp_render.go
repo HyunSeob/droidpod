@@ -50,7 +50,7 @@ var errorHints = map[string]string{
 	"ambiguous_app":                  "Call again with one of candidates[].package.",
 	"app_not_found":                  "Use phone_list_apps to find the package.",
 	"deep_link_not_allowed":          "Pass allow_deep_link:true if opening an app link is intended.",
-	"accessibility_disabled":         "Ask the user to enable DroidPod under Settings > Accessibility.",
+	"accessibility_disabled":         "Check phone_status. If accessibility_configured is true, wait briefly for reconnection. Follow the accessibility issue in issues[] if it persists.",
 	"notification_listener_disabled": "Ask the user to enable notification access for DroidPod.",
 	"notification_listener_unbound":  "Notification access is granted but Android has not connected the listener. Try again in a few seconds; if it stays, ask the user to turn notification access for DroidPod off and on again.",
 	"bridge_unreachable":             "Nothing was sent. The phone app is restarting; retry in a few seconds.",

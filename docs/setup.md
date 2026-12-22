@@ -171,6 +171,23 @@ Tailnet Only mode: it is not a device of your tailnet.
 The hostname still appears in public Certificate Transparency logs in both modes, because the certificate
 is a public one.
 
+### Accessibility disconnects
+
+If screen controls stop but notification replies still work, open **Settings → Network → Connection
+diagnostics** in DroidPod before restarting or changing settings. Compare the Accessibility setting
+and connection, the UTC times of connection, unbind and service destruction, and **Last app exit**.
+An unbind means Android disconnected the service. The app process can keep running. A process exit
+may be older than the incident, and Android may omit callbacks when ending a process.
+
+When the switch is on and the service remains disconnected for 15 seconds, the running bridge
+posts an alert if notifications are allowed. Reconnecting or switching the service off clears it.
+If the problem persists, switch DroidPod off and back on in Android Accessibility settings.
+DroidPod never changes the switch itself.
+
+On OxygenOS, if the clone chooser coincides with a disconnect, try opening the intended copy
+manually and leaving it open. Check the connection before resuming screen controls. This is a
+[reported workaround](https://github.com/HyunSeob/droidpod/issues/91). The trigger remains unconfirmed.
+
 ### Connection diagnostics
 
 If a client cannot reconnect after an update, open **Settings → Network → Connection diagnostics**

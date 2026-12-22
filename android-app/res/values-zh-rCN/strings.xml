@@ -27,6 +27,8 @@
     <string name="setup_step_notifications_action">允许通知</string>
 
     <string name="setup_step_accessibility_title">无障碍服务</string>
+    <string name="accessibility_unbound_title">无障碍服务已断开</string>
+    <string name="accessibility_unbound_desc">已在无障碍设置中开启 DroidPod，但 Android 尚未连接此服务。如果仍未连接，请在无障碍设置中关闭 DroidPod 后重新开启。</string>
     <string name="setup_step_accessibility_desc">让已连接的智能体读取屏幕并执行点按。请开启「DroidPod 无障碍」。</string>
     <string name="setup_step_accessibility_action">打开无障碍设置</string>
 
@@ -507,6 +509,10 @@
     <string name="diag_stats">上次接受连接 %1$s\nTLS 成功 %2$d 次 · 最近 %3$s\nTLS 失败 %4$d 次 · 最近 %5$s\n其中超时 %6$d 次\n上次 HTTP（不含自检）%7$s\n上次 MCP 请求 %8$s</string>
     <string name="diag_history">近期事件 · 最新在前</string>
     <string name="diag_app_exit">上次应用退出 · %1$s · %2$s</string>
+    <string name="diag_access">无障碍服务 · 设置中已开启 %1$s · 已连接 %2$s</string>
+    <string name="diag_access_connected">无障碍服务已连接</string>
+    <string name="diag_access_unbound">无障碍服务已解除绑定</string>
+    <string name="diag_access_destroyed">无障碍服务已销毁</string>
     <string name="diag_app">应用启动</string>
     <string name="diag_from">更新前版本</string>
     <string name="diag_service_start">服务启动</string>

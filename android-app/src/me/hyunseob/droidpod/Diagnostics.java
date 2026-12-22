@@ -23,6 +23,8 @@ final class Diagnostics {
             "failed_at", "http_at", "mcp_at"};
 
     enum Event {
+        ACCESS_CONNECTED(R.string.diag_access_connected), ACCESS_UNBOUND(R.string.diag_access_unbound),
+        ACCESS_DESTROYED(R.string.diag_access_destroyed),
         APP(R.string.diag_app), UPDATE_FROM(R.string.diag_from),
         SERVICE_START(R.string.diag_service_start), SERVICE_STOP(R.string.diag_service_stop),
         RPC_FAILED(R.string.diag_bind), FUNNEL_START(R.string.diag_funnel_start),
@@ -235,6 +237,10 @@ final class Diagnostics {
                 .append(" · Android API ").append(Build.VERSION.SDK_INT).append("\nUTC · ").append(time(System.currentTimeMillis()));
         out.append("\n").append(ctx.getString(R.string.diag_local, mode(ctx, funnel), Prefs.isPaused(ctx) ? yes : no,
                 s.serviceRunning ? yes : no, time(s.childStartedAt), s.rpcListening ? yes : no, time(s.rpcLastAt)));
+        Boolean configured = AccessibilityMonitor.configured(ctx);
+        out.append("\n").append(ctx.getString(R.string.diag_access,
+                configured == null ? ctx.getString(R.string.diag_unknown) : configured ? yes : no,
+                PhoneAccessibilityService.instance != null ? yes : no));
         out.append("\n").append(ctx.getString(R.string.diag_control, ctx.getString(control(s.controlResult)),
                 time(s.controlCheckedAt), time(s.controlOkAt)));
         out.append("\n").append(ctx.getString(R.string.diag_listener, s.childStartedAt != 0 && s.funnelReady ? yes : no,

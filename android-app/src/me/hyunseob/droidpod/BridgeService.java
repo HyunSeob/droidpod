@@ -70,6 +70,12 @@ public class BridgeService extends Service {
         return t;
     });
     private BroadcastReceiver powerReceiver;
+    private final AccessibilityMonitor accessibility = new AccessibilityMonitor(this);
+
+    static void accessibilityChanged() {
+        BridgeService service = instance;
+        if (service != null) service.accessibility.refresh();
+    }
     /** Launches tsfunnel, reads what it prints and tells it when the network changes. */
     final TsSupervisor supervisor = new TsSupervisor(this);
     /** Runs what tsfunnel asks for over the local RPC link. */
@@ -269,6 +275,7 @@ public class BridgeService extends Service {
         Prefs.webhookUrl(this);
         refreshPowerAndDataState(this);
         checkRecentBackgroundKill();
+        accessibility.start();
         if (Prefs.isPaused(this)) postStatus();
         supervisor.registerNetworkCallback();
         registerPowerReceivers();
@@ -637,6 +644,7 @@ public class BridgeService extends Service {
             }
             powerReceiver = null;
         }
+        accessibility.stop();
         monitorScheduler.shutdownNow();
         supervisor.restartTsProcess();
         try {

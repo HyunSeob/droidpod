@@ -28,6 +28,8 @@
     <string name="setup_step_notifications_action">Allow Notifications</string>
 
     <string name="setup_step_accessibility_title">Accessibility service</string>
+    <string name="accessibility_unbound_title">Accessibility disconnected</string>
+    <string name="accessibility_unbound_desc">DroidPod is on in Accessibility settings, but Android has not connected it. If the problem persists, turn DroidPod off and back on there.</string>
     <string name="setup_step_accessibility_desc">Lets connected agents read the screen and perform taps. Turn on DroidPod Accessibility.</string>
     <string name="setup_step_accessibility_action">Open Accessibility Settings</string>
 
@@ -530,6 +532,10 @@
     <string name="diag_stats">Last connection accepted %1$s\nTLS successes %2$d · Last %3$s\nTLS failures %4$d · Last %5$s\nOf those, timeouts %6$d\nLast HTTP excluding checks %7$s\nLast MCP request %8$s</string>
     <string name="diag_history">Recent events · Newest first</string>
     <string name="diag_app_exit">Last app exit · %1$s · %2$s</string>
+    <string name="diag_access">Accessibility · Enabled in settings %1$s · Connected %2$s</string>
+    <string name="diag_access_connected">Accessibility connected</string>
+    <string name="diag_access_unbound">Accessibility unbound</string>
+    <string name="diag_access_destroyed">Accessibility service destroyed</string>
     <string name="diag_app">App started</string>
     <string name="diag_from">Updated from</string>
     <string name="diag_service_start">Service started</string>

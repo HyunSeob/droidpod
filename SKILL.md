@@ -108,6 +108,7 @@ If `phone_status` still cannot connect after the expected downtime, leave the no
 | --- | --- |
 | `sent` | Check the intended effect, such as a changed toggle or a saved item. Input delivery alone does not prove success. |
 | `not_sent` | Read `error_code` and `hint`. Correct the cause before retrying. |
+| `accessibility_disabled` | Check `phone_status.issues`. For `accessibility_unbound`, wait briefly for Android to reconnect and check again. If it persists, ask the owner to switch DroidPod off and on in Accessibility settings. Only the owner should change this setting. |
 | `unknown` or lost connection | Once connected, inspect the current screen or `phone_status.last_actions` before doing anything else. If a consequential result remains uncertain, stop and tell the user what you could verify. This holds for a script whose `outcome` is `unknown`: do not run it again until you have checked. |
 
 Respect `blocked_app`, `blocked_notification`, `protected_ui` and `server_paused`. Do not try another input or capture method to bypass a protection. Ask the user to handle the protected step locally.

@@ -1026,6 +1026,7 @@ public class MainActivity extends Activity {
 
         in.notifOk = notificationsAllowed();
         in.accessOk = PhoneAccessibilityService.instance != null;
+        in.accessUnbound = !in.accessOk && Boolean.TRUE.equals(AccessibilityMonitor.configured(this));
         in.listenerOk = NotificationBridgeService.instance != null;
         in.listenerGranted = NotificationBridgeService.isGranted(this);
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -1073,7 +1074,7 @@ public class MainActivity extends Activity {
                 getString(R.string.setup_step_notifications_action), true, this::requestNotifications, null, null);
         bindStep(setupSteps[1], ui.accessOk ? DONE : TODO, ui.activeSetupIdx == 1,
                 getString(R.string.setup_step_accessibility_title),
-                getString(R.string.setup_step_accessibility_desc),
+                getString(ui.accessUnbound ? R.string.accessibility_unbound_desc : R.string.setup_step_accessibility_desc),
                 getString(R.string.setup_step_accessibility_action), true,
                 () -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), null), null, null);
         bindStep(setupSteps[2], ui.listenerOk ? DONE : TODO, ui.activeSetupIdx == 2,
@@ -1197,7 +1198,7 @@ public class MainActivity extends Activity {
                 getString(R.string.action_allow), false, this::requestNotifications, null, null);
         bindStep(settingsSteps[1], ui.accessOk ? DONE : TODO, !ui.accessOk,
                 getString(R.string.setup_step_accessibility_title),
-                getString(R.string.checks_accessibility_desc),
+                getString(ui.accessUnbound ? R.string.accessibility_unbound_desc : R.string.checks_accessibility_desc),
                 getString(R.string.action_open_settings), false,
                 () -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), null), null, null);
         bindStep(settingsSteps[2], ui.listenerOk ? DONE : TODO, !ui.listenerOk,

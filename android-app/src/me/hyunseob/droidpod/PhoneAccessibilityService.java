@@ -204,11 +204,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     void updateHardwarePause() {
-        volumePause.reset();
+        boolean enabled = blackScreen != null || Prefs.hardwarePauseEnabled(this);
+        // A global shortcut can span either edge of the session.
+        if (!enabled) volumePause.reset();
         AccessibilityServiceInfo info = getServiceInfo();
         if (info == null) return;
         int flag = AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
-        boolean enabled = blackScreen != null || Prefs.hardwarePauseEnabled(this);
         if (enabled == ((info.flags & flag) != 0)) return;
         info.flags = enabled ? info.flags | flag : info.flags & ~flag;
         setServiceInfo(info);
@@ -283,6 +284,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private void disconnected(Diagnostics.Event event) {
         dismissBlackScreen(blackScreen);
+        volumePause.reset();
         Diagnostics.record(this, event);
         // A late destroy of an old instance must not invalidate the new connection.
         if (instance != this) return;
@@ -303,7 +305,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
         clearScreenshots();
         screenHold.cancel();
         LegacyScreenCapture.release(this);
-        volumePause.reset();
         super.onDestroy();
         if (overlay != null) {
             overlay.destroy();
@@ -329,6 +330,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     public void hideOverlay() {
         dismissBlackScreen(blackScreen);
+        hideIndicator();
+    }
+
+    void hideIndicator() {
         AgentOverlay ov = overlay;
         if (ov != null) ov.hideNow();
     }
@@ -2599,13 +2604,48 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return runGesture(gd, durationMs, x, y);
     }
 
+    // Waiting for Android to publish the curtain's touch region takes one or more
+    // frames. Pin the underlying windows, including dialogs and non-rectangular
+    // occluders, so a point checked before the wait cannot land in a different window.
+    final class GestureTarget {
+        private final int rotation = displayRotation();
+        private final int[] size = screenSize();
+        private final List<AccessibilityWindowInfo> windows = windowsSafe();
+        private final Snapshot active = snapshot(windows, getActiveRoot());
+
+        boolean unchanged() {
+            List<AccessibilityWindowInfo> current = windowsSafe();
+            if (windows.isEmpty() || current.size() != windows.size()
+                    || rotation != displayRotation() || !Arrays.equals(size, screenSize())) return false;
+            Snapshot now = snapshot(current, getActiveRoot());
+            if (!active.sameWindow(now) || !eq(active.fgPkg, now.fgPkg)) return false;
+            Region before = new Region(), after = new Region();
+            for (int i = 0; i < windows.size(); i++) {
+                AccessibilityWindowInfo a = windows.get(i), b = current.get(i);
+                if (a.getId() != b.getId() || a.getType() != b.getType()
+                        || a.isActive() != b.isActive() || a.isFocused() != b.isFocused()) return false;
+                a.getRegionInScreen(before);
+                b.getRegionInScreen(after);
+                if (!before.equals(after)) return false;
+            }
+            return true;
+        }
+    }
+
+    private void checkGestureTarget(BlackScreen.Pass pass) throws BridgeException {
+        if (pass == null) return;
+        refreshCache();
+        recheckScreen();
+        guardInput(false);
+        if (!pass.canDispatch()) {
+            throw BridgeException.notSent("gesture_rejected", "Screen changed before the gesture was sent.");
+        }
+    }
+
     private Gesture runGesture(GestureDescription gd, long totalDurationMs, int... starts) throws BridgeException {
         BlackScreen screen = blackScreen;
         try (BlackScreen.Pass pass = screen == null ? null : screen.allow(starts)) {
-            if (pass != null) {
-                recheckScreen();
-                guardInput(false);
-            }
+            checkGestureTarget(pass);
             Gesture result = dispatchAndWait(gd, totalDurationMs);
             return pass != null && pass.intercepted ? Gesture.CANCELLED : result;
         }
@@ -2706,17 +2746,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
         BlackScreen screen = blackScreen;
         try (BlackScreen.Pass pass = screen == null ? null : screen.allow(x1, y1)) {
-            if (pass != null) {
-                recheckScreen();
-                guardInput(false);
-            }
-            holdAndDrag(x1, y1, x2, y2, toWinId, holdMs, durationMs, movePath);
+            holdAndDrag(x1, y1, x2, y2, toWinId, holdMs, durationMs, movePath, pass);
             if (pass != null && pass.intercepted) requireCompleted(Gesture.CANCELLED);
         }
     }
 
     private void holdAndDrag(int x1, int y1, int x2, int y2, int toWinId, long holdMs,
-            long durationMs, Path movePath) throws BridgeException {
+            long durationMs, Path movePath, BlackScreen.Pass pass) throws BridgeException {
         Path holdPath = new Path();
         holdPath.moveTo(x1, y1);
         GestureDescription.StrokeDescription holdStroke =
@@ -2731,6 +2767,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         AtomicReference<BridgeException> abortError = new AtomicReference<>();
         cursorPress(x1, y1, holdMs);
         InputPauseGuard request = InputPauseGuard.request(this);
+        checkGestureTarget(pass);
         InputPauseGuard.beforeInput(this);
         boolean dispatched = dispatchGesture(holdGd, new GestureResultCallback() {
             @Override
@@ -2766,6 +2803,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         .addStroke(moveStroke)
                         .build();
                 cursorDrag(x1, y1, x2, y2, durationMs);
+                if (pass != null && !pass.canDispatch()) {
+                    // Only the hold landed. Rotation can revoke the pass during it.
+                    result.set(Gesture.CANCELLED);
+                    latch.countDown();
+                    return;
+                }
                 // The callback runs off the RPC thread, without its ThreadLocal.
                 if (request.stale(PhoneAccessibilityService.this)) {
                     abortError.set(BridgeException.unknown("paused",

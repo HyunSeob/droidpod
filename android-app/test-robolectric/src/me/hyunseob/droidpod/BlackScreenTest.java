@@ -28,6 +28,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowAccessibilityService;
 import org.robolectric.util.ReflectionHelpers;
 
 @RunWith(RobolectricTestRunner.class)
@@ -37,10 +38,12 @@ public class BlackScreenTest {
         boolean dismissDuringCapture;
         int regionChecks;
         boolean neverReady;
+        Runnable duringWait;
 
         // Robolectric does not publish the ViewRoot touch region to accessibility.
         @Override boolean hasCurtainRegion(Region expected) {
             regionChecks++;
+            if (regionChecks == 1 && duringWait != null) duringWait.run();
             return !neverReady && regionChecks >= 2 && !expected.contains(10, 30) && expected.contains(11, 30);
         }
 
@@ -131,10 +134,33 @@ public class BlackScreenTest {
     }
 
     private void pressTwice() {
-        for (long t : new long[]{1000, 1200}) {
-            service.onKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN, 0));
-            service.onKeyEvent(new KeyEvent(t, t + 30, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_VOLUME_DOWN, 0));
+        press(1000);
+        press(1200);
+    }
+
+    private void press(long t) {
+        service.onKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN, 0));
+        service.onKeyEvent(new KeyEvent(t, t + 30, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_VOLUME_DOWN, 0));
+    }
+
+    @Test public void globalShortcutSurvivesSessionChanges() throws Exception {
+        try (FakeTsfunnel server = new FakeTsfunnel().status("{\"paused\":true,\"client_count\":0}")) {
+            Prefs.setHardwarePause(service, true);
+            press(1000);
+            service.dismissBlackScreen(start());
+            press(1200);
+            assertTrue(Prefs.isPaused(service));
+            TestApp.settle();
         }
+    }
+
+    @Test public void sessionOnlyShortcutCannotSpanTwoSessions() {
+        BlackScreen screen = start();
+        press(1000);
+        service.dismissBlackScreen(screen);
+        start();
+        press(1200);
+        assertFalse(Prefs.isPaused(service));
     }
 
     @Test public void hardwareShortcutPausesEvenWithGlobalShortcutOff() throws Exception {
@@ -162,6 +188,15 @@ public class BlackScreenTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
         assertEquals(idle, status.getText().toString());
         assertNotEquals(y, label.getTranslationY(), 0.01f);
+        assertSame(screen, service.blackScreen);
+    }
+
+    @Test public void refusedAppLaunchDoesNotUncoverTheCurrentApp() throws Exception {
+        BlackScreen screen = start();
+        JSONObject reply = new RpcDispatcher(service).dispatch("open_app",
+                new JSONObject().put("app", "com.private.app"), SystemClock.uptimeMillis() + 5000, "Agent", 0);
+        assertEquals("blocked_app", reply.optString("error_code"));
+        shadowOf(Looper.getMainLooper()).idle();
         assertSame(screen, service.blackScreen);
     }
 
@@ -212,15 +247,71 @@ public class BlackScreenTest {
     }
 
     private FutureTask<BlackScreen.Pass> prepareGesture(BlackScreen screen) {
-        FutureTask<BlackScreen.Pass> task = new FutureTask<>(() -> screen.allow(10, 30));
+        return runGesture(() -> screen.allow(10, 30), null);
+    }
+
+    private <T> FutureTask<T> runGesture(java.util.concurrent.Callable<T> action, Runnable duringHold) {
+        FutureTask<T> task = new FutureTask<>(action);
         Thread worker = new Thread(task);
         worker.start();
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
         while (!task.isDone() && System.nanoTime() < end) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(24));
+            if (duringHold != null && !shadowOf(service).getGesturesDispatched().isEmpty()) {
+                ShadowAccessibilityService.GestureDispatch hold = shadowOf(service).getGesturesDispatched().get(0);
+                duringHold.run();
+                duringHold = null;
+                hold.callback().onCompleted(hold.description());
+            }
             java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(3));
         }
         return task;
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void replacementWindowDuringRoutingRejectsTapBeforeDispatch() throws Exception {
+        assertChangeRejectsTap(() -> {
+            windows.clear().app("Dialog", Node.of("com.example.app", "Dialog", 0, 0, 320, 470));
+            shadowOf(service).setWindows(windows.service.getWindows());
+            shadowOf(service).setRootInActiveWindow(windows.service.getRootInActiveWindow());
+        });
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void newOccluderDuringRoutingRejectsTapEvenWithSameActiveWindow() throws Exception {
+        assertChangeRejectsTap(() -> {
+            AccessibilityWindowInfo app = service.getWindows().get(0);
+            AccessibilityWindowInfo popup = windows.window(AccessibilityWindowInfo.TYPE_SYSTEM,
+                    "Popup", new Rect(0, 0, 80, 80), Node.of("com.android.systemui", "View", 0, 0, 80, 80));
+            shadowOf(service).setWindows(java.util.Arrays.asList(popup, app));
+        });
+    }
+
+    private void assertChangeRejectsTap(Runnable change) throws Exception {
+        BlackScreen screen = start();
+        service.duringWait = change;
+        JSONObject reply = runGesture(() -> new RpcDispatcher(service).dispatch("click",
+                new JSONObject().put("x", 10).put("y", 30).put("return_tree", false),
+                SystemClock.uptimeMillis() + 5000, "Agent", 0), null).get(2, TimeUnit.SECONDS);
+        assertTrue(reply.toString(), service.regionChecks >= 2);
+        assertEquals(reply.toString(), "not_sent", reply.getString("outcome"));
+        assertEquals("gesture_rejected", reply.getString("error_code"));
+        assertTrue(shadowOf(service).getGesturesDispatched().isEmpty());
+        shadowOf(Looper.getMainLooper()).idle();
+        assertNull(ReflectionHelpers.getField(screen, "pass"));
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void rotationDuringHoldPreventsTheMoveStroke() throws Exception {
+        BlackScreen screen = start();
+        JSONObject reply = runGesture(() -> new RpcDispatcher(service).dispatch("drag",
+                new JSONObject().put("x1", 10).put("y1", 30).put("x2", 100).put("y2", 250)
+                        .put("hold_ms", 400).put("return_tree", false),
+                SystemClock.uptimeMillis() + 5000, "Agent", 0),
+                () -> screen.onSizeChanged(470, 320, 320, 470)).get(2, TimeUnit.SECONDS);
+        assertEquals(reply.toString(), "unknown", reply.getString("outcome"));
+        assertEquals("gesture_cancelled", reply.getString("error_code"));
+        assertEquals(1, shadowOf(service).getGesturesDispatched().size());
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) public void refusesAnUnpublishedTouchRegion() {

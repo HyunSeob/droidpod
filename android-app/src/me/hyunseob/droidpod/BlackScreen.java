@@ -197,6 +197,7 @@ final class BlackScreen extends FrameLayout {
     }
 
     final class Pass implements AutoCloseable {
+        private final PhoneAccessibilityService.GestureTarget target = service.new GestureTarget();
         private final int[] starts;
         private Region region;
         private volatile boolean closed;
@@ -204,6 +205,11 @@ final class BlackScreen extends FrameLayout {
 
         Pass(int[] starts) {
             this.starts = starts;
+        }
+
+        boolean canDispatch() {
+            return target.unchanged() && service.blackScreen == BlackScreen.this && pass == this
+                    && !closed && !intercepted;
         }
 
         boolean isStart(int x, int y) {

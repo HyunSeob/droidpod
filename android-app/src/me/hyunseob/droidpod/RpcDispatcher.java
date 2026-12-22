@@ -219,10 +219,16 @@ final class RpcDispatcher {
 
     private void finishOverlay(PhoneAccessibilityService ax, JSONObject result, long leaseTtlMs) {
         String code = result != null ? result.optString("error_code", "") : "";
-        if ("blocked_app".equals(code) || "paused".equals(code) || "protected_ui".equals(code)
-                || LegacyScreenCapture.consentPending() || ax.sensitiveOnScreen() != null) {
+        if ("paused".equals(code) || LegacyScreenCapture.consentPending() || ax.sensitiveOnScreen() != null) {
             ax.screenHold.cancel();
             ax.hideOverlay();
+            return;
+        }
+        // A refused target (e.g. open_app) may never have appeared on screen.
+        // Cancelling its indicator must not uncover the owner's current app.
+        if ("blocked_app".equals(code) || "protected_ui".equals(code)) {
+            ax.screenHold.cancel();
+            ax.hideIndicator();
             return;
         }
         ax.overlayActionEnd(leaseTtlMs);

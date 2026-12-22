@@ -224,7 +224,7 @@ throughout capture, including on errors and timeouts. On Android 13, `phone_scre
 reports `unsupported` while the layer is up. On Android 14 and later, DroidPod captures the
 focused full-screen app window alone. The image excludes system bars. If the window cannot
 be isolated at the display's size, for example with a keyboard or dialog open, use
-`phone_get_tree` or `phone_find` instead. The same limits apply to `return_screenshot`.
+`phone_get_tree` instead. The same limits apply to `return_screenshot`.
 If an input was sent and only its screenshot failed, do not repeat the input.
 
 ### Zoom around a point

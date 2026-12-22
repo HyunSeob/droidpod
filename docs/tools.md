@@ -2,7 +2,7 @@
 
 # MCP tools
 
-24 tools and 2 on-demand MCP resources (`droidpod://guide` and `droidpod://script-api`, available via `resources/list` and `resources/read` over `/mcp` for both `phone:read` and `phone:control` tokens). Results are compact text: a one-line JSON verdict, then (for anything that shows the screen) one
+25 tools and 2 on-demand MCP resources (`droidpod://guide` and `droidpod://script-api`, available via `resources/list` and `resources/read` over `/mcp` for both `phone:read` and `phone:control` tokens). Results are compact text: a one-line JSON verdict, then (for anything that shows the screen) one
 line per node.
 
 | Tool | What it does |
@@ -23,6 +23,7 @@ line per node.
 | `phone_list_apps` | Installed launchable apps, optionally filtered by `query` |
 | `phone_open_app` | Launch by package or display name and wait for it, up to `timeout_ms` (default 8 s, max 10 s); `launched` reports whether it reached the foreground |
 | `phone_open_url` | Open an `http(s)` URL (app schemes need `allow_deep_link: true`; `intent:`, `file:`, `content:` are refused). `wait_package` names the app the link should end in. See [Opening apps and links](#opening-apps-and-links) |
+| `phone_request_control` | Request a [manual step](setup.md#take-control) with no arguments. Requires control scope. Share the returned `url` with the owner and wait. A new invitation replaces the previous one for that client. |
 | `phone_release` | Give up the screen when the task is done. See [One client at a time](#one-client-at-a-time) |
 | `phone_notifications` | Notifications captured in real time, screen on or off; replyable ones carry a `reply_key` |
 | `phone_reply_notification` | Answer through a notification's inline reply without opening the app; `operation_id`, `allow_duplicate` |
@@ -57,6 +58,20 @@ password or protected field, or the request ran out of time, the call is `not_se
 selection that changed in the meantime is also `not_sent` / `field_changed`, so a newer edit is never
 overwritten. A field without an IME action answers `no_ime_action`: tap the app's own send, search or
 done button instead. Every other key answers `unsupported` with the Android version it needs.
+
+## Owner handoff
+
+`phone_request_control` returns a pending invitation for ten minutes. The link
+does not claim the phone. The requester sees `take_control: "pending"` in
+`phone_status` until the request expires or the owner takes over. Stop working
+while waiting. A timeout is not confirmation that the owner completed the task.
+
+During direct control, all clients receive only a minimal `owner_control: true`
+status. Other tool calls return `owner_control`, including scripts and notification
+reads. Files and notification webhooks stop too. If a call was interrupted, its
+outcome can be unknown. Never replay it automatically. After the owner returns
+control, read a fresh screen before proceeding. Return restores existing grants
+and gives the requesting client its normal short screen lease.
 
 ## Accessibility connection
 

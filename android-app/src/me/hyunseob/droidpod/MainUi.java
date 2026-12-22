@@ -513,7 +513,10 @@ final class MainUi {
             ui.clientsText = ui.clientsText + "\n"
                     + s.get(UiStrings.Key.CLIENTS_OWNER_SESSIONS, st.ownerSessionCount);
         }
-        ui.canRevoke = clients > 0 || st.ownerSessionCount > 0;
+        if (st.passkeyCount > 0) {
+            ui.clientsText += "\n" + s.get(UiStrings.Key.CLIENTS_PASSKEYS, st.passkeyCount);
+        }
+        ui.canRevoke = clients > 0 || st.ownerSessionCount > 0 || st.passkeyCount > 0;
         ui.st = st;
         ui.clientList = clientList;
         ui.guardOn = in.guardOn;

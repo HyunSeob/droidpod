@@ -102,7 +102,7 @@ final class RpcDispatcher {
      * can tell "nothing happened" from "something may have happened".
      */
     JSONObject dispatch(String action, JSONObject p, long deadline, String callerName, long leaseTtlMs) {
-        if (InputPauseGuard.attached() || !MUTATING.contains(action)) {
+        if (InputPauseGuard.attached() || (!MUTATING.contains(action) && !"take_input".equals(action))) {
             return dispatchOnce(action, p, deadline, callerName, leaseTtlMs);
         }
         InputPauseGuard.begin(ctx);
@@ -114,6 +114,28 @@ final class RpcDispatcher {
     }
 
     private JSONObject dispatchOnce(String action, JSONObject p, long deadline, String callerName, long leaseTtlMs) {
+        if (action.startsWith("take_")) {
+            return TakeControl.dispatch(ctx, action, p, deadline, inputLock);
+        }
+        if ("pairing_code".equals(action)) return dispatchAgent(action, p, deadline, callerName, leaseTtlMs);
+        // No agent read or write may straddle a change of owner, including actions
+        // outside the screen lease and inputs still running after a client timeout.
+        if (!TakeControl.enterAgent(ctx)) {
+            if ("status".equals(action) && !Prefs.isPaused(ctx)) {
+                try {
+                    return new JSONObject().put("take_blocked", true);
+                } catch (org.json.JSONException ignored) { }
+            }
+            return BridgeException.guarded("owner_control", "The owner has control.").toJson(true);
+        }
+        try {
+            return dispatchAgent(action, p, deadline, callerName, leaseTtlMs);
+        } finally {
+            TakeControl.exitAgent();
+        }
+    }
+
+    private JSONObject dispatchAgent(String action, JSONObject p, long deadline, String callerName, long leaseTtlMs) {
         boolean mutating = MUTATING.contains(action);
         // phone_files list/get stay behind phone:control (MUTATING contract), but read
         // files without touching the screen so they never block screen inputs or evict

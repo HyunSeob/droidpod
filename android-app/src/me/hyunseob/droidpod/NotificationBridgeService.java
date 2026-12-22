@@ -346,6 +346,10 @@ public class NotificationBridgeService extends NotificationListenerService {
     private JSONObject recordNotification(StatusBarNotification sbn) {
         String pkg = sbn.getPackageName();
         if (BridgeService.PACKAGE.equals(pkg)) return null;
+        if (TakeControl.hideNotification(this, sbn.getPostTime())) {
+            replyTargets.remove(sbn.getKey());
+            return null;
+        }
 
         Notification notif = sbn.getNotification();
         if (notif == null) return null;
@@ -393,6 +397,7 @@ public class NotificationBridgeService extends NotificationListenerService {
             StatusBarNotification[] active = getActiveNotifications();
             if (active != null) {
                 for (StatusBarNotification sbn : active) {
+                    if (TakeControl.hideNotification(this, sbn.getPostTime())) continue;
                     activeKeys.add(sbn.getKey());
                     if (!replyTargets.containsKey(sbn.getKey())) {
                         recordNotification(sbn);
@@ -518,7 +523,7 @@ public class NotificationBridgeService extends NotificationListenerService {
         // belong to another conversation, or to nothing at all.
         StatusBarNotification[] active = getActiveNotifications(new String[] {sbnKey});
         StatusBarNotification sbn = active != null && active.length > 0 ? active[0] : null;
-        if (sbn == null) {
+        if (sbn == null || TakeControl.hideNotification(this, sbn.getPostTime())) {
             replyTargets.remove(sbnKey);
             throw BridgeException.notSent("notification_gone", "That notification is no longer active.");
         }

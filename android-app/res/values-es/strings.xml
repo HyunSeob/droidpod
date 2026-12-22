@@ -243,7 +243,12 @@
     <string name="dialog_revoke_client_title">¿Revocar %1$s?</string>
     <string name="dialog_revoke_client_message">Este cliente pierde el acceso de inmediato. Para volver a conectarlo, hay que aprobarlo con el código de emparejamiento.</string>
     <string name="dialog_revoke_all_title">¿Revocar todos los accesos?</string>
-    <string name="dialog_revoke_all_message">Todos los clientes conectados pierden el acceso de inmediato y se cierra la sesión en cualquier navegador recordado para aprobar scripts. Para volver a conectarse, cada cliente debe aprobarse con el código de emparejamiento.</string>
+    <string name="clients_passkeys">Llaves de acceso registradas: %1$d</string>
+    <string name="take_control_end">Control manual · Finalizar sesión privada</string>
+    <string name="take_control_confirm">¿Cerrar la vista remota y reanudar el acceso de agentes autorizados y webhooks? Los agentes podrán leer la pantalla actual.</string>
+    <string name="take_control_release">Finalizar sesión</string>
+    <string name="take_control_error">No se pudo finalizar la sesión. Revisa el servidor e inténtalo de nuevo.</string>
+    <string name="dialog_revoke_all_message">Se detendrán los scripts, se cerrarán todas las sesiones y se revocará el acceso de todos los clientes y llaves de acceso. Para volver a conectarte, usa el código de emparejamiento.</string>
     <string name="dialog_reset_tailscale_title">¿Restablecer el nodo de Tailscale?</string>
     <string name="dialog_reset_tailscale_message">Esto borra el estado local de inicio de sesión de Tailscale, cualquier clave de autenticación guardada y los certificados en caché, y luego reinicia Tailscale para iniciar sesión de nuevo.\n\nSe mantienen los permisos de Android, los clientes emparejados, los scripts guardados y la actividad reciente (usa Revocar todos para desconectar los clientes). Si este dispositivo ya aparece en la consola de administración de Tailscale, elimínalo allí primero o su nombre de host podría cambiar (por ejemplo, droidpod-1).</string>
     <string name="dialog_incoming_title">¿Aplicar la configuración de Tailscale?</string>

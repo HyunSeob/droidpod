@@ -210,6 +210,7 @@ public class BridgeService extends Service {
         InputPauseGuard.setPaused(app, paused);
         Log.i(TAG, "paused=" + paused);
         if (paused) {
+            TakeControl.freeze();
             PhoneAccessibilityService.releaseScreenHold();
             PhoneAccessibilityService.hideOverlayNow();
             LegacyScreenCapture.release(app);
@@ -625,6 +626,7 @@ public class BridgeService extends Service {
 
     @Override
     public void onDestroy() {
+        TakeControl.freeze();
         running = false;
         if (instance == this) instance = null;
         BridgeState.update(bs -> {

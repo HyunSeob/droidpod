@@ -120,6 +120,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private volatile long lastUiEventAt;
     private volatile long lastStructuralEventAt;
+    // The accessibility thread is the only writer. A window can change
+    // and come back between two viewer taps, even with the same package.
+    private volatile long ownerLayout;
+
     private volatile String lastAppPackage = "";
     private volatile AgentOverlay overlay;
     volatile BlackScreen blackScreen;
@@ -183,6 +187,59 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (ax != null) ax.dismissBlackScreen(ax.blackScreen);
     }
 
+    long ownerLayout() {
+        return ownerLayout;
+    }
+
+    // A click alone does not mean the app has changed its contents. Listen
+    // before dispatch so a fast app cannot beat the gesture completion callback.
+    // No node, text, or accessibility event is retained.
+    static final class OwnerUpdate {
+        final int window;
+        final long since = SystemClock.uptimeMillis();
+        final CountDownLatch changed = new CountDownLatch(1);
+        long until;
+
+        OwnerUpdate(int window) {
+            this.window = window;
+        }
+
+        void observe(AccessibilityEvent event, int type) {
+            if (event.getEventTime() < since) return;
+            if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    || (event.getWindowId() == window && (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                    || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED || type == AccessibilityEvent.TYPE_VIEW_SCROLLED
+                    || type == AccessibilityEvent.TYPE_VIEW_SELECTED))) {
+                changed.countDown();
+            }
+        }
+    }
+
+    private volatile OwnerUpdate ownerUpdate;
+
+    OwnerUpdate watchOwnerTap(int window) {
+        return ownerUpdate = new OwnerUpdate(window);
+    }
+
+    void clearOwnerUpdate() {
+        OwnerUpdate update = ownerUpdate;
+        ownerUpdate = null;
+        if (update != null) update.changed.countDown();
+    }
+
+    // Only a due stream capture waits. The input RPC and an outstanding
+    // platform cooldown never wait for a UI event or restart this timeout.
+    void awaitOwnerUpdate(long deadline) throws InterruptedException {
+        OwnerUpdate update = ownerUpdate;
+        if (update == null) return;
+        try {
+            long remaining = Math.min(update.until, deadline) - SystemClock.uptimeMillis();
+            if (remaining > 0) update.changed.await(remaining, TimeUnit.MILLISECONDS);
+        } finally {
+            clearOwnerUpdate();
+        }
+    }
+
     // ---------------------------------------------------------------- lifecycle
 
     @Override
@@ -236,6 +293,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null) return;
         int type = event.getEventType();
+        OwnerUpdate update = ownerUpdate;
+        if (update != null) update.observe(event, type);
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+                || type == AccessibilityEvent.TYPE_VIEW_SCROLLED || isStructuralContentChange(type, event)) {
+            ownerLayout++;
+        }
         if ((type & UI_EVENT_MASK) != 0) {
             long t = SystemClock.uptimeMillis();
             lastUiEventAt = t;
@@ -913,7 +976,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return Surface.ROTATION_0;
     }
 
-    private Screenshot.ScreenContext screenContext() {
+    Screenshot.ScreenContext screenContext() {
         int[] size = screenSize();
         Snapshot snap = snapshot();
         return new Screenshot.ScreenContext(size[0], size[1], displayRotation(), snap.fgPkg, snap.windowId);
@@ -1413,20 +1476,27 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * work the same on legacy devices.
      */
     public JSONObject takeLegacyScreenshotBase64(JSONObject p) throws Exception {
-        Screenshot.ScreenContext ctx = screenContext();
-        Screenshot shot = Screenshot.create(ctx, p, lastScreenshotFor(p));
-        int quality = p.optInt("quality", 75);
+        Screenshot shot = Screenshot.create(screenContext(), p, lastScreenshotFor(p));
+        JSONObject out = deliver(shot, captureLegacy(shot, p.optInt("quality", 75), false));
+        recordScreenshot(p, shot);
+        return out;
+    }
+
+    private void checkCapture(boolean owner) throws BridgeException {
+        if (owner) {
+            TakeControl.requireViewer(this);
+        } else {
+            recheckScreen();
+            guardPixels();
+        }
+    }
+
+    private Screenshot.Encoded captureLegacy(Screenshot shot, int quality, boolean owner) throws Exception {
         AgentOverlay ov = overlay;
         Bitmap soft;
         if (ov != null) ov.suppressForScreenshot(true);
         try {
-            soft = LegacyScreenCapture.capture(this, () -> {
-                if (Prefs.isPaused(this)) {
-                    throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
-                }
-                guardScreen(true);
-                guardPixels();
-            });
+            soft = LegacyScreenCapture.capture(this, () -> checkCapture(owner));
         } finally {
             if (ov != null) ov.suppressForScreenshot(false);
         }
@@ -1448,12 +1518,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         } finally {
             soft.recycle();
         }
-        recheckScreen();
-        guardPixels();
+        checkCapture(owner);
         shot.checkContext(screenContext());
-        JSONObject out = deliver(shot, encoded);
-        recordScreenshot(p, shot);
-        return out;
+        return encoded;
     }
 
     /**
@@ -2038,7 +2105,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
      *     null when the walk reaches a limit before it has seen everything; or null
      */
     private static boolean walk(AccessibilityNodeInfo root, Visitor v, long limit, Visitor leftOut) {
-        if (root == null || isProtectedNode(root)) return false;
+        return walk(root, v, limit, leftOut, false);
+    }
+
+    // Only a focused-field lookup inside the exclusive viewer operation may
+    // traverse an agent-protected window. No text or tree leaves this lookup.
+    private static boolean walk(AccessibilityNodeInfo root, Visitor v, long limit, Visitor leftOut,
+            boolean ownerFocus) {
+        if (root == null || (!ownerFocus && isProtectedNode(root))) return false;
         boolean complete = true;
         ArrayDeque<AccessibilityNodeInfo> stack = new ArrayDeque<>();
         stack.push(root);
@@ -2056,7 +2130,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 AccessibilityNodeInfo c = n.getChild(i);
                 if (c == null) {
                     complete = false;
-                } else if (isProtectedNode(c)) {
+                } else if (!ownerFocus && isProtectedNode(c)) {
                     complete = false;
                     if (leftOut != null && c.isVisibleToUser() && !leftOut.visit(c)) return false;
                 } else if (c.isVisibleToUser()) {
@@ -2695,6 +2769,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /** How long a dispatched tap, double tap, and long press keep the finger down. */
     private static final long TAP_MS = 80;
+    private static final long OWNER_TAP_MS = 32;
     private static final long LONG_PRESS_MS = 700;
     private static final long DOUBLE_TAP_STROKE_MS = 60;
     // Android ViewConfiguration.DOUBLE_TAP_MIN_TIME is 40ms and DOUBLE_TAP_TIMEOUT is 300ms.
@@ -2705,6 +2780,27 @@ public class PhoneAccessibilityService extends AccessibilityService {
         Path p = new Path();
         p.moveTo(x, y);
         return runGesture(p, longPress ? LONG_PRESS_MS : TAP_MS, x, y);
+    }
+
+    // The owner touches the rendered display, including the keyboard,
+    // notifications and system bars. Never consult the agent's tree or cursor.
+    private void checkOwnerLayout(long layout) throws BridgeException {
+        TakeControl.requireViewer(this);
+        if (layout != ownerLayout) {
+            throw BridgeException.notSent("stale_screenshot", "The screen changed before input.");
+        }
+    }
+
+    void ownerPress(int x, int y, long layout, boolean longPress) throws BridgeException {
+        Path path = new Path();
+        path.moveTo(x, y);
+        checkOwnerLayout(layout);
+        requireCompleted(runGesture(path, longPress ? LONG_PRESS_MS : OWNER_TAP_MS, x, y));
+    }
+
+    void ownerSwipe(int x1, int y1, int x2, int y2, long layout, int durationMs) throws BridgeException {
+        checkOwnerLayout(layout);
+        requireCompleted(swipe(x1, y1, x2, y2, Math.max(50, Math.min(durationMs, 3000))));
     }
 
     private Gesture doubleTap(int x, int y) throws BridgeException {
@@ -2917,12 +3013,24 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /** Package-private so Robolectric tests can supply a software bitmap when HardwareBuffer is absent. */
     Bitmap screenshotBitmap(ScreenshotResult screenshot, Screenshot shot) throws BridgeException {
+        return readScreenshot(screenshot, shot, false);
+    }
+
+    Bitmap readScreenshot(ScreenshotResult screenshot, Screenshot shot, boolean scale) throws BridgeException {
         HardwareBuffer hb = screenshot.getHardwareBuffer();
         Bitmap hw = null;
         try {
             hw = Bitmap.wrapHardwareBuffer(hb, screenshot.getColorSpace());
             if (hw == null) throw new IllegalStateException("Cannot wrap screenshot");
             shot.checkSize(hw.getWidth(), hw.getHeight());
+            if (scale && shot.width < shot.screenWidth) {
+                try {
+                    Bitmap small = OwnerFrameEncoder.downsample(hw, shot);
+                    if (small != null) return small;
+                } catch (RuntimeException | LinkageError ignored) {
+                    // Some devices cannot rasterize hardware images offscreen.
+                }
+            }
             Bitmap soft = hw.copy(Bitmap.Config.ARGB_8888, shot.drawOnSource());
             if (soft == null) throw new IllegalStateException("Cannot copy screenshot");
             return soft;
@@ -2958,18 +3066,36 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     public JSONObject takeScreenshotBase64(JSONObject p) throws Exception {
+        Screenshot shot = Screenshot.create(screenContext(), p, lastScreenshotFor(p));
+        JSONObject out = deliver(shot, captureModern(shot, p.optInt("quality", 75), false, null));
+        recordScreenshot(p, shot);
+        return out;
+    }
+
+    // Android rejects takeScreenshot requests <= 333 ms apart, including
+    // one just before handoff. Only the viewer uses this scheduling hint.
+    private volatile long nextScreenshotAt;
+
+    long ownerCaptureDelay() {
+        return Math.max(0, nextScreenshotAt - SystemClock.uptimeMillis());
+    }
+
+    private Screenshot.Encoded captureModern(Screenshot shot, int quality, boolean owner,
+            OwnerFrameEncoder stream) throws Exception {
         if (Build.VERSION.SDK_INT < 30) {
             throw BridgeException.failed("unsupported", "takeScreenshot requires Android 11+ (API 30)");
         }
-        Screenshot.ScreenContext ctx = screenContext();
-        Screenshot shot = Screenshot.create(ctx, p, lastScreenshotFor(p));
-        int quality = p.optInt("quality", 75);
         CountDownLatch latch = new CountDownLatch(1);
         AtomicReference<Screenshot.Encoded> outRef = new AtomicReference<>();
         AtomicReference<BridgeException> errRef = new AtomicReference<>();
 
         BlackScreen curtain = blackScreen;
-        if (curtain != null) checkCurtainWindow(ctx);
+        Screenshot.ScreenContext ctx = null;
+        if (curtain != null) {
+            ctx = screenContext();
+            shot.checkContext(ctx);
+            checkCurtainWindow(ctx);
+        }
         AgentOverlay ov = curtain == null ? overlay : null;
         if (ov != null) ov.suppressForScreenshot(true);
         try {
@@ -2981,8 +3107,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 public void onSuccess(ScreenshotResult screenshot) {
                     Bitmap soft = null;
                     try {
-                        soft = screenshotBitmap(screenshot, shot);
-                        outRef.set(shot.encode(soft, quality));
+                        soft = stream == null
+                                ? screenshotBitmap(screenshot, shot) : readScreenshot(screenshot, shot, true);
+                        outRef.set(stream == null ? shot.encode(soft, quality) : stream.encode(soft, shot, quality));
                     } catch (BridgeException e) {
                         errRef.set(e);
                     } catch (Exception e) {
@@ -2995,10 +3122,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
                 @Override
                 public void onFailure(int errorCode) {
-                    errRef.set(BridgeException.failed("screenshot_failed", "takeScreenshot failed with errorCode=" + errorCode));
+                    BridgeException failure = BridgeException.failed("screenshot_failed",
+                            "takeScreenshot failed with errorCode=" + errorCode);
+                    if (owner && errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                        failure.put("interval_short", true);
+                    }
+                    errRef.set(failure);
                     latch.countDown();
                 }
             };
+            nextScreenshotAt = SystemClock.uptimeMillis() + 335;
             if (curtain != null) takeScreenshotOfWindow(ctx.windowId, SHOT_EXECUTOR, callback);
             else takeScreenshot(Display.DEFAULT_DISPLAY, SHOT_EXECUTOR, callback);
 
@@ -3015,13 +3148,38 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throw BridgeException.failed("stale_screenshot", "Black screen changed during capture.");
         }
         // A callback that arrives after the timeout must not replace the last delivered geometry.
-        recheckScreen();
-        guardPixels();
+        checkCapture(owner);
         if (curtain != null) checkCurtainWindow(ctx);
         shot.checkContext(screenContext());
-        JSONObject out = deliver(shot, outRef.get());
-        recordScreenshot(p, shot);
-        return out;
+        return outRef.get();
+    }
+
+    /** Owner JPEGs never enter the agent image store or its coordinate cache. */
+    JSONObject captureOwnerFrame(Screenshot shot, OwnerFrameEncoder stream) throws Exception {
+        TakeControl.requireViewer(this);
+        Screenshot.Encoded encoded;
+        try {
+            encoded = LegacyScreenCapture.isLegacy() ? captureLegacy(shot, 60, true) : captureModern(shot, 60, true, stream);
+        } catch (BridgeException e) {
+            if (!e.extra.optBoolean("interval_short")) throw e;
+            // Binder scheduling jitter can put the request just inside
+            // the limit. A rejected capture doesn't restart Android's timer.
+            nextScreenshotAt = SystemClock.uptimeMillis() + 33;
+            return new JSONObject().put("ok", true).put("retry_ms", 33);
+        }
+        guardInput(false);
+        if (stream != null && stream.hashes != null) return encoded.result;
+        return new JSONObject().put("base64", encoded.result.getString("base64"))
+                .put("image_width", shot.width).put("image_height", shot.height)
+                .put("screenshot_id", shot.id);
+    }
+
+    void invalidateScreenReferences() {
+        clearOwnerUpdate();
+        current = null;
+        noteInput();
+        clearScreenshots();
+        refreshCache();
     }
 
     // ---------------------------------------------------------------- click
@@ -3298,6 +3456,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
      */
     private boolean editorWindow(ImeEditor e, int windowId, boolean direct) throws BridgeException {
         guardEditor(e);
+        return matchesEditorWindow(e, windowId, direct);
+    }
+
+    private boolean matchesEditorWindow(ImeEditor e, int windowId, boolean direct) throws BridgeException {
         if (e.pkg == null || e.pkg.isEmpty() || windowId < 0 || currentEditor != e) return false;
         if (direct && SYSTEM_UI.equals(e.pkg)) return false;
         List<AccessibilityWindowInfo> windows = windowsSafe();
@@ -3446,6 +3608,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private AccessibilityNodeInfo focusedInput() {
+        return focusedInput(false);
+    }
+
+    private AccessibilityNodeInfo focusedInput(boolean ownerFocus) {
         AccessibilityNodeInfo f = null;
         try {
             f = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
@@ -3456,7 +3622,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (root != null) f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         }
         if (f != null && f.isEditable() && f.isVisibleToUser()) return f;
-        return singleFocusedField();
+        return singleFocusedField(ownerFocus);
     }
 
     /**
@@ -3465,7 +3631,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * field: two of them leave it unknown which one a keystroke would reach, and putting text
      * in the wrong field goes unnoticed.
      */
-    private AccessibilityNodeInfo singleFocusedField() {
+    private AccessibilityNodeInfo singleFocusedField(boolean ownerFocus) {
         AccessibilityNodeInfo root = getActiveRoot();
         if (root == null) return null;
         final AccessibilityNodeInfo[] found = {null};
@@ -3476,7 +3642,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 found[0] = n;
             }
             return count[0] < 2;
-        }, Long.MAX_VALUE);
+        }, Long.MAX_VALUE, null, ownerFocus);
         return complete && count[0] == 1 ? found[0] : null;
     }
 
@@ -3487,6 +3653,37 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (now() >= end) return false;
             sleep(40);
         }
+    }
+
+    // Replace only the field the owner already focused. Do not run the
+    // agent selector, collect candidates, or attach any text to the result.
+    void ownerText(String text, long layout, long deadline) throws BridgeException {
+        checkOwnerLayout(layout);
+        AccessibilityNodeInfo field = focusedInput(true);
+        if (field == null || !field.isFocused() || !field.isEnabled() || now() >= deadline) {
+            throw BridgeException.notSent("no_focused_field", "Focus a field first.");
+        }
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+        checkOwnerLayout(layout);
+        long at = now();
+        if (field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return;
+        if (now() - at > SLOW_ACTION_MS) {
+            throw BridgeException.unknown("action_timeout", "The edit may have been applied.");
+        }
+        ImeEditor editor = isPasswordNode(field) ? null : editorFor(field, null, 400);
+        if (editor == null || editor.password) {
+            throw BridgeException.notSent("set_text_failed", "The field declined the edit.");
+        }
+        int window = field.getWindowId();
+        editor.write(text, false, realText(field), () -> {
+            checkOwnerLayout(layout);
+            if (!matchesEditorWindow(editor, window, false) || !field.refresh() || !field.isFocused()
+                    || !field.isVisibleToUser() || !field.isEnabled() || isPasswordNode(field)
+                    || !editor.pkg.equals(str(field.getPackageName())) || currentEditor != editor || now() >= deadline) {
+                throw BridgeException.notSent("set_text_failed", "The focused field changed.");
+            }
+        });
     }
 
     public JSONObject typeText(JSONObject p, long deadline) throws Exception {

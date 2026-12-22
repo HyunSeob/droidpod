@@ -282,7 +282,12 @@
     <string name="dialog_revoke_client_title">撤销 %1$s？</string>
     <string name="dialog_revoke_client_message">该客户端将立即失去访问权限。如需再次连接，必须使用配对码重新批准。</string>
     <string name="dialog_revoke_all_title">撤销所有访问权限？</string>
-    <string name="dialog_revoke_all_message">所有已连接的客户端将立即失去访问权限，登录脚本批准页面的所有浏览器都会被登出，正在运行的脚本会停止。如需再次连接，客户端必须使用配对码重新批准。</string>
+    <string name="clients_passkeys">已注册通行密钥：%1$d 个</string>
+    <string name="take_control_end">手动控制中 · 结束私密会话</string>
+    <string name="take_control_confirm">关闭远程画面并恢复已授权智能体和 Webhook 的访问权限？恢复后，智能体将能读取当前屏幕。</string>
+    <string name="take_control_release">结束会话</string>
+    <string name="take_control_error">无法结束会话。请检查服务器后重试。</string>
+    <string name="dialog_revoke_all_message">所有运行中的脚本将停止，所有浏览器将退出登录，所有客户端和已注册通行密钥的访问权限将被撤销。重新连接需使用配对码。</string>
     <string name="dialog_reset_tailscale_title">重置 Tailscale 节点？</string>
     <string name="dialog_reset_tailscale_message">这将清除本地 Tailscale 登录状态、已保存的授权密钥和缓存证书，并重启 Tailscale 以重新登录。\n\nAndroid 权限、已配对客户端、已保存的脚本和最近活动将保留（如需断开现有客户端，请使用「全部撤销」）。如果此设备已出现在 Tailscale 管理控制台中，请先将其移除，否则主机名可能会变更（例如 droidpod-1）。</string>
     <string name="dialog_incoming_title">应用 Tailscale 设置？</string>

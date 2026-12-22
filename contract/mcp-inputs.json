@@ -1,5 +1,6 @@
 {
   "valid": {
+    "phone_request_control": [{}],
     "phone_status": [{}],
     "phone_get_tree": [{}, {"format":"json","only_interactive":false,"max_nodes":120,"settle":"normal"}],
     "phone_screenshot": [

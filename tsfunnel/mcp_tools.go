@@ -20,13 +20,13 @@ type toolSpec struct {
 	action   string
 	mutating bool
 	screen   screenUse
-	// local tools run in tsfunnel (the script tools) instead of being one
-	// phone action. Their steps are checked one by one, so they are listed
-	// for read-only tokens too.
+	// Local tools run in tsfunnel. Script steps check their own scopes.
+	// An invitation requires control scope but sends no input.
 	local bool
 }
 
 var toolActions = map[string]toolSpec{
+	"phone_request_control":    {"", true, screenNone, true},
 	"phone_status":             {"status", false, screenNone, false},
 	"phone_get_tree":           {"get_tree", false, screenRead, false},
 	"phone_screenshot":         {"screenshot", false, screenRead, false},
@@ -188,8 +188,13 @@ func inputTargetProp() map[string]any {
 
 var mcpTools = []map[string]any{
 	{
+		"name":        "phone_request_control",
+		"description": "Ask the owner to take control of this phone for a manual step. Share the returned URL, stop operating, and wait for explicit return. The URL alone grants no access. Check phone_status and observe afresh before continuing.",
+		"inputSchema": schema(nil, map[string]any{}),
+	},
+	{
 		"name":        "phone_status",
-		"description": "Phone & service state (screen/lock/IME/foreground/windows/issues/guard/lease/scripts/last_actions). Check last_actions after `unknown` before retrying. " + connectionHelp,
+		"description": "During Take Control, only owner_control is reported. Otherwise phone & service state (screen/lock/IME/foreground/windows/issues/guard/lease/scripts/last_actions). Check last_actions after `unknown` before retrying. " + connectionHelp,
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{

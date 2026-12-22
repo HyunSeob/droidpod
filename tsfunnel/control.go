@@ -57,7 +57,9 @@ type controlStatus struct {
 	// OwnerSessionCount is the number of browsers signed in as the owner
 	// (/approve). Revoke All signs them out too, so the app offers
 	// it while any is left even with no client connected.
-	OwnerSessionCount int `json:"owner_session_count"`
+	OwnerSessionCount int  `json:"owner_session_count"`
+	TakeBlocked       bool `json:"take_blocked"`
+	PasskeyCount      int  `json:"passkey_count"`
 	// Activity is the latest tool call; the log itself is /control/activity.
 	Activity activitySummary `json:"activity"`
 }
@@ -90,6 +92,12 @@ func (a *App) syncPause(paused bool, epoch *int64) bool {
 	}
 	if !changed {
 		return false
+	}
+	if paused {
+		a.take.interrupt()
+		a.mu.Lock()
+		clear(a.passkeyFlows)
+		a.mu.Unlock()
 	}
 	log.Printf("[Control] paused=%v", paused)
 	return true
@@ -130,6 +138,10 @@ func (a *App) controlStatus() controlStatus {
 	st.ScriptPolicy = pol.Policy
 	st.EffectiveScriptPolicy = pol.EffectivePolicy
 	st.TempPolicyUntil = pol.TempPolicyUntil
+	st.TakeBlocked = a.take.blocked()
+	if a.state.Passkeys != nil {
+		st.PasskeyCount = len(a.state.Passkeys.Keys)
+	}
 	st.OwnerSessionCount = a.ownerSessionCountLocked()
 	if a.scripts != nil {
 		st.Scripts = a.scripts.list()
@@ -164,6 +176,7 @@ func (a *App) controlStatus() controlStatus {
 // (ownerGate).
 func (a *App) revokeAll() (clients, tokens int, err error) {
 	a.ownerGate.Lock()
+	a.take.interrupt()
 	defer a.ownerGate.Unlock()
 	a.mu.Lock()
 	a.authGen.Add(1)
@@ -177,6 +190,8 @@ func (a *App) revokeAll() (clients, tokens int, err error) {
 	// them go too: after Revoke All nothing issued before it works remotely.
 	a.state.OwnerSessions = make(map[string]OwnerSessionRecord)
 	clear(a.approvals)
+	a.passkeyFlows = nil
+	a.state.Passkeys = nil
 	err = a.saveStateLocked()
 	a.mu.Unlock()
 	a.cancelRuns("")
@@ -227,6 +242,7 @@ func (a *App) revokeClient(clientID string) (found bool, tokens int, err error) 
 		a.lease.clearOwner(clientID)
 	}
 	if found {
+		a.take.interrupt()
 		a.recordEvent(activityClientRevoked, clientID, client.ClientName, "", "")
 	}
 	return found, tokens, err
@@ -331,6 +347,7 @@ func (a *App) controlHandler() http.Handler {
 		log.Printf("[Control] pairing unlocked (wrong codes cleared: %d)", failures)
 		writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "cleared_failures": failures})
 	})
+	mux.HandleFunc("/control/take-end", a.controlTakeEnd)
 	mux.HandleFunc("/control/webhook", a.handleControlWebhook)
 	mux.HandleFunc("/control/script-stop", func(w http.ResponseWriter, r *http.Request) {
 		if !readControlBody(w, r, &struct{}{}) {

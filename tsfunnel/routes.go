@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,7 +31,16 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if !a.take.enter(a.take.epoch.Load()) {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "owner_control": true})
+		return
+	}
+	defer a.take.leave()
 	st, err := a.callPhoneRPC(r.Context(), "status", nil)
+	if a.take.blocked() {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "owner_control": true})
+		return
+	}
 	out := map[string]any{
 		"ok":         true,
 		"standalone": true,
@@ -291,6 +301,7 @@ func decodeMCP(raw []byte, dst any) error {
 
 // serveMCPPost answers one JSON-RPC message or a batch of them.
 func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCaller) {
+	epoch := a.take.epoch.Load()
 	raw, err := readBody(w, r, maxMCPBody, a.bodyTimeout)
 	if err != nil {
 		code := -32700
@@ -304,6 +315,12 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 	// stands: a script in it stops, and no further batch item runs.
 	ctx, untrack := a.trackRun(withBaseURL(withCaller(r.Context(), caller), a.baseURL(r)), caller.ClientID)
 	defer untrack()
+	admitted := a.take.enter(epoch)
+	if admitted {
+		defer a.take.leave()
+	} else {
+		ctx = context.WithValue(ctx, takeDeniedKey{}, true)
+	}
 	if a.callerRevoked(caller) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
 		return
@@ -337,6 +354,11 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 			setCORS(w)
 			w.WriteHeader(http.StatusAccepted)
 		} else {
+			if admitted && a.take.blocked() {
+				for i, resp := range resps {
+					resps[i] = takeInterrupted(resp["id"])
+				}
+			}
 			writeJSON(w, http.StatusOK, resps)
 		}
 		return
@@ -351,6 +373,9 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 		setCORS(w)
 		w.WriteHeader(http.StatusAccepted)
 	} else {
+		if admitted && a.take.blocked() {
+			resp = takeInterrupted(resp["id"])
+		}
 		writeJSON(w, http.StatusOK, resp)
 	}
 }

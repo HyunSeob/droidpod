@@ -87,6 +87,11 @@ func (a *App) recordFileHTTP(caller rpcCaller, detail string, startedMs int64, o
 // handleFileUpload handles POST /files (raw binary or multipart/form-data) and
 // returns a short-lived client-bound file_id (up to 8 MiB) for phone_files copy.
 func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
+	if !a.take.enter(a.take.epoch.Load()) {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "owner_control"})
+		return
+	}
+	defer a.take.leave()
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
 		return
@@ -300,6 +305,11 @@ func (a *App) readUploadPayload(w http.ResponseWriter, r *http.Request) (data []
 // handleFileDownload handles GET /files/{id} and streams back the exact bytes
 // of an owner-confirmed inbox file or a handle belonging to this client.
 func (a *App) handleFileDownload(w http.ResponseWriter, r *http.Request) {
+	if !a.take.enter(a.take.epoch.Load()) {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "owner_control"})
+		return
+	}
+	defer a.take.leave()
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
 		return

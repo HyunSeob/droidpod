@@ -292,7 +292,12 @@
     <string name="dialog_revoke_client_title">Revoke %1$s?</string>
     <string name="dialog_revoke_client_message">This client loses access right away. To connect again, it has to be approved with the pairing code.</string>
     <string name="dialog_revoke_all_title">Revoke all access?</string>
-    <string name="dialog_revoke_all_message">Every connected client loses access right away, every browser signed in to the script approval pages is signed out, and running scripts stop. To connect again, a client has to be approved with the pairing code.</string>
+    <string name="clients_passkeys">Registered passkeys: %1$d</string>
+    <string name="take_control_end">Take Control · End private session</string>
+    <string name="take_control_confirm">End remote viewing and let authorized agents and webhooks resume? Agents can read the current screen once access resumes.</string>
+    <string name="take_control_release">End session</string>
+    <string name="take_control_error">Could not end the session. Check the server and try again.</string>
+    <string name="dialog_revoke_all_message">This stops running scripts, signs out all browsers, and revokes all clients and registered passkeys. Pair again with the phone code to reconnect.</string>
     <string name="dialog_reset_tailscale_title">Reset Tailscale node?</string>
     <string name="dialog_reset_tailscale_message">This clears local Tailscale sign-in state, any saved auth key, and cached certificates, then restarts Tailscale for a fresh sign-in.\n\nAndroid permissions, paired clients, saved scripts and recent activity stay saved (use Revoke All to disconnect clients). If this device already appears in the Tailscale admin console, remove it there first or its hostname may change (for example, droidpod-1).</string>
     <string name="dialog_incoming_title">Apply Tailscale settings?</string>

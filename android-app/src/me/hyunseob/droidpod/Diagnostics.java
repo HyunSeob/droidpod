@@ -51,6 +51,7 @@ final class Diagnostics {
         long statusMs;
         int rootCalls;
         int rootNulls;
+        int slowRootNulls;
         int layoutInspected;
         int layoutCapped;
         int clearCacheCalls;
@@ -74,15 +75,17 @@ final class Diagnostics {
             rpcInFlight.decrementAndGet();
             long totalMs = Math.max(0L, SystemClock.uptimeMillis() - startedUptimeMs);
             boolean overBudget = budgetMs > 0 && totalMs > budgetMs;
-            if (totalMs < SLOW_RPC_MS && !overBudget && rootNulls <= 0) return;
+            boolean slow = totalMs >= SLOW_RPC_MS || overBudget;
+            if (!slow && slowRootNulls <= 0) return;
             String phase = dominantPhase();
             Log.w(TAG, "slow_rpc action=" + action + " total_ms=" + totalMs + " budget_ms=" + budgetMs
                     + " over_budget=" + overBudget + " phase=" + phase
                     + " steady_ms=" + steadyMs + " capture_ms=" + captureMs + " status_ms=" + statusMs
                     + " root_calls=" + rootCalls + " root_nulls=" + rootNulls
+                    + " slow_root_nulls=" + slowRootNulls
                     + " layout_inspected=" + layoutInspected + " layout_capped=" + layoutCapped
                     + " clear_cache=" + clearCacheCalls + " in_flight=" + inFlightAtStart);
-            if (ctx != null) {
+            if (ctx != null && slow) {
                 recordSlowRpc(ctx, action, phase, totalMs, overBudget, rootCalls, rootNulls,
                         layoutInspected, inFlightAtStart);
             }

@@ -164,7 +164,7 @@ final class RpcDispatcher {
             try {
                 result = dispatchInner(action, p, deadline);
             } catch (BridgeException e) {
-                result = failure(e, p, mutating);
+                result = failure(e, p, mutating, deadline);
             } catch (Throwable t) {
                 Log.e(TAG, "RPC " + action + " failed", t);
                 result = BridgeException.failed("internal_error", String.valueOf(t)).toJson(mutating);
@@ -197,7 +197,7 @@ final class RpcDispatcher {
             try {
                 result = dispatchInner(action, p, deadline);
             } catch (BridgeException e) {
-                result = failure(e, p, true);
+                result = failure(e, p, true, deadline);
             } catch (Throwable t) {
                 // An unexpected failure mid-action says nothing about delivery.
                 Log.e(TAG, "RPC " + action + " failed", t);
@@ -256,14 +256,14 @@ final class RpcDispatcher {
         ax.overlayActionEnd(leaseTtlMs);
     }
 
-    private JSONObject failure(BridgeException e, JSONObject p, boolean mutating) {
+    private JSONObject failure(BridgeException e, JSONObject p, boolean mutating, long deadline) {
         JSONObject out = e.toJson(mutating);
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
         if (!p.optBoolean("return_tree", true)) {
             out.remove("screen");
         } else if (e.attachScreen && ax != null && !out.has("screen")) {
             try {
-                out.put("screen", ax.captureAfterFailure(p));
+                out.put("screen", ax.captureAfterFailure(p, deadline));
             } catch (Exception ignored) {
             }
         }
@@ -880,7 +880,7 @@ final class RpcDispatcher {
                     && settleMode != PhoneAccessibilityService.SettleMode.NONE;
             if (waitPkg != null) {
                 ax.finishLink(out, before, p, waitPkg, waitPkg.equals(handlerPkg),
-                        openWaitEnd(p, timeoutMs, deadline));
+                        openWaitEnd(p, timeoutMs, deadline), deadline);
             } else {
                 if (waitChange) ax.waitForChange(before, PhoneAccessibilityService.changeWaitMs(settleMode));
                 ax.finishAction(out, before, SystemClock.uptimeMillis(), p, deadline);

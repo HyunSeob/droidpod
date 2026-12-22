@@ -138,10 +138,13 @@ func newRPCTransportTrace(ctx context.Context) (context.Context, *rpcTransportTr
 	t.wroteMs.Store(-1)
 	t.firstByteMs.Store(-1)
 	trace := &httptrace.ClientTrace{
-		GotConn: func(httptrace.GotConnInfo) {
-			t.connMs.Store(time.Since(t.start).Milliseconds())
+		GetConn: func(string) {
+			t.connMs.Store(-1)
 			t.wroteMs.Store(-1)
 			t.firstByteMs.Store(-1)
+		},
+		GotConn: func(httptrace.GotConnInfo) {
+			t.connMs.Store(time.Since(t.start).Milliseconds())
 		},
 		WroteRequest: func(httptrace.WroteRequestInfo) {
 			t.wroteMs.Store(time.Since(t.start).Milliseconds())

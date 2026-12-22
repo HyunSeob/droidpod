@@ -179,6 +179,7 @@ final class ScreenTree {
     }
 
     static N buildTree(AccessibilityNodeInfo root, boolean[] truncated, int[] hidden, long limit) {
+        if (PhoneAccessibilityService.isProtectedNode(root)) return new N();
         long deadline = Math.min(SystemClock.uptimeMillis() + PhoneAccessibilityService.CAPTURE_BUDGET_MS, limit);
         N top = describe(root);
         ArrayDeque<Object[]> queue = new ArrayDeque<>();

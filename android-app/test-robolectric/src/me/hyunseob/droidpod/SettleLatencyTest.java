@@ -2,6 +2,7 @@ package me.hyunseob.droidpod;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.robolectric.Shadows.shadowOf;
@@ -23,7 +24,12 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.shadows.ShadowAccessibilityWindowInfo;
 import org.robolectric.shadows.ShadowSystemClock;
+import org.robolectric.util.ReflectionHelpers;
 
 /**
  * Settle latency, structural stability under continuous content churn, settle
@@ -778,5 +784,216 @@ public class SettleLatencyTest {
         long elapsed = SystemClock.uptimeMillis() - t0;
         assertTrue(res.has("screen"));
         assertTrue("getTree must respect tight RPC deadline (was " + elapsed + "ms)", elapsed < 250);
+    }
+
+    @Test
+    public void layoutSignatureDetectsMovementAfterSampleCaps() {
+        // Case 1: hitting LAYOUT_SAMPLE_NODES (80 visible children) must still hash the sampled children's bounds.
+        A11y a = new A11y();
+        Node rootA = Node.of(APP, "android.widget.FrameLayout", 0, 0, 320, 470);
+        Node movedA = Node.of(APP, "android.view.View", 0, 100, 320, 130).click().text("MoveA");
+        rootA.add(movedA);
+        for (int i = 1; i < 85; i++) {
+            rootA.add(Node.of(APP, "android.view.View", 0, i * 5, 320, i * 5 + 4).text("Vis " + i));
+        }
+        a.app("CapVisible", rootA);
+        String sig1 = ReflectionHelpers.callInstanceMethod(a.service, "layoutSignature");
+        movedA.info.setBoundsInScreen(new Rect(0, 140, 320, 170));
+        String sig2 = ReflectionHelpers.callInstanceMethod(a.service, "layoutSignature");
+        assertNotEquals("moving a sampled visible child must change layoutSignature even when node cap is hit",
+                sig1, sig2);
+
+        // Case 2: hitting LAYOUT_MAX_INSPECT (320 children including invisible tail) must still hash visible children.
+        A11y b = new A11y();
+        Node rootB = Node.of(APP, "android.widget.FrameLayout", 0, 0, 320, 470);
+        Node movedB = Node.of(APP, "android.view.View", 0, 60, 320, 90).click().text("MoveB");
+        rootB.add(movedB);
+        for (int i = 1; i < 15; i++) {
+            rootB.add(Node.of(APP, "android.view.View", 0, i * 30, 320, (i + 1) * 30).text("Row " + i));
+        }
+        for (int i = 0; i < 500; i++) {
+            rootB.add(Node.of(APP, "android.view.View", 0, 0, 0, 0).text("Hidden " + i).invisible());
+        }
+        b.app("CapInspect", rootB);
+        String sig3 = ReflectionHelpers.callInstanceMethod(b.service, "layoutSignature");
+        movedB.info.setBoundsInScreen(new Rect(0, 80, 320, 110));
+        String sig4 = ReflectionHelpers.callInstanceMethod(b.service, "layoutSignature");
+        assertNotEquals("moving a visible child before invisible tail must change layoutSignature when inspect cap is hit",
+                sig3, sig4);
+    }
+
+    @Test
+    public void findRespectsTightDeadlineInsideLargeChildLoop() throws Exception {
+        A11y a = new A11y();
+        Node root = Node.of(APP, "android.widget.FrameLayout", 0, 0, 320, 470);
+        root.add(Node.of(APP, "android.widget.Button", 0, 0, 200, 50).click().text("Top"));
+        for (int i = 0; i < 4000; i++) {
+            root.add(Node.of(APP, "android.view.View", 0, 0, 0, 0).text("Hidden " + i).invisible());
+        }
+        a.app("Browser", root);
+        // Prime a generation so find() reuses it and jumps straight to collectMatches().
+        a.service.captureScreen(new JSONObject());
+
+        long t0 = SystemClock.uptimeMillis();
+        // Already-tight deadline must cut the inner child loop cleanly without scanning all 4000 children.
+        JSONObject found = a.service.find(new JSONObject("{\"text\":\"NeverMatches\"}"), t0 + 1);
+        long elapsed = SystemClock.uptimeMillis() - t0;
+        assertEquals(0, found.getInt("count"));
+        assertTrue("find must stop promptly on tight deadline (was " + elapsed + "ms)", elapsed < 200);
+    }
+
+    @Test
+    public void waitForAndFailureCaptureRespectRpcDeadline() throws Exception {
+        A11y a = new A11y();
+        Node root = buttonScreen("Done", 100);
+        // Active window stays off-screen so steadyScreen / captureAfterFailure would otherwise wait full settle.
+        AccessibilityWindowInfo win = a.window(
+                AccessibilityWindowInfo.TYPE_APPLICATION, "Live", new Rect(-40, 0, 280, 470), root);
+        shadowOf(win).setActive(true);
+        shadowOf(win).setFocused(true);
+        shadowOf(a.service).setRootInActiveWindow(root.info);
+
+        long t0 = SystemClock.uptimeMillis();
+        JSONObject waited = a.service.waitFor(new JSONObject("{\"text\":\"Done\"}"), t0 + 180);
+        long waitMs = SystemClock.uptimeMillis() - t0;
+        assertTrue(waited.getBoolean("matched"));
+        assertTrue(waited.has("screen"));
+        assertTrue("waitFor post-match steadyScreen must respect RPC deadline (was " + waitMs + "ms)", waitMs < 260);
+
+        long t1 = SystemClock.uptimeMillis();
+        JSONObject failedScreen = a.service.captureAfterFailure(new JSONObject(), t1 + 180);
+        long failMs = SystemClock.uptimeMillis() - t1;
+        assertTrue(failedScreen.has("package"));
+        assertTrue("captureAfterFailure must respect RPC deadline (was " + failMs + "ms)", failMs < 260);
+    }
+
+    @Implements(AccessibilityWindowInfo.class)
+    public static class FlakyWindowShadow extends ShadowAccessibilityWindowInfo {
+        static volatile int nullFirstCalls;
+        static volatile long stallMs;
+        static final AtomicInteger calls = new AtomicInteger();
+
+        @Implementation
+        @Override
+        public AccessibilityNodeInfo getRoot() {
+            int n = calls.incrementAndGet();
+            if (stallMs > 0) ShadowSystemClock.advanceBy(Duration.ofMillis(stallMs));
+            if (n <= nullFirstCalls) return null;
+            return super.getRoot();
+        }
+    }
+
+    @Test
+    @Config(shadows = FlakyWindowShadow.class)
+    public void transientNullWindowRootDoesNotBypassGuardOrHideProtectedActiveRoot() throws Exception {
+        FlakyWindowShadow.stallMs = 0;
+        // 1. First w.getRoot() returns null, second returns Bitwarden: guardScreen(true) must still block.
+        A11y a = new A11y();
+        Node vault = Node.of("com.x8bit.bitwarden", "android.widget.FrameLayout", 0, 0, 320, 470)
+                .add(Node.of("com.x8bit.bitwarden", "android.widget.TextView", 0, 0, 200, 40).text("Secret"));
+        AccessibilityWindowInfo w = a.window(
+                AccessibilityWindowInfo.TYPE_APPLICATION, "Vault", new Rect(0, 0, 320, 470), vault);
+        shadowOf(w).setActive(true);
+        shadowOf(w).setFocused(true);
+        FlakyWindowShadow.calls.set(0);
+        FlakyWindowShadow.nullFirstCalls = 1;
+        try {
+            a.service.guardScreen(true);
+            fail("transient null on first getRoot() must not let Bitwarden bypass guardScreen");
+        } catch (BridgeException expected) {
+            assertEquals("blocked_app", expected.code);
+        }
+
+        // 2. First w.getRoot() returns null, second returns DroidPod: guardScreen(true) must still refuse protected_ui.
+        A11y own = new A11y();
+        Node ownRoot = Node.of(BridgeService.PACKAGE, "android.widget.FrameLayout", 0, 0, 320, 470);
+        AccessibilityWindowInfo ownWin = own.window(
+                AccessibilityWindowInfo.TYPE_APPLICATION, "DroidPod", new Rect(0, 0, 320, 470), ownRoot);
+        shadowOf(ownWin).setActive(true);
+        shadowOf(ownWin).setFocused(true);
+        FlakyWindowShadow.calls.set(0);
+        FlakyWindowShadow.nullFirstCalls = 1;
+        try {
+            own.service.guardScreen(true);
+            fail("transient null on first getRoot() must not let DroidPod own UI bypass guardScreen(true)");
+        } catch (BridgeException expected) {
+            assertEquals("protected_ui", expected.code);
+        }
+
+        // 3. Window getRoot() always null, but active root belongs to Bitwarden: capture() must still block & hide title.
+        A11y activeOnly = new A11y();
+        Node activeVault = Node.of("com.x8bit.bitwarden", "android.widget.FrameLayout", 0, 0, 320, 470)
+                .add(Node.of("com.x8bit.bitwarden", "android.widget.TextView", 0, 0, 200, 40).text("Secret"));
+        AccessibilityWindowInfo nullWin = activeOnly.window(
+                AccessibilityWindowInfo.TYPE_APPLICATION, "Vault Title", new Rect(0, 0, 320, 470), null);
+        activeVault.into(nullWin);
+        shadowOf(nullWin).setActive(true);
+        shadowOf(nullWin).setFocused(true);
+        shadowOf(activeOnly.service).setRootInActiveWindow(activeVault.info);
+        FlakyWindowShadow.calls.set(0);
+        FlakyWindowShadow.nullFirstCalls = 10;
+        JSONObject screen = activeOnly.service.captureScreen(new JSONObject());
+        assertEquals("blocked_app", screen.optString("error"));
+        assertEquals("com.x8bit.bitwarden", screen.optString("blocked_package"));
+        assertFalse("protected window title must be omitted when seeded from active root",
+                screen.getJSONArray("windows").getJSONObject(0).has("title"));
+
+        // 4. Slow Binder timeout returning null (>= 500ms) on app window: guardScreen(true) and guardPixels() fail closed.
+        A11y stalled = new A11y();
+        AccessibilityWindowInfo hungWin = stalled.window(
+                AccessibilityWindowInfo.TYPE_APPLICATION, "Secret Title", new Rect(0, 0, 320, 470), null);
+        shadowOf(hungWin).setActive(true);
+        shadowOf(hungWin).setFocused(true);
+        FlakyWindowShadow.calls.set(0);
+        FlakyWindowShadow.nullFirstCalls = 10;
+        FlakyWindowShadow.stallMs = 600;
+        try {
+            stalled.service.guardScreen(true);
+            fail("timed-out application window must fail closed in guardScreen(true)");
+        } catch (BridgeException expected) {
+            assertEquals("no_active_window", expected.code);
+        }
+        FlakyWindowShadow.calls.set(0);
+        try {
+            stalled.service.guardPixels();
+            fail("timed-out application window must fail closed in guardPixels()");
+        } catch (BridgeException expected) {
+            assertEquals("screenshot_failed", expected.code);
+        }
+        FlakyWindowShadow.calls.set(0);
+        JSONObject stalledScreen = stalled.service.captureScreen(new JSONObject());
+        assertFalse("timed-out window title must be omitted while guard is enabled",
+                stalledScreen.getJSONArray("windows").getJSONObject(0).has("title"));
+        FlakyWindowShadow.stallMs = 0;
+        FlakyWindowShadow.nullFirstCalls = 0;
+    }
+
+    @Test
+    @Config(shadows = FlakyWindowShadow.class)
+    public void getActiveRootFallbackDeduplicatesFocusedAppWindowAndStopsAtDeadline() {
+        FlakyWindowShadow.stallMs = 0;
+        A11y a = new A11y();
+        AccessibilityWindowInfo focused = a.window(
+                AccessibilityWindowInfo.TYPE_APPLICATION, "Focused", new Rect(0, 0, 320, 470), null);
+        shadowOf(focused).setActive(true);
+        shadowOf(focused).setFocused(true);
+        a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Second", new Rect(0, 0, 320, 470), null);
+        shadowOf(a.service).setRootInActiveWindow(null);
+
+        FlakyWindowShadow.calls.set(0);
+        FlakyWindowShadow.nullFirstCalls = 10;
+        ReflectionHelpers.callInstanceMethod(a.service, "getActiveRoot",
+                ReflectionHelpers.ClassParameter.from(long.class, SystemClock.uptimeMillis() + 5_000));
+        assertEquals("focused TYPE_APPLICATION window must not be queried twice in fallback",
+                2, FlakyWindowShadow.calls.get());
+
+        // When the first fallback call exhausts the deadline, the second window must not be queried.
+        FlakyWindowShadow.calls.set(0);
+        FlakyWindowShadow.stallMs = 300;
+        ReflectionHelpers.callInstanceMethod(a.service, "getActiveRoot",
+                ReflectionHelpers.ClassParameter.from(long.class, SystemClock.uptimeMillis() + 200));
+        assertEquals("fallback must stop after deadline is exceeded", 1, FlakyWindowShadow.calls.get());
+        FlakyWindowShadow.stallMs = 0;
+        FlakyWindowShadow.nullFirstCalls = 0;
     }
 }

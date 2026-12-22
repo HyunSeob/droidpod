@@ -964,8 +964,86 @@ public class SettleLatencyTest {
         JSONObject stalledScreen = stalled.service.captureScreen(new JSONObject());
         assertFalse("timed-out window title must be omitted while guard is enabled",
                 stalledScreen.getJSONArray("windows").getJSONObject(0).has("title"));
+
+        // 5. Inactive protected app window whose first getRoot() returns fast null and second returns Bitwarden:
+        //    capture() and fillStatus() must still omit its title and report blocked_app / sensitive_app_active.
+        FlakyWindowShadow.stallMs = 0;
+        A11y split = new A11y();
+        Node live = buttonScreen("Chat", 100);
+        AccessibilityWindowInfo liveWin = split.window(
+                AccessibilityWindowInfo.TYPE_APPLICATION, "Live", new Rect(0, 0, 320, 235), live);
+        shadowOf(liveWin).setActive(true);
+        shadowOf(liveWin).setFocused(true);
+        shadowOf(split.service).setRootInActiveWindow(live.info);
+        Node splitVault = Node.of("com.x8bit.bitwarden", "android.widget.FrameLayout", 0, 235, 320, 470);
+        split.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Secret Vault Title", new Rect(0, 235, 320, 470),
+                splitVault);
+        // Call 1 (liveWin during foregroundPackage -> seeded/cached in capture, or queried in fillStatus),
+        // then splitVault returns null once on call 1 in capture (since liveWin is seeded!) and Bitwarden on call 2.
+        FlakyWindowShadow.calls.set(0);
+        FlakyWindowShadow.nullFirstCalls = 1;
+        JSONObject splitCapture = split.service.captureScreen(new JSONObject());
+        assertEquals("blocked_app", splitCapture.optString("error"));
+        assertFalse("protected inactive window title must be omitted in capture() even after transient null",
+                splitCapture.getJSONArray("windows").getJSONObject(1).has("title"));
+
+        // Same transient-null sequence on fillStatus(): protected inactive window title must be omitted and active=true.
+        FlakyWindowShadow.calls.set(0);
+        FlakyWindowShadow.nullFirstCalls = 2; // Call 1 (liveWin fg)->null, Call 2 (liveWin ws)->null, Call 3 (splitVault ws)->Bitwarden
+        JSONObject splitStatus = new JSONObject();
+        boolean splitSensitive = split.service.fillStatus(splitStatus);
+        assertTrue("fillStatus() must report sensitive_app_active when protected window resolves after transient null",
+                splitSensitive);
+        assertFalse("protected inactive window title must be omitted in fillStatus()",
+                splitStatus.getJSONArray("windows").getJSONObject(1).has("title"));
+
+        // 6. guardPixels() when sensitiveOnScreen saw fast null on a protected window,
+        //    and then guardPixels()'s own fetchWindowRoot() returns Bitwarden: must still refuse blocked_app.
+        A11y pix = new A11y();
+        Node pixVault = Node.of("com.x8bit.bitwarden", "android.widget.FrameLayout", 0, 0, 320, 470);
+        AccessibilityWindowInfo pixWin = pix.window(
+                AccessibilityWindowInfo.TYPE_APPLICATION, "Vault", new Rect(0, 0, 320, 470), pixVault);
+        shadowOf(pixWin).setActive(true);
+        shadowOf(pixWin).setFocused(true);
+        // Call 1 (foregroundPackage in sensitiveOnScreen) -> null, Call 2 (ws loop in sensitiveOnScreen) -> null,
+        // Call 3 (pkgs.of(w) in guardPixels) -> null, Call 4 (fetchWindowRoot(w) in guardPixels) -> pixVault!
+        FlakyWindowShadow.calls.set(0);
+        FlakyWindowShadow.nullFirstCalls = 3;
+        try {
+            pix.service.guardPixels();
+            fail("guardPixels() must reject protected root returned directly by fetchWindowRoot()");
+        } catch (BridgeException expected) {
+            assertEquals("blocked_app", expected.code);
+        }
         FlakyWindowShadow.stallMs = 0;
         FlakyWindowShadow.nullFirstCalls = 0;
+    }
+
+    @Test
+    public void finishLinkKeepsReservedSettleWindowAfterWaitEnd() throws Exception {
+        A11y a = new A11y();
+        Node root = buttonScreen("Loaded", 100);
+        AccessibilityWindowInfo win = a.window(
+                AccessibilityWindowInfo.TYPE_APPLICATION, "Target", new Rect(-40, 0, 280, 470), root);
+        shadowOf(win).setActive(true);
+        shadowOf(win).setFocused(true);
+        shadowOf(a.service).setRootInActiveWindow(root.info);
+
+        long t0 = SystemClock.uptimeMillis();
+        AtomicBoolean settled = new AtomicBoolean(false);
+        onTick = () -> {
+            if (!settled.get() && SystemClock.uptimeMillis() - t0 >= 120) {
+                shadowOf(win).setBoundsInScreen(new Rect(0, 0, 320, 470));
+                settled.set(true);
+            }
+        };
+        JSONObject out = new JSONObject();
+        // wait end is already at t0 + 5ms, while RPC deadline still has 10s reserved for settle + capture.
+        a.service.finishLink(out, a.service.snapshot(), new JSONObject("{\"settle\":\"fast\"}"),
+                APP, true, t0 + 5, t0 + 10_000);
+        assertTrue("finishLink must still run reserved post-appearance settle after wait end", settled.get());
+        assertTrue(out.getBoolean("launched"));
+        assertTrue(out.has("screen"));
     }
 
     @Test

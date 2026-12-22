@@ -61,25 +61,37 @@ final class NotificationActions {
     };
     private final OperationLog attempts = new OperationLog(200);
     private long generation;
+    private long invalidBefore;
+    // Only reads that started before an evicted change might have missed it.
+    private final Map<String, Long> lastChange = new LinkedHashMap<String, Long>() {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+            if (size() <= 1024) return false;
+            invalidBefore = eldest.getValue();
+            return true;
+        }
+    };
 
     synchronized long generation() {
         return generation;
     }
 
     synchronized void changed(String key) {
-        generation++;
+        lastChange.remove(key); // Keep entries in order of the latest change.
+        lastChange.put(key, ++generation);
         pending.values().removeIf(b -> key.equals(b.key));
     }
 
     synchronized void clear(String client) {
-        generation++;
+        invalidBefore = ++generation;
+        lastChange.clear();
         pending.values().removeIf(b -> client == null || client.equals(b.client));
     }
 
     // A callback or revoke during getActiveNotifications must not resurrect old buttons.
     synchronized void describe(long before, String client, StatusBarNotification sbn, JSONObject item,
             JSONObject out) throws Exception {
-        if (client.isEmpty() || before != generation || sbn == null
+        if (client.isEmpty() || sbn == null || before < invalidBefore
+                || before < lastChange.getOrDefault(sbn.getKey(), 0L)
                 || !NotificationBridgeService.sameContent(item, sbn)) return;
         Notification.Action[] buttons = sbn.getNotification().actions;
         if (buttons == null) return;
@@ -133,6 +145,8 @@ final class NotificationActions {
                 changed(b.key);
                 throw BridgeException.notSent("notification_changed", "The notification or its button changed.");
             }
+            // The foreground can change while Android looks up the live notification.
+            ax.guardScreen(true, deadline);
             if (service.isProtected(b.pkg)) throw BridgeException.blockedApp(b.pkg);
             ax.guardInput(false);
             if (LockScreen.needsCredential(service)) throw LockScreen.refusal(service);
@@ -150,9 +164,10 @@ final class NotificationActions {
                 // Send the exact capability seen at discovery. No fill-in extras or grant
                 // of DroidPod's background activity launch privileges to the posting app.
                 b.intent.send();
-            } catch (PendingIntent.CanceledException cancelled) {
-                throw gone();
-            } catch (RuntimeException uncertain) {
+            } catch (PendingIntent.CanceledException | RuntimeException failure) {
+                // Android also wraps a lost Binder response in CanceledException.
+                // Only a plain cancellation tells us the action never went out.
+                if (failure instanceof PendingIntent.CanceledException && failure.getCause() == null) throw gone();
                 result = BridgeException.unknown("internal_error",
                         "Android did not confirm dispatch of the notification action.").toJson(true);
                 return result;

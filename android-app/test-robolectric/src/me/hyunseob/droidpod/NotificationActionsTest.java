@@ -10,6 +10,7 @@ import android.app.RemoteInput;
 import android.content.Intent;
 import android.os.PowerManager;
 import android.os.Process;
+import android.os.RemoteException;
 import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
 import org.json.JSONArray;
@@ -17,6 +18,7 @@ import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
@@ -229,6 +231,69 @@ public class NotificationActionsTest {
         assertEquals(0, broadcasts());
     }
 
+    public static class ChangingListener extends NotificationBridgeService {
+        Runnable duringRead;
+
+        @Override public StatusBarNotification[] getActiveNotifications() {
+            StatusBarNotification[] snapshot = super.getActiveNotifications();
+            runHook();
+            return snapshot;
+        }
+
+        @Override public StatusBarNotification[] getActiveNotifications(String[] keys) {
+            StatusBarNotification[] snapshot = super.getActiveNotifications(keys);
+            runHook();
+            return snapshot;
+        }
+
+        private void runHook() {
+            Runnable action = duringRead;
+            duringRead = null;
+            if (action != null) action.run();
+        }
+    }
+
+    private ChangingListener changingListener() {
+        ChangingListener service = Robolectric.buildService(ChangingListener.class).create().get();
+        NotificationBridgeService.instance = service;
+        shadowOf(service).addActiveNotification(post);
+        return service;
+    }
+
+    @Test public void ownScreenAppearingDuringLiveLookupBlocksDispatch() throws Exception {
+        ChangingListener service = changingListener();
+        String token = key("a");
+        service.duringRead = () -> screen.app("Own",
+                Node.of(BridgeService.PACKAGE, "android.widget.FrameLayout", 0, 0, 320, 470));
+        refused("protected_ui", send("a", token));
+        assertEquals(0, broadcasts());
+    }
+
+    @Test public void listingOnlyLosesChangedButtonsUnlessAccessWasCleared() throws Exception {
+        ChangingListener service = changingListener();
+        service.duringRead = () -> service.onNotificationPosted(notification("com.example.other"));
+        String token = key("a");
+        assertEquals("sent", send("a", token).getString("outcome"));
+        service.duringRead = () -> service.onNotificationPosted(post);
+        assertFalse(list("a").getJSONObject(0).has("actions"));
+        service.duringRead = () -> NotificationBridgeService.clearActions(null);
+        assertFalse(list("a").getJSONObject(0).has("actions"));
+        assertEquals(1, broadcasts());
+    }
+
+    @Implements(PendingIntent.class)
+    public static class LostBinderResponse extends ShadowPendingIntent {
+        @Implementation protected void send() throws PendingIntent.CanceledException {
+            super.send();
+            throw new PendingIntent.CanceledException(new RemoteException("untrusted Binder detail"));
+        }
+    }
+
+    @Test @Config(shadows = LostBinderResponse.class)
+    public void wrappedBinderFailureAfterDeliveryIsUncertain() throws Exception {
+        assertUnknownOnce();
+    }
+
     @Implements(PendingIntent.class)
     public static class UncertainSend extends ShadowPendingIntent {
         @Implementation protected void send() throws PendingIntent.CanceledException {
@@ -239,6 +304,10 @@ public class NotificationActionsTest {
 
     @Test @Config(shadows = UncertainSend.class)
     public void uncertainDispatchIsRememberedWithoutLeakingOrSendingAgain() throws Exception {
+        assertUnknownOnce();
+    }
+
+    private void assertUnknownOnce() throws Exception {
         String token = key("a");
         JSONObject first = send("a", token);
         assertEquals(first.toString(), "unknown", first.getString("outcome"));

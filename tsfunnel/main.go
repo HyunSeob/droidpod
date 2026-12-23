@@ -281,7 +281,7 @@ func newApp(stateDir, localRPCURL, localSecret string) *App {
 	a.lease = newScreenLease(func() time.Time { return a.now() })
 	a.net = newNetworkManager(func() time.Time { return a.now() })
 	a.loadState()
-	if a.state.TakeBlocked || os.Getenv("DROIDPOD_TAKE_BLOCKED") == "1" {
+	if a.state.BrowserHold || a.state.TakeBlocked || os.Getenv("DROIDPOD_TAKE_BLOCKED") == "1" {
 		a.take.epoch.Store(1)
 		a.take.browser = a.state.BrowserHold
 		a.state.TakeBlocked = true

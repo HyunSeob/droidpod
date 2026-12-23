@@ -423,21 +423,13 @@ func renderConsent(w http.ResponseWriter, status int, cat *catalog, d consentDat
 			}
 		}
 		g := storedGrants(d.Scope)
-		if g.phoneControl || g.browserControl {
+		if g.phone && (g.phoneControl || g.browserControl) {
 			fullDesc, readDesc := cat.T("scope_full_desc"), cat.T("scope_read_desc")
-			if g.browser {
-				fullDesc, readDesc = cat.T("browser_full"), cat.T("browser_read")
-				if !g.browserControl {
-					fullDesc = readDesc
-				}
-				if g.phoneControl {
-					fullDesc = cat.T("scope_full_desc") + " " + fullDesc
-				} else if g.phone {
-					fullDesc = cat.T("scope_read_desc") + " " + fullDesc
-				}
-				if g.phone {
-					readDesc = cat.T("scope_read_desc") + " " + readDesc
-				}
+			if !g.phoneControl {
+				fullDesc = readDesc
+			}
+			if g.browserControl {
+				fullDesc += " " + cat.T("browser_full")
 			}
 			fullChecked, readChecked := " checked", ""
 			if d.ReadOnly {
@@ -583,7 +575,7 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	// What is shown, approved and stored is the scope DroidPod enforces, not
 	// the raw request.
-	if _, valid := parseScopes(d.Scope); !valid {
+	if g, valid := parseScopes(d.Scope); !valid || g.browser && !g.browserControl {
 		oauthError(w, 400, "invalid_scope", "")
 		return
 	}
@@ -643,6 +635,10 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	u, err := url.Parse(d.RedirectURI)
 	if err != nil {
 		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: cat.T("err_redirect_invalid")})
+		return
+	}
+	if !a.grantBrowser(r.Context(), gen, d.ClientID, granted) {
+		renderConsent(w, 409, cat, consentData{Fatal: true, Error: cat.T("browser_grant_failed")})
 		return
 	}
 	code := randomB64(24)

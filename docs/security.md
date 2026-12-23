@@ -28,11 +28,11 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   request handlers at once. Idle connections close after 2 minutes. The server imposes no overall time
   limit on the MCP event stream or running tool calls.
 - **Scopes are enforced.** Every client sees the same nine tools. The declarations, help and
-  host methods follow the grant. `phone:read` and `browser:read` are independent. Each target's
-  control scope includes reading that target. Browser access can reuse signed-in website sessions.
+  host methods follow the grant. `phone:read` and `browser:control` are independent.
+  Control includes reading that target. New browser grants require control to open a task. Browser access can reuse signed-in website sessions.
   It requires explicit consent, including after a phone-only client refreshes its tokens.
   An omitted scope gives phone control in the authorization-code flow and phone read access
-  in Device Flow. The owner can narrow the request to reading only. Revoke existing tokens
+  in Device Flow. The owner can narrow a phone or combined request to phone read access. Revoke existing tokens
   before reducing a client's access. Owner control blocks observations on both targets.
 - **The code never reaches an agent.** It is redacted from every screen tree, DroidPod's own screen cannot be
   screenshotted, tapped or typed into through MCP, and on Android 13+ it is left out of the recents
@@ -106,7 +106,7 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   signed in, and manages policies and saved scripts directly on the phone. Agents cannot open DroidPod's
   own address on the phone (`protected_ui`).
 - **[Take Control](setup.md#take-control).** A signed-in owner can explicitly
-  take over an unlocked phone from a separate browser. A remembered owner
+  take over an unlocked phone or a managed browser task from a separate browser. A remembered owner
   session grants this ability too. Signing in directly on `/take` with a pairing
   code or passkey starts a 30-day owner session for both Take Control and script
   approvals. Using it does not extend the expiry. The viewer can see the pairing code, change
@@ -115,7 +115,10 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   Only the active viewer receives private frames. Agent reads, inputs, scripts
   and notification webhooks stay blocked across disconnects until the owner
   explicitly returns control. An invitation or an MCP token cannot grant
-  viewer access. Revoke All also removes registered passkeys on the phone.
+  viewer access. Browser input names the viewer session, page, document and sequence number.
+  The owner can end a disconnected hold even after process loss. Ending a browser task
+  closes all tabs and keeps the profile locked until explicit authorization or clearing.
+  Revoke All also removes registered passkeys on the phone.
 
 **What protects your data on the phone**
 

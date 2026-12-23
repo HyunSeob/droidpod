@@ -47,14 +47,15 @@ var operations = []operation{
 	{"page", "goto", "browser_goto", true, "url", "(url: string): void", "Navigate this tab only. HTTP(S), own host refused.", `page.goto("https://example.org")`},
 	{"page", "back", "browser_back", true, "", "(): void", "Navigate this tab back once.", "page.back()"},
 	{"page", "reload", "browser_reload", true, "", "(): void", "Reload this tab. Snapshot again.", "page.reload()"},
+	{"page", "resize", "browser_resize", true, "mode", "(mode: 'desktop' | 'mobile'): void", "Switch viewport and invalidate refs.", `page.resize("mobile")`},
 	{"page", "close", "browser_close", true, "", "(): void", "Close one tab. Owner-opened tabs are protected.", "page.close()"},
 	{"page", "snapshot", "browser_snapshot", false, "", "(): Snapshot", "Read visible nodes. Check truncated. Replaces earlier refs.", "return page.snapshot()"},
 	{"page", "find", "browser_find", false, "target", "(target: WebTarget): Snapshot['nodes']", "All matches on this page.", `return page.find({css:"button"})`},
 	{"page", "readField", "browser_read_field", false, "target", "(target: WebTarget): string", "Read one unique field.", `return page.readField({css:"#total"})`},
 	{"page", "click", "browser_click", true, "target", "(target: WebTarget): ActionReceipt", "Click once. Receipt.popups lists new tabs. The original handle stays bound.", `return page.click("@21")`},
 	{"page", "type", "browser_type", true, "text", "(text: string, options: {target: WebTarget}): ActionReceipt", "Type into one field. Check popups in the receipt.", `return page.type("Hello",{target:{css:"#note"}})`},
-	{"page", "scroll", "browser_scroll", true, "direction", "(direction: 'up' | 'down'): void", "Scroll this viewport once.", `page.scroll("down")`},
-	{"page", "wait", "browser_wait", false, "target", "(target: WebTarget, options?: {state?: 'visible' | 'hidden', timeout_ms?: number}): void", "Visible, 5000 ms by default, 0–10000. Throws wait_timeout.", `page.wait({role:"button",name:"Send"})`},
+	{"page", "scroll", "browser_scroll", true, "direction", "(direction: 'up' | 'down', options?: {target?: WebTarget}): void", "Scroll this viewport once.", `page.scroll("down")`},
+	{"page", "wait", "browser_wait", false, "target", "(target: WebTarget, options?: {state?: 'visible' | 'hidden', timeout_ms?: number}): void", "Visible, 10000 ms by default, 0–30000. Throws wait_timeout.", `page.wait({role:"button",name:"Send"})`},
 }
 
 const phoneTypes = `
@@ -100,6 +101,7 @@ const browserTypes = `  type PageLabel = ` + "`" + `p${number}` + "`" + `
 
   interface ActionReceipt {
     readonly popups: readonly Tab[]
+    readonly blockedPopups?: number
   }
 
 `

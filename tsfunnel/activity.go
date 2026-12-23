@@ -114,12 +114,41 @@ const (
 	activityOtherCode   = "other"
 )
 
+var legacyActivityTools = map[string]bool{
+	"phone_request_control":    true,
+	"phone_status":             true,
+	"phone_get_tree":           true,
+	"phone_screenshot":         true,
+	"phone_wait":               true,
+	"phone_list_apps":          true,
+	"phone_notifications":      true,
+	"phone_click":              true,
+	"phone_clipboard":          true,
+	"phone_files":              true,
+	"phone_type":               true,
+	"phone_scroll":             true,
+	"phone_drag":               true,
+	"phone_pinch":              true,
+	"phone_key":                true,
+	"phone_global_action":      true,
+	"phone_open_app":           true,
+	"phone_open_url":           true,
+	"phone_release":            true,
+	"phone_reply_notification": true,
+	"phone_read_list":          true,
+	"phone_update":             true,
+	"phone_script":             true,
+	"phone_run_script":         true,
+	"phone_scripts":            true,
+}
+
 // activityCodes are the error codes an entry may carry: the ones the app and
 // tsfunnel give themselves. Any other, such as one a script put on an error it
 // threw, is recorded as "other".
 var activityCodes = func() map[string]bool {
 	m := map[string]bool{}
 	for _, c := range []string{
+		"task_not_found", "profile_locked", "profile_in_use", "browser_not_authorized", "page_crashed", "page_not_found", "snapshot_required", "sensitive_field", "blocked_address", "waiting_for_owner", "no_agent", "no_history", "navigation_failed", "navigation_timeout", "page_changed", "page_too_large", "browser_failed",
 		"type_error", "legacy_script", "legacy_tool", "task_lost", "owner_tab", "page_closed", "stale_ref", "tab_limit", "browser_unavailable", "accessibility_disabled", "action_timeout", "ambiguous_app", "ambiguous_selector", "app_not_found",
 		"append_unsupported", "approval_denied", "approval_pending", "bad_request", "blocked_app",
 		"blocked_notification", "blocked_scheme", "bridge_bad_response", "bridge_error", "bridge_interrupted",
@@ -265,7 +294,7 @@ func sanitizeActivity(e activityEntry) (activityEntry, bool) {
 	}
 	e.Detail = detail
 	if e.Kind == activityCall {
-		if _, ok := toolActions[e.Tool]; !ok {
+		if _, ok := toolActions[e.Tool]; !ok && !legacyActivityTools[e.Tool] {
 			e.Tool = activityUnknownTool
 		}
 		if !activityResults[e.Result] {

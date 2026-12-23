@@ -114,7 +114,7 @@ Clients requesting `phone:read phone:control` let you approve full access or nar
 on the consent page (older releases up to v0.7.1 do not show this selector; request `phone:read`
 directly or update DroidPod if you want read-only access).
 
-Managed browser access requires explicit `browser:read` or `browser:control` consent. This can expose signed-in sites. Phone access alone never grants it.
+Managed browser access requires explicit `browser:control` consent. This can expose signed-in sites. Phone access alone never grants it.
 
 ### 6. Verify the connection
 
@@ -135,7 +135,23 @@ Once everything works, consider starring [DroidPod on GitHub](https://github.com
 
 Use a personal browser on a separate device. Public Funnel works from Safari
 without installing an app on the iPhone. Tailnet Only requires a route to
-the tailnet. Android 9 and 10 also need local screen capture permission.
+the tailnet.
+
+**DroidPod Browser.** Open the invitation or choose **Take control of DroidPod Browser**
+on `/take` to step into an existing task. Check the client and the actual site
+before confirming. The Android display can stay off. The toolbar shows the site
+as you navigate. Select another tab for a sign-in popup or choose **New tab**.
+Pinch to zoom the picture without changing the site layout. Tap the keyboard
+button to type directly, including Korean composition. Some biometric or app
+prompts still require local action.
+
+**Return control** lets the named client see signed-in pages again after a fresh
+snapshot. **End task** closes every tab and keeps the profile locked until you
+explicitly authorize browser access again or clear the site data. If disconnected,
+open `/take` and reconnect or end the task. You can still end it after a restart
+even if all tabs were lost. Declining a pending request ends the agent's task.
+
+**Android phone.** Android 9 and 10 also need local screen capture permission.
 The phone must be unlocked. Once you take control, your signed-in browser
 can see and operate DroidPod itself, including the pairing code and security
 settings, as well as apps and notifications protected from agents. Use only

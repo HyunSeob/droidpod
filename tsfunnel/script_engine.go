@@ -70,15 +70,15 @@ func init() {
 // scriptFatalCodes end a script whatever it catches: they mean the phone is
 // not in a state where a script should go on acting.
 var scriptFatalCodes = map[string]bool{
-	"blocked_app":         true,
-	"protected_ui":        true,
-	"paused":              true,
-	"server_paused":       true,
-	"device_locked":       true,
-	"insufficient_scope":  true,
-	"revoked":             true,
-	"owner_control":       true,
-	"task_lost":           true,
+	"blocked_app":        true,
+	"protected_ui":       true,
+	"paused":             true,
+	"server_paused":      true,
+	"device_locked":      true,
+	"insufficient_scope": true,
+	"revoked":            true,
+	"owner_control":      true,
+	"task_lost":          true, "task_not_found": true, "profile_locked": true, "profile_in_use": true, "browser_not_authorized": true, "waiting_for_owner": true,
 	"browser_unavailable": true,
 }
 
@@ -1311,8 +1311,8 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 			if pe.Code == "unknown_action" {
 				pe = &phoneError{outcomeNotSent, "browser_unavailable", "Managed browser unavailable."}
 			}
-			if pe.Code == "task_lost" {
-				s.opts.Task.started = false
+			if lostTask(pe.Code) {
+				s.opts.Task.forget()
 			}
 		}
 		notSent(pe.Outcome)
@@ -1348,12 +1348,19 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 			s.stop("owner_control", "The owner has control.", name)
 			return nil
 		}
-		if m["error_code"] == "task_lost" {
-			s.opts.Task.started = false
+		if lostTask(optString(m, "error_code")) {
+			s.opts.Task.forget()
 		}
 		if m["error_code"] == "unknown_action" {
 			m["error_code"] = "browser_unavailable"
 			outcome = outcomeNotSent
+		}
+		if mutating && outcome == "" && action != "browser_click" && action != "browser_type" && action != "browser_scroll" {
+			if m["ok"] == true {
+				outcome = outcomeSent
+			} else if m["error_code"] != nil {
+				outcome = outcomeNotSent
+			}
 		}
 		if mutating && outcome != outcomeSent && outcome != outcomeNotSent && outcome != outcomeUnknown {
 			outcome = outcomeUnknown

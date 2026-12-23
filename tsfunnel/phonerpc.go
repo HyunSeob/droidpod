@@ -29,7 +29,8 @@ const (
 
 // phoneBudgetFor is the budget tsfunnel asks the phone to keep for action.
 func phoneBudgetFor(action string) int64 {
-	if action == "read_list" {
+	switch action {
+	case "read_list", "browser_open", "browser_goto", "browser_back", "browser_reload", "browser_wait":
 		return longPhoneBudgetMs
 	}
 	return phoneBudgetMs
@@ -118,7 +119,23 @@ func init() {
 }
 
 var knownRPCActions = map[string]bool{
-	"browser_take_begin": true, "browser_take_end": true, "browser_take_frame": true, "browser_take_input": true, "browser_status": true, "browser_release": true, "browser_screenshot": true, "browser_clear_profile": true,
+	"browser_status":           true,
+	"browser_release":          true,
+	"browser_screenshot":       true,
+	"browser_invite":           true,
+	"browser_owner_status":     true,
+	"browser_owner_invite":     true,
+	"browser_invite_end":       true,
+	"browser_owner_begin":      true,
+	"browser_owner_frame":      true,
+	"browser_owner_input":      true,
+	"browser_owner_tab":        true,
+	"browser_owner_disconnect": true,
+	"browser_owner_return":     true,
+	"browser_owner_end":        true,
+	"browser_authorize":        true,
+	"browser_revoke":           true,
+	"browser_clear_profile":    true,
 
 	"status": true, "get_tree": true, "find": true, "screenshot": true, "wait": true,
 	"click": true, "type": true, "clipboard": true, "scroll": true, "drag": true,
@@ -175,9 +192,9 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 	// DroidPod's own pages (/approve, /oauth) are the owner's: an
 	// agent opening them in the phone's browser, which may hold the owner
 	// cookie, could approve its own requests. The phone checks this too.
-	if action == "open_url" || action == "browser_open" || action == "browser_goto" {
-		if raw, _ := params["url"].(string); a.isSelfHostURL(raw) {
-			return nil, &phoneError{outcomeNotSent, "protected_ui", "DroidPod's own pages cannot be opened on the phone by an agent"}
+	if action == "open_url" || action == "browser_open" || action == "browser_goto" || action == "browser_owner_tab" && params["url"] != nil {
+		if pe := a.checkDestination(optString(params, "url"), action != "open_url"); pe != nil {
+			return nil, pe
 		}
 	}
 	if budgetMs <= 0 || budgetMs > phoneBudgetFor(action) {
@@ -191,7 +208,9 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 	if epoch, ok := ctx.Value(scriptEpochKey{}).(int64); ok {
 		reqBody["script_epoch"] = epoch
 	}
-	if caller.ClientID != "" {
+	if strings.HasPrefix(action, "browser_") {
+		reqBody["caller_id"] = caller.ClientID
+	} else if caller.ClientID != "" {
 		reqBody["caller_name"] = caller.displayName()
 		reqBody["caller_id"] = caller.ClientID
 	}
@@ -236,26 +255,6 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 	}
 	a.updates.set(rpcResp.Update)
 	return rpcResp.Result, nil
-}
-
-// isSelfHostURL reports whether raw points at DroidPod's own public host,
-// compared without case, port or a trailing dot. A URL without a scheme is
-// read the way a browser would read it, as https.
-func (a *App) isSelfHostURL(raw string) bool {
-	self := hostOnly(a.publicBase)
-	if self == "" {
-		return false
-	}
-	// Browsers drop tabs and newlines inside a URL and read \ as /.
-	raw = strings.NewReplacer("\t", "", "\n", "", "\r", "", "\\", "/").Replace(strings.TrimSpace(raw))
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		u, err = url.Parse("https://" + raw)
-		if err != nil {
-			return false
-		}
-	}
-	return strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), self)
 }
 
 // hostOnly is the host of a base URL such as https://phone.tailnet.ts.net.

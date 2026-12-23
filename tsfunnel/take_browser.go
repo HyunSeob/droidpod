@@ -1,0 +1,383 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"strconv"
+	"time"
+)
+
+// An Android invitation is unique and browser_invite_end takes no id.
+// Fence new invitations until the previous end has been acknowledged.
+func (a *App) queueInviteEnd() {
+	b := &a.browser
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.task = browserTask{}
+	b.revision++
+	b.cleanup = true
+}
+
+func (a *App) flushInviteEnd() {
+	b := &a.browser
+	b.cleanupMu.Lock()
+	defer b.cleanupMu.Unlock()
+	b.mu.Lock()
+	pending := b.cleanup
+	b.mu.Unlock()
+	if !pending {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, pe := a.browserCall(ctx, rpcCaller{}, "browser_invite_end", nil)
+	if pe != nil && !lostTask(pe.Code) {
+		time.AfterFunc(5*time.Second, a.flushInviteEnd)
+		return
+	}
+	b.mu.Lock()
+	b.cleanup = false
+	b.mu.Unlock()
+}
+
+// t.mu is held. Keep only the invitation that is being claimed.
+func (a *App) dropInvitationsLocked(keep string, expiredOnly bool) bool {
+	dirty := false
+	for k, p := range a.take.pending {
+		if expiredOnly && a.now().Before(p.expiry) {
+			continue
+		}
+		delete(a.take.pending, k)
+		if p.browser && k != keep {
+			a.queueInviteEnd()
+			dirty = true
+		}
+	}
+	return dirty
+}
+func (a *App) expireInvitations() {
+	t := &a.take
+	t.mu.Lock()
+	dirty := a.dropInvitationsLocked("", true)
+	t.mu.Unlock()
+	if dirty {
+		a.flushInviteEnd()
+	}
+}
+
+func (a *App) inviteBrowser(ctx context.Context, id any, c rpcCaller, r *browserRun, page string) map[string]any {
+	t := &a.take
+	if !t.op.TryLock() {
+		return refused(id, "busy", "Owner operation in progress.")
+	}
+	defer t.op.Unlock()
+	if t.blocked() || a.publicBase == "" || !r.valid() || a.callerRevoked(c) {
+		return ownerBusy(id, true)
+	}
+	out, pe := a.browserCall(ctx, c, "browser_invite", r.params(page))
+	if pe != nil {
+		if lostTask(pe.Code) {
+			r.forget()
+		}
+		if pe.Outcome == outcomeUnknown {
+			r.forget()
+			a.queueInviteEnd()
+			a.flushInviteEnd()
+		}
+		return errorResult(id, true, pe)
+	}
+	if out["state"] != "waiting_for_owner" {
+		r.forget()
+		a.queueInviteEnd()
+		a.flushInviteEnd()
+		return refused(id, "bridge_bad_response", "Check browser status.")
+	}
+	result := a.requestTakeFor(id, c, r, page)
+	if r.pending.IsZero() {
+		r.forget()
+		a.queueInviteEnd()
+		a.flushInviteEnd()
+	}
+	return result
+}
+
+// An explicit click on the owner page suspends an existing task. A bare
+// status POST never suspends anything. Discover the client and the actual
+// origin on Android, never from the URL fragment or agent arguments.
+func (a *App) prepareBrowser(ctx context.Context, owner string) (any, string) {
+	t, b := &a.take, &a.browser
+	var code, key string
+	var generation uint64
+	if a.asOwner(owner, func() error {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		generation = t.generation
+		if t.blocked() || a.isPaused() {
+			code = "busy"
+			return nil
+		}
+		for k, p := range t.pending {
+			if p.browser {
+				key = k
+			}
+		}
+		b.mu.Lock()
+		if b.cleanup {
+			code = "busy"
+		}
+		b.mu.Unlock()
+		return nil
+	}) != nil {
+		return nil, "unauthorized"
+	}
+	if code != "" {
+		return nil, code
+	}
+	if key != "" {
+		return map[string]string{"request": key}, ""
+	}
+	st, pe := a.browserCall(ctx, rpcCaller{}, "browser_owner_status", nil)
+	if pe != nil {
+		return nil, pe.Code
+	}
+	if st["available"] != true {
+		return nil, "browser_unavailable"
+	}
+	state := optString(st, "state")
+	if state != "ready" && state != "owner_tabs" && state != "waiting_for_owner" {
+		return nil, "task_not_found"
+	}
+	page := optString(st, "page")
+	if tabs, _ := st["tabs"].([]any); page == "" && len(tabs) > 0 {
+		tab, _ := tabs[0].(map[string]any)
+		page = optString(tab, "label")
+	}
+	if !pageLabel.MatchString(page) {
+		return nil, "page_closed"
+	}
+	if state == "ready" {
+		if a.asOwner(owner, func() error { return nil }) != nil {
+			return nil, "unauthorized"
+		}
+		st, pe = a.browserCall(ctx, rpcCaller{}, "browser_owner_invite", map[string]any{"page": page})
+		if pe != nil {
+			if pe.Outcome == outcomeUnknown {
+				a.queueInviteEnd()
+				a.flushInviteEnd()
+			}
+			return nil, pe.Code
+		}
+	}
+	err := a.asOwner(owner, func() error {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.blocked() || generation != t.generation || a.isPaused() {
+			code = "disconnected"
+			return nil
+		}
+		profile, id := optString(st, "client_id"), optString(st, "task_id")
+		var c rpcCaller
+		if id != "" {
+			a.mu.Lock()
+			name := a.state.Clients[profile].ClientName
+			a.mu.Unlock()
+			c = rpcCaller{ClientID: profile, ClientName: name}
+		}
+		req := takeRequest{client: c, profile: profile, task: id, page: page, browser: true, generation: a.authGen.Load(), expiry: a.now().Add(takeRequestTTL)}
+		r := browserRun{browserTask: browserTask{client: profile, id: id, started: id != "", pending: req.expiry}}
+		if !r.updateTabs(st["tabs"], true) {
+			code = "bridge_bad_response"
+			return nil
+		}
+		if _, ok := r.tab(page); !ok {
+			code = "page_closed"
+			return nil
+		}
+		b.mu.Lock()
+		b.active = nil
+		b.task = r.browserTask
+		b.revision++
+		b.mu.Unlock()
+		key = randomB64(24)
+		if t.pending == nil {
+			t.pending = make(map[string]takeRequest)
+		}
+		t.pending[key] = req
+		time.AfterFunc(takeRequestTTL, a.expireInvitations)
+		return nil
+	})
+	if err != nil {
+		code = "unauthorized"
+	}
+	if code != "" {
+		a.queueInviteEnd()
+		a.flushInviteEnd()
+		return nil, code
+	}
+	return map[string]string{"request": key}, ""
+}
+
+func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[string]any, req takeRequest) (any, string) {
+	st, pe := a.browserCall(ctx, rpcCaller{}, "browser_owner_status", nil)
+	if a.asOwner(owner, func() error { return nil }) != nil {
+		return nil, "unauthorized"
+	}
+	if pe != nil {
+		if info["state"] == "disconnected" {
+			info["lost"] = true
+			return info, ""
+		}
+		return nil, pe.Code
+	}
+	if info["state"] == "pending" && (req.task != optString(st, "task_id") || req.profile != optString(st, "client_id")) {
+		return nil, "request_expired"
+	}
+	info["origin"] = optString(st, "origin")
+	if page := optString(st, "page"); page != "" {
+		info["page"] = page
+	}
+	info["lost"] = st["state"] == "idle"
+	return info, ""
+}
+
+func (a *App) disconnectBrowser(session string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	a.browserCall(ctx, rpcCaller{}, "browser_owner_disconnect", map[string]any{"session": session})
+}
+
+func browserInput(m takeMessage) (map[string]any, string) {
+	p := map[string]any{"session": m.Session, "page": m.Page, "document": m.Document, "seq": m.Seq, "kind": m.Kind}
+	switch m.Kind {
+	case "touch", "mouse":
+		if m.Phase != "down" && m.Phase != "move" && m.Phase != "up" && m.Phase != "cancel" {
+			return nil, "invalid_args"
+		}
+		p["phase"], p["x"], p["y"] = m.Phase, m.X, m.Y
+		if m.Kind == "touch" {
+			p["pointer"] = m.Pointer
+		}
+	case "wheel":
+		p["x"], p["y"], p["dx"], p["dy"] = m.X, m.Y, m.DX, m.DY
+	case "compose", "commit":
+		p["text"] = m.Text
+	case "finish_composing", "cancel_composing":
+	case "key":
+		p["key"] = m.Key
+	default:
+		return nil, "invalid_args"
+	}
+	return p, ""
+}
+
+func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, bound takeRequest) (*takeFrame, string) {
+	args := map[string]any{"session": m.Session}
+	var action string
+	switch op {
+	case "claim":
+		action = "begin"
+		if bound.page != "" {
+			args["page"] = bound.page
+		}
+	case "release":
+		action = "return"
+		if bound.task == "" || bound.client.ClientID == "" {
+			return nil, "no_agent"
+		}
+		if m.Page != bound.page || m.Page == "" {
+			return nil, "stale_input"
+		}
+		args["page"] = m.Page
+	case "end":
+		action = "end"
+		if m.Session == "" {
+			delete(args, "session")
+		}
+		args["allow_reuse"] = false
+	case "frame":
+		action = "frame"
+		args["after"], args["wait_ms"] = m.After, 100
+	case "input":
+		action = "input"
+		var code string
+		args, code = browserInput(m)
+		if code != "" {
+			return nil, code
+		}
+	case "tab":
+		action = "tab"
+		args["op"] = m.Op
+		if m.Op != "open" {
+			args["page"] = m.Page
+		}
+		switch m.Op {
+		case "select", "back", "reload", "close":
+		case "goto", "open":
+			args["url"] = m.URL
+			if m.Op == "open" && m.Mode != "" {
+				args["mode"] = m.Mode
+			}
+		case "resize":
+			args["mode"] = m.Mode
+		default:
+			return nil, "invalid_args"
+		}
+	default:
+		return nil, "invalid_args"
+	}
+	// Decode the sealed reply once. A frame can hold several MiB of pixels.
+	raw, err := a.callPhoneRPC(ctx, "browser_owner_"+action, args)
+	if err != nil {
+		if pe, ok := err.(*phoneError); ok && pe.Outcome != outcomeUnknown {
+			return nil, pe.Code
+		}
+		return nil, "unknown"
+	}
+	var result struct {
+		takeFrame
+		OK      bool   `json:"ok"`
+		Code    string `json:"error_code"`
+		Outcome string `json:"outcome"`
+		Client  string `json:"client_id"`
+		Task    string `json:"task_id"`
+		State   string `json:"state"`
+		Locked  *bool  `json:"locked"`
+	}
+	if json.Unmarshal(raw, &result) != nil || result.Outcome == outcomeUnknown {
+		return nil, "unknown"
+	}
+	if result.Code != "" {
+		return nil, result.Code
+	}
+	if !result.OK || op == "input" && result.Outcome != outcomeSent {
+		return nil, "unknown"
+	}
+	frame := result.takeFrame
+	if op != "input" && (frame.Tabs == nil || len(*frame.Tabs) > 3) {
+		return nil, "bridge_bad_response"
+	}
+	if op == "end" && result.State != "idle" {
+		return nil, "bridge_bad_response"
+	}
+	if op == "frame" && !frame.Unchanged {
+		if frame.ID <= m.After || !pageLabel.MatchString(frame.Page) || frame.Document == 0 || frame.Image == "" || frame.Width <= 0 || frame.Height <= 0 || (frame.Mime != "image/jpeg" && frame.Mime != "image/png") {
+			return nil, "screenshot_failed"
+		}
+		frame.ScreenshotID = strconv.FormatUint(frame.ID, 10)
+	}
+	if op == "claim" && (result.State != "owner_active" || result.Locked == nil || !*result.Locked) {
+		a.disconnectBrowser(m.Session)
+		return nil, "bridge_bad_response"
+	}
+	if op == "claim" && (bound.task != "" && (bound.task != result.Task || bound.profile != result.Client) || frame.Origin != m.Origin) {
+		a.disconnectBrowser(m.Session)
+		return nil, "page_changed"
+	}
+	if op == "release" {
+		if result.State != "ready" || result.Task != bound.task || result.Client != bound.profile || result.Locked == nil || *result.Locked {
+			return nil, "task_lost"
+		}
+		frame.Page = m.Page // Android clears the viewed page on return.
+	}
+	return &frame, ""
+}

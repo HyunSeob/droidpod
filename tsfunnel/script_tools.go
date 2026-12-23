@@ -246,11 +246,8 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 	if name != "" {
 		var ok bool
 		saved, ok = a.scripts.get(name)
-		if !ok {
+		if !ok || !storedGrants(c.Scope).permits(saved.target(), false) {
 			return refused(id, "script_not_found", "No saved script with that name.")
-		}
-		if !storedGrants(c.Scope).permits(saved.target(), false) {
-			return denied(id)
 		}
 		noteFrom(ctx).script = saved.Name
 		if saved.APIVersion != scriptAPIVersion {
@@ -320,6 +317,9 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 		if req.Reason != "" && !a.approvalUsable(approval, req) {
 			return blocked()
 		}
+		if d.Target != "phone" {
+			a.expireInvitations()
+		}
 		var task *browserRun
 		var issue *phoneError
 		reserve := func() bool {
@@ -356,10 +356,10 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 		if failure := a.checkAccess(ctx, id, c); failure != nil {
 			return failure
 		}
-		if d.Target == "both" {
+		if task != nil {
 			// Availability is a non-starting check. Do not send the first phone
 			// input or spend approval if the other target cannot be reserved.
-			if pe := a.browserReady(ctx, c, task, false); pe != nil {
+			if pe := a.browserReady(ctx, c, task); pe != nil {
 				return errorResult(id, true, pe)
 			}
 			if failure := a.checkAccess(ctx, id, c); failure != nil {
@@ -382,6 +382,17 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 		}
 		result := a.runScript(ctx, scriptOptions{Checked: &script, Caller: c, Control: g.phoneControl, LeaseTTLMs: ttl.Milliseconds(), Task: task, Admission: admitted, Timeout: timeout})
 		if task != nil && task.valid() {
+			// A lost first receipt does not mean Android failed to create a task.
+			// Recover its id without repeating the navigation. If this read also
+			// fails the next status call will reconcile against Android again.
+			if task.opening && !task.started && result["outcome"] == outcomeUnknown && !a.take.blocked() && a.checkAccess(ctx, id, c) == nil {
+				probe, cancel := context.WithTimeout(ctx, 2*time.Second)
+				st, pe := a.browserCall(probe, c, "browser_status", nil)
+				cancel()
+				if pe == nil && profileIssue(st) == nil && task.valid() {
+					task.observe(st["task"])
+				}
+			}
 			task.addSummary(result)
 		}
 		if name != "" {
@@ -429,8 +440,14 @@ func (a *App) toolScripts(ctx context.Context, id any, args map[string]any, c rp
 		}
 		return scriptToolResult(id, map[string]any{"scripts": visible, "policy": pol.Policy, "effective_policy": pol.EffectivePolicy})
 	}
+	if action == "save" && !g.permits(optString(args, "target"), true) {
+		return denied(id)
+	}
 	prev, exists := a.scripts.get(name)
 	if exists {
+		if !g.permits(prev.target(), false) {
+			return refused(id, "script_not_found", "No saved script with that name.")
+		}
 		if !g.permits(prev.target(), action != "get") {
 			return denied(id)
 		}
@@ -464,9 +481,6 @@ func (a *App) toolScripts(ctx context.Context, id any, args map[string]any, c rp
 			return scriptArgError(id, err.Error())
 		}
 		d = scriptDefinition{scriptAPIVersion, optString(args, "target"), contract}
-		if !g.permits(d.Target, true) {
-			return denied(id)
-		}
 		req.Kind = approvalSaveScript
 		req.Code = args["code"].(string)
 		req.Description = scriptDescription(optString(args, "description"), req.Code)

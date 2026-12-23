@@ -107,15 +107,17 @@ func (s *leaseSnapshot) toMap() map[string]any {
 // tool in the meantime is rejected immediately with busy rather than
 // interleaved or queued.
 type screenLease struct {
-	mu         sync.Mutex
-	now        func() time.Time
-	ownerID    string
-	ownerName  string
-	inFlight   int
-	activeTool string
-	expiresAt  time.Time
-	hasControl bool
-	acquired   uint64 // counts acquire calls that got the lease
+	mu           sync.Mutex
+	now          func() time.Time
+	ownerID      string
+	ownerName    string
+	inFlight     int
+	activeTool   string
+	expiresAt    time.Time
+	hasControl   bool
+	epoch        uint64 // invalidate completions across clear, even for the same owner
+	reservations map[uint64]string
+	acquired     uint64 // counts acquire calls that got the lease
 }
 
 func newScreenLease(now func() time.Time) *screenLease {
@@ -129,6 +131,8 @@ func (l *screenLease) expireIfIdleLocked(now time.Time) {
 }
 
 func (l *screenLease) resetLocked() {
+	l.epoch++
+	l.reservations = nil
 	l.ownerID = ""
 	l.ownerName = ""
 	l.inFlight = 0
@@ -192,63 +196,41 @@ func (l *screenLease) reserve(caller rpcCaller, tool string, use screenUse, next
 	if next != nil && !next() {
 		return nil, 0, nil
 	}
-	previousOwner, previousControl, previousTool := l.ownerID, l.hasControl, l.activeTool
-	l.ownerID = caller.ClientID
-	l.ownerName = caller.displayName()
+	l.ownerID, l.ownerName = caller.ClientID, caller.displayName()
 	l.inFlight++
 	l.acquired++
+	id, epoch := l.acquired, l.epoch
+	if l.reservations == nil {
+		l.reservations = make(map[uint64]string)
+	}
+	l.reservations[id] = tool
 	l.activeTool = tool
-	if use == screenControl {
-		l.hasControl = true
-	}
-	ttl := l.ttlForLocked(use)
-
-	var once sync.Once
-	generation := l.acquired
+	// Reservations exclude other clients immediately. Only successful
+	// admissions confer a control lease or extend an existing deadline.
 	return func(committed bool) {
-		once.Do(func() {
-			if !committed {
-				// Roll back a provisional reservation only if a later call has not
-				// superseded it. Never clear a pre-existing lease on a failed admission.
-				l.mu.Lock()
-				if l.acquired == generation && l.ownerID == caller.ClientID {
-					if previousOwner == "" {
-						l.resetLocked()
-					} else {
-						l.inFlight--
-						l.hasControl = previousControl
-						l.activeTool = previousTool
-						if l.inFlight == 0 {
-							l.activeTool = ""
-						}
-					}
-					l.mu.Unlock()
-					return
-				}
-				l.mu.Unlock()
-			}
-			l.finish(caller.ClientID, use)
-		})
-	}, ttl, nil
-}
-
-func (l *screenLease) finish(clientID string, use screenUse) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	if l.ownerID != clientID {
-		return
-	}
-	if l.inFlight > 0 {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if _, ok := l.reservations[id]; !ok || epoch != l.epoch {
+			return
+		}
+		delete(l.reservations, id)
 		l.inFlight--
-	}
-	if l.inFlight == 0 {
 		l.activeTool = ""
-	}
-	nextExpiry := l.now().Add(l.ttlForLocked(use))
-	if nextExpiry.After(l.expiresAt) {
-		l.expiresAt = nextExpiry
-	}
+		var latest uint64
+		for k, t := range l.reservations {
+			if k > latest {
+				latest, l.activeTool = k, t
+			}
+		}
+		now := l.now()
+		if committed {
+			l.hasControl = l.hasControl || use == screenControl
+			if expiry := now.Add(l.ttlForLocked(use)); expiry.After(l.expiresAt) {
+				l.expiresAt = expiry
+			}
+		}
+		l.expireIfIdleLocked(now)
+	}, l.ttlForLocked(use), nil
 }
 
 // Why a release gave nothing up.
@@ -277,11 +259,11 @@ func (l *screenLease) beginRelease(clientID, tool string) (finish func(agreed bo
 	}
 	l.inFlight++
 	l.activeTool = tool
-	acquired := l.acquired
+	acquired, epoch := l.acquired, l.epoch
 	return func(agreed bool) bool {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		if l.ownerID != clientID {
+		if l.ownerID != clientID || epoch != l.epoch {
 			return true // revoked meanwhile
 		}
 		l.inFlight--

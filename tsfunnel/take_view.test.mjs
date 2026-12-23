@@ -26,7 +26,7 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
   const blobs = [], revoked = [], draws = [];
   for (const [, id] of read('assets/take.html').matchAll(/id="(\w+)"/g)) {
     el[id] = {
-      style: {}, classList: {toggle() {}, add() {}}, setAttribute(key, value) { this[key] = value; }, focus() {},
+      replaceChildren(...children) { this.children = children; }, style: {}, classList: {toggle() {}, add() {}}, setAttribute(key, value) { this[key] = value; }, focus() {},
       removeAttribute(k) { delete this[k]; }, setPointerCapture() {},
       getBoundingClientRect: () => ({left: 50, top: 0, right: 350, bottom: 600, width: 300, height: 600}),
       clientWidth: 400, clientHeight: 600, offsetWidth: 300, offsetHeight: 600,
@@ -53,11 +53,13 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
   }
   const fetch = async (path, opts) => {
     const op = path.split('/').pop();
-    calls.push({op, ...JSON.parse(opts.body)});
+    const payload = JSON.parse(opts.body);
+    if (op === 'tab') { payload.tabOp = payload.op; delete payload.op; }
+    calls.push({op, ...payload});
     if (op === 'stream') {
       const body = new ReadableStream({start(c) { controller = c; }});
       opts.signal.addEventListener('abort', () => controller.close());
-      push({...frame, seq:0});
+      push({...api.frame, seq:0});
       const headers = new Headers({'Content-Type':api.binary ? 'application/octet-stream' : 'application/x-ndjson'});
       return {ok:true, body, headers};
     }
@@ -819,5 +821,155 @@ test('a managed tab has its own consent, controls and return warning', async () 
   assert.equal(el.recents.hidden, true);
   await claim();
   assert.match(el.check.textContent, /signed-in pages/);
-  assert.deepEqual(calls.find(c => c.op === 'claim'), {op: 'claim', request: 'invitation'});
+  assert.deepEqual(calls.find(c => c.op === 'claim'), {op: 'claim', request: 'invitation', target:'browser'});
+});
+
+const webFrame = {...frame, id:1, screenshot_id:'1', page:'p1', document:9, origin:'https://shop.example.org',
+  tabs:[{label:'p1'}, {label:'p2'}], version:0, seq:0};
+function browserViewer(extra = {}) {
+  return viewer('#web', {frame:webFrame, status:{state:'pending', target:'browser', page:'p1',
+    origin:webFrame.origin, client:'Pickle'}, claim:{target:'browser', session:'web', client:'Pickle'}, ...extra});
+}
+
+test('browser consent, changing origin, tabs and explicit return of the selected page', async () => {
+  const {claim, el, calls, push, api} = await browserViewer();
+  assert.equal(el.site.textContent, webFrame.origin);
+  assert.match(el.privacy.textContent, /signed-in pages/);
+  assert.equal(el.client.textContent, 'Pickle');
+  assert.deepEqual(calls.map(c => c.op), ['status']);
+  await claim();
+  assert.equal(calls[1].origin, webFrame.origin);
+  assert.equal(el.browserBar.hidden, false);
+  assert.equal(el.origin.textContent, webFrame.origin);
+  assert.equal(el.giveBack.textContent, 'Return control to Pickle');
+  assert.ok(el.home.hidden && el.back.hidden && el.recents.hidden && el.release.hidden);
+  assert.equal(el.tabs.children.length, 2);
+  push({...webFrame, id:2, origin:'https://sign.example.org', document:10});
+  await flush();
+  assert.equal(el.origin.textContent, 'https://sign.example.org');
+  el.tabs.value = 'p2';
+  api.tab = {...webFrame, page:'p2', version:1};
+  await el.tabs.onchange();
+  assert.deepEqual(calls.at(-1), {op:'tab', session:'web', tabOp:'select', page:'p2'});
+  push({...webFrame, id:3, page:'p2', version:1, document:11});
+  push({...webFrame, id:2, version:0});
+  await flush();
+  assert.equal(el.tabs.value, 'p2');
+  el.giveBack.onclick();
+  await el.return.onclick();
+  assert.deepEqual(calls.at(-1), {op:'release',session:'web',page:'p2'});
+  assert.equal(el.screen.hidden, true);
+});
+
+test('browser Korean composition commits once and never sends phone replacement text', async () => {
+  const {claim, el, calls, events} = await browserViewer();
+  await claim();
+  const d = el.draft;
+  d.oncompositionstart();
+  d.oncompositionupdate({data:'ㅎ'});
+  d.oncompositionupdate({data:'한'});
+  d.oninput({data:'한',isComposing:true});
+  d.oncompositionend({data:'한'});
+  d.oninput({data:'한'});
+  await flush();
+  d.oncompositionstart();
+  d.oncompositionupdate({data:'ㄱ'});
+  d.oncompositionend({data:''});
+  await flush();
+  d.oncompositionstart();
+  d.oncompositionupdate({data:'글'});
+  d.onblur();
+  await flush();
+  events.keydown({key:'Enter', preventDefault(){}});
+  await flush();
+  const inputs = calls.filter(c => c.op === 'input');
+  assert.deepEqual(inputs.map(m => m.kind), ['compose','compose','commit','compose','cancel_composing','compose','finish_composing','key']);
+  assert.equal(inputs[2].text, '한');
+  assert.equal(inputs.at(-1).key, 'enter');
+  assert.ok(inputs.every((m,i) => m.session === 'web' && m.page === 'p1' && m.document === 9 && m.seq === i+1 && !m.action));
+});
+
+test('browser zoom preserves viewport and maps touches, mouse and wheel to CSS pixels', async () => {
+  const {claim, el, calls} = await browserViewer();
+  await claim();
+  el.zoom.onclick();
+  assert.match(el.screen.style.transform, /scale\(2\)/);
+  el.screen.getBoundingClientRect = () => ({left:-100,top:-300,width:600,height:1200,right:500,bottom:900});
+  for (const pointerType of ['touch','mouse']) {
+    const e = {...event(200,300),pointerType};
+    el.stage.onpointerdown(e);
+    el.stage.onpointermove(e);
+    el.stage.onpointerup(e);
+    await flush();
+  }
+  el.stage.onwheel({...event(200,300),deltaX:0,deltaY:10,preventDefault(){}});
+  await flush();
+  const inputs = calls.filter(c => c.op === 'input');
+  assert.deepEqual(inputs.map(c => c.kind), ['touch','touch','touch','mouse','mouse','mouse','wheel']);
+  assert.equal(inputs.at(-1).dy, 15);
+  assert.ok(inputs.every(c => c.x === 450 && c.y === 900));
+  assert.ok(!calls.some(c => c.op === 'resize'));
+});
+
+test('browser disconnect discards queued input, reconnect is explicit and end never returns', async () => {
+  const {claim, el, events, api, calls, tap} = await browserViewer();
+  await claim();
+  let done;
+  api.input = new Promise(resolve => {done = resolve;});
+  tap();
+  events.offline();
+  done({ok:true});
+  await flush();
+  assert.equal(el.screen.hidden, true);
+  assert.equal(calls.filter(c => c.op === 'input').length, 1);
+  assert.equal(calls.at(-1).op, 'disconnect');
+  api.status.state = 'disconnected';
+  await el.retry.onclick();
+  assert.equal(el.claim.textContent, 'Reconnect');
+  assert.equal(el.recover.hidden, false);
+  assert.equal(calls.filter(c => c.op === 'claim').length, 1);
+  api.claim.session = 'next';
+  await claim();
+  el.endTask.onclick();
+  assert.match(el.check.textContent,/lock this profile/);
+  await el.return.onclick();
+  assert.deepEqual(calls.at(-1), {op:'end',session:'next'});
+  assert.ok(!calls.some(c => c.op === 'release'));
+});
+
+test('owner starts from the direct page and can end a lost hold without claiming', async () => {
+  const {el, calls, api} = await viewer('', {status:{state:'idle'}, browser:{request:'new'}});
+  assert.equal(el.chooseBrowser.hidden,false);
+  api.status = {state:'pending',target:'browser',page:'p1',origin:webFrame.origin,client:'Pickle'};
+  await el.chooseBrowser.onclick();
+  assert.deepEqual(calls.at(-1), {op:'status',request:'new'});
+  assert.equal(el.site.textContent,webFrame.origin);
+  api.status = {state:'disconnected',target:'browser',lost:true};
+  await el.retry.onclick();
+  assert.equal(el.claim.hidden,true);
+  el.recover.onclick();
+  await el.return.onclick();
+  assert.deepEqual(calls.at(-1), {op:'end',request:'new'});
+  assert.ok(!calls.some(c => c.op === 'claim'));
+});
+
+test('browser drops superseded frames and stops queued input on stale_input', async () => {
+  const {claim, push, api, el, calls, tap} = await browserViewer({binary:true});
+  await claim();
+  let complete;
+  api.decoding = new Promise(r => { complete = r; });
+  push({...webFrame, id:2, origin:'https://old.example.org'});
+  await flush();
+  push({...webFrame,id:3,origin:'https://middle.example.org'});
+  push({...webFrame,id:4,origin:'https://new.example.org'});
+  await flush();
+  complete();
+  await flush();
+  assert.equal(el.origin.textContent,'https://new.example.org');
+  api.input = {error:'stale_input'};
+  tap();
+  await flush();
+  assert.equal(calls.filter(c => c.op === 'input').length,1);
+  assert.match(el.warning.textContent,/page changed/);
+  assert.equal(el.viewer.hidden,false);
 });

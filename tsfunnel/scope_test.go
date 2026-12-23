@@ -311,12 +311,20 @@ func TestV1BrowserOAuth(t *testing.T) {
 			t.Errorf("legacy grant %q produced %q", raw, scope)
 		}
 	}
-	_, clock, s := newTestApp(t)
+	a, clock, s := newTestApp(t)
+	bridge := newBridgeApp(t, func(req bridgeRequest) any {
+		if req.Action != "browser_authorize" || req.CallerID != "" || len(req.Params) != 1 {
+			t.Error(req)
+		}
+		return map[string]any{"ok": true, "client_id": req.Params["client_id"], "locked": false}
+	})
+	a.localRPCURL = bridge.localRPCURL
 	client := deviceClient(t, s, "none")
 	deviceRequest(t, s, url.Values{"client_id": {client.ClientID}, "scope": {browserRead + " browser:admin"}}, 400)
+	deviceRequest(t, s, url.Values{"client_id": {client.ClientID}, "scope": {browserRead}}, 400)
 	poll, form := deviceRequest(t, s, url.Values{"client_id": {client.ClientID}, "scope": {browserControl}}, 200)
 	page := verifyDevice(t, s, form, false, 200)
-	if !strings.Contains(page, "reuse signed-in website sessions") || !strings.Contains(page, browserFull) || strings.Contains(page, scopeRead) {
+	if strings.Contains(page, `value="browser:read"`) || !strings.Contains(page, "reuse signed-in website sessions") || !strings.Contains(page, browserFull) || strings.Contains(page, scopeRead) {
 		t.Fatal("browser consent does not identify the requested grant")
 	}
 	form.Set("pairing_code", testCode)

@@ -20,6 +20,7 @@ const (
 // RFC 8628. Only the client sees the device code. The browser can
 // approve a request by user code but cannot collect its tokens.
 type deviceGrant struct {
+	deciding                  bool
 	clientID, scope, userCode string
 	expires, nextPoll         time.Time
 	interval                  time.Duration
@@ -52,7 +53,7 @@ func (a *App) handleDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	id, secret, sent := clientCredentials(r, form)
 	g, valid := parseScopes(form.Get("scope"))
-	if !valid {
+	if !valid || g.browser && !g.browserControl {
 		oauthError(w, 400, "invalid_scope", "")
 		return
 	}
@@ -181,10 +182,30 @@ func (a *App) handleVerify(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Serialize decisions for the same device code while granting the profile.
+	if !deny && storedGrants(d.Scope).browser {
+		a.mu.Lock()
+		pending := a.devices[key]
+		if pending == nil || pending.approved || pending.denied || pending.deciding || !a.now().Before(pending.expires) {
+			a.mu.Unlock()
+			invalid()
+			return
+		}
+		pending.deciding = true
+		a.mu.Unlock()
+		granted, _ := resolveGrantedScope(d.Scope, chosenScope)
+		if !a.grantBrowser(r.Context(), gen, d.ClientID, granted) {
+			a.mu.Lock()
+			pending.deciding = false
+			a.mu.Unlock()
+			renderConsent(w, 409, cat, consentData{Fatal: true, Error: cat.T("browser_grant_failed")})
+			return
+		}
+	}
 	// The phone RPC can overlap expiry, revocation or another decision.
 	a.mu.Lock()
 	g := a.devices[key]
-	if g == nil || g.approved || g.denied || !a.now().Before(g.expires) || a.isPaused() {
+	if g == nil || g.approved || g.denied || deny && g.deciding || !a.now().Before(g.expires) || a.isPaused() {
 		a.mu.Unlock()
 		invalid()
 		return

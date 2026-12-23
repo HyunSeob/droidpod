@@ -26,7 +26,7 @@ A phone workflow passes a synchronous TypeScript body to `run`.
 
 ## Browser tasks
 
-Request `browser:read` or `browser:control` explicitly during pairing. Check `status.browser.available` before starting. A phone-only installation can report `browser_unavailable`. A browser grant gives access to a client-bound profile, including its signed-in sites. Neither target implies access to the other.
+Request `browser:control` explicitly during pairing. Check `status.browser.available` before starting. A phone-only installation can report `browser_unavailable`. A browser grant gives access to a client-bound profile, including its signed-in sites. Neither target implies access to the other.
 
 Start a task with `run` using `target:"browser"` and `return browser.open(args.url).snapshot()`. Pass a URL in `args`. The result includes an opaque `task_id`. Reuse that ID in each continuation. Reacquire the page from its label in the task summary. This example assumes the first page is `p1` and its latest snapshot contains `@21`.
 
@@ -39,7 +39,9 @@ return page.snapshot()
 
 Use `browser.tabs()` to find delayed popups. A label continues to identify the same tab across navigation. Use a current ref, `{role,name}` or `{css}`. On `stale_ref` or `ambiguous_selector` observe again and pick a unique target. Browser screenshots are display-only. No page input accepts screenshot coordinates. Browser-only work leaves the phone free. A mixed run reserves the phone and browser before executing.
 
-A lost task requires a new start. Never replay an uncertain input. Release a finished browser task with `target:"browser"` and `task_id`. Release preserves signed-in site data and leaves owner-opened tabs to the owner. Uploads and downloads in the managed browser are unavailable.
+Choose desktop (1440 × 900, the default) or mobile (390 × 844) with the `mode` option to `browser.open`. Change the preset with `page.resize("mobile")` and take a fresh snapshot. Use `page.scroll("down", {target:"@21"})` for a scrollable element or omit the options for the viewport. `page.wait` defaults to visible and 10 seconds. Set `timeout_ms` from 0 to 30000. Localhost, loopback, link-local, unspecified addresses and DroidPod's own host are blocked. Private LAN sites are allowed.
+
+If the first open has an unknown outcome, check `status` for a recovered task ID before deciding what to do. A lost task requires a new start. Never replay an uncertain input. Release a finished browser task with `target:"browser"` and `task_id`. Release preserves signed-in site data and leaves owner-opened tabs to the owner. Uploads and downloads in the managed browser are unavailable.
 
 ## Owner handoff
 
@@ -56,6 +58,10 @@ control, read a fresh screen before proceeding. Return restores existing grants
 and restores the requesting client's short phone lease for a phone handoff.
 A browser invitation suspends that task while leaving the phone available. After
 return, check `status` for the surviving page and take a fresh snapshot before input.
+If that page closed, snapshot a remaining tab. Declining an invitation or letting it expire ends the agent task.
+After **End task**, `profile_locked` requires fresh owner authorization or a profile clear.
+For `profile_in_use`, the owner must clear site data before switching clients.
+For `browser_not_authorized`, ask the owner to pair this client with browser control.
 
 ## Accessibility connection
 

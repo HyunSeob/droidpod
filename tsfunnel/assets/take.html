@@ -29,8 +29,12 @@
   <div id="ready" hidden>
     <div id="start">
       <div id="request" hidden><span>{{.T "label_client"}}</span> <bdi id="client"></bdi></div>
+      <bdi id="site" dir="ltr" hidden></bdi>
       <p id="privacy">{{.T "take_privacy"}}</p>
       <button id="claim" class="primary">{{.T "take_claim"}}</button>
+      <button id="chooseBrowser" hidden>{{.T "take_browser_choose"}}</button>
+      <button id="decline" hidden>{{.T "take_browser_decline"}}</button>
+      <button id="recover" hidden>{{.T "take_browser_end"}}</button>
     </div>
     <details id="setup"><summary id="setupTitle">{{.T "take_setup"}}</summary>
       <p>{{.T "take_pc"}}</p>
@@ -41,6 +45,23 @@
   <a id="direct" href="/take" hidden>{{.T "take_direct"}}</a>
 </main>
 <main id="viewer" hidden>
+  <div id="browserBar" hidden>
+    <div class="identity"><bdi id="origin" dir="ltr"></bdi><span id="connection" role="status"></span></div>
+    <div class="decisions">
+      <button id="giveBack"></button>
+      <button id="endTask">{{.T "take_browser_end"}}</button>
+    </div>
+    <div class="tabs">
+      <button id="webBack">{{.T "take_back"}}</button>
+      <button id="reload">{{.T "take_browser_reload"}}</button>
+      <select id="tabs" aria-label="{{.T "take_browser_tabs"}}"></select>
+      <button id="newTab">{{.T "take_browser_open"}}</button>
+    </div>
+    <form id="openTab" hidden autocomplete="off">
+      <input type="url" required id="address" inputmode="url" placeholder="https://" aria-label="{{.T "take_browser_address"}}">
+      <button type="submit">{{.T "take_browser_open"}}</button>
+    </form>
+  </div>
   <div id="area">
     <div id="workspace">
       <div id="stage">
@@ -60,7 +81,7 @@
           <span id="releaseLabel"></span>
         </button>
         <div id="nav">
-          <button data-action="back" aria-label="{{.T "take_back"}}" title="{{.T "take_back"}}"><svg viewBox="0 0 24 24"><path d="M18 4 5 12l13 8Z"/></svg></button>
+          <button id="back" data-action="back" aria-label="{{.T "take_back"}}" title="{{.T "take_back"}}"><svg viewBox="0 0 24 24"><path d="M18 4 5 12l13 8Z"/></svg></button>
           <button id="home" data-action="home" aria-label="{{.T "take_home"}}" title="{{.T "take_home"}}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg></button>
           <button id="recents" data-action="recents" aria-label="{{.T "take_recents"}}" title="{{.T "take_recents"}}"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>
           <button id="zoom" aria-label="{{.T "take_zoom"}}" title="{{.T "take_zoom"}}">1×</button>

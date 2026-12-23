@@ -1,7 +1,8 @@
 const $ = id => document.getElementById(id);
 const labels = JSON.parse(document.body.dataset.labels);
 const setupOnly = location.hash === '#setup';
-const request = setupOnly ? '' : location.hash.slice(1);
+let consent, decision;
+let request = setupOnly ? '' : location.hash.slice(1);
 let live = null;
 let visibilityEpoch = 0;
 
@@ -40,6 +41,9 @@ function gateError(err) {
     case 'unauthorized': return gate('login', '');
     case 'server_paused': return gate('retry', labels.err_paused, true);
     case 'request_expired': return gate('direct', labels.take_expired, true);
+    case 'browser_unavailable': case 'task_not_found': case 'page_closed':
+      return gate('retry', labels.take_browser_missing, true);
+    case 'page_changed': return gate('retry', labels.take_browser_stale, true);
     case 'busy': return gate('retry', labels.take_busy, true);
     default: return gate('retry', labels.take_offline, true);
   }
@@ -53,8 +57,16 @@ async function status() {
     if (info.state === 'active') throw new Error('busy');
     const reconnect = info.state === 'disconnected';
     const browser = info.target === 'browser';
-    const target = browser ? 'DroidPod Browser · ' + info.page : labels.take_screen;
-    $('privacy').textContent = browser ? labels.take_browser_privacy.replace('%s', () => target) : labels.take_privacy;
+    consent = info;
+    const target = browser ? 'DroidPod Browser' + (info.page ? ' · ' + info.page : '') : labels.take_screen;
+    $('site').hidden = !browser;
+    $('site').textContent = info.origin || labels.take_browser_no_origin;
+    $('chooseBrowser').hidden = info.state !== 'idle' || browser;
+    $('recover').hidden = !browser || !reconnect;
+    $('decline').hidden = !browser || reconnect;
+    $('claim').hidden = browser && !!info.lost;
+    $('back').hidden = $('send').hidden = browser;
+    $('privacy').textContent = browser ? labels.take_browser_privacy.replace('%s', () => target) + (info.client ? ' ' + labels.take_browser_confirm : '') : labels.take_privacy;
     $('home').hidden = $('recents').hidden = browser;
     $('screen').setAttribute('aria-label', target);
     $('textPrompt').textContent = browser ? labels.take_browser_text : labels.take_text;
@@ -63,7 +75,7 @@ async function status() {
     $('client').textContent = info.client || '';
     $('claim').textContent = reconnect ? labels.take_reconnect : labels.take_claim;
     $('setup').open = setupOnly;
-    gate('ready', reconnect ? labels.take_check : '');
+    gate('ready', info.lost ? labels.take_browser_missing : reconnect ? labels.take_check : '');
     if (setupOnly) {
       $('direct').hidden = false;
       $('start').hidden = true;
@@ -145,6 +157,7 @@ async function authenticate(op) {
 }
 
 function setEditor(open) {
+  if (!open && composing && live?.browser && !live.ending) finishComposition('finish_composing');
   $('editor').hidden = !open;
   fitEditor();
   $('keyboard').setAttribute('aria-expanded', String(open));
@@ -181,6 +194,10 @@ function clearScreen(v = live) {
 function stop(v) {
   if (live !== v) return;
   live = null;
+  v.queue = [];
+  $('address').value = '';
+  $('openTab').hidden = true;
+  $('origin').textContent = '';
   v.controller.abort();
   closePeer(v);
   clearTimeout(v.timer);
@@ -201,15 +218,23 @@ async function claim() {
   const epoch = visibilityEpoch;
   gate('', labels.take_connecting);
   try {
-    const {session, client, stun} = await post('api/claim', {request});
-    live = {session, stun, seq: 0, controller: new AbortController(), sending: 0, frame: null, path: 0};
+    const {session, client, stun, target} = await post('api/claim', {request, target:consent?.target, origin:consent?.origin});
+    const browser = target === 'browser' || consent?.target === 'browser';
+    live = {session, stun, browser, queue: [], version:0, seq: 0, controller: new AbortController(), sending: 0, frame: null, path: 0};
     resetFrames(live);
     if (document.hidden || epoch !== visibilityEpoch) return disconnect(live, labels.take_check);
     $('gate').hidden = true;
     $('viewer').hidden = false;
     $('warning').hidden = true;
     $('release').disabled = false;
+    $('browserBar').hidden = !browser;
+    $('release').hidden = browser;
+    $('giveBack').hidden = !client;
+    $('openTab').hidden = true;
+    $('origin').textContent = consent?.origin || labels.take_browser_no_origin;
+    $('connection').textContent = labels.take_connecting;
     const action = client ? labels.take_return.replace('%s', () => client) : labels.take_end;
+    $('giveBack').textContent = action;
     $('releaseLabel').textContent = client ? labels.take_return_short : labels.take_end_short;
     $('release').setAttribute('aria-label', action);
     $('release').title = $('return').textContent = action;
@@ -222,6 +247,17 @@ async function claim() {
 }
 
 async function release() {
+  if (decision === 'recover' || decision === 'decline') {
+    $('confirm').close();
+    gate('', labels.take_connecting);
+    try {
+      await post('api/' + (decision === 'recover' ? 'end' : 'decline'), {request});
+      history.replaceState(null, '', '/take');
+      request = '';
+      gate('direct', decision === 'recover' ? labels.take_browser_ended : labels.take_browser_declined);
+    } catch (err) { gateError(err); }
+    return;
+  }
   const v = live;
   if (!v || v.sending) return;
   v.ending = true;
@@ -234,11 +270,13 @@ async function release() {
   if ($('confirm').open) $('confirm').close();
   gate('', labels.take_connecting);
   try {
-    await post('api/release', {session: v.session});
+    await post(decision === 'end' ? 'api/end' : 'api/release',
+      {session: v.session, page: decision === 'end' ? undefined : v.page});
     if (live !== v) return;
     stop(v);
     history.replaceState(null, '', '/take');
-    gate('direct', labels.take_ended);
+    request = '';
+    gate('direct', decision === 'end' ? labels.take_browser_ended : labels.take_ended);
   } catch {
     if (live !== v) return;
     stop(v);
@@ -255,6 +293,13 @@ function warn(text) {
 function controls() {
   const ready = live && live.frame && !live.sending && !live.tapOnly;
   document.querySelectorAll('[data-action], #keyboard, #zoom, #send').forEach(b => b.disabled = !ready);
+  if (live?.browser) {
+    $('giveBack').disabled = !ready;
+    $('endTask').disabled = !!live.sending;
+    $('tabs').disabled = $('webBack').disabled = $('reload').disabled = !ready;
+    $('newTab').disabled = live.sending || live.tabCount >= 3;
+    $('zoom').disabled = $('keyboard').disabled = !live.frame;
+  }
   $('release').disabled = !!live?.sending;
   $('return').disabled = !!live?.sending;
 }
@@ -496,6 +541,18 @@ function receive(v, frame) {
     controls();
     return;
   }
+  if (v.browser) {
+    if ((frame.version ?? 0) < v.version) return;
+    if (v.changing) { if (!frame.unchanged) v.next = frame; return; }
+    if (frame.unchanged) {
+      if (v.frame) showTabs(v, frame.tabs);
+      return;
+    }
+    if (!Number.isSafeInteger(frame.id) || !frame.page || !Number.isSafeInteger(frame.document)) throw new Error('invalid_frame');
+    // Browser pictures are independent. Keep at most one outstanding
+    // decode and the newest replacement, without accumulating pixels.
+    if (v.render.pending) { v.render.next = frame; return; }
+  }
   const render = v.render;
   if (++render.pending > 8) throw new Error('invalid_frame');
   render.tail = render.tail.then(async () => {
@@ -503,6 +560,11 @@ function receive(v, frame) {
     await showFrame(v, frame, render);
     if (render !== v.render || live !== v || v.ending) return;
     render.pending--;
+    if (render.next) {
+      const next = render.next;
+      render.next = null;
+      return receive(v, next);
+    }
     if (path === 1) {
       v.peer.ready = true;
     } else if (!path && !v.attempted) {
@@ -559,14 +621,16 @@ async function showFrame(v, frame, render) {
   if (!frame.unchanged) {
     const image = new Image();
     try {
-      if (v.binary) render.url = URL.createObjectURL(new Blob([frame.jpeg], {type:'image/jpeg'}));
-      image.src = render.url || 'data:image/jpeg;base64,' + frame.base64;
+      const type = frame.mime_type === 'image/png' ? 'image/png' : 'image/jpeg';
+      if (v.binary) render.url = URL.createObjectURL(new Blob([frame.jpeg], {type}));
+      image.src = render.url || 'data:' + type + ';base64,' + frame.base64;
       await image.decode();
     } finally {
       if (render.url && render === v.render) URL.revokeObjectURL(render.url);
       render.url = null;
     }
     if (live !== v || v.ending || render !== v.render) return;
+    if (v.browser && v.frame && render.next && performance.now() - v.painted < 200) return;
     if (image.naturalWidth !== cols || image.naturalHeight !== (rows || h)) {
       throw new Error('invalid_frame');
     }
@@ -578,7 +642,21 @@ async function showFrame(v, frame, render) {
     v.buffer.getContext('2d').drawImage(image, x, y);
     v.dirty = true;
   }
-  if (frame.seq < v.seq) return;
+  if (frame.seq < v.seq && !v.browser) return;
+  if (v.browser) {
+    if (v.page !== frame.page || v.document !== frame.document) {
+      v.queue = [];
+      composing = false;
+      $('draft').value = '';
+      resetGestures();
+    }
+    v.painted = performance.now();
+    v.page = frame.page;
+    v.document = frame.document;
+    $('origin').textContent = frame.origin || labels.take_browser_no_origin;
+    $('connection').textContent = labels.take_live;
+    showTabs(v, frame.tabs);
+  }
   clearTimeout(v.transition);
   v.transition = null;
   if (v.dirty) {
@@ -621,6 +699,7 @@ async function showFrame(v, frame, render) {
 
 async function input(action, screenshot_id = live?.frame) {
   const v = live;
+  if (v?.browser) return;
   if (!v || !v.frame || !screenshot_id || v.ending || document.hidden) return;
   const tap = action.action === 'tap';
   if (v.tapOnly && !tap) return;
@@ -700,10 +779,11 @@ function point(rect, e) {
 const stage = $('stage');
 stage.oncontextmenu = e => e.preventDefault();
 stage.onpointerdown = e => {
-  if (!live?.frame || live.ending || (live.sending && !live.tapping) || e.button !== 0) return;
+  if (!live?.frame || live.ending || (!live.browser && live.sending && !live.tapping) || e.button !== 0) return;
   stage.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, e);
   if (pointers.size >= 2) {
+    if (gesture?.kind) pointer(gesture, 'cancel', gesture.event);
     gesture = {pinch: pinch(), dx, dy, zoom};
     return;
   }
@@ -714,10 +794,15 @@ stage.onpointerdown = e => {
   const rect = $('screen').getBoundingClientRect();
   if (e.clientX < rect.left || e.clientX >= rect.right || e.clientY < rect.top || e.clientY >= rect.bottom) return;
   gesture = {rect, event: e, frame: live.frame, start: point(rect, e)};
+  if (live.browser) {
+    gesture.kind = e.pointerType === 'mouse' ? 'mouse' : 'touch';
+    pointer(gesture, 'down', e);
+  }
 };
 stage.onpointermove = e => {
   if (!pointers.has(e.pointerId)) return;
   pointers.set(e.pointerId, e);
+  if (gesture?.kind) pointer(gesture, 'move', e);
   if (gesture?.pan) {
     transform(zoom, gesture.dx + e.clientX - gesture.pan.clientX, gesture.dy + e.clientY - gesture.pan.clientY);
   } else if (pointers.size === 2 && gesture?.pinch) {
@@ -726,13 +811,17 @@ stage.onpointermove = e => {
   }
 };
 stage.onpointercancel = stage.onlostpointercapture = e => {
-  if (pointers.delete(e.pointerId)) gesture = null;
+  if (pointers.delete(e.pointerId)) {
+    if (gesture?.kind) pointer(gesture, 'cancel', gesture.event);
+    gesture = null;
+  }
 };
 stage.onpointerup = e => {
   if (!pointers.delete(e.pointerId)) return;
   const g = gesture;
   gesture = null;
   if (!g?.event || pointers.size || !live?.frame) return;
+  if (g.kind) return pointer(g, 'up', e);
   const ms = e.timeStamp - g.event.timeStamp;
   if (Math.hypot(e.clientX - g.event.clientX, e.clientY - g.event.clientY) < 7) {
     const dot = $('touch');
@@ -752,15 +841,196 @@ $('register').onclick = () => authenticate('register');
 $('pair').onsubmit = e => { e.preventDefault(); authenticate('pair'); };
 $('retry').onclick = status;
 $('claim').onclick = claim;
-$('release').onclick = () => $('confirm').showModal();
+$('release').onclick = $('giveBack').onclick = () => confirmDecision('release');
+$('endTask').onclick = () => confirmDecision('end');
+$('recover').onclick = () => confirmDecision('recover');
+$('decline').onclick = () => confirmDecision('decline');
+$('chooseBrowser').onclick = async () => {
+  gate('', labels.take_connecting);
+  try {
+    const pending = await post('api/browser', {});
+    request = pending.request;
+    history.replaceState(null, '', '/take#' + request);
+    await status();
+  } catch (err) { gateError(err); }
+};
 $('return').onclick = release;
 $('cancel').onclick = () => $('confirm').close();
 $('zoom').onclick = () => transform(zoom >= 3 ? 1 : Math.floor(zoom) + 1, 0, 0);
 $('keyboard').onclick = () => setEditor($('editor').hidden);
-// Compose locally. Return inserts a newline and never submits a partial IME draft.
-let composing = false;
-$('draft').oncompositionstart = () => { composing = true; };
-$('draft').oncompositionend = () => { composing = false; };
+function confirmDecision(op) {
+  decision = op;
+  const end = op === 'end' || op === 'recover';
+  $('check').textContent = end ? labels.take_browser_finish : op === 'decline' ? labels.take_browser_decline :
+    live?.browser ? labels.take_browser_confirm : labels.take_confirm;
+  $('return').textContent = end ? labels.take_browser_end : op === 'decline' ? labels.take_browser_decline : $('release').title;
+  $('return').disabled = false;
+  $('confirm').showModal();
+}
+
+function showTabs(v, tabs = []) {
+  const key = tabs.map(t => t.label).join(',');
+  if (v.tabs !== key) {
+    v.tabs = key;
+    v.tabCount = tabs.length;
+    $('tabs').replaceChildren(...tabs.map(t => {
+      const option = document.createElement('option');
+      option.textContent = option.value = t.label;
+      return option;
+    }));
+  }
+  $('tabs').value = v.page;
+  controls();
+}
+
+async function tab(op, value) {
+  const v = live;
+  if (!v?.browser || v.sending || v.ending) return;
+  v.sending = 1;
+  v.changing = true;
+  v.frame = null;
+  v.queue = [];
+  composing = false;
+  setEditor(false);
+  clearScreen(v);
+  controls();
+  $('connection').textContent = labels.take_connecting;
+  try {
+    const result = await post('api/tab', {session:v.session, op, ...(op === 'open' ? {url:value} : {page:value || v.page})});
+    if (live !== v) return;
+    v.version = result.version ?? 0;
+    v.page = result.page;
+    $('origin').textContent = result.origin || labels.take_browser_no_origin;
+    showTabs(v, result.tabs);
+    if (v.next?.version === v.version) {
+      v.changing = false;
+      receive(v, v.next);
+    }
+  } catch (err) {
+    if (live !== v) return;
+    if (['no_history','tab_limit','blocked_address','protected_ui','invalid_url','blocked_scheme','page_closed','page_not_found'].includes(err.message)) {
+      v.changing = false;
+      v.version++;
+      if (v.next?.version === v.version) receive(v, v.next);
+      warn(labels.take_input_failed);
+    } else disconnect(v, labels.take_unknown);
+  } finally {
+    v.next = null;
+    v.changing = false;
+    v.sending = 0;
+    if (live === v) controls();
+  }
+}
+$('tabs').onchange = () => tab('select', $('tabs').value);
+$('webBack').onclick = () => tab('back');
+$('reload').onclick = () => tab('reload');
+$('newTab').onclick = () => {
+  $('openTab').hidden = !$('openTab').hidden;
+  if (!$('openTab').hidden) $('address').focus();
+};
+$('openTab').onsubmit = e => {
+  e.preventDefault();
+  const url = $('address').value;
+  $('openTab').hidden = true;
+  $('address').value = '';
+  return tab('open', url);
+};
+
+// Ordered input without replay. A queued gesture stays tied to its
+// original document. Coalesce only adjacent moves or unfinished text.
+function webInput(kind, data = {}) {
+  const v = live;
+  if (!v?.browser || !v.frame || document.hidden || v.ending || v.changing) return;
+  const message = {page:v.page, document:v.document, kind, ...data};
+  const last = v.queue.at(-1);
+  if (last?.kind === kind && (kind === 'compose' || data.phase === 'move' && last.phase === 'move')) v.queue.pop();
+  if (v.queue.length >= 128) return disconnect(v, labels.take_unknown);
+  v.queue.push(message);
+  if (!v.sending) drainInputs(v);
+}
+
+async function drainInputs(v) {
+  v.sending = 1;
+  controls();
+  try {
+    while (live === v && !v.ending && v.queue.length) {
+      const message = {...v.queue.shift(), seq:++v.seq};
+      if (v.peer?.ready) await peerInput(v.peer, message);
+      else await post('api/input', {session:v.session, ...message});
+    }
+  } catch (err) {
+    if (live !== v) return;
+    v.queue = [];
+    if (err.message === 'stale_input') {
+      composing = false;
+      setEditor(false);
+      resetGestures();
+      warn(labels.take_browser_stale);
+    } else disconnect(v, labels.take_unknown);
+  } finally {
+    v.sending = 0;
+    if (live === v) controls();
+  }
+}
+
+function pointer(g, phase, e) {
+  webInput(g.kind, {phase, ...point(g.rect,e)});
+}
+stage.onwheel = e => {
+  if (!live?.browser || !live.frame) return;
+  e.preventDefault();
+  if (e.ctrlKey) return transform(zoom * Math.exp(-e.deltaY / 300), dx, dy);
+  const rect = $('screen').getBoundingClientRect();
+  const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? live.height : live.height / rect.height;
+  webInput('wheel', {...point(rect,e), dx:e.deltaX * scale, dy:e.deltaY * scale});
+};
+
+// The phone keeps a local replacement draft. Browser IMEs instead send
+// each preedit string to Chromium, then replace it with one final commit.
+let composing = false, justCommitted = null;
+function finishComposition(kind, text) {
+  composing = false;
+  if (!live?.browser) return;
+  $('draft').value = '';
+  webInput(kind, text == null ? {} : {text});
+}
+$('draft').oncompositionstart = () => { composing = true; justCommitted = null; };
+$('draft').oncompositionupdate = e => { if (composing) webInput('compose', {text:e.data}); };
+$('draft').oncompositionend = e => {
+  if (!live?.browser) { composing = false; return; }
+  if (!composing) return;
+  if (e.data) {
+    justCommitted = e.data;
+    finishComposition('commit', e.data);
+    setTimeout(() => { justCommitted = null; }, 0);
+  } else finishComposition('cancel_composing');
+};
+$('draft').onblur = () => {
+  if (live?.browser && composing) finishComposition('finish_composing');
+};
+$('draft').oninput = e => {
+  if (!live?.browser || composing || e.isComposing) return;
+  const text = e.data || $('draft').value;
+  $('draft').value = '';
+  if (text && text !== justCommitted) webInput('commit', {text});
+  justCommitted = null;
+};
+$('draft').onbeforeinput = e => {
+  if (!live?.browser || composing || e.isComposing) return;
+  const key = {deleteContentBackward:'backspace', deleteContentForward:'delete', insertLineBreak:'enter', insertParagraph:'enter'}[e.inputType];
+  if (key) { e.preventDefault(); webInput('key', {key}); }
+};
+window.addEventListener('keydown', e => {
+  if (!live?.browser || !live.frame || composing || e.isComposing || e.keyCode === 229 ||
+      e.metaKey || e.ctrlKey || e.altKey || $('confirm').open || !$('openTab').hidden ||
+      e.target?.closest?.('button,select')) return;
+  const key = {Enter:'enter', Tab:'tab', Backspace:'backspace', Delete:'delete', Escape:'escape',
+    ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down', Home:'home',
+    End:'end', PageUp:'page_up', PageDown:'page_down', ' ':'space'}[e.key];
+  if (key) { e.preventDefault(); webInput('key', {key}); }
+  else if (e.target !== $('draft') && e.key.length === 1) { e.preventDefault(); webInput('commit', {text:e.key}); }
+});
+
 $('send').onclick = () => {
   const text = $('draft').value;
   if (!live?.frame || composing) return;

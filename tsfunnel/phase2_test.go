@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 var webCaller = rpcCaller{ClientID: "web", Scope: browserFull}
@@ -115,56 +114,6 @@ func TestV1ScopedGuide(t *testing.T) {
 	}
 }
 
-func webApp(t *testing.T) (*App, *scriptBridge) {
-	t.Helper()
-	p1 := browserTab{Label: "p1", OpenedBy: "agent"}
-	p2 := browserTab{Label: "p2", OpenedBy: "site", Opener: "p1"}
-	tabs := []browserTab{p1, p2, {Label: "p3", OpenedBy: "owner"}}
-	a, b := newScriptApp(t, func(req bridgeRequest) any {
-		p := req.Params
-		if strings.HasPrefix(req.Action, "browser_") && req.Action != "browser_status" && req.Action != "browser_clear_profile" {
-			if p["task_id"] == nil || p["client_id"] == nil || p["page"] == nil {
-				t.Error(req.Action, p)
-			}
-		}
-		switch req.Action {
-		case "browser_open":
-			return map[string]any{"outcome": "sent", "page": "p1", "tabs": []browserTab{p1}}
-		case "browser_tabs":
-			return map[string]any{"tabs": tabs}
-		case "browser_snapshot", "browser_find":
-			return map[string]any{"nodes": []any{map[string]string{"ref": "@1", "role": "button", "name": "View"}}}
-		case "browser_read_field":
-			return map[string]any{"value": "test"}
-		case "browser_click", "browser_type":
-			if p["target"] == "@999" {
-				return map[string]any{"outcome": "not_sent", "error_code": "stale_ref"}
-			}
-			if p["target"] == "@998" {
-				return map[string]any{"outcome": "not_sent", "error_code": "ambiguous_selector"}
-			}
-			return map[string]any{"outcome": "sent", "popups": []browserTab{p2}}
-		case "browser_scroll", "browser_back", "browser_goto", "browser_reload", "browser_close":
-			return map[string]any{"outcome": "sent"}
-		case "browser_wait":
-			return map[string]any{"matched": true}
-		case "browser_status":
-			return map[string]any{"available": true, "take_control": true}
-		case "browser_release":
-			return map[string]any{"released": true}
-		case "browser_clear_profile":
-			return map[string]any{"cleared": true}
-		case "browser_take_begin", "browser_take_end":
-			return map[string]any{"ok": true, "page": "p2"}
-		case "browser_screenshot":
-			return map[string]any{"base64": "jpeg", "image_width": 1440, "image_height": 900, "screenshot_id": "x", "file_id": "private"}
-		}
-		return nil
-	})
-	a.publicBase = "https://phone.example.com"
-	a.state.OwnerSessions["owner"] = OwnerSessionRecord{ExpiresAt: a.now().Add(time.Hour).UnixMilli()}
-	return a, b
-}
 func startWeb(t *testing.T, a *App, c rpcCaller) string {
 	t.Helper()
 	o := checkedRun(t, a, c, "browser", "", `const p = browser.open("https://example.org"); return p.label`)
@@ -176,7 +125,7 @@ func startWeb(t *testing.T, a *App, c rpcCaller) string {
 
 func TestV1BrowserPages(t *testing.T) {
 	a, b := webApp(t)
-	if m := checkedRun(t, a, webCaller, "browser", "", `browser.open("https://PHONE.example.com.:443/take")`); m["error_code"] != "protected_ui" || len(b.list()) != 0 {
+	if m := checkedRun(t, a, webCaller, "browser", "", `browser.open("https://PHONE.example.com.:443/take")`); m["error_code"] != "protected_ui" || b.count("browser_open") != 0 {
 		t.Fatal(m, b.list())
 	}
 	task := startWeb(t, a, webCaller)
@@ -185,7 +134,7 @@ func TestV1BrowserPages(t *testing.T) {
 	if o["task_id"] != task || testJSONV1(o["result"]) != `["p1","p2","test"]` {
 		t.Fatal(o)
 	}
-	if b.count("browser_open") != 1 || b.params[1]["mode"] != "desktop" || b.params[4]["page"] != "p1" || b.params[6]["page"] != "p2" {
+	if b.count("browser_open") != 1 || b.params[2]["mode"] != "desktop" || b.params[5]["page"] != "p1" || b.params[8]["page"] != "p2" {
 		t.Fatal(b.list(), b.params)
 	}
 	o = run(`const p=browser.page("p1"); p.goto("https://example.org"); p.back(); p.reload(); p.find({css:"button"}); p.scroll("down"); p.wait({role:"button",name:"View"}); p.type("demo",{target:"@1"}); return browser.tabs().length`)
@@ -317,7 +266,9 @@ func TestV1OwnerSuspensionAndRecovery(t *testing.T) {
 	if m := checkedRun(t, a, fullCaller, "phone", "", "return phone.click('Ready')"); m["ok"] != true {
 		t.Fatal(m)
 	}
-	session := takeClaim(t, a, key)
+	session := browserClaim(t, a, key)
+	takeDo(t, a, "tab", takeMessage{Session: session.Session, Op: "open", URL: "https://shop.example.org"}, "")
+	session.Page = "p2"
 	before := len(b.list())
 	if m := status(); len(m) != 1 || m["owner_control"] != true {
 		t.Fatal(m)
@@ -336,13 +287,13 @@ func TestV1OwnerSuspensionAndRecovery(t *testing.T) {
 	if m := status(); m["task_id"] != task || m["page"] != "p2" || !strings.Contains(testJSONV1(m), "snapshot_required") {
 		t.Fatal(m)
 	}
-	if m := checkedRun(t, a, webCaller, "browser", task, `browser.page("p2").click("@1")`); m["error_code"] != "stale_ref" {
+	if m := checkedRun(t, a, webCaller, "browser", task, `browser.page("p2").click("@1")`); m["error_code"] != "snapshot_required" {
 		t.Fatal(m)
 	}
 	if m := checkedRun(t, a, webCaller, "browser", task, `const p=browser.page("p2"); p.snapshot(); return p.click("@1")`); m["ok"] != true {
 		t.Fatal(m)
 	}
-	if b.count("take_begin")+b.count("take_end")+b.count("take_frame") != 0 || b.count("browser_take_begin") != 1 || b.count("browser_take_end") != 1 {
+	if b.count("take_begin")+b.count("take_end")+b.count("take_frame") != 0 || b.count("browser_owner_begin") != 1 || b.count("browser_owner_return") != 1 {
 		t.Fatal(b.list())
 	}
 }
@@ -432,6 +383,15 @@ func TestV1BrowserRevocation(t *testing.T) {
 					t.Fatal("revoke all failed")
 				}
 			}
+			if op != "pause" {
+				if b.count("browser_revoke") != 1 {
+					t.Fatal(b.list())
+				}
+				params := b.params[slices.Index(b.list(), "browser_revoke")]
+				if op == "all" && len(params) != 0 || op == "client" && params["client_id"] != c.ClientID {
+					t.Fatal(params)
+				}
+			}
 			out := checkedRun(t, a, c, "browser", task, "return browser.tabs()")
 			if out["ok"] != false || b.count("browser_tabs") != 0 || a.browser.task.started || a.state.BrowserProfile != c.ClientID {
 				t.Fatal(out, b.list())
@@ -467,17 +427,13 @@ func TestV1HelpExamplesTypecheck(t *testing.T) {
 	}
 }
 func TestV1OwnerImageRefusedEvenInError(t *testing.T) {
-	a, _ := newScriptApp(t, func(req bridgeRequest) any {
-		switch req.Action {
-		case "browser_status":
-			return map[string]any{"available": true}
-		case "browser_open":
-			return map[string]any{"outcome": "sent", "page": "p1"}
-		case "browser_screenshot":
+	a, _, f := browserApp(t)
+	f.hook = func(req bridgeRequest) any {
+		if req.Action == "browser_screenshot" {
 			return map[string]any{"owner_control": true, "base64": "private-frame", "image_width": 10, "image_height": 10, "error_code": "owner_control"}
 		}
 		return nil
-	})
+	}
 	task := startWeb(t, a, webCaller)
 	m, failed := callScriptTool(t, a, webCaller, "screenshot", map[string]any{"target": "browser", "task_id": task, "page": "p1"})
 	if !failed || strings.Contains(testJSONV1(m), "private-frame") || m["error_code"] != "owner_control" {
@@ -513,7 +469,7 @@ func TestV1BrowserProfileOwnershipAndClear(t *testing.T) {
 	if a.state.BrowserProfile != webCaller.ClientID {
 		t.Fatal("release detached site data")
 	}
-	if out := checkedRun(t, a, bothCaller, "browser", "", `browser.open("https://example.org")`); out["error_code"] != "busy" || b.count("browser_open") != 1 {
+	if out := checkedRun(t, a, bothCaller, "browser", "", `browser.open("https://example.org")`); out["error_code"] != "profile_in_use" || b.count("browser_open") != 1 {
 		t.Fatal(out)
 	}
 	if b.count("browser_clear_profile") != 0 {

@@ -90,8 +90,14 @@ func (a *App) syncPause(paused bool, epoch *int64) bool {
 	}
 	if interrupted {
 		a.cancelRunsLocked("", errScriptPaused)
+		a.take.mu.Lock()
+		dirty := a.dropInvitationsLocked("", false)
+		a.take.mu.Unlock()
 		a.take.interrupt()
 		a.browser.interrupt("")
+		if dirty {
+			go a.flushInviteEnd()
+		}
 		a.mu.Lock()
 		clear(a.passkeyFlows)
 		a.mu.Unlock()
@@ -180,6 +186,13 @@ func (a *App) revokeAll() (clients, tokens int, err error) {
 	defer a.ownerGate.Unlock()
 	a.mu.Lock()
 	a.authGen.Add(1)
+	hasBrowser := false
+	for _, rec := range a.state.Tokens {
+		if rec.BrowserConsent {
+			hasBrowser = true
+			break
+		}
+	}
 	clients = len(a.connectedLocked())
 	tokens = len(a.state.Tokens)
 	a.state.Clients = make(map[string]OAuthClient)
@@ -199,6 +212,7 @@ func (a *App) revokeAll() (clients, tokens int, err error) {
 	if a.lease != nil {
 		a.lease.clear()
 	}
+	a.revokeBrowser("", hasBrowser)
 	a.recordEvent(activityAllRevoked, "", "", "", "")
 	return clients, tokens, err
 }
@@ -212,10 +226,12 @@ func (a *App) revokeClient(clientID string) (found bool, tokens int, err error) 
 			delete(a.approvals, id)
 		}
 	}
+	hasBrowser := false
 	client, hadClient := a.state.Clients[clientID]
 	delete(a.state.Clients, clientID)
 	for tok, rec := range a.state.Tokens {
 		if rec.ClientID == clientID {
+			hasBrowser = hasBrowser || rec.BrowserConsent
 			delete(a.state.Tokens, tok)
 			tokens++
 		}
@@ -245,6 +261,7 @@ func (a *App) revokeClient(clientID string) (found bool, tokens int, err error) 
 	}
 	if found {
 		a.take.interruptClient(clientID)
+		a.revokeBrowser(clientID, hasBrowser)
 		a.recordEvent(activityClientRevoked, clientID, client.ClientName, "", "")
 	}
 	return found, tokens, err

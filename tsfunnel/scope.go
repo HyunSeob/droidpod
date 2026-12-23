@@ -47,7 +47,10 @@ func (g grants) scope() string {
 	}
 	return strings.Join(out, " ")
 }
-func (g grants) reads() string { g.phoneControl, g.browserControl = false, false; return g.scope() }
+func (g grants) reads() string {
+	g.phoneControl, g.browser, g.browserControl = false, false, false
+	return g.scope()
+}
 func (g grants) permits(target string, control bool) bool {
 	switch target {
 	case "phone":

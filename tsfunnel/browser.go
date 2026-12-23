@@ -4,12 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"net"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -28,9 +25,12 @@ type browserTab struct {
 // Android also enforces the durable profile binding. The Go reservation
 // serializes runs without holding a mutex over compilation, JS or RPC.
 type browserCoordinator struct {
-	mu     sync.Mutex
-	active *browserRun
-	task   browserTask
+	mu                   sync.Mutex
+	profileMu, cleanupMu sync.Mutex
+	cleanup              bool
+	revision             uint64
+	active               *browserRun
+	task                 browserTask
 }
 type browserTask struct {
 	client, id, page string
@@ -43,11 +43,14 @@ type browserRun struct {
 	browserTask
 	b        *browserCoordinator
 	newPages []string
+	blocked  float64
+	opening  bool
 }
 
 func (b *browserCoordinator) interrupt(client string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.revision++
 	if client == "" || b.active != nil && b.active.client == client {
 		b.active = nil
 	}
@@ -63,15 +66,12 @@ func (a *App) reserveBrowser(c rpcCaller, id string) (*browserRun, *phoneError) 
 	profile := a.state.BrowserProfile
 	a.mu.Unlock()
 	if profile != "" && profile != c.ClientID {
-		return nil, &phoneError{outcomeNotSent, "busy", "The browser profile belongs to another client."}
+		return nil, browserError("profile_in_use")
 	}
-	if b.active != nil {
+	if b.active != nil || b.cleanup {
 		return nil, &phoneError{outcomeNotSent, "busy", "Browser task in use."}
 	}
-	if !b.task.pending.IsZero() && !a.now().Before(b.task.pending) {
-		b.task = browserTask{}
-	}
-	if b.task.id != "" && (b.task.client != c.ClientID || id == "" || !b.task.pending.IsZero()) {
+	if !b.task.pending.IsZero() || b.task.id != "" && (b.task.client != c.ClientID || id == "") {
 		return nil, &phoneError{outcomeNotSent, "busy", "Browser task in use or waiting for the owner. Check status."}
 	}
 	if c.ClientID == "" || id != b.task.id {
@@ -81,8 +81,8 @@ func (a *App) reserveBrowser(c rpcCaller, id string) (*browserRun, *phoneError) 
 	r.tabs = slices.Clone(r.tabs)
 	if id == "" {
 		r.client = c.ClientID
-		r.id = "t_" + randomB64(18)
 	}
+	b.revision++
 	b.active = r
 	return r, nil
 }
@@ -119,6 +119,7 @@ func (t browserTask) summary() map[string]any {
 	}
 	if t.fresh {
 		m["snapshot_required"] = true
+		m["returnedPage"] = t.page
 	}
 	return m
 }
@@ -131,57 +132,21 @@ func (r *browserRun) addSummary(out map[string]any) {
 		r.newPages = []string{}
 	}
 	m["newPages"] = r.newPages
+	if r.blocked > 0 {
+		m["blockedPopups"] = r.blocked
+	}
 	out["task"] = m
 	out["task_id"] = r.id
 }
 func (t browserTask) params(page string) map[string]any {
-	return map[string]any{"client_id": t.client, "task_id": t.id, "page": page}
-}
-
-func (a *App) browserReady(ctx context.Context, c rpcCaller, r *browserRun, handoff bool) *phoneError {
-	params := r.params("")
-	if !r.started {
-		params["task_id"] = ""
+	p := map[string]any{}
+	if t.id != "" {
+		p["task_id"] = t.id
 	}
-	raw, err := a.callPhoneRPCWithMeta(ctx, "browser_status", params, c, 0)
-	var status struct {
-		Available bool   `json:"available"`
-		ErrorCode string `json:"error_code"`
-		Take      bool   `json:"take_control"`
+	if page != "" {
+		p["page"] = page
 	}
-	if err == nil && json.Unmarshal(raw, &status) == nil && r.valid() {
-		switch status.ErrorCode {
-		case "busy":
-			return &phoneError{outcomeNotSent, "busy", "Browser profile in use."}
-		case "task_lost":
-			r.started = false
-			return &phoneError{outcomeNotSent, "task_lost", "Browser task unavailable. Check status."}
-		case "":
-			if status.Available && (!handoff || status.Take) {
-				return nil
-			}
-		}
-	}
-	return &phoneError{outcomeNotSent, "browser_unavailable", "Managed browser unavailable."}
-}
-
-func (a *App) browserStatus(ctx context.Context, c rpcCaller) map[string]any {
-	raw, err := a.callPhoneRPCWithMeta(ctx, "browser_status", map[string]any{"client_id": c.ClientID}, c, 0)
-	var st struct {
-		Available bool `json:"available"`
-		Take      bool `json:"take_control"`
-	}
-	if err != nil || json.Unmarshal(raw, &st) != nil || !st.Available {
-		return map[string]any{"available": false, "error_code": "browser_unavailable"}
-	}
-	result := map[string]any{"available": true, "take_control": st.Take}
-	b := &a.browser
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if t := b.task; t.started && t.client == c.ClientID && (t.pending.IsZero() || a.now().Before(t.pending)) {
-		result["task"] = t.summary()
-	}
-	return result
+	return p
 }
 
 func (s *scriptRun) browserObject(label string) (*goja.Object, error) {
@@ -231,7 +196,7 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		minArgs, maxArgs = 1, 1
 	}
 	switch o.name {
-	case "open", "wait":
+	case "open", "wait", "scroll":
 		maxArgs = 2
 	case "type":
 		minArgs, maxArgs = 2, 2
@@ -255,10 +220,10 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		for k, v := range opts {
 			switch {
 			case o.name == "open" && k == "mode" && (v == "desktop" || v == "mobile"):
-			case o.name == "type" && k == "target":
+			case (o.name == "scroll" || o.name == "type") && k == "target" && validWebTarget(v):
 			case o.name == "wait" && k == "state" && (v == "visible" || v == "hidden"):
 			case o.name == "wait" && k == "timeout_ms":
-				if n, ok := wholeNumber(v); !ok || n < 0 || n > 10000 {
+				if n, ok := wholeNumber(v); !ok || n < 0 || n > 30000 {
 					invalid()
 				}
 			default:
@@ -286,29 +251,26 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 			p["state"] = "visible"
 		}
 		if p["timeout_ms"] == nil {
-			p["timeout_ms"] = 5000
+			p["timeout_ms"] = 10000
 		}
 	}
+	if o.name == "resize" && p["mode"] != "desktop" && p["mode"] != "mobile" {
+		invalid()
+	}
 	if o.key == "url" {
-		raw := p["url"].(string)
-		if s.a.isSelfHostURL(raw) {
-			s.stop("protected_ui", "DroidPod's own pages are protected.", name)
-			return goja.Undefined()
-		}
-		u, err := url.Parse(raw)
-		if err != nil || u.Hostname() == "" || u.User != nil || u.Scheme != "http" && u.Scheme != "https" || strings.Contains(raw, "\\") {
-			invalid()
-		}
-		host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-		if ip := net.ParseIP(host); host == "localhost" || strings.HasSuffix(host, ".localhost") || ip != nil && (ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast()) {
-			fail("invalid_url", "Local destinations are unavailable.")
+		if pe := s.a.checkDestination(p["url"].(string), true); pe != nil {
+			if pe.Code == "protected_ui" {
+				s.stop(pe.Code, pe.Msg, name)
+				return goja.Undefined()
+			}
+			fail(pe.Code, pe.Msg)
 		}
 	}
 	if !r.started && o.name != "open" {
 		fail("task_lost", "Supply task_id or start a new task with browser.open.")
 	}
 	if r.fresh && o.control {
-		fail("stale_ref", "Snapshot the returned page before input.")
+		fail("snapshot_required", "Snapshot the returned page before input.")
 	}
 	if o.name == "open" && len(r.tabs) >= 3 {
 		fail("tab_limit", "At most three tabs per task.")
@@ -323,20 +285,14 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		}
 	}
 	if o.name == "open" && !r.started {
-		// Mixed runs already probed both targets during admission. Refuse an
-		// unavailable engine before pinning a new persistent profile.
-		if s.opts.Checked.target == "browser" {
-			if pe := s.a.browserReady(s.ctx, s.opts.Caller, r, false); pe != nil {
-				s.stop(pe.Code, pe.Msg, name)
-				return goja.Undefined()
-			}
-			if !s.preflight(name, o.control) {
-				return goja.Undefined()
-			}
-		}
 		if !s.a.bindProfile(r.client) {
 			fail("browser_unavailable", "Cannot bind the browser profile.")
 		}
+	}
+	r.opening = o.name == "open" && !r.started
+	selected := optString(p, "page")
+	if o.action == "browser_tabs" {
+		delete(p, "page")
 	}
 	m := s.call(name, o.action, o.control, p)
 	if m == nil {
@@ -349,7 +305,14 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		s.stop("bridge_bad_response", "Invalid browser receipt. Check status.", name)
 		return goja.Undefined()
 	}
-	if id, ok := m["task_id"]; ok && id != r.id {
+	if m["ok"] != true {
+		return bad()
+	}
+	if m["task"] != nil {
+		if !r.observe(m["task"]) {
+			return bad()
+		}
+	} else if m["outcome"] != outcomeSent || o.name == "open" {
 		return bad()
 	}
 	if page, ok := m["page"]; ok && label != "" && page != label {
@@ -396,23 +359,12 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 	}
 	switch o.name {
 	case "open", "page":
-		page := optString(p, "page")
+		page := selected
 		if o.name == "open" {
 			page = optString(m, "page")
-			if page == "" {
-				page = optString(m, "label")
-			}
-			if !pageLabel.MatchString(page) {
+			if _, ok := r.tab(page); !ok {
 				return bad()
 			}
-			if _, ok := r.tab(page); !ok {
-				if len(r.tabs) >= 3 {
-					return bad()
-				}
-				r.tabs = append(r.tabs, browserTab{Label: page, OpenedBy: "agent"})
-				r.newPages = append(r.newPages, page)
-			}
-			r.started = true
 			r.page = page
 		}
 		if _, ok := r.tab(page); !ok {
@@ -434,7 +386,8 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 			r.page = ""
 		}
 	case "snapshot":
-		if label == r.page {
+		if _, alive := r.tab(r.page); label == r.page || !alive {
+			r.page = label
 			r.fresh = false
 		}
 		return s.vm.ToValue(map[string]any{"nodes": m["nodes"], "page": label, "truncated": m["truncated"] == true})
@@ -450,14 +403,11 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		if m["popups"] == nil {
 			m["popups"] = []any{}
 		}
-		return s.vm.ToValue(map[string]any{"popups": m["popups"]})
-	case "wait":
-		if m["matched"] == nil {
-			return bad()
+		receipt := map[string]any{"popups": m["popups"]}
+		if n, ok := wholeNumber(m["blockedPopups"]); ok && n > 0 {
+			receipt["blockedPopups"] = n
 		}
-		if m["matched"] == false {
-			fail("wait_timeout", "Condition not met before timeout.")
-		}
+		return s.vm.ToValue(receipt)
 	}
 	return goja.Undefined()
 }
@@ -480,9 +430,7 @@ func (r *browserRun) updateTabs(raw any, replace bool) bool {
 		if !pageLabel.MatchString(t.Label) || t.Opener != "" && !pageLabel.MatchString(t.Opener) || t.OpenedBy != "site" && t.OpenedBy != "agent" && t.OpenedBy != "owner" {
 			return false
 		}
-		if prev, ok := r.tab(t.Label); !ok {
-			r.newPages = append(r.newPages, t.Label)
-		} else if prev.OpenedBy != t.OpenedBy {
+		if prev, ok := r.tab(t.Label); ok && prev.OpenedBy != t.OpenedBy {
 			return false
 		}
 		if !slices.ContainsFunc(next, func(other browserTab) bool { return other.Label == t.Label }) {
@@ -508,6 +456,7 @@ func (r *browserRun) updateTabs(raw any, replace bool) bool {
 }
 
 func (a *App) browserTool(ctx context.Context, id any, name string, args map[string]any, c rpcCaller) map[string]any {
+	a.expireInvitations()
 	r, pe := a.reserveBrowser(c, optString(args, "task_id"))
 	if pe != nil {
 		return errorResult(id, true, pe)
@@ -520,48 +469,29 @@ func (a *App) browserTool(ctx context.Context, id any, name string, args map[str
 		}
 	}
 	if name == "request_control" {
-		if pe := a.browserReady(ctx, c, r, true); pe != nil {
+		if pe := a.browserReady(ctx, c, r); pe != nil {
 			return errorResult(id, true, pe)
 		}
-		return a.requestTakeFor(id, c, r, page)
+		return a.inviteBrowser(ctx, id, c, r, page)
 	}
-	raw, err := a.callPhoneRPCWithMeta(ctx, "browser_"+name, r.params(page), c, 0)
-	if err != nil {
-		return errorResult(id, name == "release", err)
-	}
-	var result map[string]any
-	if json.Unmarshal(raw, &result) != nil || result == nil {
-		return refused(id, "bridge_bad_response", "Invalid browser response.")
-	}
-	if result["target"] != nil && result["target"] != "browser" {
-		return refused(id, "bridge_bad_response", "Wrong target.")
-	}
-	if !r.valid() || result["owner_control"] == true || result["error_code"] == "owner_control" {
+	result, pe := a.browserCall(ctx, c, "browser_"+name, r.params(page))
+	if !r.valid() {
 		return ownerBusy(id, true)
 	}
-	if result["task_id"] != nil && result["task_id"] != r.id || result["page"] != nil && page != "" && result["page"] != page {
-		return refused(id, "bridge_bad_response", "Mismatched browser receipt.")
-	}
-	if code := optString(result, "error_code"); code != "" {
-		if code == "task_lost" {
-			r.started = false
+	if pe != nil {
+		if lostTask(pe.Code) {
+			r.forget()
 		}
-		if code == "unknown_action" {
-			code = "browser_unavailable"
-		}
-		outcome := outcomeNotSent
-		if result["outcome"] == outcomeUnknown {
-			outcome = outcomeUnknown
-		}
-		return errorResult(id, true, &phoneError{outcome, code, "Browser request failed. Inspect status."})
+		return errorResult(id, true, pe)
 	}
 	if name == "release" {
-		if result["released"] != true {
-			return refused(id, "busy", "Browser release was not confirmed. Inspect status.")
-		}
-		r.started = false
-		return scriptToolResult(id, map[string]any{"released": true})
+		r.forget()
+		return scriptToolResult(id, map[string]any{"released": true, "owner_tabs": result["owner_tabs"]})
 	}
+	if !r.observe(result["task"]) {
+		return refused(id, "bridge_bad_response", "Invalid browser task.")
+	}
+	raw, _ := json.Marshal(result)
 	image, meta := screenshotContent(raw)
 	width, wOK := wholeNumber(meta["image_width"])
 	height, hOK := wholeNumber(meta["image_height"])
@@ -603,13 +533,16 @@ func (a *App) clearBrowserProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b := &a.browser
+	b.profileMu.Lock()
+	defer b.profileMu.Unlock()
 	b.mu.Lock()
-	if b.active != nil || a.take.blocked() || a.now().Before(b.task.pending) {
+	if b.active != nil || b.cleanup || a.take.blocked() || !b.task.pending.IsZero() {
 		b.mu.Unlock()
 		writeControlJSON(w, 409, map[string]any{"ok": false, "error": "busy"})
 		return
 	}
 	marker := &browserRun{b: b}
+	b.revision++
 	b.active = marker
 	b.mu.Unlock()
 	defer func() {
@@ -622,11 +555,8 @@ func (a *App) clearBrowserProfile(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	client := a.state.BrowserProfile
 	a.mu.Unlock()
-	raw, err := a.callPhoneRPC(r.Context(), "browser_clear_profile", map[string]any{"client_id": client})
-	var out struct {
-		Cleared bool `json:"cleared"`
-	}
-	if err != nil || json.Unmarshal(raw, &out) != nil || !out.Cleared {
+	out, pe := a.browserCall(r.Context(), rpcCaller{}, "browser_clear_profile", nil)
+	if pe != nil || out["locked"] != false || out["used"] != false {
 		writeControlJSON(w, 502, map[string]bool{"ok": false})
 		return
 	}
@@ -639,7 +569,7 @@ func (a *App) clearBrowserProfile(w http.ResponseWriter, r *http.Request) {
 	b.task = browserTask{}
 	a.mu.Lock()
 	a.state.BrowserProfile = ""
-	err = a.saveStateLocked()
+	err := a.saveStateLocked()
 	if err != nil {
 		a.state.BrowserProfile = client
 	}

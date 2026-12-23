@@ -77,7 +77,7 @@ func (a *App) handleResourceMetadata(w http.ResponseWriter, r *http.Request) {
 		"resource_documentation":   serverWebsiteURL,
 		"authorization_servers":    []string{base},
 		"bearer_methods_supported": []string{"header"},
-		"scopes_supported":         []string{scopeRead, scopeControl, browserRead, browserControl},
+		"scopes_supported":         []string{scopeRead, scopeControl, browserControl},
 	})
 }
 
@@ -95,7 +95,7 @@ func (a *App) handleServerMetadata(w http.ResponseWriter, r *http.Request) {
 		"grant_types_supported":                 []string{"authorization_code", "refresh_token", deviceGrantType},
 		"token_endpoint_auth_methods_supported": []string{"none", "client_secret_post", "client_secret_basic"},
 		"code_challenge_methods_supported":      []string{"S256"},
-		"scopes_supported":                      []string{scopeRead, scopeControl, browserRead, browserControl},
+		"scopes_supported":                      []string{scopeRead, scopeControl, browserControl},
 	})
 }
 

@@ -407,7 +407,6 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				t.request, t.client = m.Request, client
 				clear(t.pending)
 			}
-			t.cancelIdleLocked()
 			if t.running > 0 {
 				drain = t.drained
 			}

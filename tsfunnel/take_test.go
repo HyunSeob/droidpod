@@ -457,7 +457,11 @@ func TestTakeStopsStalledAgentResponses(t *testing.T) {
 
 func TestTakeIdleAfterDisconnect(t *testing.T) {
 	calls := make(chan string, 1)
+	var claims atomic.Int32
 	a := takeTestApp(t, func(req bridgeRequest) any {
+		if req.Action == "take_begin" && claims.Add(1) == 2 {
+			return map[string]string{"error_code": "busy"}
+		}
 		if req.Action == "take_idle_end" {
 			if req.Params["valid_until_ms"].(float64) <= float64(time.Now().UnixMilli()) {
 				t.Error("expired Home request")
@@ -477,10 +481,11 @@ func TestTakeIdleAfterDisconnect(t *testing.T) {
 	}
 	takeDo(t, a, "input", takeMessage{Session: view.Session, Seq: 2, Action: "tap", ScreenshotID: "current"}, "")
 	takeDo(t, a, "disconnect", view, "")
+	takeDo(t, a, "claim", takeMessage{}, "busy")
 	view.idle = first
 	takeDo(t, a, "release", view, "disconnected")
 	if len(calls) != 0 || a.take.idle == nil {
-		t.Fatal("stale timer fired or disconnect cancelled return")
+		t.Fatal("stale timer fired or failed reconnect cancelled return")
 	}
 	a.take.idle.timer.Reset(time.Millisecond)
 	select {

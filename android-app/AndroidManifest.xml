@@ -30,6 +30,13 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
+    <!-- The managed browser (see me.hyunseob.droidpod.browser): on Android 14 and
+         newer its engine asks the credential manager about every sign-in field that
+         takes passkeys, and without this permission that question ends the whole
+         process, DroidPod's server included. It allows no more than asking: the
+         one to use a passkey for a site is left out (engine-manifest.xml). -->
+    <uses-permission android:name="android.permission.CREDENTIAL_MANAGER_QUERY_CANDIDATE_CREDENTIALS" />
+
     <!-- No backups: the app's data is credentials (node key, token hashes,
          pairing code, webhook secret). allowBackup covers Android 11 and
          older and cloud backup; device-to-device transfer on Android 12+

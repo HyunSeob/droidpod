@@ -72,7 +72,9 @@ status. Other tool calls return `owner_control`, including scripts and notificat
 reads. Files and notification webhooks stop too. If a call was interrupted, its
 outcome can be unknown. Never replay it automatically. After the owner returns
 control, read a fresh screen before proceeding. Return restores existing grants
-and gives the requesting client its normal short screen lease.
+and gives the requesting client its normal short screen lease. The owner
+can enable automatic return after five minutes without input. Seeing the
+Home screen or regaining access does not confirm the manual step succeeded.
 
 ## Accessibility connection
 

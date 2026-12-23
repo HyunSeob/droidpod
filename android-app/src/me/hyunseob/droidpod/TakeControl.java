@@ -151,6 +151,7 @@ final class TakeControl {
     static JSONObject dispatch(Context ctx, String action, JSONObject p, long deadline, Lock inputLock) {
         boolean input = "take_input".equals(action);
         boolean begin = "take_begin".equals(action);
+        boolean idleEnd = "take_idle_end".equals(action);
         boolean end = "take_end".equals(action);
         long start = interruption.get();
         try {
@@ -158,7 +159,7 @@ final class TakeControl {
             String session = p.optString("session", "");
             if (!end && session.isEmpty()) throw denied();
             // Only transitions wait for outstanding calls. Never queue an input.
-            long wait = begin || end ? Math.max(0, deadline - SystemClock.uptimeMillis() - 100) : 0;
+            long wait = begin || end || idleEnd ? Math.max(0, deadline - SystemClock.uptimeMillis() - 100) : 0;
             if (!gate.writeLock().tryLock(wait, TimeUnit.MILLISECONDS)) throw busy();
             try {
                 if (end) {
@@ -172,6 +173,15 @@ final class TakeControl {
                 PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
                 if (ax == null) {
                     throw BridgeException.guarded("accessibility_disabled", "Accessibility is disabled.");
+                }
+                if (idleEnd) {
+                    if (!inputLock.tryLock()) throw busy();
+                    try {
+                        if (Updater.installing()) throw busy();
+                        return returnFromHome(ax, start, deadline);
+                    } finally {
+                        inputLock.unlock();
+                    }
                 }
                 long seq = input ? p.optLong("seq", 0) : 0;
                 if (input && p.has("seq")) {
@@ -281,6 +291,34 @@ final class TakeControl {
             return (input ? BridgeException.unknown("internal_error", "Input outcome unknown.")
                     : BridgeException.failed("internal_error", "Owner request failed.")).toJson(input);
         }
+    }
+
+    // The timer may outlive the browser. Never unlock the device or grant
+    // access on the strength of a successful Home key dispatch alone.
+    private static JSONObject returnFromHome(PhoneAccessibilityService ax, long start, long deadline)
+            throws Exception {
+        String home = GuardAppList.homePackage(ax);
+        if (home == null || "android".equals(home) || LegacyScreenCapture.consentPending()) throw denied();
+        if (ax.isLocked() || LockScreen.needsCredential(ax)) throw LockScreen.refusal(ax);
+        check(ax, start);
+        if (!ax.isScreenOn()) PhoneAccessibilityService.wakeScreen(ax);
+        requireViewer(ax);
+        if (SystemClock.uptimeMillis() >= deadline) throw busy();
+        ax.performGlobal(new JSONObject().put("action", "home").put("return_tree", false).put("settle", "none"));
+        // Allow the launcher to settle. Bound the attempts even on a stopped clock.
+        for (int attempt = 0; attempt < 16; attempt++) {
+            SystemClock.sleep(attempt == 0 ? 350 : 100);
+            requireViewer(ax);
+            if (ax != PhoneAccessibilityService.instance || SystemClock.uptimeMillis() >= deadline) throw denied();
+            if (!ax.onlyHomeVisible(home, deadline)) continue;
+            ax.guardScreen(true, deadline);
+            ax.guardPixels();
+            requireViewer(ax);
+            if (ax != PhoneAccessibilityService.instance || !ax.onlyHomeVisible(home, deadline)) throw denied();
+            check(ax, start);
+            return transition(ax, "", start);
+        }
+        throw denied();
     }
 
     private static JSONObject transition(Context ctx, String session, long start) throws Exception {

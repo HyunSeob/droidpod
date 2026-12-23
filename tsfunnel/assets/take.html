@@ -30,6 +30,7 @@
     <div id="start">
       <div id="request" hidden><span>{{.T "label_client"}}</span> <bdi id="client"></bdi></div>
       <p>{{.T "take_privacy"}}</p>
+      <label id="autoOption"><input type="checkbox" id="autoReturn" checked> {{.T "take_auto"}}</label>
       <button id="claim" class="primary">{{.T "take_claim"}}</button>
     </div>
     <details id="setup"><summary id="setupTitle">{{.T "take_setup"}}</summary>
@@ -75,6 +76,10 @@
     <button id="send">{{.T "take_send"}}</button></div>
   </div>
 </main>
+<dialog id="idle" aria-labelledby="idleWarning">
+  <p id="idleWarning">{{.T "take_idle_warning"}}</p>
+  <button id="extend" class="primary">{{.T "take_extend"}}</button>
+</dialog>
 <dialog id="confirm" aria-labelledby="return" aria-describedby="check">
   <div class="host"></div>
   <p id="check"></p>

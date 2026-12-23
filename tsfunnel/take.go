@@ -11,7 +11,7 @@ import (
 
 // A normal phone lease expires after a short period of inactivity. This
 // barrier survives disconnect, expiry, pause, revocation and process death.
-// Only explicit release by the owner (web or local control) opens it.
+// Only an owner release or an authorized, verified idle return opens it.
 type takeControl struct {
 	epoch                 atomic.Uint64 // Odd while blocked. A delayed request cannot cross a handoff.
 	mu                    sync.Mutex
@@ -24,6 +24,7 @@ type takeControl struct {
 	until                 time.Time
 	sequence              uint64
 	lastFrame, lastDigest string // no pixels are retained
+	idle                  *takeIdle
 	// Commands can wait for the current local capture, never for another input or a network write.
 	stream     *takeStream
 	command    sync.Mutex
@@ -108,6 +109,7 @@ func (t *takeControl) freezeLocked() {
 func (t *takeControl) interrupt() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.cancelIdleLocked()
 	t.freezeLocked()
 	clear(t.pending)
 	t.request, t.client = "", rpcCaller{}
@@ -162,6 +164,7 @@ func (t *takeControl) waitingForOwner(id string, now time.Time) bool {
 // No URL, target, client name, caller metadata or RPC name is accepted
 // from the browser. The only target in this release is the physical phone.
 type takeMessage struct {
+	AutoReturn   bool        `json:"auto_return,omitempty"`
 	Binary       bool        `json:"binary,omitempty"`
 	Endpoint     string      `json:"endpoint,omitempty"`
 	SDP          string      `json:"sdp,omitempty"`
@@ -230,6 +233,7 @@ func (a *App) finishTakeLocked() string {
 	if a.setTakeBlockedLocked(false) != nil {
 		return "save_failed"
 	}
+	t.cancelIdleLocked()
 	t.freezeLocked()
 	t.request, t.client = "", rpcCaller{}
 	return ""
@@ -243,6 +247,7 @@ func (a *App) controlTakeEnd(w http.ResponseWriter, r *http.Request) {
 	// A local return stops the viewer but keeps the original client's lease
 	// destination. Pause and revocation still clear it through interrupt.
 	t.mu.Lock()
+	t.cancelIdleLocked()
 	t.freezeLocked()
 	clear(t.pending)
 	t.mu.Unlock()
@@ -313,7 +318,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	arrived := time.Now()
 	switch op {
 	case "status", "disconnect", "heartbeat":
-	case "input", "release":
+	case "input", "release", "extend":
 		if !t.command.TryLock() {
 			return nil, "busy"
 		}
@@ -346,7 +351,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				code = state
 				return nil
 			}
-			answer = map[string]any{"state": state, "client": client.displayName(), "paused": a.isPaused()}
+			answer = map[string]any{"state": state, "client": client.displayName(), "paused": a.isPaused(), "auto_return": t.idle != nil}
 			return nil
 		}
 		if a.isPaused() {
@@ -371,16 +376,24 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				t.request, t.client = m.Request, client
 				clear(t.pending)
 			}
+			t.cancelIdleLocked()
 			if t.running > 0 {
 				drain = t.drained
 			}
 			m.Session = randomB64(32)
-		case "disconnect", "frame", "input", "release", "heartbeat":
+		case "disconnect", "frame", "input", "release", "heartbeat", "extend":
 			if t.viewer == "" || m.Session != t.viewer || owner != t.owner {
 				code = "disconnected"
 				return nil
 			}
-			if op == "heartbeat" {
+			if op == "extend" {
+				if t.idle == nil {
+					code = "invalid_args"
+					return nil
+				}
+				a.armIdleLocked()
+			}
+			if op == "heartbeat" || op == "extend" {
 				t.until = a.now().Add(takeHeartbeat)
 				answer = map[string]bool{"ok": true}
 				return nil
@@ -473,11 +486,17 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		switch op {
 		case "claim":
 			t.viewer, t.owner, t.sequence = m.Session, owner, 0
+			if m.AutoReturn {
+				a.armIdleLocked()
+			}
 			answer = map[string]string{"session": m.Session, "client": t.client.displayName(), "stun": a.takeSTUN}
 		case "release":
 			code = a.finishTakeLocked()
 			answer = map[string]bool{"ok": code == ""}
 		case "input":
+			if t.idle != nil {
+				a.armIdleLocked()
+			}
 			answer = map[string]bool{"ok": true}
 		case "frame":
 			data.Sequence = t.sequence
@@ -531,6 +550,8 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 		action = "take_begin"
 	case "release":
 		action = "take_end"
+	case "idle_end":
+		action = "take_idle_end"
 	case "frame":
 		action = "take_frame"
 		if m.stream != nil {

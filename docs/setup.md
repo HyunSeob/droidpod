@@ -160,15 +160,26 @@ the picture.
    Test sign-in from Safari before leaving. Passkeys use the exact device
    hostname. A hostname change can require a new registration.
 3. Open an agent invitation or bookmark `/take` on that same host. Sign in
-   with a passkey if needed, check the host and client, then choose **Take
-   control**. A link preview does nothing. Use the keyboard button to replace
+   with a passkey if needed and check the host and client. Automatic return is
+   selected by default for a new session. Clear it before choosing **Take
+   control** if you want to return control manually. A link preview does nothing.
+   Use the keyboard button to replace
    the focused field’s text. Two fingers zoom or pan the viewer.
 4. Hide private information, including visible notifications, before confirming
    return. Existing agents can see the current screen again after return.
    Notifications posted during control are withheld from the notification
    feed and webhook. Content left in an app may still be readable later.
-5. Closing the tab, losing the connection, pausing or restarting keeps agents
-   blocked. Reopen `/take` and reconnect explicitly. If a previous connection
+5. With automatic return enabled, the phone starts a five-minute timer when
+   you take control. Each successful phone input resets it. Watching the screen
+   or drafting unsent text does not. The open viewer warns you 30 seconds
+   before timeout and offers five more minutes. Closing the tab or losing the
+   connection leaves the timer running.
+6. At timeout DroidPod ends the viewer and tries to go Home. It may wake an
+   unlocked display. It restores agent access and notification webhooks only
+   after verifying the launcher. A lock screen, another app window, or an
+   unverifiable transition keeps agents blocked. Pause, revocation, owner
+   session expiry and server restart also prevent automatic return.
+   Reopen `/take` and reconnect explicitly. If a previous connection
    is still active, wait 15 seconds. You can also end the session in the
    DroidPod app. **Revoke All** invalidates all owner sessions and removes
    passkey registrations on the phone. Use the pairing code for recovery.

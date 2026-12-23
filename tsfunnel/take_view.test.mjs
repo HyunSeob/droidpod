@@ -23,6 +23,7 @@ function binaryRecord({base64, ...record}, jpeg = base64 ? Buffer.from(base64) :
 
 async function viewer(hash = '#invitation', replies = {}, rtc) {
   const calls = [], el = {}, events = {}, timers = new Map();
+  const warnings = new Map();
   const blobs = [], revoked = [], draws = [];
   for (const [, id] of read('assets/take.html').matchAll(/id="(\w+)"/g)) {
     el[id] = {
@@ -33,6 +34,7 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
       showModal() { this.open = true; }, close() { this.open = false; },
     };
   }
+  el.autoReturn.checked = /id="autoReturn" checked/.test(read('assets/take.html'));
   const addEventListener = (name, fn) => { events[name] = fn; };
   const canvas = () => ({
     set width(w) { this.w = w; delete this.src; }, get width() { return this.w; },
@@ -56,7 +58,8 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
     calls.push({op, ...JSON.parse(opts.body)});
     if (op === 'stream') {
       const body = new ReadableStream({start(c) { controller = c; }});
-      opts.signal.addEventListener('abort', () => controller.close());
+      const stream = controller;
+      opts.signal.addEventListener('abort', () => { if (stream.desiredSize !== 0) stream.close(); });
       push({...frame, seq:0});
       const headers = new Headers({'Content-Type':api.binary ? 'application/octet-stream' : 'application/x-ndjson'});
       return {ok:true, body, headers};
@@ -83,8 +86,12 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
         if (this.src.endsWith('slow')) await rtc.decoding;
       } },
     performance:rtc || performance, atob, btoa, AbortController, TextDecoder,
-    setTimeout(fn, delay) { if (delay < 10000) timers.set(fn, delay); return fn; },
-    clearTimeout(fn) { timers.delete(fn); },
+    setTimeout(fn, delay) {
+      if (delay < 10000) timers.set(fn, delay);
+      if (delay > 250000) warnings.set(fn, delay);
+      return fn;
+    },
+    clearTimeout(fn) { timers.delete(fn); warnings.delete(fn); },
   });
   await flush();
   const tick = async (ms = Infinity) => {
@@ -95,7 +102,7 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
   };
   const claim = async () => { await el.claim.onclick(); await flush(); };
   const tap = () => { el.stage.onpointerdown(event(100, 300)); el.stage.onpointerup(event(100, 300)); };
-  return {events, el, calls, api, tick, claim, tap, document, navigator, push, close: () => controller.close(),
+  return {events, el, calls, api, warnings, tick, claim, tap, document, navigator, push, close: () => controller.close(),
     blobs, revoked, draws, bytes: chunk => controller.enqueue(chunk)};
 }
 
@@ -810,3 +817,49 @@ test('code and passkey sign-in need no remember choice', async () => {
     op:'login-finish', flow:'f', credential:{id:'mock'},
   });
 });
+
+test('warn after 4:30, renew on input or explicit extension, stop on return', async () => {
+  const {el, calls, warnings, claim, push, tap} = await viewer('', {}, {now: () => 0});
+  await claim();
+  assert.equal(calls[1].auto_return, true);
+  const first = [...warnings.keys()][0];
+  assert.equal(warnings.get(first), 270000);
+  push({...frame, seq:0});
+  await flush();
+  assert.ok(warnings.has(first));
+  tap();
+  await flush();
+  assert.ok(!warnings.has(first));
+  const next = [...warnings.keys()][0];
+  next();
+  assert.equal(el.idle.open, true);
+  await el.extend.onclick();
+  assert.deepEqual(calls.at(-1), {op:'extend', session:'first'});
+  assert.equal(el.idle.open, false);
+  assert.ok(!warnings.has(next));
+  assert.equal(warnings.size, 1);
+  await el.return.onclick();
+  assert.equal(warnings.size, 0);
+});
+
+test('manual-only control sends no idle consent and has no warning', async () => {
+  const {el, calls, warnings, claim} = await viewer();
+  el.autoReturn.checked = false;
+  await claim();
+  assert.equal(calls[1].auto_return, false);
+  assert.equal(warnings.size, 0);
+});
+
+for (const state of ['idle', 'disconnected']) {
+  test('verify idle return after the stream ends: ' + state, async () => {
+    const {el, api, warnings, claim, close} = await viewer();
+    await claim();
+    [...warnings.keys()][0]();
+    api.status = {state, auto_return:false};
+    close();
+    await flush();
+    assert.equal(el.idle.open, false);
+    assert.equal(el.screen.hidden, true);
+    assert.equal(el.notice.textContent, JSON.parse(strings)[state === 'idle' ? 'take_ended' : 'take_auto_failed']);
+  });
+}

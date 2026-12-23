@@ -143,7 +143,9 @@ When a task needs your input, ask the agent for a Take Control link or open
 check the requesting client and take over the actual Android screen. You can
 tap, swipe, enter text and explicitly return control. The signed-in owner can
 also operate DroidPod and apps protected from agents. Android’s lock screen
-and capture restrictions still apply. Closing the tab keeps agents blocked.
+and capture restrictions still apply. By default, after five minutes without
+input, DroidPod tries to go Home and restore agent access, even if you closed
+the tab. Clear the checkbox before taking control to require manual return.
 [Set up a passkey and learn how to reconnect](docs/setup.md#take-control).
 
 ## Security and privacy

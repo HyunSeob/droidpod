@@ -5,7 +5,10 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.app.KeyguardManager;
 import android.app.Notification;
+import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -94,6 +97,43 @@ public class TakeControlTest {
     private static void refusal(JSONObject result, String code) {
         assertEquals(result.toString(), code, result.optString("error_code"));
         assertFalse(result.has("base64") || result.has("screen") || result.has("package"));
+    }
+
+    private void installHome() throws Exception {
+        ComponentName name = new ComponentName("test.home", "test.home.Main");
+        shadowOf(service.getPackageManager()).addActivityIfNotPresent(name);
+        IntentFilter filter = new IntentFilter(Intent.ACTION_MAIN);
+        filter.addCategory(Intent.CATEGORY_HOME);
+        filter.addCategory(Intent.CATEGORY_DEFAULT);
+        shadowOf(service.getPackageManager()).addIntentFilterForActivity(name, filter);
+        assertEquals("test.home", GuardAppList.homePackage(service));
+    }
+
+    @Test public void idleReturnRequiresTheSameViewerAndAConfirmedHome() throws Exception {
+        installHome();
+        begin();
+        refusal(call("take_idle_end", new JSONObject()), "owner_control");
+        refusal(call("take_idle_end", viewer().put("session", "old")), "owner_control");
+        refusal(call("take_idle_end", viewer().put("_caller_id", "agent")), "owner_control");
+        refusal(call("take_idle_end", viewer()), "owner_control"); // Home action accepted, app still visible
+        assertTrue(TakeControl.blocked(service));
+        service.afterAction = () -> show("test.home");
+        JSONObject returned = call("take_idle_end", viewer());
+        assertTrue(returned.toString(), returned.optBoolean("ok"));
+        assertFalse(TakeControl.blocked(service));
+    }
+
+    @Test public void idleReturnCannotUnlockOrOutliveAnInterruption() throws Exception {
+        installHome();
+        begin();
+        KeyguardManager km = service.getSystemService(KeyguardManager.class);
+        shadowOf(km).setKeyguardLocked(true);
+        service.afterAction = () -> fail("Home on a locked phone");
+        refusal(call("take_idle_end", viewer()), "device_locked");
+        shadowOf(km).setKeyguardLocked(false);
+        service.afterAction = () -> { show("test.home"); TakeControl.freeze(); };
+        refusal(call("take_idle_end", viewer()), "owner_control");
+        assertTrue(TakeControl.blocked(service));
     }
 
     @Test public void isolationAndExplicitRelease() throws Exception {

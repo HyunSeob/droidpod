@@ -1023,6 +1023,27 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return !ws.isEmpty() && LockScreen.isShowing(this) && !LockScreen.needsCredential(this);
     }
 
+    // A cached foreground package may outlive the window. Require a live,
+    // focused launcher with no second app, keyboard or overlay above it.
+    boolean onlyHomeVisible(String home, long deadline) {
+        refreshCache();
+        boolean found = false;
+        WindowPackages packages = new WindowPackages(deadline);
+        Rect bounds = new Rect();
+        int maxBarHeight = screenSize()[1] / 8;
+        for (AccessibilityWindowInfo w : windowsSafe(deadline)) {
+            if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                if (found || !w.isActive() || !w.isFocused() || !home.equals(packages.of(w))) return false;
+                found = true;
+            } else {
+                w.getBoundsInScreen(bounds);
+                if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM || w.isActive() || w.isFocused()
+                        || bounds.height() > maxBarHeight && bounds.width() > maxBarHeight) return false;
+            }
+        }
+        return found && now() < deadline;
+    }
+
     private int displayRotation() {
         try {
             DisplayManager dmgr = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);

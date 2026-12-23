@@ -204,3 +204,6 @@ dialog p { margin-top: 0 }
 dialog button + button { margin-top: 10px }
 dialog::backdrop { background: #080a0dba }
 #touch { position: absolute; z-index: 1; pointer-events: none; width: 32px; height: 32px; margin: -16px; opacity: 0; border-radius: 50%; background: #81ffaa66; border: 2px solid white }
+
+#autoOption { display: flex; gap: 10px; margin: 16px 0; cursor: pointer; font-size: 14px }
+#autoReturn { flex: none; width: 20px; height: 20px; min-height: 0; margin: 1px 0; accent-color: #56d364 }

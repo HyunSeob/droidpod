@@ -38,7 +38,8 @@ final class DevToolsRules {
             // As Fetch, and a request that is not the page's own.
             "Network.setRequestInterception", "Network.continueInterceptedRequest", "Network.loadNetworkResource",
             // Keep a page responsive when the owner takes over.
-            "Page.waitForDebugger", "Network.emulateNetworkConditions", "Emulation.setCPUThrottlingRate",
+            "Page.waitForDebugger", "Emulation.setCPUThrottlingRate",
+            "Network.emulateNetworkConditions", "Network.emulateNetworkConditionsByRule", "Network.overrideNetworkState",
             // The owner's tabs are the owner's to close.
             "Page.close", "Page.crash", "Page.setWebLifecycleState", "Page.stopLoading",
             "Page.startScreencast", "Page.printToPDF", "Page.captureSnapshot",

@@ -761,11 +761,11 @@ final class PageDriver {
         // A SPA can replace a sensitive field while Chromium is taking the tree.
         Set<Integer> fields = new HashSet<>();
         Set<Integer> texts = new HashSet<>();
-        collectSecrets(frame, fields, texts, op);
+        if (!collectSecrets(frame, fields, texts, op)) return null;
         String json = cdp.call("Accessibility.getFullAXTree", params("frameId", frame).toString(), false, op);
         if (json == null) return null;
         if (json.length() > MAX_JSON) throw tooLarge();
-        collectSecrets(frame, fields, texts, op);
+        if (!collectSecrets(frame, fields, texts, op)) return null;
         Map<String, Ax> byId = new HashMap<>();
         Ax root = null;
         try {
@@ -789,11 +789,15 @@ final class PageDriver {
         return root == null ? null : new Tree(root, conceal(byId.values(), fields, texts));
     }
 
-    private void collectSecrets(String frame, Set<Integer> fields, Set<Integer> texts, Op op) throws BrowserException {
+    /** False if the frame is gone and its tree must be discarded. */
+    private boolean collectSecrets(String frame, Set<Integer> fields, Set<Integer> texts, Op op) throws BrowserException {
+        JSONObject world = worldOrNull(frame, op);
+        if (world == null) return false;
         for (JSONObject node : describe(call("Runtime.evaluate", params("expression", SECRETS,
-                "contextId", world(frame, op), "objectGroup", GROUP), false, op), op)) {
+                "contextId", world.optInt("executionContextId"), "objectGroup", GROUP), false, op), op)) {
             (node.optInt("nodeType") == 3 ? texts : fields).add(node.optInt("backendNodeId"));
         }
+        return true;
     }
 
     /** Marks what repeats a secret, and returns what the secret fields hold, for the names that contain it. */

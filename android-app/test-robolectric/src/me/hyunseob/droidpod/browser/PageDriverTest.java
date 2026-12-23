@@ -48,6 +48,9 @@ public class PageDriverTest {
         /** What comes of the agent's own scripts and methods. */
         PageDriver.Answer said;
         boolean secretBefore, secretAfter, treeRead;
+        /** Optional iframe at the end of the page, and which world lookup loses it. */
+        Chromium child;
+        int childChecks, vanishAt;
         int scrollY;
         /** What is on top everywhere, or 0. */
         int cover;
@@ -107,12 +110,20 @@ public class PageDriverTest {
         private String answer(String method, JSONObject p) throws JSONException {
             switch (method) {
                 case "Page.getFrameTree":
+                    if (child != null) {
+                        return "{\"frameTree\":{\"frame\":{\"id\":\"F\"},\"childFrames\":[{\"frame\":{\"id\":\"C\"}}]}}";
+                    }
                     return "{\"frameTree\":{\"frame\":{\"id\":\"F\",\"url\":\"https://shop.example/\"}}}";
+                case "DOM.getFrameOwner":
+                    int owner = ax.getJSONObject(ax.length() - 1).getInt("backendDOMNodeId");
+                    return new JSONObject().put("backendNodeId", owner).toString();
                 case "Page.createIsolatedWorld":
+                    if ("C".equals(p.getString("frameId")) && ++childChecks == vanishAt) return null;
                     return "{\"executionContextId\":7}";
                 case "Page.getLayoutMetrics":
                     return "{\"cssLayoutViewport\":{\"pageX\":0,\"pageY\":" + scrollY + ",\"clientWidth\":1425}}";
                 case "Accessibility.getFullAXTree":
+                    if ("C".equals(p.getString("frameId"))) return new JSONObject().put("nodes", child.ax).toString();
                     treeRead = true;
                     return new JSONObject().put("nodes", ax).toString();
                 case "Accessibility.getPartialAXTree": {
@@ -174,6 +185,13 @@ public class PageDriverTest {
         }
 
         private String layout() throws JSONException {
+            JSONArray documents = new JSONArray().put(document(0));
+            if (child != null) documents.put(child.document(3));
+            return new JSONObject().put("documents", documents)
+                    .put("strings", new JSONArray(List.of("F", "auto", "pointer", "C"))).toString();
+        }
+
+        private JSONObject document(int frame) throws JSONException {
             JSONArray ids = new JSONArray();
             JSONArray above = new JSONArray();
             JSONArray index = new JSONArray();
@@ -191,11 +209,14 @@ public class PageDriverTest {
             }
             JSONObject nodes = new JSONObject().put("backendNodeId", ids).put("parentIndex", above)
                     .put("contentDocumentIndex", new JSONObject("{\"index\":[],\"value\":[]}"));
-            JSONObject document = new JSONObject().put("frameId", 0).put("scrollOffsetX", 0).put("scrollOffsetY", scrollY)
+            if (child != null) {
+                JSONObject frames = nodes.getJSONObject("contentDocumentIndex");
+                frames.getJSONArray("index").put(ax.length() - 1);
+                frames.getJSONArray("value").put(1);
+            }
+            return new JSONObject().put("frameId", frame).put("scrollOffsetX", 0).put("scrollOffsetY", scrollY)
                     .put("nodes", nodes).put("layout", new JSONObject().put("nodeIndex", index).put("bounds", bounds)
                             .put("styles", styles));
-            return new JSONObject().put("documents", new JSONArray().put(document))
-                    .put("strings", new JSONArray(List.of("F", "auto", "pointer"))).toString();
         }
 
         @Override
@@ -420,8 +441,29 @@ public class PageDriverTest {
     }
 
     @Test
+    public void aChildThatVanishesOnEitherSideOfTheAxReadIsSkipped() throws Exception {
+        String main = lines(look());
+        page.node(6, 1, "Iframe", "Ad");
+        page.child = new Chromium().node(7, 1, "button", "Buy");
+        page.child.boxes.put(7, new double[] {0, 0, 100, 30});
+        page.boxes.put(7, new double[] {0, 500, 100, 30});
+        Locator buy = new Locator("button", "Buy", null);
+        assertEquals(main + "*button Buy\n", lines(look()));
+        assertEquals(2, driver.find(buy, 10, op).size());
+        for (int check : List.of(1, 2)) {
+            page.vanishAt = check;
+            page.childChecks = 0;
+            assertEquals(main, lines(look()));
+            assertEquals(check, page.childChecks);
+            page.childChecks = 0;
+            assertEquals(1, driver.find(buy, 10, op).size());
+            assertEquals(check, page.childChecks);
+        }
+    }
+
+    @Test
     public void aPageThatGoesAwayIsNotAnEmptyOne() throws Exception {
-        for (String method : new String[] {"DOMSnapshot.captureSnapshot", "Accessibility.getFullAXTree"}) {
+        for (String method : new String[] {"DOMSnapshot.captureSnapshot", "Page.createIsolatedWorld", "Accessibility.getFullAXTree"}) {
             page.refuses.add(method);
             fails("page_changed", this::look);
             page.refuses.clear();

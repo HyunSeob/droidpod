@@ -1393,6 +1393,7 @@ public final class BrowserSessionManagerTest {
         }
         for (String beyond : new String[] {"Browser.close", "Browser.crash", "Browser.grantPermissions", "Browser.setDownloadBehavior",
                 "DeviceAccess.enable", "Page.waitForDebugger", "Network.emulateNetworkConditions",
+                "Network.emulateNetworkConditionsByRule", "Network.overrideNetworkState",
                 "Emulation.setCPUThrottlingRate", "Page.captureScreenshot", "Emulation.setDeviceMetricsOverride", "Debugger.pause",
                 "HeapProfiler.enable", "Profiler.start", "Page.crash", "Emulation.setVirtualTimePolicy",
                 "Page.setDownloadBehavior", "Page.close", "DOM.setFileInputFiles", "Input.dispatchDragEvent", "Target.getTargets",

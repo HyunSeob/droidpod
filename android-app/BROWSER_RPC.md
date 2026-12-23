@@ -154,8 +154,9 @@ port. The engine is asked inside the app.
   - File and input methods include `DOM.setFileInputFiles`, `Input.dispatchDragEvent`,
     `Input.setIgnoreInputEvents`, `Page.handleFileChooser` and `Page.setDownloadBehavior`.
   - Network methods include `Network.setRequestInterception`,
-    `Network.continueInterceptedRequest`, `Network.loadNetworkResource` and
-    `Network.emulateNetworkConditions`.
+    `Network.continueInterceptedRequest`, `Network.loadNetworkResource`,
+    `Network.emulateNetworkConditions`, `Network.emulateNetworkConditionsByRule`
+    and `Network.overrideNetworkState`.
   - Page and runtime methods include `Page.close`, `Page.crash`, `Page.setWebLifecycleState`,
     `Page.stopLoading`, `Page.waitForDebugger`, `Page.startScreencast`, `Page.printToPDF`,
     `Page.captureSnapshot`, `Page.captureScreenshot`, `Runtime.terminateExecution` and

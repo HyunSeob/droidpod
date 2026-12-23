@@ -8,7 +8,8 @@
 | Notifications work but screen actions fail | [Accessibility disconnects](#accessibility-disconnects) |
 | Client cannot reach the phone | [Connection diagnostics](#connection-diagnostics) |
 | Repeated calls are slow | [TLS delays](#diagnosing-tls-delays) |
-| Phone sleeps, stays locked or cannot capture the screen | [Device compatibility](#device-compatibility) |
+| Phone sleeps or stays locked | [Device compatibility](#device-compatibility) |
+| Screenshots stop working after Pause or Revoke | [Screenshot consent](#screenshot-consent) |
 | Agent access stays blocked after a handoff | [Reconnect or end Take Control](take-control.md#reconnect-or-end-a-session) |
 
 ## If setup stalls
@@ -138,10 +139,18 @@ individual tasks. They do not establish that every feature works on a given mode
   or a protected app was in use when the phone locked. If neither works, the tools answer `device_locked`.
 - **CPU architectures.** Use the [matching APK](setup.md#1-install-the-apk) for the Android system image.
   There is no 32-bit x86 build.
-- **Older Android.** The minimum is Android 9. On Android 10 and older, screenshots work only after you tap
-  **Enable screenshots** in the app. Most [special keys](tools.md#keyboard-input) require Android 13.
+- **Older Android.** The minimum is Android 9. Most [special keys](tools.md#keyboard-input)
+  require Android 13. On Android 9 and 10, [text entry](tools.md#safety-behaviors) and
+  submission are separate steps.
 - **Empty screen tree.** Some apps expose few accessible controls. Try a screenshot if the owner
   permits it and Android allows capture.
+
+### Screenshot consent
+
+On Android 9 and 10, pausing DroidPod, revoking even one client’s access or restarting
+the app ends screen capture. Resuming access does not restore it. On the phone, tap
+**Enable screenshots** in DroidPod and approve Android’s prompt. A remote client cannot
+grant consent. Check that `phone_status.screenshot_consent` reads `granted`.
 
 ## Known limitations
 

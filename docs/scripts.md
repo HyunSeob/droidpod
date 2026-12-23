@@ -82,7 +82,8 @@ and [result fields](../tsfunnel/guides/script-api.md#result-shape--approval-flow
   `off` is strict: every run, save and delete answers `script_policy_blocked` with no `approval_url`,
   an earlier *allow once* approval does not apply, and no temporary full access lifts it
   (switching to `off` ends one that is running). Only `phone_scripts` `list` and `get` still work, so an
-  agent can see what is saved. Only the owner can change the policy.
+  agent can see what is saved. To allow runs again, the owner can change the policy
+  in DroidPod under **Settings → Scripts**.
 - **Revoke.** Revoke All, or Revoke on one client in the app, stops that client's running scripts and the
   rest of its JSON-RPC batch at once: the script ends with `revoked` and the remaining batch items answer
   JSON-RPC error `-32001`.

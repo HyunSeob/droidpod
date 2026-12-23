@@ -43,9 +43,8 @@ Use this when you can run HTTPS requests (for example via `curl` or Python in yo
    {"client_name":"Dots","grant_types":["urn:ietf:params:oauth:grant-type:device_code","refresh_token"],"token_endpoint_auth_method":"none"}
    ```
 3. POST form-encoded `client_id` and `scope` to `device_authorization_endpoint`.
-   Use `phone:read` for read-only access or when the owner cannot narrow the request
-   on the consent page. For control, request `phone:read phone:control`. The owner
-   can narrow that request to read-only before approval.
+   Use `phone:read` for read-only access. For control, request `phone:read phone:control`.
+   The owner can narrow a control request to read-only on the consent page.
    Show the user the returned `user_code` and same-origin `verification_uri_complete`.
    Ask them to compare the request code and permissions, then enter the separate
    six-digit phone code privately. They can also open `verification_uri` and type

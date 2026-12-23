@@ -57,8 +57,9 @@ Start with `phone_status` to check what the phone can do before sending input.
 | Recent inputs | `last_actions` shows the five most recent inputs and their [outcomes](#the-outcome-contract) |
 | Maintenance | [`update`](#updating-droidpod) and [`scripts`](scripts.md#saved-scripts-and-approvals) with `policy`, `effective_policy`, `temp_policy_until` and `saved_count` |
 
-On Android 10 and older, `phone_screenshot` uses the MediaProjection fallback the user enables in the
-DroidPod app (see `screenshot_consent` in `phone_status`); Android 11+ uses the accessibility screenshot.
+On Android 9 and 10, `phone_screenshot` uses MediaProjection. If `screenshot_consent` is
+`not_granted`, ask the owner to [enable screenshots on the phone](troubleshooting.md#screenshot-consent).
+Android 11 and later use Accessibility for screenshots.
 
 ## Keyboard input
 
@@ -143,12 +144,12 @@ Blank selector labels, empty reply messages and empty operation IDs fail.
 | Options | Inclusive limits and defaults |
 | --- | --- |
 | `phone_get_tree` | `max_nodes` 10–300 (120), `only_interactive` true, `format` compact |
-| `phone_screenshot` | Capture a JPEG with optional `grid`, `grid_step`, `zoom` and `crop`. Use [image coordinates](#image-coordinates) or pass the short-lived `file_id` to `phone_files`. |
+| `phone_screenshot` | `max_width` 240–1080 (720), `quality` 30–95 (75), `grid_step` 10–200 implies grid, `zoom` 1–16 |
 | Coordinates and IDs | Nonnegative integer pixels within the chosen image or screen. Width, height and node IDs are positive. Android integers are at most 2147483647 |
 | `phone_scroll` | With `until_text`, `max_scrolls` 1–25 (8) and optional `exact`. For coordinate swipes, `duration_ms` 50–3000 (300) |
 | `phone_drag` | `hold_ms` 0–3000 (500), `duration_ms` 50–5000 (500) |
 | `phone_pinch` | `scale` 0.1–10 excluding 1, `duration_ms` 100–2000 (400) |
-| `phone_key` | Send an editor or navigation key. See [supported keys by Android version](#keyboard-input). |
+| `phone_key` | `repeat` 1–20 (1), only 1 for `select_all` |
 | `phone_wait`, `phone_open_app`, `phone_open_url` | `timeout_ms` 0–10000 (5000 for conditions, 8000 for foreground waits). Zero checks immediately. A URL timeout requires `wait_package` |
 | `phone_notifications`, `phone_files` list | `limit` 1–100 (30) and 1–50 (20), respectively |
 | `phone_read_list` | `max_scrolls` 0–30 (10), `max_items` 1–500 (100). Zero scrolls reads the visible page. `exact` requires `stop_on_text` |
@@ -586,9 +587,12 @@ the answer of a `phone_update` whose access ended while it asked GitHub.
   fallback. Node edits replace text and report previous nonblank text as `value_before` except for passwords.
   Password nodes omit both values. Their `value_matches` checks only the displayed character count.
   A matching count permits an explicitly requested `submit` but cannot verify the password.
-  `submit` runs only a real IME action. A
-  multiline chat box answers `submit_sent: false`, `submit_reason: "no_ime_action"` rather than inserting a
-  newline, so the agent clicks the app's send button instead.
+  `submit` requires an IME action. Android 9 and 10 can enter text but cannot submit it
+  through `phone_type`. With `submit: true`, a successful text edit that matches the
+  requested value returns `submit_sent: false` and `submit_reason: "no_ime_action"`.
+  Asking only to submit an existing draft in a focused field returns `not_sent`
+  with `no_ime_action` on those versions. On any version, a multiline field may lack
+  a submit action. Check the draft before tapping the app’s own send button.
 - **Notification reply:** the `reply_key` is bound to the conversation and re-checked against the live
   notification before sending (`notification_changed` / `notification_gone`). The same message to the same
   conversation within 60 s is refused (`duplicate_suspected`) unless `allow_duplicate`; `operation_id`

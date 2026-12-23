@@ -99,6 +99,7 @@ final class TestApp {
         // No test may reach GitHub.
         ReflectionHelpers.setStaticField(Updater.class, "net", new FakeReleases());
         LegacyScreenCapture.setBackendForTest(null);
+        BrowserRpc.replace(null);
         ReflectionHelpers.setStaticField(BridgeService.class, "lastAlertKey", "");
         ReflectionHelpers.setStaticField(BridgeService.class, "instance", null);
         ReflectionHelpers.setStaticField(ControlClient.class, "webhookLastAt", -1L);

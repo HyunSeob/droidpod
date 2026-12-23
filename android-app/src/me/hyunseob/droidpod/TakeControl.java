@@ -19,6 +19,8 @@ import org.json.JSONObject;
  */
 final class TakeControl {
     private static final String BLOCKED = "take_blocked";
+    // The same block while the owner has the managed browser. The two end separately.
+    private static final String BROWSER = "take_browser_blocked";
     private static final String PRIVATE_SINCE = "take_private_since";
     private static final String PRIVATE_INTERVALS = "take_private_intervals";
     private static final int INTERVAL_LIMIT = 32;
@@ -60,7 +62,77 @@ final class TakeControl {
     }
 
     static boolean blocked(Context ctx) {
-        return prefs(ctx).getBoolean(BLOCKED, false);
+        return blocked(prefs(ctx));
+    }
+
+    private static boolean blocked(SharedPreferences sp) {
+        return sp.getBoolean(BLOCKED, false) || sp.getBoolean(BROWSER, false);
+    }
+
+    static boolean browserHeld(Context ctx) {
+        return prefs(ctx).getBoolean(BROWSER, false);
+    }
+
+    /**
+     * Keeps every agent out while the owner has the managed browser. Unlike a
+     * handoff of the phone it leaves the display alone, asleep or locked.
+     *
+     * @return false when it was held already
+     */
+    static boolean holdForBrowser(Context ctx, long deadline) throws BridgeException {
+        long start = interruption.get();
+        lock(deadline);
+        try {
+            check(ctx, start);
+            SharedPreferences sp = prefs(ctx);
+            if (sp.getBoolean(BROWSER, false)) return false;
+            clearAgentView();
+            SharedPreferences.Editor edit = sp.edit().putBoolean(BROWSER, true);
+            if (!blocked(sp)) edit.putLong(PRIVATE_SINCE, System.currentTimeMillis());
+            if (!edit.commit()) throw BridgeException.failed("storage_error", "Could not save handoff.");
+            return true;
+        } finally {
+            gate.writeLock().unlock();
+        }
+    }
+
+    static void releaseBrowser(Context ctx, long deadline) throws BridgeException {
+        lock(deadline);
+        try {
+            SharedPreferences sp = prefs(ctx);
+            if (!sp.getBoolean(BROWSER, false)) return;
+            SharedPreferences.Editor edit = sp.edit().putBoolean(BROWSER, false);
+            try {
+                if (!sp.getBoolean(BLOCKED, false)) recordInterval(sp, edit);
+            } catch (JSONException e) {
+                throw BridgeException.failed("storage_error", "Could not save handoff.");
+            }
+            if (!edit.commit()) throw BridgeException.failed("storage_error", "Could not save handoff.");
+        } finally {
+            gate.writeLock().unlock();
+        }
+    }
+
+    private static void lock(long deadline) throws BridgeException {
+        try {
+            long wait = Math.max(0, deadline - SystemClock.uptimeMillis() - 100);
+            if (!gate.writeLock().tryLock(wait, TimeUnit.MILLISECONDS)) throw busy();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw busy();
+        }
+    }
+
+    /** Nothing an agent saw or started before may be used once the owner has control. */
+    private static void clearAgentView() {
+        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+        if (ax != null) {
+            // A handoff ends the agent indicator, never the owner's black screen.
+            ax.hideIndicator();
+            ax.screenHold.cancel();
+            ax.invalidateScreenReferences();
+        }
+        FileTransferStore.shared().clear();
     }
 
     // A listener can reconnect after the handoff and replay active notifications.
@@ -68,7 +140,7 @@ final class TakeControl {
     // conversations posted outside a handoff stay readable and replyable.
     static boolean hideNotification(Context ctx, long postedAt) {
         SharedPreferences sp = prefs(ctx);
-        if (sp.getBoolean(BLOCKED, false)) return true;
+        if (blocked(sp)) return true;
         String saved = sp.getString(PRIVATE_INTERVALS, "");
         if (saved.isEmpty()) return false;
         try {
@@ -110,6 +182,7 @@ final class TakeControl {
 
     static void freeze() {
         interruption.incrementAndGet();
+        BrowserRpc.freeze();
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
         if (ax != null && blocked(ax)) {
             ax.clearOwnerUpdate();
@@ -157,12 +230,17 @@ final class TakeControl {
             if (!p.optString(RpcDispatcher.PARAM_CALLER_ID, "").isEmpty()) throw denied();
             String session = p.optString("session", "");
             if (!end && session.isEmpty()) throw denied();
+            // A page that is still loading would hold up the owner for as long as it likes.
+            if (begin) BrowserRpc.interruptAgent();
             // Only transitions wait for outstanding calls. Never queue an input.
             long wait = begin || end ? Math.max(0, deadline - SystemClock.uptimeMillis() - 100) : 0;
             if (!gate.writeLock().tryLock(wait, TimeUnit.MILLISECONDS)) throw busy();
             try {
                 if (end) {
-                    if (!session.isEmpty() && blocked(ctx) && !session.equals(viewer)) throw denied();
+                    boolean held = prefs(ctx).getBoolean(BLOCKED, false);
+                    if (!session.isEmpty() && held && !session.equals(viewer)) throw denied();
+                    // No viewer is named only when the owner ends it all on the phone.
+                    if (session.isEmpty()) BrowserRpc.endHold(ctx, deadline);
                     return transition(ctx, "", start);
                 }
                 check(ctx, start);
@@ -288,24 +366,18 @@ final class TakeControl {
         viewer = "";
         lastSequence = 0;
         frames.clear();
-        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
-        if (ax != null) {
-            // A handoff ends the agent indicator, never the owner's black screen.
-            ax.hideIndicator();
-            ax.screenHold.cancel();
-            ax.invalidateScreenReferences();
-        }
-        FileTransferStore.shared().clear();
+        clearAgentView();
         SharedPreferences sp = prefs(ctx);
         SharedPreferences.Editor edit = sp.edit().putBoolean(BLOCKED, active);
-        if (active && !blocked(ctx)) edit.putLong(PRIVATE_SINCE, System.currentTimeMillis());
-        if (!active && blocked(ctx)) recordInterval(sp, edit);
+        if (active && !blocked(sp)) edit.putLong(PRIVATE_SINCE, System.currentTimeMillis());
+        if (!active && sp.getBoolean(BLOCKED, false) && !sp.getBoolean(BROWSER, false)) recordInterval(sp, edit);
         if (!edit.commit()) throw BridgeException.failed("storage_error", "Could not save handoff.");
         if (active) {
             check(ctx, start);
             generation = start;
             viewer = session;
             // Never dismiss the lock screen here. Only wake an unlocked, eligible display.
+            PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
             if (ax != null && !ax.isScreenOn() && !ax.isLocked() && !LockScreen.needsCredential(ctx)) {
                 try {
                     if (LegacyScreenCapture.consentPending()) throw denied();

@@ -47,7 +47,12 @@ javac -encoding UTF-8 -Xlint:-options -d "$OUT" \
   "$PKG/TsEvents.java" \
   "$PKG/UiStrings.java" \
   "$PKG/UpdateRules.java" \
-  $(find "$DIR/test" -name "*.java")
+  "$PKG/browser/BrowserException.java" \
+  "$PKG/browser/BrowserSessionManager.java" \
+  "$PKG/browser/BrowserUrls.java" \
+  "$PKG/browser/ManagedBrowserEngine.java" \
+  "$PKG/browser/UnavailableBrowserEngine.java" \
+  $(find "$DIR/test" "$DIR/test-shared" -name "*.java")
 java -ea -Ddroidpod.res.dir="$DIR/res" -cp "$OUT" me.hyunseob.droidpod.Tests
 
 if command -v go >/dev/null 2>&1; then

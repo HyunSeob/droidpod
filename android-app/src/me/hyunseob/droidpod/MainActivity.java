@@ -2416,6 +2416,8 @@ public class MainActivity extends Activity {
         ControlClient.controlPool.execute(() -> {
             try {
                 ControlClient.endTakeControl();
+                // tsfunnel ends a handoff of the phone; one of the browser ends here.
+                BrowserRpc.endHold(this, SystemClock.uptimeMillis() + 5000);
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, R.string.take_control_error, Toast.LENGTH_LONG).show());
             }

@@ -575,4 +575,36 @@
     <string name="diag_ts_online">Tailscale 在线</string>
     <string name="diag_control_bound">本地控制开始监听</string>
     <string name="diag_control_bind_failed">本地控制端口监听失败</string>
+
+    <!-- Managed Browser -->
+    <string name="settings_browser_title">托管浏览器</string>
+    <string name="settings_browser_desc">DroidPod 内置的浏览器，智能体使用时手机屏幕可保持关闭。页面要求输入密码或验证码时，你可以在自己的浏览器中接管，处理完再交还。</string>
+    <string name="browser_enabled_title">允许智能体使用浏览器</string>
+    <string name="browser_enabled_desc">关闭后所有标签页会立即关闭。只能在此处重新开启。</string>
+    <string name="browser_requires_android_10">需要 Android 10 或更高版本</string>
+    <string name="browser_status_label">状态</string>
+    <string name="browser_status_off">已关闭。智能体无法打开网页。</string>
+    <string name="browser_status_failed">浏览器引擎未能启动。请重启 DroidPod。</string>
+    <string name="browser_status_idle">未在使用</string>
+    <string name="browser_status_kept">未在使用。其中保留着所属智能体的登录状态。</string>
+    <string name="browser_status_locked">已锁定。在你重新允许或清除数据之前，智能体无法使用。</string>
+    <string name="browser_status_agent">智能体正在使用</string>
+    <string name="browser_status_waiting">智能体正在等待你接管</string>
+    <string name="browser_status_owner">由你控制中。在此期间，智能体也无法使用手机。</string>
+    <string name="browser_status_disconnected">你的查看器已断开连接。在你重新连接或停止浏览器之前，智能体无法使用手机。</string>
+    <string name="browser_status_owner_tabs">智能体已完成任务。你打开的标签页仍然开着。</string>
+    <string name="action_stop_browser">停止</string>
+    <string name="browser_data_title">Cookie 和网站数据</string>
+    <string name="browser_data_desc">网站存储的内容，包括登录状态。清除时会先停止浏览器。</string>
+    <string name="dialog_browser_stop_title">停止浏览器？</string>
+    <string name="dialog_browser_stop_message">所有标签页都会关闭，包括你打开的。在你重新允许或清除数据之前，智能体无法使用浏览器。</string>
+    <string name="dialog_browser_clear_title">清除浏览器数据？</string>
+    <string name="dialog_browser_clear_message">所有标签页都会关闭，其 Cookie 和网站数据将被删除。之后智能体需要重新登录各网站。</string>
+    <string name="toast_browser_stopped">浏览器已停止。</string>
+    <string name="toast_browser_cleared">浏览器的 Cookie 和网站数据已删除。</string>
+    <string name="toast_browser_failed">未能完成，请重试。</string>
+    <string name="licenses_title">开源许可</string>
+    <string name="licenses_desc">浏览器基于 Cefrium（LGPL-3.0-or-later），其中包含 CEF 和 Chromium（BSD-3-Clause）。</string>
+    <string name="activity_tool_help">查询工具用法</string>
+    <string name="activity_tool_request_control">请求你接管</string>
 </resources>

@@ -580,4 +580,36 @@
     <string name="diag_ts_online">Tailscale en línea</string>
     <string name="diag_control_bound">Control local en escucha</string>
     <string name="diag_control_bind_failed">No se pudo escuchar en el puerto de control local</string>
+
+    <!-- Managed Browser -->
+    <string name="settings_browser_title">Navegador gestionado</string>
+    <string name="settings_browser_desc">Un navegador dentro de DroidPod que los agentes usan con la pantalla del teléfono apagada. Cuando una página pide una contraseña o un código, puedes tomar el control desde tu propio navegador y devolverlo después.</string>
+    <string name="browser_enabled_title">Permitir que los agentes usen el navegador</string>
+    <string name="browser_enabled_desc">Al desactivarlo se cierran todas las pestañas al instante. Solo se puede volver a activar aquí.</string>
+    <string name="browser_requires_android_10">Requiere Android 10 o posterior</string>
+    <string name="browser_status_label">Estado</string>
+    <string name="browser_status_off">Desactivado. Los agentes no pueden abrir páginas.</string>
+    <string name="browser_status_failed">El motor del navegador no se inició. Reinicia DroidPod.</string>
+    <string name="browser_status_idle">Sin uso</string>
+    <string name="browser_status_kept">Sin uso. Conserva los inicios de sesión del agente al que pertenece.</string>
+    <string name="browser_status_locked">Bloqueado. Los agentes no pueden usarlo hasta que lo permitas de nuevo o borres sus datos.</string>
+    <string name="browser_status_agent">Un agente lo está usando</string>
+    <string name="browser_status_waiting">Un agente espera a que tomes el control</string>
+    <string name="browser_status_owner">Tienes el control. Mientras tanto, los agentes tampoco pueden usar el teléfono.</string>
+    <string name="browser_status_disconnected">Tu visor se desconectó. Los agentes no pueden usar el teléfono hasta que vuelvas o detengas el navegador.</string>
+    <string name="browser_status_owner_tabs">El agente terminó. Las pestañas que abriste siguen abiertas.</string>
+    <string name="action_stop_browser">Detener</string>
+    <string name="browser_data_title">Cookies y datos de sitios</string>
+    <string name="browser_data_desc">Lo que guardaron los sitios, incluidos los inicios de sesión. Al borrarlo, primero se detiene el navegador.</string>
+    <string name="dialog_browser_stop_title">¿Detener el navegador?</string>
+    <string name="dialog_browser_stop_message">Se cierran todas sus pestañas, también las que abriste tú. Los agentes no podrán usar el navegador hasta que lo permitas de nuevo o borres sus datos.</string>
+    <string name="dialog_browser_clear_title">¿Borrar los datos del navegador?</string>
+    <string name="dialog_browser_clear_message">Se cierran todas sus pestañas y se eliminan sus cookies y datos de sitios. Después, los agentes tendrán que volver a iniciar sesión en los sitios.</string>
+    <string name="toast_browser_stopped">El navegador se detuvo.</string>
+    <string name="toast_browser_cleared">Se eliminaron las cookies y los datos de sitios del navegador.</string>
+    <string name="toast_browser_failed">No se pudo completar. Inténtalo de nuevo.</string>
+    <string name="licenses_title">Licencias de código abierto</string>
+    <string name="licenses_desc">El navegador funciona con Cefrium (LGPL-3.0-or-later), que incluye CEF y Chromium (BSD-3-Clause).</string>
+    <string name="activity_tool_help">Consultó cómo usar las herramientas</string>
+    <string name="activity_tool_request_control">Te pidió que tomaras el control</string>
 </resources>

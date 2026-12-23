@@ -321,7 +321,8 @@ public class BridgeControlTest {
             ControlClient.unlockPairing();
             return "nothing";
         });
-        Golden.check("control-clients-unreachable", log.text());
+        // Newer JDKs than the one this was recorded on add these two words themselves.
+        Golden.check("control-clients-unreachable", log.text().replace(" (connect failed)", ""));
     }
 
     private static JSONObject notification(String pkg, String title, String text) throws Exception {

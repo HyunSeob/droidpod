@@ -93,12 +93,20 @@ final class TestApp {
             e.updateError = "";
             e.legacyScreenshotReady = false;
             e.legacyConsentPending = false;
+            e.scriptPolicy = "";
+            e.effectiveScriptPolicy = "";
+            e.tempPolicyUntil = 0L;
+            e.savedScripts = Collections.<BridgeState.SavedScript>emptyList();
+            e.activityLastAt = 0L;
+            e.activityLastClient = "";
         });
         ReflectionHelpers.setStaticField(Updater.class, "job", null);
         ReflectionHelpers.setStaticField(Updater.class, "lastTryElapsed", -1L);
         // No test may reach GitHub.
         ReflectionHelpers.setStaticField(Updater.class, "net", new FakeReleases());
         LegacyScreenCapture.setBackendForTest(null);
+        // The real engine has nothing to run on here.
+        BrowserRpc.replace(new BrowserRpc(app(), new me.hyunseob.droidpod.browser.FakeBrowserEngine()));
         ReflectionHelpers.setStaticField(BridgeService.class, "lastAlertKey", "");
         ReflectionHelpers.setStaticField(BridgeService.class, "instance", null);
         ReflectionHelpers.setStaticField(ControlClient.class, "webhookLastAt", -1L);
@@ -150,7 +158,8 @@ final class TestApp {
     private static final String[] ACTIVITY_THREADS = {
         "droidpod-revoke-one", "droidpod-revoke", "droidpod-pairing-unlock", "droidpod-webhook-test",
         "droidpod-script-stop", "droidpod-script-policy", "droidpod-script-code", "droidpod-script-update", "droidpod-script-delete",
-        "droidpod-activity", "droidpod-activity-clear", "droidpod-guard-apps", "droidpod-funnel-check"
+        "droidpod-activity", "droidpod-activity-clear", "droidpod-guard-apps", "droidpod-funnel-check",
+        "droidpod-browser", "droidpod-license"
     };
 
     /**

@@ -1,0 +1,250 @@
+# Managed browser: the `browser_*` RPC actions
+
+What `tsfunnel` can ask the app to do with the managed browser. The actions go
+over the same sealed local link as every other RPC (`{action, params,
+deadline_ms, caller_id}` to `127.0.0.1:18787`). `BrowserRpc.java` reads and
+answers them, `browser/BrowserSessionManager.java` holds the rules, and
+`browser/ManagedBrowserEngine.java` is all that is known about the engine.
+
+No MCP tool, script function or owner page calls them yet.
+
+## Who calls
+
+- An **agent action** needs a client: `caller_id` is the OAuth client id, which
+  `tsfunnel` sets and no argument can replace.
+- An **owner action** needs an empty `caller_id`. `tsfunnel` has to check the
+  owner session first; the app only checks that no client is named.
+
+An action of the other kind, or one that does not exist, fails with
+`owner_control`.
+
+`browser_open`, `browser_goto`, `browser_back`, `browser_reload` and
+`browser_wait` may use a `deadline_ms` of up to 45,000. All others are cut to
+15,000, `browser_owner_tab` included. A page counts as loaded after 20 seconds
+at the latest, or one second before the deadline.
+
+## Answers
+
+Success is `{"ok": true, ...}`. Failure is `{"error_code", "error", "outcome"?}`:
+
+- `outcome: "sent"`: `browser_click`, `browser_type`, `browser_scroll` or
+  `browser_owner_input` was delivered once.
+- `outcome: "not_sent"`: refused, nothing happened.
+- `outcome: "unknown"`: it may have reached the page. Look first, never repeat.
+- No `outcome`: a page did not load, or something could not be read.
+
+Every agent action but `browser_status`, `browser_release` and `browser_invite`
+also answers with the task as it is by now:
+
+```json
+"task": {"task_id": "...", "state": "ready",
+         "tabs": [{"label": "p1", "openedBy": "agent"},
+                  {"label": "p2", "openedBy": "site", "opener": "p1"}],
+         "newPages": ["p2"], "blockedPopups": 1, "returnedPage": "p1"}
+```
+
+`newPages` and `blockedPopups` are told once and left out when there is nothing
+to tell. `returnedPage` stays until the client has taken a snapshot of that
+page. An input that was sent and interrupted right after has no `task`.
+
+`state` is `idle`, `ready`, `waiting_for_owner`, `owner_active`,
+`owner_disconnected` or `owner_tabs` (the agent released, and tabs of the
+owner's are still open).
+
+## Agent actions
+
+| Action | Arguments (`?` optional, `=` default) | Adds to the answer |
+| --- | --- | --- |
+| `browser_status` | | `available`, `reason?`, `authorized`, `locked`, `state`, `take_blocked?`, `task?` |
+| `browser_open` | `url`, `mode?="desktop"`, `task_id?` | `page` |
+| `browser_tabs` | `task_id` | `tabs` |
+| `browser_goto` | `task_id`, `page`, `url` | |
+| `browser_back`, `browser_reload`, `browser_close` | `task_id`, `page` | |
+| `browser_resize` | `task_id`, `page`, `mode` | |
+| `browser_snapshot` | `task_id`, `page` | `page`, `nodes`: `[{role, name, ref?}]`, `truncated` |
+| `browser_find` | `task_id`, `page`, `target` | the same, at most 50 nodes |
+| `browser_read_field` | `task_id`, `page`, `target` | `value` (20,000 characters), `truncated` |
+| `browser_click` | `task_id`, `page`, `target` | `outcome`, `popups`: `[{label, openedBy, opener}]`, `blockedPopups?` |
+| `browser_type` | `task_id`, `page`, `target`, `text` (10,000 characters) | the same |
+| `browser_scroll` | `task_id`, `page`, `direction`: `up` or `down`, `target?` | the same, `moved` |
+| `browser_wait` | `task_id`, `page`, `target`, `state?="visible"` or `"hidden"`, `timeout_ms?=10000` (30,000) | |
+| `browser_screenshot` | `task_id`, `page`, `format?="jpeg"` or `"png"` | `mime_type`, `base64`, `image_width`, `image_height` |
+| `browser_release` | `task_id` | `owner_tabs`: how many tabs the owner keeps |
+| `browser_invite` | `task_id`, `page` | `state`: `waiting_for_owner` |
+
+- `browser_open` without `task_id` starts the one task there can be. The id is
+  random and works only for the client that started it.
+- `mode` is `desktop` (1440 x 900) or `mobile` (390 x 844).
+- `target` is a reference (`"@21"`), `{"role", "name"}` with the exact
+  accessible name, or `{"css"}`. An action takes only a single match.
+- A reference is good for one page, one document and that page's newest
+  snapshot. A navigation, a resize, another snapshot or a turn of the owner's
+  ends it. No reference is given twice in a task.
+- A reference is also good for one document only: when the page has navigated
+  by the time the input would go out, the answer is `stale_ref` and nothing is
+  sent.
+- A snapshot holds what is in view, at most 400 nodes, never what fields hold.
+- Fields for passwords, one-time codes, card details and identity numbers are
+  the owner's. They are told by type, `autocomplete`, and what their name, id,
+  placeholder and labels say, elements with `contenteditable` included.
+  `browser_read_field` refuses them, no name in an answer repeats what they
+  hold, and `browser_screenshot` refuses the whole page while one is on it, all
+  with `sensitive_field`. The way on is `browser_invite`: the owner signs in and
+  gives the page back.
+- `browser_type` replaces what a field holds; in a list it picks the option
+  with that text.
+- At most three tabs, windows opened by sites included. Labels are not reused
+  within a task.
+- An agent cannot close a tab the owner opened, and leaves it open on release.
+
+Arguments are taken literally: an unknown name or a wrong type is
+`invalid_args`.
+
+## Owner actions
+
+| Action | Arguments | |
+| --- | --- | --- |
+| `browser_owner_status` | | |
+| `browser_owner_invite` | `page?` | Suspends the agent's task before the owner has confirmed. |
+| `browser_invite_end` | | Declined or expired: ends the agent's task. |
+| `browser_owner_begin` | `session`, `page?`, `task_id?`, `prepare_token?` | Takes control. Also how a lost connection comes back. See below. |
+| `browser_owner_frame` | `session`, `after?=0`, `wait_ms?=10000` | The next picture, see below. |
+| `browser_owner_input` | `session`, `page`, `document`, `seq`, `kind`, ... | One input, see below. |
+| `browser_owner_tab` | `session`, `op`, ... | `select`, `back`, `reload` or `close` with `page`; `goto` with `page`, `url`; `resize` with `page`, `mode`; `open` with `url`, `mode?="mobile"`. |
+| `browser_owner_disconnect` | `session`, `takeover?` | Nobody has the browser until the owner comes back or ends the task. |
+| `browser_owner_return` | `session`, `page`, `takeover?` | Gives the task back. The client has to take a snapshot before it acts. |
+| `browser_owner_end` | `session?`, `allow_reuse?=false`, `takeover?` | Closes every tab and locks the profile, unless `allow_reuse`. Without a `session` the profile always stays locked. |
+| `browser_authorize` | `client_id` | Gives a client the profile, or lets it back in after `browser_owner_end`. |
+| `browser_revoke` | `client_id?` | Ends a client's task; without an id, whoever has it. Fails with `storage_error` when that could not be saved: the client is out all the same, and calling again tries to save it again. |
+| `browser_clear_profile` | | Deletes cookies and site data, so that another client can be given the browser. |
+
+All but `browser_owner_frame` and `browser_owner_input` answer with
+`available`, `reason?`, `state`, `client_id`, `task_id?`, `locked`, `used`,
+`tabs`, `page?` with `origin?` for the page in view, `prepare_token?` and
+`takeover?`.
+
+`session` is chosen by `tsfunnel`, one for each connection of a viewer.
+
+### Taking over, and who may end it
+
+1. `browser_owner_invite` or `browser_owner_status` answers with `task_id` and
+   `prepare_token`. Show the owner that task, and pass both to
+   `browser_owner_begin` when they confirm. The token is good until the task
+   changes hands or ends, and for one successful begin. A task that has ended
+   is `task_not_found`, a token that is over `stale_input`; the agent that is at
+   work by then is not disturbed. Both arguments may be left out, and then
+   nothing is compared.
+2. `browser_owner_begin` first cancels what the agent does, its page loads and
+   pressed buttons included, and waits up to 5 seconds until the pages have let
+   go. If one does not, it fails with `busy`, the task stays at
+   `waiting_for_owner`, and the phone is not taken from agents. A page that hangs
+   can therefore only be ended.
+3. A viewer in control is never replaced: another `session` gets
+   `owner_control` until the first one is disconnected or has ended. After a
+   disconnect any new `session` may begin again.
+4. `takeover` in the answer is the number of this turn. It only grows while the
+   app runs. `browser_owner_disconnect`, `browser_owner_return` and
+   `browser_owner_end` act on the turn of their `session` only. If they name a
+   `takeover` as well, it has to be that turn's. Anything else is `owner_control`
+   and changes nothing: a viewer that comes late neither unlocks the profile nor
+   lets agents back to the phone while another turn is on.
+
+`browser_owner_frame` answers with `tabs` and either `unchanged: true` or a
+picture newer than `after`: `id`, `page`, `document`, `origin`, `mime_type`,
+`base64`, `image_width`, `image_height`. One pixel is one CSS pixel. A picture
+that was drawn before a navigation, a resize or a change of the page in view is
+never delivered after it.
+
+`browser_owner_input` names the `page` and `document` of the picture it answers
+to and a `seq` that grows with every input of the session. An input to a page
+that has changed or been resized is refused with `stale_input`, also when that
+happens while the input is on its way to the page. Typed text and keys still
+arrive when a page has only changed its own address.
+
+| `kind` | Arguments |
+| --- | --- |
+| `touch` | `phase`: `down`, `move`, `up` or `cancel`; `x`, `y`; `pointer?=0` |
+| `mouse` | `phase`, `x`, `y` |
+| `wheel` | `x`, `y`, `dx`, `dy`; a positive `dy` moves down the page |
+| `key` | `key`: `enter`, `tab`, `backspace`, `delete`, `escape`, `left`, `right`, `up`, `down`, `home`, `end`, `page_up`, `page_down`, `space` |
+| `compose` | `text` still being put together, such as a Korean syllable; replaces the one before |
+| `commit` | `text` that is finished; takes the place of what was composed |
+| `finish_composing`, `cancel_composing` | |
+
+## On the phone
+
+The owner has a card in the app's Settings, which calls `BrowserRpc` directly.
+None of this can be changed over this link or MCP.
+
+- **Let agents use the browser** is on by default. Off closes everything at once,
+  a turn of the owner's included. `available` is then `false` with the `reason`
+  `disabled_by_owner`, and `browser_open`, `browser_owner_begin` and opening a tab
+  fail with `browser_unavailable`.
+- **Stop** ends what is open like `browser_owner_end` without a `session`.
+- **Clear** does the same, then deletes cookies and site data.
+
+`tsfunnel` is not told. A viewer learns of it from its next call, which is
+refused with `owner_control`.
+
+## What always holds
+
+- While the owner has the browser (`owner_active`, `owner_disconnected`),
+  agents are kept out of the phone as well: the phone tools answer
+  `owner_control`, as during a Take Control of the phone. The two handoffs begin
+  and end separately. `take_end` without a `session`, the way out on the phone,
+  ends both.
+- The profile is locked and saved as locked before the owner sees the first
+  picture, and unlocked only by `browser_owner_return`, `browser_authorize`,
+  `browser_owner_end` with `allow_reuse`, or `browser_clear_profile`. A crash or
+  a restart therefore never gives an agent what the owner left open.
+- A pause refuses every agent action and `browser_owner_begin`, and
+  disconnects the owner. Page loads and pressed buttons are cancelled in the
+  engine. What was running does not go on after a resume.
+- Nothing here uses the screen lease or the input lock, or wakes, shows
+  anything on or unlocks the phone's display.
+- Addresses, by where they are used (`blocked_scheme` otherwise):
+
+  | Where | Schemes |
+  | --- | --- |
+  | `url` in an action | `http`, `https` |
+  | Links, redirects, windows and frames | `http`, `https`, `about:blank`, `about:srcdoc` |
+  | What a page loads into itself | `http`, `https`, `ws`, `wss`, `data`, `blob` |
+
+  A page or frame made of `blob:` or `data:` is refused, since it has no host
+  that the owner could judge it by.
+- Hosts, in every one of these places: never DroidPod's own (`protected_ui`),
+  nor loopback, link-local or unspecified addresses (`blocked_address`). They are
+  compared after percent-decoding and IDNA mapping, as a browser does it, and
+  `phone_open_url` uses the same code. Private networks (`192.168.x.x`) are
+  allowed. A name that resolves to a blocked address is not recognized; the
+  local links are sealed for that reason.
+- Logs hold the action's name, the class of an exception, how many tabs were
+  closed on the phone, and the way a page's process ended: never an address, a
+  page's content or an input.
+
+## Known limits
+
+- A sensitive field is recognized by what the page says about it. One that says
+  nothing, one inside a closed shadow root, and one in a frame of another site
+  whose address and title say nothing are not.
+- The check errs on the side of the owner. Four to ten boxes of one character
+  each count as a code, for example, so a word puzzle has no screenshot.
+
+## Error codes
+
+Refusals: `invalid_args`, `invalid_url`, `blocked_scheme`, `blocked_address`,
+`protected_ui`, `paused`, `browser_unavailable`, `browser_not_authorized`,
+`profile_locked`, `profile_in_use`, `busy`, `tab_limit`, `task_not_found`,
+`page_not_found`, `owner_tab`, `stale_ref`, `ambiguous_selector`, `no_match`,
+`snapshot_required`, `page_crashed`, `page_closed`, `waiting_for_owner`,
+`owner_control`, `stale_input`, `no_agent`, `node_disabled`, `not_editable`,
+`not_visible`, `obscured`, `sensitive_field`, `no_history`, `unsupported`,
+`update_running`.
+
+Failures: `navigation_failed`, `navigation_timeout`, `page_changed`,
+`page_too_large`, `wait_timeout`, `screenshot_failed`, `browser_failed`,
+`deadline_exceeded`, `request_cancelled`, `storage_error`, `internal_error`.
+
+`reason` is `android_version` below Android 10, `engine_failed` when the engine
+could not be loaded, and `disabled_by_owner` when the owner has switched the
+browser off.

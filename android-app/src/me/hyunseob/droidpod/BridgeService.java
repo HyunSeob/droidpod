@@ -456,7 +456,8 @@ public class BridgeService extends Service {
                     String action = req.optString("action", "");
                     JSONObject params = req.optJSONObject("params");
                     if (params == null) params = new JSONObject();
-                    long cap = "read_list".equals(action) ? LONG_BUDGET_MS : MAX_BUDGET_MS;
+                    long cap = "read_list".equals(action) || BrowserRpc.mayTakeLong(action)
+                            ? LONG_BUDGET_MS : MAX_BUDGET_MS;
                     long budget = Math.max(1000, Math.min(req.optLong("deadline_ms", MAX_BUDGET_MS), cap));
                     String callerName = req.optString("caller_name", "");
                     // Set here on every request, so a client cannot name another one in its arguments.
@@ -633,6 +634,7 @@ public class BridgeService extends Service {
     @Override
     public void onDestroy() {
         TakeControl.freeze();
+        BrowserRpc.serviceStopped();
         running = false;
         if (instance == this) instance = null;
         BridgeState.update(bs -> {

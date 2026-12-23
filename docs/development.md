@@ -127,7 +127,9 @@ action keys. Different defaults when omitted? No. This is **Minor** under
 
 From the repository root, run `./android-app/test.sh` for JVM and local link tests.
 Run `./android-app/test-robolectric.sh` for the activity and service tests. The second
-command also requires Maven and the Android build prerequisites below.
+command also needs the Android build prerequisites below, but no `libtsfunnel.so`. It tests
+the managed browser's page scripts in a real Chromium: the one in `CHROME_BIN`, or a Chrome or
+Chromium that is installed. Without one, those tests are skipped, except in CI, where they fail.
 
 ### Checking AMOLED black screen on a phone
 
@@ -151,8 +153,10 @@ the result of a swipe. Record the panel with a second camera to catch brief flas
 ## Build from source
 
 Requirements: Go (the version in [`tsfunnel/go.mod`](../tsfunnel/go.mod); older toolchains download it
-automatically), JDK 17, and the Android SDK with `platforms;android-36` and `build-tools;36.0.0` (any
-installed version from 34 up is picked automatically). No Gradle.
+automatically), JDK 25 or newer, and the Android SDK with `platforms;android-36` and `build-tools;36.0.0`
+(newer versions also work). The managed browser's engine is compiled for Java 25; the app's own code stays
+at Java 17. `build.sh` runs the Gradle wrapper, which downloads the right Gradle, the Android plugin and the
+engine (about 90 MB for each ABI) once and keeps them in `~/.gradle`.
 
 ```bash
 # 1. Test, then cross-compile the embedded server for arm64-v8a with CGO off.
@@ -170,7 +174,8 @@ adb install -r build/droidpod.apk
 
 `build.sh` finds the SDK through `ANDROID_HOME` / `ANDROID_SDK_ROOT` (falling back to
 `~/Library/Android/sdk` on macOS and `~/Android/Sdk` on Linux) and the JDK through `JAVA_HOME` (falling
-back to Homebrew's `openjdk@17` on macOS and the `javac` on your `PATH` elsewhere).
+back to Homebrew's `openjdk@25` on macOS and the `javac` on your `PATH` elsewhere). To check what
+an APK holds, run `python3 scripts/check-apk.py android-app/build/droidpod.apk arm64-v8a`.
 
 **32-bit ARM (`armeabi-v7a`) devices.** For spare phones running a 32-bit Android build, cross-compile
 `tsfunnel` with an Android NDK clang (`android/arm` requires CGO external linking) and pass
@@ -199,13 +204,17 @@ cd ../android-app
 TARGET_ABI=x86_64 ./build.sh
 ```
 
-**Signing.** Without further configuration the APK is signed with a debug key that `build.sh` creates in
+**Signing.** Without further configuration the APK is signed with a debug key that `sign.sh` creates in
 `android-app/debug.keystore`. Android only installs an update over an app signed with the same key, so keep
 that file. To sign with your own key:
 
 ```bash
 KEYSTORE_PATH=/path/to/release.keystore KEYSTORE_PASS=... KEY_ALIAS=... KEY_PASS=... ./build.sh
 ```
+
+`build.sh` does not hand these variables to Gradle. To keep the key out of the build altogether, as
+`release.yml` does, build with `SIGN=no ./build.sh` and sign in a second step with the variables above:
+`./sign.sh build/outputs/apk/release/droidpod-release-unsigned.apk build/droidpod.apk`.
 
 ## Sensitive App Guard
 

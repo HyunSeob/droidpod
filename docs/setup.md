@@ -112,12 +112,15 @@ and retain credentials can follow the [Device Flow instructions](agent-setup.md#
 A built-in connector must implement this grant to use it.
 
 Open the verification link on the same HTTPS host as the phone’s MCP URL. Match the request code
-(e.g. `ABCD-EFGH-JKLM`) against the one your agent shows. Review the permissions and enter the
-**six-digit phone code** only on that page. Decline unexpected requests. Return to the agent after
-approval. It checks for a token every five seconds and has ten minutes to finish. No local callback
-is needed. If a client omits `scope` in Device Flow, the server defaults to read-only (`phone:read`).
-Clients requesting `phone:read phone:control` let you approve full access or narrow it to read-only
-on the consent page.
+(e.g. `ABCD-EFGH-JKLM`) against the one your agent shows. Decline unexpected requests.
+
+Review permissions before entering the **six-digit phone code**. Device Flow defaults to
+`phone:read` when `scope` is omitted. You can narrow `phone:read phone:control` to read-only.
+If you want read-only access but the page offers only control, decline. Ask the client to
+request `phone:read` alone or update DroidPod before pairing again.
+
+Enter the phone code only on the verified page. After approval, return to the agent.
+It checks for a token every five seconds for up to ten minutes. No local callback is needed.
 
 ### 6. Verify the connection
 

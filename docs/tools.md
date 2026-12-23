@@ -123,7 +123,8 @@ but may contain any JSON values.
 
 Zero, false and empty strings are meaningful. `phone_type` with `{"text":"","return_tree":false}`
 clears the field and skips the tree. Empty clipboard writes are valid and an empty
-query matches everything. Blank selectors, replies and operation IDs fail.
+query matches everything. Selectors and operation IDs reject whitespace-only
+strings. A reply `message` rejects `""` but accepts `" "`.
 
 | Options | Inclusive limits and defaults |
 | --- | --- |
@@ -166,18 +167,24 @@ or a [list read](#reading-a-list) without scrolling can succeed with `not_sent`.
 | `outcome` | Meaning | What the agent should do |
 | --- | --- | --- |
 | `sent` | Delivered once | Check the result before repeating an action. Use the returned screen when available |
-| `not_sent` | This call sent no input | Keep successful results. On failure, check `error_code` and `hint` before retrying |
+| `not_sent` | The requested input was not sent. Focus may have changed | Keep successful results. On failure, check `error_code` and `hint` before retrying |
 | `unknown` | May have been delivered (cancelled gesture, slow app, lost connection) | Inspect the screen or `phone_status.last_actions` first. Never resend blindly |
 
-Only one input runs at a time; a concurrent one gets `not_sent` / `busy` at once instead of queueing behind it.
+For example, `phone_type` can focus or click a password field before rejecting
+`append:true` with `append_unsupported`. Check the target before retrying.
+Concurrent input gets `not_sent` / `busy` immediately.
 
 ## Opening apps and links
 
-Both calls return the settled screen. For browser redirects, specify the final app
-as `wait_package` in `phone_open_url`. Otherwise the first settled screen wins.
-Use a package from `phone_list_apps` or expect `app_not_found`. Check `launched`
-and the returned screen. Even if initially in front, the app must be foreground
-after settling. A script deadline can shorten the wait.
+With Accessibility connected, check the returned screen as well as `launched`.
+A script deadline can shorten either wait.
+
+- `phone_open_app` sets `launched:true` as soon as it sees the target in front.
+  Another app may be in front by the time the screen settles.
+- `phone_open_url` reports `launched` only with `wait_package`. For redirects,
+  pass the final app’s package from `phone_list_apps`. A package that cannot be
+  launched returns `app_not_found`. DroidPod checks that the app is still in
+  front after any settling. Without `wait_package`, you may see the browser.
 
 ## Notification buttons
 

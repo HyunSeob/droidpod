@@ -6016,7 +6016,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (!enter && !backspace) {
             throw BridgeException.notSent("unsupported",
                     "phone_key " + key + " requires Android 13+ (API 33).")
-                    .put("hint", "On Android 9–12, phone_key sends enter and backspace only.");
+                    .put("hint", "Android 9–10 supports backspace only. Android 11–12 also supports one enter if the field offers an IME action.");
         }
         AccessibilityNodeInfo field = focusedInput();
         if (field == null) {
@@ -6041,7 +6041,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             if (repeat != 1) {
                 throw BridgeException.notSent("invalid_args",
-                        "enter submits once on Android 9–12; repeat needs Android 13+ (API 33).");
+                        "Android 11–12 allows one enter per call. Repeating enter requires Android 13+ (API 33).");
             }
             if (!hasAction(field, AccessibilityAction.ACTION_IME_ENTER.getId())) {
                 throw BridgeException.notSent("no_ime_action", "This field has no IME submit action.")

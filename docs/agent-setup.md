@@ -52,11 +52,12 @@ No localhost listener is needed. Keep device codes, tokens and secrets out of ch
    ```
 3. POST form-encoded `client_id` and `scope` to `device_authorization_endpoint`.
    Use `phone:read` for read-only access. For control, request `phone:read phone:control`.
-   The owner can narrow a control request to read-only on the consent page.
-   Show the user the returned `user_code` and same-origin `verification_uri_complete`.
-   Ask them to compare the request code and permissions, then enter the separate
-   six-digit phone code privately. They can also open `verification_uri` and type
-   the request code.
+   Show the returned `user_code` and same-origin `verification_uri_complete`.
+   The owner can also open `verification_uri` and type the request code.
+   Ask them to match the code and review permissions. If they want read-only
+   access but the page offers only control, advise them to decline. Offer a new
+   `phone:read` request or an app update and wait for their choice.
+   Only the owner enters the separate six-digit phone code on the consent page.
 4. Wait `interval` seconds before each form POST to `token_endpoint` with `client_id`, `device_code` and `grant_type=urn:ietf:params:oauth:grant-type:device_code`. Continue on `authorization_pending`. On `slow_down`, add five seconds to all subsequent waits. Stop on other errors or at `expires_in`. Never restart a declined request automatically.
 5. Use `Authorization: Bearer <access_token>` only with the confirmed MCP endpoint. POST JSON-RPC messages to `/mcp` with `Content-Type: application/json` and `Accept: application/json, text/event-stream`. Send `initialize`, then `notifications/initialized` without an id (expect HTTP 202), then `tools/call` with `params` set to `{"name":"phone_status","arguments":{}}`. Use the result for the check below.
 

@@ -29,8 +29,8 @@ There is no static key. Authorization codes require a `code_challenge` with
 - **Scopes.** `phone:read` covers screens, apps and notifications. Control tools
   are hidden and return `insufficient_scope`. `phone:control` includes reading.
   Without a scope, authorization codes grant both and Device Flow grants read-only.
-  You can narrow a request before approval. To downgrade existing tokens, revoke
-  the client first.
+  Choose read-only before approval or [request it separately](setup.md#connecting-without-a-localhost-callback).
+  Revoke the client first to downgrade existing tokens.
 - **Tokens.** The phone stores SHA-256 hashes of tokens and client secrets.
   Access tokens expire after 30 days, refresh tokens after 90 days of inactivity.
   Refresh rotates the token with a 60-second retry window. Clients registered

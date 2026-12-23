@@ -850,6 +850,19 @@ test('manual-only control sends no idle consent and has no warning', async () =>
   assert.equal(warnings.size, 0);
 });
 
+test('reconnect retains automatic or manual selection without restarting a stopped timer', async () => {
+  for (const selected of [true, false]) {
+    const status = {state:'disconnected', auto_return:false, auto_selected:selected};
+    const {el, calls, warnings, claim} = await viewer('', {status});
+    assert.equal(el.autoReturn.checked, selected);
+    assert.equal(warnings.size, 0);
+    assert.equal(calls.length, 1);
+    await claim();
+    assert.equal(calls[1].auto_return, selected);
+    assert.equal(warnings.size, selected ? 1 : 0);
+  }
+});
+
 for (const state of ['idle', 'disconnected']) {
   test('verify idle return after the stream ends: ' + state, async () => {
     const {el, api, warnings, claim, close} = await viewer();

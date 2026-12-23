@@ -56,7 +56,7 @@ async function status() {
     $('client').textContent = info.client || '';
     $('claim').textContent = reconnect ? labels.take_reconnect : labels.take_claim;
     $('setup').open = setupOnly;
-    if (reconnect) $('autoReturn').checked = !!info.auto_return;
+    if (reconnect) $('autoReturn').checked = info.auto_selected ?? !!info.auto_return;
     gate('ready', reconnect ? (info.auto_return ? labels.take_auto_check : labels.take_check) : '');
     if (setupOnly) {
       $('direct').hidden = false;
@@ -507,7 +507,7 @@ function peerInput(p, message) {
 
 function watchdog(v) {
   clearTimeout(v.timer);
-  v.timer = setTimeout(() => disconnect(v, v.sending ? labels.take_unknown : labels.take_offline), 10000);
+  v.timer = setTimeout(() => disconnect(v, v.sending ? labels.take_unknown : labels.take_offline), v.warned ? 15000 : 10000);
 }
 
 // Only a browser receiving current frames can renew the viewer. Acks

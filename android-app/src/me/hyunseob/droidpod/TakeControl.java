@@ -323,37 +323,45 @@ final class TakeControl {
     private static JSONObject returnFromHome(PhoneAccessibilityService ax, long start, long deadline, long validUntil)
             throws Exception {
         String home = GuardAppList.homePackage(ax);
-        if (home == null || "android".equals(home) || LegacyScreenCapture.consentPending()) throw denied();
-        if (ax.isLocked() || LockScreen.needsCredential(ax)) throw LockScreen.refusal(ax);
-        checkIdle(ax, start, deadline, validUntil);
-        if (!ax.isScreenOn()) PhoneAccessibilityService.wakeScreen(ax);
-        // Do not snapshot the private screen or wait for layout before Home.
-        requireViewer(ax);
+        if (home == null || "android".equals(home)) throw denied();
+        if (!ax.isScreenOn()) {
+            if (ax.isLocked() || LockScreen.needsCredential(ax)) throw LockScreen.refusal(ax);
+            check(ax, start);
+            if (ax != PhoneAccessibilityService.instance || LegacyScreenCapture.consentPending()
+                    || SystemClock.elapsedRealtime() >= validUntil || SystemClock.uptimeMillis() >= deadline) throw denied();
+            PhoneAccessibilityService.wakeScreen(ax);
+        }
         InputPauseGuard.beforeInput(ax);
-        checkIdle(ax, start, deadline, validUntil);
+        checkIdleViewer(ax, deadline, validUntil);
         if (!ax.sendIdleHome()) throw denied();
-        // Allow the launcher to settle. Bound the attempts even on a stopped clock.
-        for (int attempt = 0; attempt < 16; attempt++) {
-            SystemClock.sleep(attempt == 0 ? 350 : 100);
-            requireViewer(ax);
-            if (ax != PhoneAccessibilityService.instance || SystemClock.uptimeMillis() >= deadline) throw denied();
-            if (!ax.onlyHomeVisible(home, deadline)) continue;
-            ax.guardScreen(true, deadline);
-            ax.guardPixels();
-            requireViewer(ax);
-            if (ax != PhoneAccessibilityService.instance || !ax.onlyHomeVisible(home, deadline)) throw denied();
-            checkIdle(ax, start, deadline, validUntil);
+
+        // Send Home once. Let the previous window or a transient banner disappear.
+        long end = Math.min(deadline, SystemClock.uptimeMillis() + 10_000);
+        long remaining;
+        while ((remaining = end - SystemClock.uptimeMillis()) > 0) {
+            SystemClock.sleep(Math.min(250, remaining));
+            checkIdleViewer(ax, end, validUntil);
+            if (!ax.onlyHomeVisible(home, end)) continue;
+            try {
+                ax.guardScreen(true, end);
+                ax.guardPixels();
+            } catch (BridgeException e) {
+                if ("blocked_notification".equals(e.code) || "no_active_window".equals(e.code)
+                        || "screenshot_failed".equals(e.code)) continue;
+                throw e;
+            }
+            if (!ax.onlyHomeVisible(home, end)) continue;
+            checkIdleViewer(ax, end, validUntil);
             return transition(ax, "", start, true);
         }
         throw denied();
     }
 
-    private static void checkIdle(PhoneAccessibilityService ax, long start, long deadline, long validUntil)
+    private static void checkIdleViewer(PhoneAccessibilityService ax, long deadline, long validUntil)
             throws BridgeException {
-        if (ax.isLocked() || LockScreen.needsCredential(ax)) throw LockScreen.refusal(ax);
-        if (ax != PhoneAccessibilityService.instance || SystemClock.uptimeMillis() >= deadline
-                || SystemClock.elapsedRealtime() >= validUntil) throw denied();
-        check(ax, start);
+        requireViewer(ax);
+        if (LockScreen.needsCredential(ax)) throw LockScreen.refusal(ax);
+        if (SystemClock.uptimeMillis() >= deadline || SystemClock.elapsedRealtime() >= validUntil) throw denied();
     }
 
     private static JSONObject transition(Context ctx, String session, long start) throws Exception {

@@ -24,6 +24,7 @@ type takeControl struct {
 	until                 time.Time
 	sequence              uint64
 	lastFrame, lastDigest string // no pixels are retained
+	autoReturn            bool   // Owner selection for reconnect, even after a failed timer.
 	idle                  *takeIdle
 	// Commands can wait for the current local capture, never for another input or a network write.
 	stream     *takeStream
@@ -352,7 +353,10 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				code = state
 				return nil
 			}
-			answer = map[string]any{"state": state, "client": client.displayName(), "paused": a.isPaused(), "auto_return": t.idle != nil}
+			answer = map[string]any{
+				"state": state, "client": client.displayName(), "paused": a.isPaused(),
+				"auto_return": t.idle != nil, "auto_selected": t.blocked() && t.autoReturn,
+			}
 			return nil
 		}
 		if a.isPaused() {
@@ -375,6 +379,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 					return nil
 				}
 				t.request, t.client = m.Request, client
+				t.autoReturn = false
 				clear(t.pending)
 			}
 			t.cancelIdleLocked()
@@ -487,7 +492,8 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		switch op {
 		case "claim":
 			t.viewer, t.owner, t.sequence = m.Session, owner, 0
-			if m.AutoReturn {
+			t.autoReturn = m.AutoReturn
+			if t.autoReturn {
 				a.armIdleLocked()
 			}
 			answer = map[string]string{"session": m.Session, "client": t.client.displayName(), "stun": a.takeSTUN}

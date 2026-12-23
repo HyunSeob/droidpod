@@ -20,11 +20,6 @@ type takeIdle struct {
 	cancel context.CancelFunc
 }
 
-func (idle *takeIdle) dueNow() bool {
-	now := takeElapsed()
-	return now >= idle.due && now < idle.due+takeIdleGrace
-}
-
 func (t *takeControl) cancelIdleLocked() {
 	if t.idle != nil {
 		t.idle.timer.Stop()
@@ -73,32 +68,28 @@ func (a *App) returnIdle(idle *takeIdle, owner, session string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	validUntil := idle.due + takeIdleGrace
+	// Check the same conditions on both sides of the Android call.
+	ifCurrent := func(fn func()) {
+		_ = a.asOwner(owner, func() error {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			now := takeElapsed()
+			if t.idle == idle && t.blocked() && !a.isPaused() && ctx.Err() == nil && now >= idle.due && now < validUntil {
+				fn()
+			}
+			return nil
+		})
+	}
 	ready, returned := false, false
-	err := a.asOwner(owner, func() error {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		if t.idle == idle && t.blocked() && !a.isPaused() && idle.dueNow() {
-			idle.cancel = cancel
-			ready = true
-		}
-		return nil
-	})
-	if err == nil && ready {
+	ifCurrent(func() { idle.cancel, ready = cancel, true })
+	if ready {
 		_, code := a.takeRPC(ctx, "idle_end", takeMessage{Session: session, idleDeadline: validUntil.Milliseconds()})
 		if code == "" {
-			_ = a.asOwner(owner, func() error {
-				t.mu.Lock()
-				defer t.mu.Unlock()
-				if t.idle == idle && ctx.Err() == nil && !a.isPaused() && idle.dueNow() {
-					returned = a.finishTakeLocked() == ""
-				}
-				return nil
-			})
+			ifCurrent(func() { returned = a.finishTakeLocked() == "" })
 		}
 	}
 	if returned {
-		// Ask Android to confirm via sealed control status before it closes
-		// the private notification interval. A regular sync also recovers it.
+		// The event prompts a sealed status check before notifications resume.
 		emit("TAKE_IDLE_RETURNED")
 		return
 	}

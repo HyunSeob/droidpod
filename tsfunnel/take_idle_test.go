@@ -101,8 +101,14 @@ func TestTakeIdleCancellation(t *testing.T) {
 			if !a.take.blocked() || a.take.idle != nil {
 				t.Fatal("failed to keep access blocked")
 			}
-			if cause == "home_failed" && a.take.viewer != "" {
-				t.Fatal("idle viewer still open")
+			if cause == "home_failed" || cause == "reconnect" {
+				status := takeDo(t, a, "status", takeMessage{}, "").(map[string]any)
+				if status["auto_return"] != false || status["auto_selected"] != (cause == "home_failed") {
+					t.Fatalf("timer and owner choice got mixed up: %v", status)
+				}
+				if cause == "home_failed" && status["state"] != "disconnected" {
+					t.Fatal("idle viewer still open")
+				}
 			}
 		})
 	}

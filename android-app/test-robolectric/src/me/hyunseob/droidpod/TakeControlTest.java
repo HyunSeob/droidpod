@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
@@ -18,6 +19,7 @@ import android.os.UserHandle;
 import android.service.notification.StatusBarNotification;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
@@ -41,7 +43,15 @@ public class TakeControlTest {
         int pixel;
         Runnable afterAction = () -> {};
 
+        int homePresses;
+        long homeReadyAt;
+
+        @Override boolean onlyHomeVisible(String home, long deadline) {
+            return SystemClock.uptimeMillis() >= homeReadyAt && super.onlyHomeVisible(home, deadline);
+        }
+
         @Override boolean sendIdleHome() {
+            homePresses++;
             afterAction.run();
             return true;
         }
@@ -155,25 +165,54 @@ public class TakeControlTest {
         }
     }
 
-    @Test public void idleReturnRejectsOldDeadlinesAndNonBarWindows() throws Exception {
+    @Test public void idleReturnWaitsForHomeWithoutPressingTwice() throws Exception {
         installHome();
         begin();
-        service.afterAction = () -> fail("stale Home");
+        service.afterAction = () -> show("test.home");
+        long start = SystemClock.uptimeMillis();
+        service.homeReadyAt = start + 9000;
+        JSONObject result = rpc.dispatch("take_idle_end", idleViewer(), start + 15000, "", 0);
+        assertTrue(result.toString(), result.optBoolean("ok"));
+        assertEquals(1, service.homePresses);
+        assertFalse(TakeControl.blocked(service));
+    }
+
+    @Test public void idleReturnStopsWaitingAtTenSeconds() throws Exception {
+        installHome();
+        begin();
         refusal(call("take_idle_end", idleViewer().put("valid_until_elapsed_ms", 0)), "owner_control");
+        long start = SystemClock.uptimeMillis();
+        JSONObject params = idleViewer().put("valid_until_elapsed_ms", start + 30000);
+        refusal(rpc.dispatch("take_idle_end", params, start + 15000, "", 0), "owner_control");
+        assertEquals(1, service.homePresses);
+        assertEquals(10000, SystemClock.uptimeMillis() - start);
+        assertTrue(TakeControl.blocked(service));
+    }
+
+    private boolean homeWith(int type, String pkg, Rect bounds) {
+        A11y windows = new A11y();
+        windows.app("Home", Node.of("test.home", "View", 0, 0, 320, 470));
+        windows.window(type, "Extra", bounds,
+                Node.of(pkg, "View", bounds.left, bounds.top, bounds.right, bounds.bottom));
+        shadowOf(service).setWindows(windows.service.getWindows());
+        return service.onlyHomeVisible("test.home", Long.MAX_VALUE);
+    }
+
+    @Test public void idleReturnAllowsSystemBarsAndOffscreenWindowsOnly() {
         Screenshot.ScreenContext screen = service.screenContext();
-        int width = screen.width, height = screen.height;
-        for (String pkg : new String[]{"test.overlay", "com.android.systemui"}) {
-            for (int top : new int[]{0, height / 2}) {
-                A11y windows = new A11y();
-                windows.app("Home", Node.of("test.home", "View", 0, 0, width, height));
-                windows.window(android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM, "Bar",
-                        new android.graphics.Rect(0, top, width, top + 20),
-                        Node.of(pkg, "View", 0, top, width, top + 20));
-                shadowOf(service).setWindows(windows.service.getWindows());
-                assertEquals(top == 0 && pkg.equals("com.android.systemui"),
-                        service.onlyHomeVisible("test.home", Long.MAX_VALUE));
-            }
-        }
+        int w = screen.width, h = screen.height;
+        int system = AccessibilityWindowInfo.TYPE_SYSTEM, ime = AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+        String ui = PhoneAccessibilityService.SYSTEM_UI;
+        Rect handle = new Rect(w / 4, h - 8, w * 3 / 4, h);
+        assertTrue(homeWith(system, ui, new Rect(0, 0, w, 20)));
+        assertTrue(homeWith(system, ui, handle));
+        assertTrue(homeWith(system, ui, new Rect(w - 8, h / 4, w, h * 3 / 4)));
+        assertTrue(homeWith(ime, "test.keyboard", new Rect(0, h, w, h + 250)));
+        assertFalse(homeWith(ime, "test.keyboard", new Rect(0, h - 1, w, h + 250)));
+        assertFalse(homeWith(system, "test.overlay", handle));
+        assertFalse(homeWith(system, ui, new Rect(0, h / 2, w, h / 2 + 20)));
+        assertFalse(homeWith(system, ui, new Rect(0, h - 32, 32, h)));
+        assertFalse(homeWith(AccessibilityWindowInfo.TYPE_APPLICATION, "test.app", handle));
     }
 
     @Test public void idleReturnCannotUnlockOrOutliveAnInterruption() throws Exception {

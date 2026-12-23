@@ -92,7 +92,7 @@
   "fl_badge": "직접 연결되는 암호화 터널",
   "fl_m1": "Tailscale 터널",
   "fl_m2": "OAuth 로그인",
-  "fl_m3": "MCP 도구 17개",
+  "fl_m3": "MCP 도구",
   "fl_no1": "PC 없음",
   "fl_no2": "중계 서버 없음",
   "fl_no3": "루팅 없음",
@@ -226,7 +226,7 @@
   "tab_order": "쿠폰 찾기",
   "tab_reply": "가족방 답장",
   "tabs_label": "에이전트가 할 수 있는 일",
-  "tl_h": "에이전트를 위해 만든 도구 17개",
+  "tl_h": "MCP 도구 체험하기",
   "tl_p": "도구를 눌러 가상 안드로이드 폰에서 체험해 보세요. 실제 기기에는 연결되지 않습니다.",
   "today": "12월 10일 목요일",
   "trips": "나의 예약",
@@ -285,5 +285,5 @@
   "install_step1_title": "APK 열기",
   "install_step2_body": "앱에서 권한을 허용하고 Tailscale에 로그인하세요. Muse나 Grok Bot 같은 클라우드 에이전트는 Public Funnel을 유지합니다. Live가 뜰 때까지 기다립니다.",
   "install_step2_title": "다섯 가지 확인 항목 완료",
-  "install_version_note": "Device Flow를 사용하려면 v0.7.0 이상을 선택하세요. 보안 수정이 빠진 v0.5.0은 피하세요."
+  "install_version_note": "보안 업데이트가 포함된 최신 버전을 설치하세요."
 }

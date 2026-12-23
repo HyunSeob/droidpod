@@ -92,7 +92,7 @@
   "fl_badge": "Direct encrypted tunnel",
   "fl_m1": "Tailscale tunnel",
   "fl_m2": "OAuth login",
-  "fl_m3": "17 MCP tools",
+  "fl_m3": "MCP tools",
   "fl_no1": "No PC",
   "fl_no2": "No relay server",
   "fl_no3": "No root",
@@ -226,7 +226,7 @@
   "tab_order": "Find a coupon",
   "tab_reply": "Reply to family",
   "tabs_label": "What your agent can do",
-  "tl_h": "17 tools made for agents",
+  "tl_h": "Try the MCP tools",
   "tl_p": "Pick a tool to try it on a simulated Android phone. No device connected.",
   "today": "Thursday, December 10",
   "trips": "My reservations",
@@ -285,5 +285,5 @@
   "install_step1_title": "Open the APK",
   "install_step2_body": "Grant access in the app and sign in to Tailscale. Keep Public Funnel for cloud agents like Muse or Grok Bot. Wait for Live.",
   "install_step2_title": "Finish the five checks",
-  "install_version_note": "Choose v0.7.0 or later for Device Flow. Avoid v0.5.0, which is missing security fixes."
+  "install_version_note": "Install the latest release to get security fixes."
 }

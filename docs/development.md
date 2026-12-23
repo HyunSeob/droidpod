@@ -2,6 +2,8 @@
 
 # Developing DroidPod
 
+Follow the [documentation guidelines](../DOCUMENTATION.md) when changing behavior or writing guides.
+
 ## Architecture
 
 ```
@@ -42,10 +44,9 @@ When reviewing a tool or option, ask these questions.
 - Can the caller tell which permissions are needed, what succeeded and what
   is safe to retry?
 
-For example, a future file export tool could accept a client-bound, short-lived
-reference to content from several sources. A screenshot would remain a read.
-Writing to shared storage would require `phone:control` and report its own
-outcome. This is a design example, not an available API.
+For example, `phone_screenshot` returns a short-lived, client-bound `file_id`.
+[Copying the image to shared storage](tools.md#file-transfers-phone_files-post-files-get-filesid)
+uses `phone_files`, requires `phone:control` and reports its own outcome.
 
 Combining operations can make sense when separate calls would lose a necessary
 guarantee. Document that guarantee and how partial failures are reported.
@@ -117,11 +118,8 @@ Android RPC budgets (normally 15 seconds, 45 for `read_list`) and the client's
 request timeout independent. A cancelled request may have sent an input.
 Inspect the screen or `phone_status.last_actions` before retrying.
 
-**Release review for stricter inputs.** New capability? No. Could existing
-calls break? Yes, including null placeholders, clamped values and unused
-action keys. Different defaults when omitted? No. This is **Minor** under
-[Versions and releases](#versions-and-releases). See the
-[caller migration examples](tools.md#arguments-and-migration).
+Rejecting previously accepted arguments is a [minor change](#versions-and-releases)
+even when defaults stay the same. Show callers [how to correct affected calls](migration.md).
 
 ## Android tests
 
@@ -234,14 +232,12 @@ description. Ask three questions. One yes makes it minor:
 
 | Change | Choice | Why |
 | --- | --- | --- |
-| Certificates could not be issued over mobile data (#27) | Patch | It now does what the docs say |
-| Custom editors are accepted in `ime_fallback` (#41) | Patch | A case that should have worked |
-| Spanish translation (#28) | Patch | More of what is there |
-| A result gets one more field, or an error gets its own code | Patch | Nobody has to change anything |
-| The owner can choose the protected apps (#40) | Minor | New (1) |
-| A tool gets an option (#34) | Minor | New (1) |
-| `id` becomes `node_id`, unknown arguments are refused (#37) | Minor | Breaking (2) |
-| `wake` opens a lock screen that needs no PIN (#45) | Minor | Different by default (3) |
+| Restore documented behavior for a failing device or network | Patch | Fixes an existing feature |
+| Add a translation | Patch | No change to behavior |
+| Add an optional result field that clients can ignore | Patch | Existing calls still work |
+| Add a tool option or owner setting | Minor | New capability (1) |
+| Rename an argument or reject a previously accepted value | Minor | Breaking change (2) |
+| Change when the phone wakes by default | Minor | Different default (3) |
 
 When a pull request does both, or you are not sure, it is minor: a number that is too high does no harm. Docs,
 tests and CI alone need no choice. `1.0.0` is never picked automatically. It comes when the names in question 2

@@ -62,9 +62,8 @@ and turn off your computer.
 Use a **spare Android 9+ device (64-bit ARM, 32-bit ARM or `x86_64`)**, a [Tailscale account](https://tailscale.com)
 and a client that supports remote MCP over Streamable HTTP with OAuth.
 
-> **Runs on** Samsung, Xiaomi, Motorola and OnePlus devices with Android 10, 13, 15, 16 and 17, as tested by
-> the project and its users ([device list](docs/setup.md#tested-on)). DroidPod is still an early release:
-> review [what an agent can access](#security-and-privacy) before pairing.
+> Review [what an agent can access](#security-and-privacy) before pairing.
+> Check [device compatibility](docs/troubleshooting.md#device-compatibility) if you use a custom ROM or an older phone.
 
 <p align="center">
   <a href="https://hyunseob.github.io/droidpod/install.html"><img src="docs/assets/install-qr.png" width="164" alt="Scan on Android to install DroidPod"></a><br>
@@ -90,7 +89,7 @@ and a client that supports remote MCP over Streamable HTTP with OAuth.
 
 You should see **56,088**. For Tailscale policy examples, client-specific instructions
 and help with blocked callbacks, see the [full setup guide](docs/setup.md).
-If a client loses its connection, open [Connection diagnostics](docs/setup.md#connection-diagnostics)
+If a client loses its connection, open [Connection diagnostics](docs/troubleshooting.md#connection-diagnostics)
 under **Settings → Network** on the phone before restarting the server.
 
 <details>
@@ -138,13 +137,10 @@ and can request a screenshot when it needs visual context.
 
 ## Take Control
 
-When a task needs your input, ask the agent for a Take Control link or open
-`/take` on your phone’s DroidPod HTTPS host. Sign in on a personal browser,
-check the requesting client and take over the actual Android screen. You can
-tap, swipe, enter text and explicitly return control. The signed-in owner can
-also operate DroidPod and apps protected from agents. Android’s lock screen
-and capture restrictions still apply. Closing the tab keeps agents blocked.
-[Set up a passkey and learn how to reconnect](docs/setup.md#take-control).
+Use [Take Control](docs/take-control.md) from a trusted browser to finish a step yourself.
+Agents and webhooks pause while you control the phone. The viewer can access protected
+apps and DroidPod settings. Closing the tab keeps agents blocked. Return control
+explicitly when you finish.
 
 ## Security and privacy
 
@@ -155,65 +151,37 @@ and capture restrictions still apply. Closing the tab keeps agents blocked.
   Control access also allows actions such as tapping, typing and sending messages.
 - **Choose who can connect.** Public Funnel is the default and exposes the endpoint to the
   internet. Tailnet Only limits connections to your tailnet. Both require OAuth for MCP access.
-- **Keep screen on while controlling** is on by default in **Settings**. Each control action can
-  hold an already unlocked display on for up to 30 seconds. Only a successful input renews
-  the timer; reads and failed inputs do not. **Pause**, revoking access, screen-off, or a
-  protected app appearing in any window releases an agent’s hold. Owner inputs
-  can hold the display for up to 15 seconds in protected apps too. This does not unlock the phone
-  or change the system timeout.
-- **AMOLED black screen** (Android 13+). Tap **Start** in **Settings → Display** to put
-  DroidPod in the background and cover the display in black. A dim, moving label shows
-  who has control or that the phone is on standby. Double-tap to uncover the display
-  without pausing. Press Volume Down twice within 0.4 seconds to uncover it and pause
-  remote access. This shortcut is enabled for the session even if the Home switch is off.
-  The screen can still sleep. Screen-off, locking, Pause, revocation, a protected app or
-  service shutdown ends the session. Only the owner can start another one.
-  The phone remains unlocked. Android can still show system UI, and a touch
-  at the exact start point of a remote gesture can reach the app during that gesture.
-  [Screenshot availability](docs/tools.md#amoled-black-screen) depends on the Android version.
+- **Choose protected apps before pairing.** The guard starts with an empty list.
+  It cannot identify a banking website in a browser.
 - **Stop access from the phone.** **Pause** blocks requests across restarts.
-  **Revoke All** removes paired clients, invalidates their tokens, signs out owner browsers and removes registered passkeys from DroidPod.
-- **See what agents did.** **Recent activity** on the Home tab lists tool calls, results and access
-  changes, without screen content, typed text, app names or links. The record stays on the phone.
-- **Choose what to protect.** Sensitive App Guard is on by default and covers only your rules under
-  **Home → Protected apps**. Upgrading from a version with a built-in list copies the old rules into
-  your settings once, preserving your exceptions. The guard cannot identify a banking website in a browser.
-- **Optional hardware pause.** On Home, under **Access & Protection**, turn on **Volume Down pause**
-  and press Volume Down twice within 0.4 seconds. Check for the pause notice before relying on it.
-  Volume still changes. Repeating the shortcut never resumes access; use **Resume** in DroidPod.
-  Pausing blocks further input, but cannot undo an action already sent to Android.
-  The shortcut is off by default. DroidPod declares its ability to request key events, so older
-  Android versions may warn about observing keys even when the shortcut is off. DroidPod only
-  requests events while this setting or AMOLED black screen is active, ignores other keys
-  and never consumes them. Delivery with the screen off is not guaranteed. Test it on your
-  device and keep the on-screen **Pause** as a fallback.
-- **Webhooks are optional.** Enabling one sends notification content to the destination you configure.
-- **Updates come from GitHub Releases.** DroidPod checks for a new version once a day and installs it
-  from the app, or when an agent with control access asks for it. It accepts only a newer DroidPod
-  signed with the same key. Both the check and updates by agents can be switched off in **Settings → Updates**.
+  **Revoke All** disconnects clients, signs out owner browsers and removes registered passkeys.
+- **Review access.** Open **Recent activity** on Home to check calls and access changes.
+  A [webhook](docs/webhook.md) sends notification content to the destination you configure.
+  Clients with control access can start [verified updates](docs/security.md#updates) by default.
+
+See [Security and privacy](docs/security.md) for guard settings, hardware pause, display
+controls and the limits of each protection.
 
 ## Documentation
 
-| Guide | Contents |
+| I want to… | Guide |
 | --- | --- |
-| [Setup and troubleshooting](docs/setup.md) | Permissions, Tailscale policy, client setup, Device Flow and updates |
-| [MCP tools](docs/tools.md) | All 26 tools, selectors, list reading, scripts, screen trees, action results and safety checks |
-| [Notification webhook](docs/webhook.md) | App filters, payloads and signature verification |
-| [Security and privacy](docs/security.md) | OAuth scopes, pairing, token lifetime and data protection |
-| [Development](docs/development.md) | Architecture, tests, APK builds, signing and releases |
-| [Agent setup guide](docs/agent-setup.md) | Walk a user through pairing and verify the connection |
-| [DroidPod skill](SKILL.md) | Operate a connected phone, verify results and recover from errors |
+| Install, pair a client or update the app | [Setup](docs/setup.md) |
+| Fix pairing, connection or device issues | [Troubleshooting](docs/troubleshooting.md) |
+| Operate the phone from a browser | [Take Control](docs/take-control.md) |
+| Control what agents can see and do | [Security and privacy](docs/security.md) |
+| Look up tools, selectors and results | [MCP tools](docs/tools.md) |
+| Automate several steps in one call | [Scripts](docs/scripts.md) |
+| Fix a rejected call after an update | [Input migration](docs/migration.md) |
+| Forward notifications to a server | [Webhook](docs/webhook.md) |
+| Guide a user through pairing or use a connected phone | [Agent setup](docs/agent-setup.md) · [DroidPod skill](SKILL.md) |
+| Build, test or document DroidPod | [Development](docs/development.md) · [Documentation guidelines](DOCUMENTATION.md) |
 
 ## Known limitations
 
-- On Android 10 and older, screenshots use MediaProjection: enable them once in the DroidPod app (Enable screenshots); a remote client cannot trigger the consent dialog, and pausing or revoking access turns screenshots off again.
-- DroidPod cannot enter your PIN, pattern or password. It opens only a lock screen that needs none.
-  Waking the display depends on the device.
-- Android 12 and 14 have no device reports yet. Android 9 and 11 have only been tried on emulators.
-- Some manufacturers restrict background services even after battery optimization is disabled.
-- Webhook deliveries are not retried.
-
-See [tested devices](docs/setup.md#tested-on) and [other limitations](docs/setup.md#known-limitations).
+Android controls wake, lock and screen capture. DroidPod cannot enter your PIN, pattern or
+password. Android 9 and 10 require explicit screenshot consent. See [device compatibility](docs/troubleshooting.md#device-compatibility)
+and [other limitations](docs/troubleshooting.md#known-limitations).
 
 ## Contributing
 

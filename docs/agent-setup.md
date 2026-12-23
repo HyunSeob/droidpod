@@ -9,6 +9,7 @@ Never ask for the six-digit pairing code, credentials, or a screenshot of the pa
 1. On a spare device running Android 9 or newer, open the [installer](https://hyunseob.github.io/droidpod/install.html) and install the matching APK (`arm64-v8a` by default, or `armeabi-v7a` for 32-bit ARM). For `x86_64`, get the `-x86_64.apk` file from [Releases](https://github.com/HyunSeob/droidpod/releases/latest).
 2. Follow the in-app checks for notifications, Accessibility, notification access and battery optimization. If Android blocks a permission, see [restricted settings](https://github.com/HyunSeob/droidpod/blob/main/docs/setup.md#2-allow-restricted-settings-android-13).
 3. Sign in to Tailscale and enable MagicDNS and HTTPS certificates. Choose Tailnet Only if the MCP client runs inside the tailnet. A cloud connector outside the tailnet needs Public Funnel and [Funnel permission](https://github.com/HyunSeob/droidpod/blob/main/docs/setup.md#4-sign-in-to-tailscale-and-enable-funnel-once-per-tailnet). Wait for **LIVE**.
+4. Before pairing, have the owner choose **Home → Protected apps**. New installs start with an empty list.
 
 ## Connect the client
 
@@ -41,7 +42,14 @@ Use this when you can run HTTPS requests (for example via `curl` or Python in yo
    ```json
    {"client_name":"Dots","grant_types":["urn:ietf:params:oauth:grant-type:device_code","refresh_token"],"token_endpoint_auth_method":"none"}
    ```
-3. POST form-encoded `client_id` and `scope=phone:read phone:control` to `device_authorization_endpoint` (or `scope=phone:read` if the user asked for read-only access or runs DroidPod v0.7.1 or earlier). On newer DroidPod releases, the owner can also narrow a full request to read-only on the consent page. Show the user the returned `user_code` and same-origin `verification_uri_complete`. Ask them to compare the request code and permissions, then enter the separate six-digit phone code privately. They can also open `verification_uri` and type the request code.
+3. POST form-encoded `client_id` and `scope` to `device_authorization_endpoint`.
+   Use `phone:read` for read-only access or when the owner cannot narrow the request
+   on the consent page. For control, request `phone:read phone:control`. The owner
+   can narrow that request to read-only before approval.
+   Show the user the returned `user_code` and same-origin `verification_uri_complete`.
+   Ask them to compare the request code and permissions, then enter the separate
+   six-digit phone code privately. They can also open `verification_uri` and type
+   the request code.
 4. Wait `interval` seconds before each form POST to `token_endpoint` with `client_id`, `device_code` and `grant_type=urn:ietf:params:oauth:grant-type:device_code`. Continue on `authorization_pending`. On `slow_down`, add five seconds to all subsequent waits. Stop on other errors or at `expires_in`. Never restart a declined request automatically.
 5. Use `Authorization: Bearer <access_token>` only with the confirmed MCP endpoint. POST JSON-RPC messages to `/mcp` with `Content-Type: application/json` and `Accept: application/json, text/event-stream`. Send `initialize`, then `notifications/initialized` without an id (expect HTTP 202), then `tools/call` with `params` set to `{"name":"phone_status","arguments":{}}`. Use the result for the check below.
 
@@ -60,5 +68,5 @@ Once setup is verified, you may add a brief, one-time note that if the user find
 On `invalid_args`, check the failed option and refresh `tools/list`.
 Read **Input migration** in `droidpod://guide` or **Options and migration**
 in `droidpod://script-api` through `resources/read`. If the client does not
-expose MCP resources, use the [migration examples](tools.md#arguments-and-migration).
+expose MCP resources, use the [migration examples](https://github.com/HyunSeob/droidpod/blob/main/docs/migration.md).
 Check the screen for completed steps before retrying a script.

@@ -38,6 +38,15 @@ type emitHost struct {
 
 func newEmitHost(ctx context.Context, program *Program, file *ast.SourceFile) (*emitHost, func()) {
 	checker, done := program.GetTypeCheckerForFile(ctx, file)
+	// The resolver takes the checker's mutex on each call. DroidPod uses
+	// one request-local program, with no concurrent users during emit.
+	if program.SingleThreaded() {
+		restore, release := checker.UseContext(ctx), done
+		done = func() {
+			restore()
+			release()
+		}
+	}
 	return &emitHost{
 		program:      program,
 		emitResolver: checker.GetEmitResolver(),

@@ -2,12 +2,31 @@
 package evaluator
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/ast"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/core"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/jsnum"
 )
+
+// DroidPod runs the checker and emitter on the calling goroutine. Abort the
+// entire check on exhaustion: an "unknown" constant could otherwise silently
+// widen a type or leave an unusable enum in the emitted program.
+var ErrLiteralLimit = errors.New("literal expansion limit exceeded")
+
+// LiteralBudget belongs to one checker. Also cap cumulative expansion so a
+// union of many individually small template strings cannot exhaust the heap.
+type LiteralBudget struct {
+	total int
+}
+
+func (b *LiteralBudget) Charge(used, extra int) {
+	if used+extra > 64<<10 || b.total+extra > 4<<20 {
+		panic(ErrLiteralLimit)
+	}
+	b.total += extra
+}
 
 type Result struct {
 	Value                 any
@@ -22,7 +41,7 @@ func NewResult(value any, isSyntacticallyString bool, resolvedOtherFiles bool, h
 
 type Evaluator func(expr *ast.Node, location *ast.Node) Result
 
-func NewEvaluator(evaluateEntity Evaluator, outerExpressionsToSkip ast.OuterExpressionKinds) Evaluator {
+func NewEvaluator(evaluateEntity Evaluator, outerExpressionsToSkip ast.OuterExpressionKinds, budget *LiteralBudget) Evaluator {
 	var evaluate Evaluator
 	evaluate = func(expr *ast.Node, location *ast.Node) Result {
 		isSyntacticallyString := false
@@ -102,12 +121,13 @@ func NewEvaluator(evaluateEntity Evaluator, outerExpressionsToSkip ast.OuterExpr
 				if rightIsNum {
 					rightStr = rightNum.String()
 				}
+				budget.Charge(0, len(leftStr)+len(rightStr))
 				return Result{leftStr + rightStr, isSyntacticallyString, resolvedOtherFiles, hasExternalReferences}
 			}
 		case ast.KindStringLiteral, ast.KindNoSubstitutionTemplateLiteral:
 			return Result{expr.Text(), true /*isSyntacticallyString*/, false, false}
 		case ast.KindTemplateExpression:
-			return evaluateTemplateExpression(expr, location, evaluate)
+			return evaluateTemplateExpression(expr, location, evaluate, budget)
 		case ast.KindNumericLiteral:
 			return Result{jsnum.FromString(expr.Text()), false, false, false}
 		case ast.KindIdentifier:
@@ -122,9 +142,11 @@ func NewEvaluator(evaluateEntity Evaluator, outerExpressionsToSkip ast.OuterExpr
 	return evaluate
 }
 
-func evaluateTemplateExpression(expr *ast.Node, location *ast.Node, evaluate Evaluator) Result {
+func evaluateTemplateExpression(expr *ast.Node, location *ast.Node, evaluate Evaluator, budget *LiteralBudget) Result {
 	var sb strings.Builder
-	sb.WriteString(expr.AsTemplateExpression().Head.Text())
+	head := expr.AsTemplateExpression().Head.Text()
+	budget.Charge(0, len(head))
+	sb.WriteString(head)
 	resolvedOtherFiles := false
 	hasExternalReferences := false
 	for _, span := range expr.AsTemplateExpression().TemplateSpans.Nodes {
@@ -132,8 +154,10 @@ func evaluateTemplateExpression(expr *ast.Node, location *ast.Node, evaluate Eva
 		if spanResult.Value == nil {
 			return Result{nil, true /*isSyntacticallyString*/, false, false}
 		}
-		sb.WriteString(AnyToString(spanResult.Value))
-		sb.WriteString(span.AsTemplateSpan().Literal.Text())
+		value, tail := AnyToString(spanResult.Value), span.AsTemplateSpan().Literal.Text()
+		budget.Charge(sb.Len(), len(value)+len(tail))
+		sb.WriteString(value)
+		sb.WriteString(tail)
 		resolvedOtherFiles = resolvedOtherFiles || spanResult.ResolvedOtherFiles
 		hasExternalReferences = hasExternalReferences || spanResult.HasExternalReferences
 	}

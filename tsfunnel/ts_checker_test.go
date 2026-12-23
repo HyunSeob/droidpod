@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo"
+	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/ast"
+	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/compiler"
 	"github.com/dop251/goja"
 )
 
@@ -134,6 +136,12 @@ func TestTSGoja(t *testing.T) {
 			return items[0]?.name ?? "none"`, map[string]any{"items": []any{map[string]any{"name": "book"}}}, "book"},
 		{"phone", `return "// @ts-ignore"`, nil, "// @ts-ignore"},
 		{"phone", `return Object.entries({a:1}).length`, nil, int64(1)},
+		{"phone", `const f: Function = () => 1; const obj = { eval: 1, Function: 2 }; return obj.eval + obj["Function"] + f()`, nil, int64(4)},
+		{"phone", `const x = { async: 1 }; return x.async`, nil, int64(1)},
+		{"phone", `return (10n ** 2n + 1n).toString()`, nil, "101"},
+		{"phone", `const m = /(?<a>x)/.exec("x"); return m?.groups?.a ?? "missing"`, nil, "x"},
+		{"phone", `const m = /(?<a>x)/.exec("y"); return m?.groups?.a ?? "missing"`, nil, "missing"},
+		{"phone", `const {a,...rest} = {a:2,b:3}; return a ** rest.b`, nil, int64(8)},
 	}
 	for _, test := range tests {
 		out := runTS(t, app, tsRequest{Target: test.target, Code: test.code, Args: test.args})
@@ -158,6 +166,20 @@ func TestTSRejections(t *testing.T) {
 		{"immutable", "phone", `args.count=2`, "read-only"},
 		{"wrong argument", "phone", `phone.click({text:args.count})`, "number"},
 		{"page label", "both", `return browser.page("tab1")`, "tab1"},
+		{"Intl", "phone", `return Intl.NumberFormat()`, "Intl"},
+		{"Atomics", "phone", `return Atomics.wait`, "Atomics"},
+		{"SharedArrayBuffer", "phone", `return new SharedArrayBuffer(4)`, "SharedArrayBuffer"},
+		{"locale", "phone", `return (1).toLocaleString("en-US")`, "arguments"},
+		{"bigint power", "phone", `return 2n ** 1000000n`, "BigInt constant"},
+		{"bigint shift", "phone", `return 1n << 0x1000000n`, "BigInt constant"},
+		{"bigint nested", "phone", `return ((2n ** 1000n) as bigint) ** 1000n`, "BigInt constant"},
+		{"bigint count", "phone", `return 2n ** (10n ** 10n)`, "BigInt constant"},
+		{"async declaration", "phone", `async function main(){throw new Error("fail")}; return main()`, "synchronous"},
+		{"async expression", "phone", `return (async function(){return 1})()`, "synchronous"},
+		{"async arrow", "phone", `return (async () => 1)()`, "synchronous"},
+		{"async method", "phone", `return ({async main(){return 1}}).main()`, "synchronous"},
+		{"async generator", "phone", `return (async function*(){yield 1})()`, "synchronous"},
+		{"Promise", "phone", `return Promise.resolve(1)`, "Promise"},
 		{"DOM", "browser", `return fetch("https://shop.example")`, "fetch"},
 		{"window", "browser", `return window.location`, "window"},
 		{"Node", "phone", `return process.env`, "process"},
@@ -340,10 +362,28 @@ func TestTSDeclarations(t *testing.T) {
 	if err != nil || len(entries) == 0 {
 		t.Fatalf("missing ES2020 libraries: %v", err)
 	}
+	vm := goja.New()
+	seen := make(map[string]bool)
 	for _, f := range entries {
-		if c.declarations["/libs/"+f.Name()] == nil {
+		sf := c.declarations["/libs/"+f.Name()]
+		if sf == nil {
 			t.Errorf("unused library %s", f.Name())
+			continue
 		}
+		// Binding includes value namespaces (e.g. Reflect), declarations
+		// split across libraries, and globals declared with any syntax.
+		for name, sym := range ast.GetLocals(sf.AsNode()) {
+			if sym.Flags&ast.SymbolFlagsValue == 0 {
+				continue
+			}
+			seen[name] = true
+			if v := vm.Get(name); v == nil || goja.IsUndefined(v) {
+				t.Errorf("%s declares %s, absent from Goja", f.Name(), name)
+			}
+		}
+	}
+	if !seen["Array"] || !seen["parseInt"] || !seen["Reflect"] || seen["eval"] || seen["Function"] || seen["Promise"] {
+		t.Fatalf("unexpected embedded value declarations: %v", seen)
 	}
 }
 
@@ -401,5 +441,291 @@ func TestTSArgumentShapes(t *testing.T) {
 	req.Args["values"] = nested
 	if _, fail := c.check(t.Context(), req); fail["error_code"] != "type_error" {
 		t.Fatal("unbounded argument depth")
+	}
+}
+
+func TestTSDeepSyntax(t *testing.T) {
+	c := newTSChecker()
+	warm := tsRequest{Target: "phone", Code: "return 1"}
+	first, fail := c.check(t.Context(), warm)
+	if fail != nil {
+		t.Fatal(fail)
+	}
+	for _, tc := range []struct{ name, body string }{
+		{"arrays", strings.Repeat("[", 4000) + "1" + strings.Repeat("]", 4000)},
+		{"objects", strings.Repeat("{a:", 4000) + "1" + strings.Repeat("}", 4000)},
+		{"properties", "a" + strings.Repeat(".a", 16000)},
+		{"classes", strings.Repeat("class{x=", 1000) + "1" + strings.Repeat("}", 1000)},
+		{"binary", strings.Repeat("a+", 16000) + "a"},
+		{"calls", "f" + strings.Repeat("()", 16000)},
+		{"blocks", "() => {" + strings.Repeat("{", 15000) + "0;" + strings.Repeat("}", 15000) + "}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			s, fail := c.check(t.Context(), tsRequest{Target: "phone", Code: "return " + tc.body})
+			elapsed := time.Since(start)
+			t.Logf("rejected in %v", elapsed)
+			if elapsed >= tsCheckTimeout/2 || s.program != nil || fail["error_code"] != "type_error" ||
+				!strings.Contains(fmt.Sprint(fail["error"]), "too deep") || len(fail["diagnostics"].([]tsDiagnostic)) != 1 {
+				t.Fatalf("elapsed=%v failure=%v", elapsed, fail)
+			}
+			if len(c.gate) != 0 || c.results.Len() != 1 {
+				t.Fatal("gate held or invalid script cached")
+			}
+			if got, fail := c.check(t.Context(), warm); fail != nil || got.program != first.program {
+				t.Fatalf("warm cache lost: %v", fail)
+			}
+		})
+	}
+}
+
+func TestTSCacheHitSkipsGate(t *testing.T) {
+	c := newTSChecker()
+	req := tsRequest{Target: "phone", Code: "return args.n", Args: map[string]any{"n": 1}, Contract: tsContract{"n": {Type: "number"}}}
+	first, fail := c.check(t.Context(), req)
+	if fail != nil {
+		t.Fatal(fail)
+	}
+	// Hold the gate for the entire test. Neither validation nor a hit can
+	// succeed before the deadline if either waits for the compiler.
+	c.gate <- struct{}{}
+	defer func() { <-c.gate }()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	req.Args["n"] = 2
+	if got, fail := c.check(ctx, req); fail != nil || got.program != first.program || got.argsJSON != `{"n":2}` {
+		t.Fatalf("hit blocked or stale: %+v, %v", got, fail)
+	}
+	req.Args["n"] = "wrong"
+	if _, fail := c.check(ctx, req); fail["error_code"] != "type_error" {
+		t.Fatalf("cache hit must still validate: %v", fail)
+	}
+}
+
+func tsEnumDoubling(n int, template bool) string {
+	var src strings.Builder
+	src.WriteString(`const enum E { V0="x"`)
+	for i := 1; i <= n; i++ {
+		if template {
+			fmt.Fprintf(&src, ",V%d=\x60${V%d}${V%d}\x60", i, i-1, i-1)
+		} else {
+			fmt.Fprintf(&src, ",V%d=V%d+V%d", i, i-1, i-1)
+		}
+	}
+	return src.String() + "}\n"
+}
+
+func TestTSLiteralAndEmitLimits(t *testing.T) {
+	c := newTSChecker()
+	var src strings.Builder
+	src.WriteString(`type T0 = "x";`)
+	var first15 string
+	for i := 1; i <= 24; i++ {
+		if i == 16 {
+			first15 = src.String()
+		}
+		fmt.Fprintf(&src, "type T%d=\x60${T%d}${T%d}\x60;", i, i-1, i-1)
+	}
+	var union strings.Builder
+	union.WriteString("type U = never")
+	for i := range 150 {
+		fmt.Fprintf(&union, "|'%d'", i)
+	}
+	union.WriteString("; type Expanded = \x60${T15}${U}\x60; return '' as Expanded")
+	for _, tc := range []struct{ name, code, want string }{
+		{"union budget", first15 + union.String(), "literal expansion"},
+		{"template type", src.String() + `return "" as T24`, "literal expansion"},
+		{"enum plus", tsEnumDoubling(24, false) + "return E.V24", "literal expansion"},
+		{"enum template", tsEnumDoubling(24, true) + "return E.V24", "literal expansion"},
+		{"emit", tsEnumDoubling(16, false) + "return [" + strings.Repeat("E.V16,", 16) + "]", "512 KiB"},
+		{"indentation", strings.Repeat("{", 150) + strings.Repeat("0;\n", 1000) + strings.Repeat("}", 150), "512 KiB"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, fail := c.check(t.Context(), tsRequest{Target: "phone", Code: tc.code})
+			if s.program != nil || fail["error_code"] != "type_error" || !strings.Contains(fmt.Sprint(fail["error"]), tc.want) {
+				t.Fatalf("expected %s, got %v", tc.want, fail)
+			}
+			if c.results.Len() != 0 || c.bases.Len() != 1 {
+				t.Fatal("failed check polluted result cache or evicted base")
+			}
+		})
+	}
+	if _, fail := c.check(t.Context(), tsRequest{Target: "phone", Code: tsEnumDoubling(16, false) + "return E.V16"}); fail != nil {
+		t.Fatalf("64 KiB literal should fit: %v", fail)
+	}
+}
+
+func TestTSResultCacheBytes(t *testing.T) {
+	c := newTSChecker()
+	// Each small source produces just over 384 KiB. Five fit in 2 MiB.
+	body := tsEnumDoubling(16, false) + "return [" + strings.Repeat("E.V16,", 6)
+	check := func(i int) *goja.Program {
+		t.Helper()
+		s, fail := c.check(t.Context(), tsRequest{Target: "phone", Code: fmt.Sprintf("%s%d]", body, i)})
+		if fail != nil {
+			t.Fatal(fail)
+		}
+		return s.program
+	}
+	first, second := check(0), check(1)
+	for i := 2; i < 5; i++ {
+		check(i)
+	}
+	if check(0) != first {
+		t.Fatal("expected cache hit")
+	}
+	check(5)
+	total := 0
+	c.results.ForEach(func(_ tsKey, entry tsCompiled) { total += entry.jsBytes })
+	if c.results.Len() != 5 || total > tsMaxCacheBytes || total <= 5*384<<10 || check(0) != first || check(1) == second {
+		t.Fatalf("expected byte-based LRU eviction, entries=%d, bytes=%d", c.results.Len(), total)
+	}
+}
+
+func TestTSLargeHomogeneousArgs(t *testing.T) {
+	row := make(map[string]any)
+	cols := make(tsContract)
+	for i := range 14 {
+		k := fmt.Sprintf("f%d", i)
+		row[k] = i
+		cols[k] = tsField{Type: "number"}
+	}
+	rows := make([]any, 300)
+	for i := range rows {
+		rows[i] = row
+	}
+	numbers := make([]int, 5000)
+	args := map[string]any{"rows": rows, "numbers": numbers}
+	contract := tsContract{"rows": {Type: "array", Items: &tsField{Type: "object", Properties: cols}}, "numbers": {Type: "array", Items: &tsField{Type: "number"}}}
+	c := newTSChecker()
+	for _, schema := range []tsContract{nil, contract} {
+		req := tsRequest{Target: "phone", Code: "return args.rows[0]!.f13 + args.numbers[4999]!", Args: args, Contract: schema}
+		if _, fail := c.check(t.Context(), req); fail != nil {
+			t.Fatal(fail)
+		}
+	}
+	rows[len(rows)-1] = map[string]any{"f13": "wrong"}
+	if _, err := c.check(t.Context(), tsRequest{Target: "phone", Code: "return args.rows[0]!.f13 + args.numbers[4999]!", Args: args, Contract: contract}); err["error_code"] != "type_error" {
+		t.Fatal("failed to validate final row")
+	}
+}
+
+func TestTSCancelCauses(t *testing.T) {
+	c := newTSChecker()
+	req := tsRequest{Target: "phone", Code: "return 1"}
+	if _, fail := c.check(t.Context(), req); fail != nil {
+		t.Fatal(fail)
+	}
+	for _, tc := range []struct {
+		cause error
+		code  string
+	}{
+		{errAccessRevoked, "revoked"}, {errScriptsOff, "script_policy_blocked"},
+		{errScriptPaused, "paused"}, {errOwnerStop, "script_interrupted"},
+		{context.DeadlineExceeded, "script_timeout"}, {context.Canceled, "request_cancelled"},
+	} {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cancel(fmt.Errorf("wrapped: %w", tc.cause))
+		if got, fail := c.check(ctx, req); got.program != nil || fail["error_code"] != tc.code || fail["executed"] != false {
+			t.Errorf("cause %v returned %v", tc.cause, fail)
+		}
+	}
+}
+
+// Simulate a failed checker operation racing with revocation.
+type tsPanicOnCancel struct {
+	context.Context
+	cancel context.CancelCauseFunc
+}
+
+func (ctx *tsPanicOnCancel) Err() error {
+	if ctx.Context.Err() == nil {
+		ctx.cancel(errAccessRevoked)
+		panic("interrupted compiler operation")
+	}
+	return ctx.Context.Err()
+}
+
+func TestTSCancelPanicKeepsBase(t *testing.T) {
+	c := newTSChecker()
+	sig := tsSignature{target: "phone"}
+	if _, fail := c.compile(t.Context(), sig, "", "return 1"); fail != nil {
+		t.Fatal(fail)
+	}
+	base, decl := c.bases.Get(sig), c.declarations[tsAPIPath]
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	if _, fail := c.compile(&tsPanicOnCancel{ctx, cancel}, sig, "", "return 2"); fail["error_code"] != "revoked" {
+		t.Fatal(fail)
+	}
+	if base == nil || c.bases.Get(sig) != base || decl == nil || c.declarations[tsAPIPath] != decl {
+		t.Fatal("healthy templates lost on cancel panic")
+	}
+	if _, fail := c.compile(t.Context(), sig, "", "return 3"); fail != nil {
+		t.Fatal(fail)
+	}
+}
+
+func TestTSEmitContextAndLowering(t *testing.T) {
+	c := newTSChecker()
+	sig := tsSignature{target: "phone"}
+	if _, fail := c.compile(t.Context(), sig, "", "return 1"); fail != nil {
+		t.Fatal(fail)
+	}
+	body := `return /(?<a>x)/.exec("x")?.groups?.a ?? 10n`
+	for _, interrupt := range []bool{false, true} {
+		p, _, _ := c.bases.Get(sig).UpdateProgram(tsScriptPath, c.host("", body), nil)
+		sf := p.GetSourceFile(tsScriptPath)
+		ctx, cancel := context.WithCancel(t.Context())
+		if ds := p.GetSemanticDiagnostics(ctx, sf); len(ds) != 0 {
+			cancel()
+			t.Fatal(ds)
+		}
+		var js string
+		p.Emit(ctx, compiler.EmitOptions{
+			TargetSourceFiles: []*ast.SourceFile{sf},
+			CheckOutput: func(int) {
+				if interrupt {
+					cancel()
+				}
+			},
+			WriteFile: func(_ string, text string, _ *compiler.WriteFileData) error { js = text; return nil },
+		})
+		ch, done := p.GetTypeCheckerForFileExclusive(t.Context(), sf)
+		stopped := ch.WasCanceled()
+		done()
+		cancel()
+		if stopped != interrupt {
+			t.Fatalf("emit did not propagate context: interrupted=%v, stopped=%v", interrupt, stopped)
+		}
+		if !interrupt && (strings.Contains(js, "?.") || strings.Contains(js, "??") || !strings.Contains(js, "10n") || !strings.Contains(js, "(?<a>x)")) {
+			t.Fatalf("unexpected lowering: %s", js)
+		}
+	}
+}
+
+func TestTSSynchronousOnly(t *testing.T) {
+	app, bridge := newScriptApp(t, nil)
+	out := runTS(t, app, tsRequest{Target: "phone", Code: `phone.click({text:"Send"}); async function main(){throw new Error("failed")}; return main()`})
+	if out["ok"] != false || out["stage"] != "typecheck" || out["executed"] != false || len(bridge.list()) != 0 {
+		t.Fatal(out)
+	}
+	out = runTS(t, app, tsRequest{Target: "browser", Code: `return typeof (globalThis as any)["Prom"+"ise"]`})
+	if out["result"] != "undefined" {
+		t.Fatal(out)
+	}
+	// A host binding can still supply a Promise through an 'any' cast.
+	out = app.preflightTS(t.Context(), tsRequest{Target: "browser", Code: `return (browser as any).pending`}, func(script checkedScript) map[string]any {
+		return app.runScript(t.Context(), scriptOptions{
+			Checked: &script, Caller: fullCaller, Timeout: time.Second,
+			Browser: func(vm *goja.Runtime) (*goja.Object, error) {
+				obj := vm.NewObject()
+				promise, _, _ := vm.NewPromise()
+				return obj, obj.Set("pending", promise)
+			},
+		})
+	})
+	if out["ok"] != false || out["error_code"] != "script_error" || !strings.Contains(fmt.Sprint(out["error"]), "Promise") {
+		t.Fatal(out)
 	}
 }

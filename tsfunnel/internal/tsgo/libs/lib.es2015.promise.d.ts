@@ -75,5 +75,3 @@ interface PromiseConstructor {
      */
     resolve<T>(value: T | PromiseLike<T>): Promise<Awaited<T>>;
 }
-
-declare var Promise: PromiseConstructor;

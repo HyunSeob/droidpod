@@ -13,6 +13,7 @@ import (
 var _ EmitTextWriter = &textWriter{}
 
 type textWriter struct {
+	checkOutput             func(int)
 	newLine                 string
 	indentSize              int
 	builder                 strings.Builder
@@ -25,10 +26,17 @@ type textWriter struct {
 }
 
 func (w *textWriter) Clear() {
-	*w = textWriter{newLine: w.newLine, indentSize: w.indentSize, lineStart: true}
+	*w = textWriter{checkOutput: w.checkOutput, newLine: w.newLine, indentSize: w.indentSize, lineStart: true}
+}
+
+func (w *textWriter) checkSize(extra int) {
+	if w.checkOutput != nil {
+		w.checkOutput(w.builder.Len() + extra)
+	}
 }
 
 func (w *textWriter) Grow(n int) {
+	w.checkSize(n)
 	w.builder.Grow(n)
 }
 
@@ -87,6 +95,7 @@ func (w *textWriter) IsAtStartOfLine() bool {
 }
 
 func (w *textWriter) RawWrite(s string) {
+	w.checkSize(len(s))
 	if s != "" {
 		w.builder.WriteString(s)
 		w.lastWritten = s
@@ -131,6 +140,11 @@ func getIndentString(indent int, indentSize int) string {
 
 func (w *textWriter) writeText(s string) {
 	if s != "" {
+		extra := len(s)
+		if w.lineStart {
+			extra += w.indent * w.indentSize
+		}
+		w.checkSize(extra)
 		if w.lineStart {
 			w.builder.WriteString(getIndentString(w.indent, w.indentSize))
 			w.lineStart = false
@@ -160,6 +174,7 @@ func (w *textWriter) WriteKeyword(text string) {
 }
 
 func (w *textWriter) writeLineRaw() {
+	w.checkSize(len(w.newLine))
 	w.builder.WriteString(w.newLine)
 	w.lastWritten = w.newLine
 	w.lineCount++
@@ -217,10 +232,15 @@ func (w *textWriter) WriteTrailingSemicolon(text string) {
 }
 
 func NewTextWriter(newLine string, indentSize int) EmitTextWriter {
+	return NewCheckedTextWriter(newLine, indentSize, nil)
+}
+
+func NewCheckedTextWriter(newLine string, indentSize int, checkOutput func(int)) EmitTextWriter {
 	if indentSize <= 0 {
 		indentSize = 4
 	}
 	var w textWriter
+	w.checkOutput = checkOutput
 	w.newLine = newLine
 	w.indentSize = indentSize
 	w.Clear()

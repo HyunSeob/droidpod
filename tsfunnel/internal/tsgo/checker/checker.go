@@ -622,6 +622,7 @@ type Checker struct {
 	arrayVariances                              []VarianceFlags
 	globals                                     ast.SymbolTable
 	evaluate                                    evaluator.Evaluator
+	literalBudget                               evaluator.LiteralBudget
 	stringLiteralTypes                          map[string]*Type
 	numberLiteralTypes                          map[jsnum.Number]*Type
 	nanType                                     *Type
@@ -935,7 +936,7 @@ func NewChecker(program Program, tracer *Tracer) (*Checker, *sync.Mutex) {
 	c.canCollectSymbolAliasAccessibilityData = c.compilerOptions.VerbatimModuleSyntax.IsFalseOrUnknown()
 	c.arrayVariances = []VarianceFlags{VarianceFlagsCovariant}
 	c.globals = make(ast.SymbolTable, countGlobalSymbols(c.files))
-	c.evaluate = evaluator.NewEvaluator(c.evaluateEntity, ast.OEKParentheses)
+	c.evaluate = evaluator.NewEvaluator(c.evaluateEntity, ast.OEKParentheses, &c.literalBudget)
 	c.stringLiteralTypes = make(map[string]*Type)
 	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
 	c.bigintLiteralTypes = make(map[jsnum.PseudoBigInt]*Type)
@@ -2200,8 +2201,21 @@ func (c *Checker) getSymbol(symbols ast.SymbolTable, name string, meaning ast.Sy
 	return nil
 }
 
-func (c *Checker) checkSourceFile(ctx context.Context, sourceFile *ast.SourceFile, checkUnused bool) {
+// UseContext scopes cancellation to an exclusive checker acquisition. Emit
+// can request more type information after semantic diagnostics have returned.
+func (c *Checker) UseContext(ctx context.Context) func() {
+	prev := c.ctx
 	c.ctx = ctx
+	return func() {
+		if c.isCanceled() {
+			c.wasCanceled = true
+		}
+		c.ctx = prev
+	}
+}
+
+func (c *Checker) checkSourceFile(ctx context.Context, sourceFile *ast.SourceFile, checkUnused bool) {
+	defer c.UseContext(ctx)()
 	links := c.sourceFileLinks.Get(sourceFile)
 	if !links.typeChecked {
 		if tr := c.tracer; tr != nil {
@@ -2230,10 +2244,6 @@ func (c *Checker) checkSourceFile(ctx context.Context, sourceFile *ast.SourceFil
 		}
 		links.unusedChecked = true
 	}
-	if c.isCanceled() {
-		c.wasCanceled = true
-	}
-	c.ctx = nil
 }
 
 func (c *Checker) checkSourceElements(nodes []*ast.Node) {
@@ -7646,6 +7656,9 @@ func (c *Checker) checkExpression(node *ast.Node) *Type {
 }
 
 func (c *Checker) checkExpressionEx(node *ast.Node, checkMode CheckMode) *Type {
+	if c.isCanceled() {
+		return c.errorType
+	}
 	if tr := c.tracer; tr != nil {
 		defer tr.Push(tracing.PhaseCheck, "checkExpression", map[string]any{"kind": node.Kind, "pos": node.Pos(), "end": node.End(), "path": ast.GetSourceFileOfNode(node).FileName()}, false)()
 	}
@@ -13715,6 +13728,9 @@ func (c *Checker) hasDefaultValue(node *ast.Node) bool {
 }
 
 func (c *Checker) isConstContext(node *ast.Node) bool {
+	if c.isCanceled() {
+		return false
+	}
 	parent := node.Parent
 	return ast.IsConstAssertion(parent) ||
 		c.isValidConstAssertionArgument(node) && c.isConstTypeVariable(c.getContextualType(node, ContextFlagsNone), 0) ||
@@ -14079,6 +14095,9 @@ func (c *Checker) addDeferredDiagnostic(callback func()) {
 
 func (c *Checker) produceDeferredDiagnostics() {
 	for _, cb := range c.deferredDiagnosticCallbacks {
+		if c.isCanceled() {
+			break
+		}
 		cb()
 	}
 	c.deferredDiagnosticCallbacks = nil
@@ -24152,6 +24171,9 @@ func (c *Checker) computeConstantEnumMemberValue(member *ast.Node) evaluator.Res
 }
 
 func (c *Checker) evaluateEntity(expr *ast.Node, location *ast.Node) evaluator.Result {
+	if c.isCanceled() {
+		return evaluator.Result{}
+	}
 	switch expr.Kind {
 	case ast.KindIdentifier, ast.KindPropertyAccessExpression:
 		symbol := c.resolveEntityName(expr, ast.SymbolFlagsValue, true /*ignoreErrors*/, false, nil)
@@ -29276,6 +29298,9 @@ func (c *Checker) getConstraintDeclaration(t *Type) *ast.Node {
 }
 
 func (c *Checker) getTemplateLiteralType(texts []string, types []*Type) *Type {
+	if c.isCanceled() {
+		return c.errorType
+	}
 	unionIndex := core.FindIndex(types, func(t *Type) bool {
 		return t.flags&(TypeFlagsNever|TypeFlagsUnion) != 0
 	})
@@ -29293,25 +29318,37 @@ func (c *Checker) getTemplateLiteralType(texts []string, types []*Type) *Type {
 	var newTypes []*Type
 	var newTexts []string
 	var sb strings.Builder
-	sb.WriteString(texts[0])
+	// Count across builder resets, including space for unresolved placeholder
+	// types. Repeated generic substitutions can double even with empty text.
+	used := 0
+	charge := func(n int) {
+		c.literalBudget.Charge(used, n)
+		used += n
+	}
+	write := func(text string) {
+		charge(len(text))
+		sb.WriteString(text)
+	}
+	write(texts[0])
 	var addSpans func([]string, []*Type) bool
 	addSpans = func(texts []string, types []*Type) bool {
 		for i, t := range types {
 			switch {
 			case t.flags&(TypeFlagsLiteral|TypeFlagsNull|TypeFlagsUndefined) != 0:
-				sb.WriteString(c.getTemplateStringForType(t))
-				sb.WriteString(texts[i+1])
+				write(c.getTemplateStringForType(t))
+				write(texts[i+1])
 			case t.flags&TypeFlagsTemplateLiteral != 0:
-				sb.WriteString(t.AsTemplateLiteralType().texts[0])
+				write(t.AsTemplateLiteralType().texts[0])
 				if !addSpans(t.AsTemplateLiteralType().texts, t.AsTemplateLiteralType().types) {
 					return false
 				}
-				sb.WriteString(texts[i+1])
+				write(texts[i+1])
 			case c.isGenericIndexType(t) || c.isPatternLiteralPlaceholderType(t):
+				charge(24) // string header and type pointer
 				newTypes = append(newTypes, t)
 				newTexts = append(newTexts, stringutil.CombineSurrogatePairs(sb.String()))
 				sb.Reset()
-				sb.WriteString(texts[i+1])
+				write(texts[i+1])
 			default:
 				return false
 			}
@@ -29474,6 +29511,9 @@ func (c *Checker) getTypeOfPropertyOrIndexSignatureOfType(t *Type, name string) 
  * @returns the contextual type of an expression.
  */
 func (c *Checker) getContextualType(node *ast.Node, contextFlags ContextFlags) *Type {
+	if c.isCanceled() {
+		return nil
+	}
 	if node.Flags&ast.NodeFlagsInWithStatement != 0 {
 		// We cannot answer semantic questions within a with block, do not proceed any further
 		return nil

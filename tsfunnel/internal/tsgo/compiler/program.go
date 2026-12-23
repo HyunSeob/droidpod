@@ -675,8 +675,8 @@ func (p *Program) collectCheckerDiagnostics(ctx context.Context, sourceFile *ast
 			return nil
 		}
 		c, done := p.GetTypeCheckerForFileExclusive(ctx, sourceFile)
+		defer done()
 		result := collect(ctx, c, sourceFile)
-		done()
 		return filterAndSortDiagnostics(result)
 	}
 	return filterAndSortDiagnostics(slices.Concat(p.collectCheckerDiagnosticsFromFiles(ctx, p.files, collect)...))
@@ -1775,6 +1775,7 @@ type WriteFileData struct {
 type WriteFile func(fileName string, text string, data *WriteFileData) error
 
 type EmitOptions struct {
+	CheckOutput       func(size int)    // Called before growing the output of a single-threaded emit.
 	TargetSourceFiles []*ast.SourceFile // Source files to emit. If `nil`, emits all files
 	EmitOnly          EmitOnly
 	ForceEmit         bool
@@ -1814,7 +1815,7 @@ func (p *Program) Emit(ctx context.Context, options EmitOptions) *EmitResult {
 	newLine := p.Options().NewLine.GetNewLineCharacter()
 	writerPool := &sync.Pool{
 		New: func() any {
-			return printer.NewTextWriter(newLine, 0)
+			return printer.NewCheckedTextWriter(newLine, 0, options.CheckOutput)
 		},
 	}
 	wg := core.NewWorkGroup(p.SingleThreaded())

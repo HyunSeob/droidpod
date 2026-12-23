@@ -4,13 +4,17 @@ import (
 	"context"
 	"crypto/sha256"
 	_ "embed"
+	"errors"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/ast"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/compiler"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/core"
+	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/evaluator"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/scanner"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/tsoptions"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/vfs"
@@ -25,6 +29,9 @@ var tsAPI string
 const (
 	tsCheckTimeout   = 2 * time.Second
 	tsMaxDiagnostics = 8
+	tsMaxDepth       = 200
+	tsMaxJSBytes     = 512 << 10
+	tsMaxCacheBytes  = 2 << 20
 	tsScriptPath     = "/script.ts"
 	tsAPIPath        = "/api.d.ts"
 	tsGlobalsPath    = "/globals.d.ts"
@@ -62,13 +69,22 @@ type tsKey struct {
 	source [32]byte
 }
 
+// Goja retains the JS source. Charge its UTF-8 size in addition to limiting
+// the number of programs (which also bounds fixed per-program overhead).
+type tsCompiled struct {
+	program *goja.Program
+	jsBytes int
+}
+
 // Each checker serializes the compiler and its lazy binding caches. Waiting
 // callers share the compilation deadline. Execution never holds this gate.
 type tsChecker struct {
 	gate         chan struct{}
 	declarations map[string]*ast.SourceFile
 	bases        lru.Cache[tsSignature, *compiler.Program]
-	results      lru.Cache[tsKey, *goja.Program]
+
+	resultsMu sync.Mutex
+	results   lru.Cache[tsKey, tsCompiled]
 }
 
 func newTSChecker() *tsChecker {
@@ -105,27 +121,58 @@ func tsFailure(code, message string, diagnostics ...tsDiagnostic) map[string]any
 }
 
 func tsCanceled(ctx context.Context) map[string]any {
-	if ctx.Err() == context.DeadlineExceeded {
+	cause := context.Cause(ctx)
+	switch {
+	case revokedContext(ctx):
+		return tsFailure("revoked", errAccessRevoked.Error())
+	case scriptsOffContext(ctx):
+		return tsFailure("script_policy_blocked", errScriptsOff.Error())
+	case errors.Is(cause, errScriptPaused):
+		return tsFailure("paused", pausedMessage)
+	case errors.Is(cause, errOwnerStop):
+		return tsFailure("script_interrupted", errOwnerStop.Error())
+	case errors.Is(cause, context.DeadlineExceeded), ctx.Err() == context.DeadlineExceeded:
 		return tsFailure("script_timeout", "Type checking timed out. Nothing ran.")
+	default:
+		return tsFailure("request_cancelled", "Type checking was cancelled. Nothing ran.")
 	}
-	return tsFailure("request_cancelled", "Type checking was cancelled. Nothing ran.")
+}
+
+func (c *tsChecker) cached(key tsKey) *goja.Program {
+	c.resultsMu.Lock()
+	defer c.resultsMu.Unlock()
+	return c.results.Get(key).program
+}
+
+// Only the gate holder inserts. Walk at most 32 entries, most recent first,
+// so count and byte evictions cannot leave stale accounting behind.
+func (c *tsChecker) cache(key tsKey, result tsCompiled) {
+	if result.jsBytes > tsMaxCacheBytes {
+		return
+	}
+	c.resultsMu.Lock()
+	defer c.resultsMu.Unlock()
+	c.results.Set(key, result)
+	total, keep := 0, 0
+	c.results.ForEach(func(_ tsKey, entry tsCompiled) {
+		total += entry.jsBytes
+		if total <= tsMaxCacheBytes {
+			keep++
+		}
+	})
+	for c.results.Len() > keep {
+		c.results.DeleteOldest()
+	}
 }
 
 func (c *tsChecker) check(parent context.Context, req tsRequest) (script checkedScript, failure map[string]any) {
 	ctx, cancel := context.WithTimeout(parent, tsCheckTimeout)
 	defer cancel()
-	select {
-	case c.gate <- struct{}{}:
-		defer func() { <-c.gate }()
-	case <-ctx.Done():
-		return checkedScript{}, tsCanceled(ctx)
-	}
 	defer func() {
+		// Validation (including JSON serialization) can fail before we own
+		// the compiler gate. Only compile may reset its protected state.
 		if recover() != nil {
-			// A compiler fault never authorizes a retry as plain JavaScript.
-			clear(c.declarations)
-			c.bases.Clear()
-			script, failure = checkedScript{}, tsFailure("type_error", "TypeScript compilation failed. Nothing ran.")
+			script, failure = checkedScript{}, tsFailure("type_error", "TypeScript preflight failed. Nothing ran.")
 		}
 		if ctx.Err() != nil {
 			script, failure = checkedScript{}, tsCanceled(ctx)
@@ -157,19 +204,34 @@ func (c *tsChecker) check(parent context.Context, req tsRequest) (script checked
 		tsSignature: tsSignature{target: req.Target, apiRev: req.APIRev, argsType: sha256.Sum256([]byte(shape))},
 		source:      sha256.Sum256([]byte(req.Code)),
 	}
-	prog := c.results.Get(key)
-	if prog == nil {
-		globals += "declare const args: " + shape + ";\n"
-		prog, failure = c.compile(ctx, key.tsSignature, globals, req.Code)
-		if failure != nil {
-			return checkedScript{}, failure
-		}
-		if ctx.Err() != nil {
-			return checkedScript{}, tsCanceled(ctx)
-		}
-		c.results.Set(key, prog)
+	script = checkedScript{c.cached(key), req.Target, data}
+	if script.program != nil {
+		return script, nil
 	}
-	return checkedScript{prog, req.Target, data}, nil
+	select {
+	case c.gate <- struct{}{}:
+		defer func() { <-c.gate }()
+	case <-ctx.Done():
+		return checkedScript{}, tsCanceled(ctx)
+	}
+	// A preceding waiter may have compiled the same script.
+	if script.program = c.cached(key); script.program != nil {
+		return script, nil
+	}
+	if ctx.Err() != nil {
+		return checkedScript{}, tsCanceled(ctx)
+	}
+	globals += "declare const args: " + shape + ";\n"
+	result, failure := c.compile(ctx, key.tsSignature, globals, req.Code)
+	if failure != nil {
+		return checkedScript{}, failure
+	}
+	if ctx.Err() != nil {
+		return checkedScript{}, tsCanceled(ctx)
+	}
+	c.cache(key, result)
+	script.program = result.program
+	return script, nil
 }
 
 // Only the three virtual roots and bundled declarations exist. No OS file
@@ -218,7 +280,29 @@ func (c *tsChecker) host(globals, body string) tsHost {
 	return tsHost{compiler.NewCompilerHost("/", fs, "/libs", nil, nil, nil), c.declarations}
 }
 
-func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body string) (*goja.Program, map[string]any) {
+var errTSEmitLimit = errors.New("Emitted JavaScript exceeds 512 KiB.")
+
+func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body string) (compiled tsCompiled, failure map[string]any) {
+	// The embedded compiler runs single-threaded. A resource limit unwinds
+	// only this request's checker. Never retry a failure as plain JavaScript.
+	defer func() {
+		if r := recover(); r != nil {
+			compiled = tsCompiled{}
+			switch {
+			case ctx.Err() != nil:
+				failure = tsCanceled(ctx)
+			case r == evaluator.ErrLiteralLimit:
+				failure = tsFailure("type_error", "TypeScript literal expansion is too large.")
+			case r == errTSEmitLimit:
+				failure = tsFailure("type_error", errTSEmitLimit.Error())
+			default:
+				clear(c.declarations)
+				c.bases.Clear()
+				failure = tsFailure("type_error", "TypeScript compilation failed. Nothing ran.")
+			}
+		}
+	}()
+
 	// Keep pristine templates only. UpdateProgram replaces the body and
 	// allocates a fresh checker, even after a prior request was cancelled.
 	base := c.bases.Get(sig)
@@ -229,49 +313,57 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 				FileNames: []string{tsAPIPath, tsGlobalsPath, tsScriptPath},
 				CompilerOptions: &core.CompilerOptions{
 					Strict: core.TSTrue, NoUncheckedIndexedAccess: core.TSTrue, SkipLibCheck: core.TSTrue,
-					Target: core.ScriptTargetES2015, Lib: []string{"lib.es2020.d.ts"},
+					Target: core.ScriptTargetES2018, Lib: []string{"lib.es2020.d.ts"},
 					ModuleDetection: core.ModuleDetectionKindLegacy, RemoveComments: core.TSTrue,
 					SingleThreaded: core.TSTrue,
 				},
 			}},
 		})
 		if ctx.Err() != nil {
-			return nil, tsCanceled(ctx)
+			return tsCompiled{}, tsCanceled(ctx)
 		}
 		if len(base.GetProgramDiagnostics()) != 0 || len(base.GetSyntacticDiagnostics(ctx, nil)) != 0 {
-			return nil, tsFailure("type_error", "TypeScript declarations are unavailable.")
+			return tsCompiled{}, tsFailure("type_error", "TypeScript declarations are unavailable.")
 		}
 		base.BindSourceFiles()
 		c.bases.Set(sig, base)
 	}
 	if ctx.Err() != nil {
-		return nil, tsCanceled(ctx)
+		return tsCompiled{}, tsCanceled(ctx)
 	}
 	p, _, _ := base.UpdateProgram(tsScriptPath, c.host(globals, body), nil)
 	sf := p.GetSourceFile(tsScriptPath)
 	if ds := p.GetSyntacticDiagnostics(ctx, sf); len(ds) != 0 {
-		return nil, tsErrors(sf, ds)
+		return tsCompiled{}, tsErrors(sf, ds)
 	}
 	if d := tsForbidden(sf); d != nil {
-		return nil, tsFailure("type_error", d.Message, *d)
+		return tsCompiled{}, tsFailure("type_error", d.Message, *d)
 	}
 	if ctx.Err() != nil {
-		return nil, tsCanceled(ctx)
+		return tsCompiled{}, tsCanceled(ctx)
 	}
 	ds := p.GetSemanticDiagnostics(ctx, sf)
 	if ctx.Err() != nil {
-		return nil, tsCanceled(ctx)
+		return tsCompiled{}, tsCanceled(ctx)
 	}
 	if len(ds) != 0 {
-		return nil, tsErrors(sf, ds)
+		return tsCompiled{}, tsErrors(sf, ds)
 	}
 	if len(p.GetGlobalDiagnostics(ctx)) != 0 {
-		return nil, tsFailure("type_error", "TypeScript globals are unavailable.")
+		return tsCompiled{}, tsFailure("type_error", "TypeScript globals are unavailable.")
 	}
 
 	var js string
 	result := p.Emit(ctx, compiler.EmitOptions{
 		TargetSourceFiles: []*ast.SourceFile{sf},
+		CheckOutput: func(size int) {
+			if err := ctx.Err(); err != nil {
+				panic(err)
+			}
+			if size > tsMaxJSBytes {
+				panic(errTSEmitLimit)
+			}
+		},
 		WriteFile: func(name, text string, _ *compiler.WriteFileData) error {
 			if strings.HasSuffix(name, ".js") {
 				js = text
@@ -280,16 +372,19 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 		},
 	})
 	if ctx.Err() != nil {
-		return nil, tsCanceled(ctx)
+		return tsCompiled{}, tsCanceled(ctx)
 	}
 	if result == nil || result.EmitSkipped || len(result.Diagnostics) != 0 || js == "" {
-		return nil, tsFailure("type_error", "TypeScript emit failed. Nothing ran.")
+		return tsCompiled{}, tsFailure("type_error", "TypeScript emit failed. Nothing ran.")
+	}
+	if len(js) > tsMaxJSBytes {
+		return tsCompiled{}, tsFailure("type_error", errTSEmitLimit.Error())
 	}
 	prog, err := compileScript(js)
 	if err != nil {
-		return nil, tsFailure("type_error", "The emitted script cannot run in Goja.")
+		return tsCompiled{}, tsFailure("type_error", "The emitted script cannot run in Goja.")
 	}
-	return prog, nil
+	return tsCompiled{prog, len(js)}, nil
 }
 
 func tsPosition(sf *ast.SourceFile, pos int, message string) tsDiagnostic {
@@ -319,18 +414,27 @@ func tsForbidden(sf *ast.SourceFile) *tsDiagnostic {
 	if len(stmts) != 2 || !ast.IsFunctionDeclaration(stmts[0]) || stmts[0].Body().End() != len(sf.Text())-len(tsCall) {
 		return &tsDiagnostic{1, 1, "Submit only a function body."}
 	}
+	var depth int
+	foldBits := 8 * tsMaxJSBytes
 	var bad *tsDiagnostic
 	var walk ast.Visitor
 	walk = func(n *ast.Node) bool {
+		if depth >= tsMaxDepth {
+			bad = &tsDiagnostic{1, 1, "Script nesting or expression chain is too deep."}
+			return true
+		}
 		message := ""
 		switch n.Kind {
+		case ast.KindBigIntLiteral:
+			if !tsBigIntFits(n, &foldBits) {
+				message = "BigInt constant expression is too large or complex."
+			}
+		case ast.KindAsyncKeyword:
+			message = "Scripts are synchronous. Async functions are disabled."
 		case ast.KindImportKeyword, ast.KindImportDeclaration, ast.KindImportEqualsDeclaration:
 			message = "External modules are disabled."
 		case ast.KindIdentifier, ast.KindStringLiteral, ast.KindNoSubstitutionTemplateLiteral:
-			if n.Kind != ast.KindIdentifier && !ast.IsElementAccessExpression(n.Parent) {
-				break
-			}
-			if n.Text() == "eval" || n.Text() == "Function" {
+			if (n.Text() == "eval" || n.Text() == "Function") && tsValueReference(n) {
 				message = "Dynamic code construction is disabled."
 			}
 		}
@@ -339,8 +443,64 @@ func tsForbidden(sf *ast.SourceFile) *tsDiagnostic {
 			bad = &d
 			return true
 		}
-		return n.ForEachChild(walk)
+		depth++
+		stop := n.ForEachChild(walk)
+		depth--
+		return stop
 	}
 	walk(stmts[0].Body())
 	return bad
+}
+
+// A property name on user data is harmless. Check bare values and direct
+// globalThis accesses. The VM also disables computed and aliased constructors.
+func tsValueReference(n *ast.Node) bool {
+	p := n.Parent
+	if (ast.IsPropertyAccessExpression(p) && p.Name() == n) ||
+		(ast.IsElementAccessExpression(p) && p.Expression() != n && !ast.IsIdentifier(n)) {
+		base := ast.SkipOuterExpressions(p.Expression(), ast.OEKAll)
+		return ast.IsIdentifier(base) && base.Text() == "globalThis"
+	}
+	return ast.IsIdentifier(n) && (ast.IsInExpressionContext(n) || ast.IsShorthandPropertyAssignment(p))
+}
+
+// Goja folds constant arithmetic during compilation, before VM execution
+// limits apply. Bound each literal's contribution to powers and shifts across
+// the expression. A non-literal exponent or shift count cannot be sized here.
+func tsBigIntFits(n *ast.Node, remaining *int) bool {
+	// Four bits per source digit also covers hexadecimal literals.
+	bits := 4 * len(n.Text())
+	for p := n.Parent; p != nil; p = p.Parent {
+		if ast.IsOuterExpression(p, ast.OEKAll) || ast.IsPrefixUnaryExpression(p) || ast.IsConditionalExpression(p) {
+			continue
+		}
+		if !ast.IsBinaryExpression(p) {
+			break
+		}
+		expr := p.AsBinaryExpression()
+		switch expr.OperatorToken.Kind {
+		case ast.KindAsteriskAsteriskToken, ast.KindLessThanLessThanToken, ast.KindGreaterThanGreaterThanToken:
+			count := ast.SkipOuterExpressions(expr.Right, ast.OEKAll)
+			if !ast.IsBigIntLiteral(count) {
+				return false
+			}
+			size, err := strconv.ParseUint(strings.TrimSuffix(count.Text(), "n"), 0, 32)
+			if err != nil || size > uint64(*remaining) {
+				return false
+			}
+			if count == n {
+				return true // The left operand pays for the result.
+			}
+			if expr.OperatorToken.Kind == ast.KindAsteriskAsteriskToken {
+				if bits > *remaining/max(1, int(size)) {
+					return false
+				}
+				bits *= max(1, int(size))
+			} else {
+				bits += int(size)
+			}
+		}
+	}
+	*remaining -= bits
+	return *remaining >= 0
 }

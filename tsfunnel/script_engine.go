@@ -700,6 +700,9 @@ func (e *exporter) value(v goja.Value, depth int) (any, error) {
 			return nil, errOptionObject
 		}
 	}
+	if e.s.opts.Checked != nil && obj.ExportType() == reflect.TypeOf((*goja.Promise)(nil)) {
+		return nil, errors.New("scripts are synchronous and cannot return a Promise")
+	}
 	if obj.ExportType() == proxyExportType {
 		return exportOmit{}, nil
 	}
@@ -1100,6 +1103,7 @@ const checkedPrelude = freezeScriptArgs + `(function(g) {
   }
   Object.defineProperty(g, "Function", disabled);
   Object.defineProperty(g, "eval", disabled);
+  Object.defineProperty(g, "Promise", disabled);
 })(this);`
 
 const freezeScriptArgs = `

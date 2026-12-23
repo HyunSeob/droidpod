@@ -2086,6 +2086,11 @@ func (c *Checker) checkGrammarNumericLiteral(node *ast.NumericLiteral) {
 }
 
 func (c *Checker) checkGrammarBigIntLiteral(node *ast.BigIntLiteral) bool {
+	// DroidPod's Goja supports native BigInt literals. Preserve them while
+	// the ES2018 transform still lowers optional chains and nullish coalescing.
+	if c.languageVersion == core.ScriptTargetES2018 {
+		return false
+	}
 	literalType := ast.IsLiteralTypeNode(node.Parent) || ast.IsPrefixUnaryExpression(node.Parent) && ast.IsLiteralTypeNode(node.Parent.Parent)
 	if !literalType {
 		// Don't error on BigInt literals in ambient contexts

@@ -40,7 +40,11 @@ func tsArgs(args map[string]any, contract tsContract) (shape, data string, err e
 	if contract != nil {
 		schema = &tsField{Type: "object", Properties: contract}
 	}
-	budget := 4096
+	// Even a one-digit array item needs two bytes with its separator.
+	// Allow every node in a bounded JSON payload. The separate depth and
+	// deduplicated shape limits still apply, as does this work bound when
+	// expanding absent optional fields from a saved contract.
+	budget := maxScriptResultBytes / 2
 	shape, err = tsJSONType(values, schema, true, 0, &budget)
 	if len(shape) > maxScriptCodeBytes {
 		return "", "", errTSShape
@@ -97,12 +101,19 @@ func tsJSONType(value any, schema *tsField, present bool, depth int, budget *int
 			}
 			types[t] = true
 		}
+		unionBytes := 0
 		for _, v := range values {
 			t, err := tsJSONType(v, item, true, depth+1, budget)
 			if err != nil {
 				return "", err
 			}
-			types[t] = true
+			if !types[t] {
+				unionBytes += len(t) + 1
+				if unionBytes > maxScriptCodeBytes {
+					return "", errTSShape
+				}
+				types[t] = true
+			}
 		}
 		return "ReadonlyArray<" + strings.Join(slices.Sorted(maps.Keys(types)), "|") + ">", nil
 	case "object":

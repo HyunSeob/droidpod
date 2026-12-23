@@ -19,4 +19,3 @@ and limitations under the License.
 /// <reference lib="es2018.asyncgenerator" />
 /// <reference lib="es2018.promise" />
 /// <reference lib="es2018.regexp" />
-/// <reference lib="es2018.intl" />

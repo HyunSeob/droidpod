@@ -563,7 +563,7 @@
 
     <!-- Managed Browser -->
     <string name="settings_browser_title">Navegador gestionado</string>
-    <string name="settings_browser_desc">Los clientes vinculados comparten este navegador y sus sesiones abiertas, una tarea a la vez. Funciona con la pantalla apagada. Puedes tomar el control para introducir contraseñas o códigos.</string>
+    <string name="settings_browser_desc">Los clientes vinculados comparten este navegador y sus sesiones abiertas, una tarea a la vez. Funciona con la pantalla apagada. Los scripts ejecutados antes en una pestaña pueden seguir viendo lo que escribes. Abre una pestaña nueva antes de introducir contraseñas o códigos confidenciales.</string>
     <string name="browser_enabled_title">Permitir que los agentes usen el navegador</string>
     <string name="browser_enabled_desc">Al desactivarlo se cierran todas las pestañas al instante. Solo se puede volver a activar aquí.</string>
     <string name="browser_requires_android_10">Requiere Android 10 o posterior</string>

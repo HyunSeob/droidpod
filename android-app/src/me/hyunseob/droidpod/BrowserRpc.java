@@ -75,6 +75,11 @@ final class BrowserRpc {
             }
 
             @Override
+            public void schedule(Runnable work, long delayMs) {
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(work, delayMs);
+            }
+
+            @Override
             public boolean paused() {
                 return Prefs.isPaused(app);
             }
@@ -149,6 +154,18 @@ final class BrowserRpc {
     static void serviceStopped() {
         BrowserRpc rpc = existing();
         if (rpc != null) rpc.manager.stopped();
+    }
+
+    static long nextGeneration(Context ctx) {
+        return get(ctx).manager.nextGeneration();
+    }
+
+    static String taskId(Context ctx) {
+        return get(ctx).manager.ownerStatus().task();
+    }
+
+    static void revokedAll(Context ctx, long generation) {
+        get(ctx).manager.revoked(null, generation);
     }
 
     static void revoked(Context ctx, String client) {
@@ -255,6 +272,7 @@ final class BrowserRpc {
         switch (action) {
             case "browser_click":
             case "browser_type":
+            case "browser_press":
             case "browser_scroll":
             case "browser_evaluate":
             case "browser_cdp":
@@ -321,7 +339,7 @@ final class BrowserRpc {
                 throw BridgeException.notSent(UpdateRules.RUNNING,
                         "DroidPod is installing an update and is about to restart.");
             }
-            Call call = new Call(client, a.string("task_id", ""), deadline, () -> request.stale(ctx));
+            Call call = new Call(client, a.string("task_id", ""), deadline, () -> request.stale(ctx), a.number("_auth_gen", 1));
             JSONObject answer = act(action, a, call);
             // After a script that failed, the next answer tells of the task.
             if (answer.has("task") || answer.has("error_code")) return answer;
@@ -351,8 +369,8 @@ final class BrowserRpc {
                 return ok().put("tabs", tabs(manager.tabs(call)));
             case "browser_goto":
                 a.only("task_id", "page", "url");
-                manager.goTo(call, a.page(), a.string("url"));
-                return ok();
+                BrowserSessionManager.Location location = manager.goTo(call, a.page(), a.string("url"));
+                return ok().put("url", location.url()).put("title", location.title());
             case "browser_back":
                 a.only("task_id", "page");
                 manager.back(call, a.page());
@@ -385,8 +403,11 @@ final class BrowserRpc {
                 a.only("task_id", "page", "target");
                 return receipt(manager.click(call, a.page(), a.target(true)));
             case "browser_type":
-                a.only("task_id", "page", "target", "text");
-                return receipt(manager.type(call, a.page(), a.target(true), a.text()));
+                a.only("task_id", "page", "target", "text", "submit");
+                return receipt(manager.type(call, a.page(), a.target(true), a.text(), a.flag("submit")));
+            case "browser_press":
+                a.only("task_id", "page", "key");
+                return receipt(manager.press(call, a.page(), a.webKey()));
             case "browser_scroll": {
                 a.only("task_id", "page", "target", "direction");
                 String direction = a.string("direction");
@@ -512,7 +533,7 @@ final class BrowserRpc {
             case "browser_revoke": {
                 a.only("client_id");
                 String client = a.string("client_id", "");
-                manager.revoked(client.isEmpty() ? null : client);
+                manager.revoked(client.isEmpty() ? null : client, a.number("_auth_gen", 0));
                 return owner(manager.ownerStatus());
             }
             default:
@@ -614,6 +635,7 @@ final class BrowserRpc {
         JSONArray out = new JSONArray();
         for (TabInfo tab : tabs) {
             JSONObject o = new JSONObject().put("label", tab.label()).put("openedBy", tab.openedBy().id);
+            if (!tab.title().isEmpty()) o.put("title", tab.title());
             if (tab.opener() != null) o.put("opener", tab.opener());
             out.put(o);
         }
@@ -625,9 +647,13 @@ final class BrowserRpc {
         for (SeenNode node : view.nodes()) {
             JSONObject o = new JSONObject().put("role", node.role()).put("name", node.name());
             if (node.ref() != null) o.put("ref", node.ref());
+            o.put("checked", node.checked()).put("disabled", node.disabled())
+                    .put("href", node.href()).put("value", node.value());
             nodes.put(o);
         }
-        return ok().put("page", view.page()).put("nodes", nodes).put("truncated", view.truncated());
+        JSONObject answer = ok().put("page", view.page()).put("nodes", nodes).put("truncated", view.truncated());
+        if (view.location() != null) answer.put("url", view.location().url()).put("title", view.location().title());
+        return answer;
     }
 
     private static JSONObject receipt(Receipt r) throws JSONException {
@@ -678,7 +704,7 @@ final class BrowserRpc {
             for (Iterator<String> it = p.keys(); it.hasNext(); ) {
                 String key = it.next();
                 // Never the name itself, which the caller chose.
-                if (!known.contains(key) && !key.equals(RpcDispatcher.PARAM_CALLER_ID)) throw invalid("Unknown argument.");
+                if (!known.contains(key) && !key.equals(RpcDispatcher.PARAM_CALLER_ID) && !key.equals("_auth_gen")) throw invalid("Unknown argument.");
             }
         }
 
@@ -697,6 +723,26 @@ final class BrowserRpc {
         String text() throws BridgeException {
             if (!p.has("text")) throw invalid("text is required.");
             return string("text", "");
+        }
+
+        OwnerInput.Key webKey() throws BridgeException {
+            return switch (string("key")) {
+                case "Enter" -> OwnerInput.Key.ENTER;
+                case "Tab" -> OwnerInput.Key.TAB;
+                case "Escape" -> OwnerInput.Key.ESCAPE;
+                case "Backspace" -> OwnerInput.Key.BACKSPACE;
+                case "Delete" -> OwnerInput.Key.DELETE;
+                case "ArrowUp" -> OwnerInput.Key.UP;
+                case "ArrowDown" -> OwnerInput.Key.DOWN;
+                case "ArrowLeft" -> OwnerInput.Key.LEFT;
+                case "ArrowRight" -> OwnerInput.Key.RIGHT;
+                case "Home" -> OwnerInput.Key.HOME;
+                case "End" -> OwnerInput.Key.END;
+                case "PageUp" -> OwnerInput.Key.PAGE_UP;
+                case "PageDown" -> OwnerInput.Key.PAGE_DOWN;
+                case "Space" -> OwnerInput.Key.SPACE;
+                default -> throw invalid("Unknown WebKey.");
+            };
         }
 
         String page() throws BridgeException {

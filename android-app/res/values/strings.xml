@@ -581,7 +581,7 @@
 
     <!-- Managed Browser -->
     <string name="settings_browser_title">Managed Browser</string>
-    <string name="settings_browser_desc">Paired clients share this browser and its signed-in sites, one task at a time. It works with the screen off. You can take control to enter passwords or codes.</string>
+    <string name="settings_browser_desc">Paired clients share this browser and its signed-in sites, one task at a time. It works with the screen off. Scripts previously run in an existing tab may still observe your input. Open a fresh tab before entering passwords or sensitive codes.</string>
     <string name="browser_enabled_title">Let agents use the browser</string>
     <string name="browser_enabled_desc">Switching it off closes every tab at once. It can only be switched on again here.</string>
     <string name="browser_requires_android_10">Requires Android 10+</string>

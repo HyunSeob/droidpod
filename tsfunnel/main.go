@@ -465,6 +465,9 @@ func main() {
 	// process never silently resumes a paused server.
 	epoch, _ := strconv.ParseInt(os.Getenv("DROIDPOD_PAUSE_EPOCH"), 10, 64)
 	app.pauseEpoch.Store(epoch)
+	if gen, err := strconv.ParseUint(os.Getenv("DROIDPOD_AUTH_GEN"), 10, 63); err == nil && gen > 0 {
+		app.authGen.Store(gen)
+	}
 	app.setPaused(os.Getenv("DROIDPOD_PAUSED") == "1")
 
 	// Started before the tailnet login, which can block for hours: the app

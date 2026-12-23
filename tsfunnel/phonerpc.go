@@ -206,6 +206,11 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 		reqBody["script_epoch"] = epoch
 	}
 	if strings.HasPrefix(action, "browser_") {
+		gen := caller.AuthGen
+		if caller.ClientID == "" || caller.TokenHash == "" && gen == 0 {
+			gen = a.authGen.Load()
+		}
+		reqBody["auth_gen"] = gen
 		reqBody["caller_id"] = caller.ClientID
 	} else if caller.ClientID != "" {
 		reqBody["caller_name"] = caller.displayName()

@@ -100,7 +100,10 @@ public interface ManagedBrowserEngine {
     }
 
     /** Something on a page. {@code handle} is the engine's own, or null for what cannot be acted on. */
-    record Node(String role, String name, Object handle) {
+    record Node(String role, String name, Object handle, Boolean checked, Boolean disabled, String href, String value) {
+        public Node(String role, String name, Object handle) {
+            this(role, name, handle, null, null, null, null);
+        }
     }
 
     record Snapshot(List<Node> nodes, boolean truncated) {
@@ -196,6 +199,8 @@ public interface ManagedBrowserEngine {
         /** The address of the tab's page, for the owner and for {@link UrlPolicy}'s sake; never logged. */
         String url();
 
+        default String title() { return ""; }
+
         /** Opens an address that was already checked. Returns when the page has loaded, or is slow to. */
         void load(String url, Op op) throws BrowserException;
 
@@ -210,7 +215,7 @@ public interface ManagedBrowserEngine {
          */
         void resize(Mode mode, Op op) throws BrowserException;
 
-        /** What the page shows, in reading order, without what was typed into fields. */
+        /** What the page shows, in reading order, omitting sensitive fields’ values. */
         Snapshot snapshot(int maxNodes, Op op) throws BrowserException;
 
         /** The visible elements that match, at most {@code limit}. */
@@ -230,6 +235,8 @@ public interface ManagedBrowserEngine {
 
         /** Replaces what a field holds, or picks the option of a list with this text. */
         void type(Node node, String text, Op op) throws BrowserException;
+
+        void press(OwnerInput.Key key, Op op) throws BrowserException;
 
         /** Scrolls the page, or what scrolls around {@code node}. False when it was at the end. */
         boolean scroll(boolean down, Node node, Op op) throws BrowserException;

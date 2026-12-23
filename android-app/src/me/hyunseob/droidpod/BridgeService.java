@@ -462,6 +462,7 @@ public class BridgeService extends Service {
                     String callerName = req.optString("caller_name", "");
                     // Set here on every request, so a client cannot name another one in its arguments.
                     params.put(RpcDispatcher.PARAM_CALLER_ID, req.optString("caller_id", ""));
+                    if (action.startsWith("browser_")) params.put("_auth_gen", req.getLong("auth_gen"));
                     long leaseTtlMs = Math.max(0L, req.optLong("lease_ttl_ms", 0L));
                     // Reject an old script even before the control sync reaches Go.
                     Diagnostics.RpcTrace trace = Diagnostics.beginRpc(action, budget);

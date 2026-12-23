@@ -135,7 +135,7 @@ func argumentRules(action string, props map[string]any) []argumentRule {
 	case "run":
 		add(alternatives("oneOf", requires("code"), requires("name")), "Supply exactly one of code or name.")
 		add(when(requires("code"), requires("target")), "Inline code requires target.")
-		add(when(requires("name"), without("target")), "Saved scripts carry their own target.")
+
 		add(when(fieldIs("target", "phone"), without("task_id")), "task_id is for browser work.")
 	case "release", "request_control", "screenshot":
 		keys := []string{"task_id"}

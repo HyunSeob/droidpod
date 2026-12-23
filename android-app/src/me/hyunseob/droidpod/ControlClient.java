@@ -173,7 +173,6 @@ final class ControlClient {
      * @return true if the client was revoked, false if it was already gone
      */
     public static boolean revokeClient(Context ctx, String clientId) throws Exception {
-        TakeControl.freeze();
         JSONObject res;
         try {
             res = controlCall("POST", "/control/revoke", new JSONObject().put("client_id", clientId), 4000);
@@ -182,6 +181,7 @@ final class ControlClient {
             Updater.cancelAgentUpdate(clientId);
             if (ctx != null) BrowserRpc.revoked(ctx, clientId);
             FileTransferStore.shared().clearClient(clientId);
+            RpcDispatcher.releaseClient(clientId);
         }
         int status = res.optInt("http_status", 0);
         if (status == 404) {
@@ -192,10 +192,6 @@ final class ControlClient {
             throw new IOException("revoke failed (" + status + "): " + res.optString("error", "unknown"));
         }
         dropCachedClient(clientId);
-        PhoneAccessibilityService.releaseScreenHold();
-        PhoneAccessibilityService.hideOverlayNow();
-        if (ctx != null) LegacyScreenCapture.release(ctx);
-        PhoneAccessibilityService.clearScreenshotsNow();
         return true;
     }
 
@@ -247,19 +243,22 @@ final class ControlClient {
      */
     public static int revokeAll(Context ctx) throws Exception {
         TakeControl.freeze();
-        JSONObject res;
+        JSONObject res = null;
         try {
-            res = control("POST", "/control/revoke_all", new JSONObject());
+            res = controlCall("POST", "/control/revoke_all", new JSONObject(), 10_000);
         } finally {
             Updater.cancelAgentUpdate(null);
-            if (ctx != null) BrowserRpc.revoked(ctx, null);
+            if (ctx != null) BrowserRpc.revokedAll(ctx, res == null ? 0 : res.optLong("auth_gen"));
             FileTransferStore.shared().clear();
         }
+        int status = res.optInt("http_status", 0);
+        if (status != 200) throw new IOException("control /control/revoke_all answered " + status);
         if (!res.optBoolean("ok", false)) {
             throw new IOException("revoke_all failed: " + res.optString("error", "unknown"));
         }
         BridgeState.update(bs -> {
             bs.clientCount = 0;
+            bs.takeBlocked = false;
             bs.ownerSessionCount = 0;
             bs.passkeyCount = 0;
             bs.clientNames = "";
@@ -273,9 +272,9 @@ final class ControlClient {
     }
 
     /** Stop and Clear also work offline. The server reconciles stale task IDs on the next run. */
-    static void browserEnded() {
+    static void browserEnded(String task) {
         try {
-            control("POST", "/control/browser-ended", new JSONObject());
+            control("POST", "/control/browser-ended", new JSONObject().put("task_id", task));
         } catch (Exception ignored) {
             // An interrupted owner hold still needs explicit local recovery.
         }

@@ -107,10 +107,15 @@ public final class BrowserSessionManager {
 
         /** False when it could not be written. */
         boolean save(Saved saved);
+
+        default void schedule(Runnable work, long delayMs) {}
     }
 
     /** An agent's call. {@code stopped} says that a pause since its arrival has ended it. */
-    public record Call(String client, String task, long deadline, BooleanSupplier stopped) {
+    public record Call(String client, String task, long deadline, BooleanSupplier stopped, long authGen) {
+        public Call(String client, String task, long deadline, BooleanSupplier stopped) {
+            this(client, task, deadline, stopped, 1);
+        }
     }
 
     /** Names one element: a reference from a snapshot, a role with a name, or a CSS selector. */
@@ -128,7 +133,10 @@ public final class BrowserSessionManager {
         }
     }
 
-    public record TabInfo(String label, OpenedBy openedBy, String opener) {
+    public record TabInfo(String label, OpenedBy openedBy, String opener, String title) {
+        public TabInfo(String label, OpenedBy openedBy, String opener) {
+            this(label, openedBy, opener, "");
+        }
     }
 
     /** What an agent is told about its task beside every result. */
@@ -136,10 +144,16 @@ public final class BrowserSessionManager {
             String returnedPage) {
     }
 
-    public record SeenNode(String role, String name, String ref) {
+    public record SeenNode(String role, String name, String ref, Boolean checked, Boolean disabled,
+                           String href, String value) {
+        public SeenNode(String role, String name, String ref) {
+            this(role, name, ref, null, null, null, null);
+        }
     }
 
-    public record PageView(String page, List<SeenNode> nodes, boolean truncated) {
+    public record Location(String url, String title) {}
+
+    public record PageView(String page, List<SeenNode> nodes, boolean truncated, Location location) {
     }
 
     /** What an input led to at once. {@code moved} is only meaningful for scrolling. */
@@ -195,6 +209,14 @@ public final class BrowserSessionManager {
 
         TabInfo info() {
             return new TabInfo(label, openedBy, opener);
+        }
+
+        Location location() throws BrowserException {
+            String url = tab.url();
+            if (url.length() > BrowserUrls.MAX_LENGTH) {
+                throw BrowserException.failed("output_too_large", "The final URL is too long.");
+            }
+            return new Location(url, tab.title());
         }
     }
 
@@ -289,6 +311,46 @@ public final class BrowserSessionManager {
 
     // Everything below is guarded by this object's monitor.
     private Saved saved;
+    private long authGen = 1;
+    private final java.util.Set<String> revokedClients = new java.util.HashSet<>();
+    private static final long IDLE_MS = 10 * 60_000L;
+    private long lastActivity;
+    private boolean timerPending;
+
+    /** Each child inherits a fresh generation, even after a Go-only restart. */
+    public synchronized long nextGeneration() {
+        revokedClients.clear();
+        return ++authGen;
+    }
+
+    private void active() {
+        lastActivity = host.now();
+        scheduleExpiry(IDLE_MS);
+    }
+
+    private void scheduleExpiry(long delay) {
+        if (timerPending) return;
+        timerPending = true;
+        host.schedule(this::expireIdle, delay);
+    }
+
+    public void expireIdle() {
+        List<Page> closed;
+        synchronized (this) {
+            timerPending = false;
+            if (state != State.READY || saved.locked()) return;
+            long left = IDLE_MS - (host.now() - lastActivity);
+            if (left > 0 || ops.isLocked()) {
+                scheduleExpiry(Math.max(1000, left));
+                return;
+            }
+            closed = new ArrayList<>(pages.values());
+            epoch++;
+            finish();
+        }
+        close(closed);
+    }
+
     private String taskClient = "";
     private State state = State.IDLE;
     /** The agent's task, or null once the agent is done with it. */
@@ -302,6 +364,8 @@ public final class BrowserSessionManager {
     private final Map<Integer, Ref> refs = new LinkedHashMap<>();
     private final List<String> newPages = new ArrayList<>();
     private int blockedPopups;
+    // Unlike the summary counter, a concurrent status read cannot reset this one.
+    private int totalBlockedPopups;
     private String returnedPage;
     private long epoch;
     /** The one owner connection that may look and act, or empty. */
@@ -386,7 +450,7 @@ public final class BrowserSessionManager {
             boolean mine = !client.isEmpty() && client.equals(taskClient);
             // While the owner has control, or is about to, a client learns only that.
             Summary summary = mine && state == State.READY ? takeSummary() : null;
-            return new Status(a.available(), a.reason(), !mine && state != State.IDLE, state, summary);
+            return new Status(a.available(), a.reason(), !mine && state != State.IDLE && state != State.OWNER_TABS, state, summary);
         }
     }
 
@@ -426,12 +490,19 @@ public final class BrowserSessionManager {
             String profile;
             String id;
             boolean starts = call.task().isEmpty();
+            List<Page> retained = Collections.emptyList();
             synchronized (this) {
                 // Again, now that nothing else can start: it may have been switched off while waiting.
                 if (host.disabled()) throw unavailable(DISABLED);
                 if (call.client().isEmpty()) throw noTask();
                 if (saved.locked()) throw locked();
                 if (starts) {
+                    if (call.authGen() != authGen || revokedClients.contains(call.client())) throw noTask();
+                    // Only unclaimed tabs left after an explicit Return may yield.
+                    if (state == State.OWNER_TABS) {
+                        retained = new ArrayList<>(pages.values());
+                        finish();
+                    }
                     if (state != State.IDLE) throw busy("Another browser task is still open.");
                     if (!saved.used()) {
                         store(new Saved(saved.generation(), true, false));
@@ -440,6 +511,7 @@ public final class BrowserSessionManager {
                     task = "t" + token();
                     prepare = token();
                     state = State.READY;
+                    active();
                     lastLabel = 0;
                     lastRef = 0;
                     returnedPage = null;
@@ -455,6 +527,7 @@ public final class BrowserSessionManager {
             Tab tab = null;
             Page page = null;
             try {
+                close(retained);
                 engine.start(profile, this::refusal, ticket);
                 ticket.check();
                 tab = engine.openTab(profile, mode, tabListener, ticket);
@@ -490,12 +563,12 @@ public final class BrowserSessionManager {
         }
     }
 
-    public void goTo(Call call, String label, String url) throws BrowserException {
+    public Location goTo(Call call, String label, String url) throws BrowserException {
         BrowserUrls.requireOpenable(url, host::isOwnHost);
-        act(call, label, (page, ticket) -> {
+        return act(call, label, (page, ticket) -> {
             leaveDocument(page);
             page.tab.load(url, ticket);
-            return null;
+            return page.location();
         });
     }
 
@@ -552,7 +625,7 @@ public final class BrowserSessionManager {
                         page.unseen = false;
                         if (page.label.equals(returnedPage)) returnedPage = null;
                         refs.values().removeIf(ref -> ref.page == page);
-                        return new PageView(page.label, remember(page, seen.nodes()), seen.truncated());
+                        return new PageView(page.label, remember(page, seen.nodes()), seen.truncated(), page.location());
                     }
                 }
                 if (attempt == 2) throw pageChanged();
@@ -577,7 +650,7 @@ public final class BrowserSessionManager {
                 ticket.stillWanted();
                 if (page.document != document) throw pageChanged();
                 List<Node> kept = more ? nodes.subList(0, MAX_MATCHES) : nodes;
-                return new PageView(page.label, remember(page, kept), more);
+                return new PageView(page.label, remember(page, kept), more, null);
             }
         });
     }
@@ -599,11 +672,24 @@ public final class BrowserSessionManager {
     }
 
     public Receipt type(Call call, String label, Target target, String text) throws BrowserException {
+        return type(call, label, target, text, false);
+    }
+
+    public Receipt press(Call call, String label, OwnerInput.Key key) throws BrowserException {
+        return input(call, label, (page, ticket) -> {
+            ticket.bind(page, document(page));
+            page.tab.press(key, ticket);
+            return true;
+        }, true);
+    }
+
+    public Receipt type(Call call, String label, Target target, String text, boolean submit) throws BrowserException {
         if (text == null || text.length() > MAX_TEXT) {
             throw BrowserException.notSent("invalid_args", "text is required, up to " + MAX_TEXT + " characters.");
         }
         return input(call, label, (page, ticket) -> {
             page.tab.type(resolve(page, target, ticket), text, ticket);
+            if (submit) page.tab.press(OwnerInput.Key.ENTER, ticket);
             return true;
         }, true);
     }
@@ -733,9 +819,14 @@ public final class BrowserSessionManager {
 
     public synchronized OwnerStatus ownerStatus() {
         ManagedBrowserEngine.Availability a = availability();
+        Page selected = state == State.OWNER_TABS && viewed == null ? firstPage() : viewed;
+        List<TabInfo> ownerTabs = new ArrayList<>();
+        for (Page page : pages.values()) {
+            ownerTabs.add(new TabInfo(page.label, page.openedBy, page.opener, page.tab.title()));
+        }
         return new OwnerStatus(a.available(), a.reason(), state, taskClient, task == null ? "" : task,
-                saved.locked(), saved.used(), viewed == null ? "" : viewed.label,
-                viewed == null ? "" : BrowserUrls.origin(viewed.tab.url()), tabInfos(), prepare, takeover);
+                saved.locked(), saved.used(), selected == null ? "" : selected.label,
+                selected == null ? "" : BrowserUrls.origin(selected.tab.url()), ownerTabs, prepare, takeover);
     }
 
     /** The number of the owner's turn, for the connection that has it. */
@@ -746,7 +837,7 @@ public final class BrowserSessionManager {
 
     /** Stops the agent's work before the owner has confirmed. */
     public synchronized void ownerInvite(String label) throws BrowserException {
-        if (state != State.READY) throw noTask();
+        if (state != State.READY && state != State.OWNER_TABS) throw noTask();
         if (!label.isEmpty()) page(label);
         suspend(label.isEmpty() ? null : label);
     }
@@ -1058,6 +1149,7 @@ public final class BrowserSessionManager {
                 viewed = null;
                 leaveOwner();
                 state = State.READY;
+                active();
                 returnedPage = page.label;
                 notifyAll();
             }
@@ -1139,10 +1231,21 @@ public final class BrowserSessionManager {
 
     /** Revoke only the matching task. A viewer can still end its turn, never return to a revoked client. */
     public void revoked(String client) {
+        revoked(client, 0);
+    }
+
+    public void revoked(String client, long generation) {
         List<Page> closed = Collections.emptyList();
         synchronized (this) {
+            if (generation > 0 && generation < authGen) return;
+            // The control reply may repeat the sealed revoke after a new client has paired.
+            if (client == null && generation == authGen) return;
+            if (client == null && generation > authGen) {
+                authGen = generation;
+                revokedClients.clear();
+            }
+            if (client != null) revokedClients.add(client);
             if (task == null || (client != null && !client.equals(taskClient))) return;
-            epoch++;
             if (state == State.READY || state == State.WAITING) closed = endAgentWork();
             task = null;
             taskClient = "";
@@ -1225,7 +1328,7 @@ public final class BrowserSessionManager {
             synchronized (this) {
                 if (page.crashed) throw crashed();
                 before = lastLabel;
-                blocked = blockedPopups;
+                blocked = totalBlockedPopups;
             }
             boolean moved = work.run(page, ticket);
             long until = Math.min(host.now() + POPUP_MS, ticket.deadline());
@@ -1235,9 +1338,9 @@ public final class BrowserSessionManager {
                     for (Page each : pages.values()) {
                         if (number(each.label) > before && page.label.equals(each.opener)) popups.add(each.info());
                     }
-                    int refused = blockedPopups - blocked;
+                    int refused = totalBlockedPopups - blocked;
                     long left = until - host.now();
-                    if (!mayOpen || !popups.isEmpty() || refused > 0 || left <= 0) {
+                    if (!mayOpen || left <= 0) {
                         return new Receipt(popups, Math.max(0, refused), moved);
                     }
                     pause(left);
@@ -1289,7 +1392,7 @@ public final class BrowserSessionManager {
                 refs.put(++lastRef, new Ref(page, page.document, page.snapshot, node));
                 name = "@" + lastRef;
             }
-            out.add(new SeenNode(node.role(), node.name(), name));
+            out.add(new SeenNode(node.role(), node.name(), name, node.checked(), node.disabled(), node.href(), node.value()));
         }
         // Only find() can add up to this many; the oldest go first.
         Iterator<Integer> oldest = refs.keySet().iterator();
@@ -1346,6 +1449,7 @@ public final class BrowserSessionManager {
         if (from == null) return false;
         if (pages.size() + opening >= MAX_TABS) {
             blockedPopups++;
+            totalBlockedPopups++;
             notifyAll();
             return false;
         }
@@ -1485,6 +1589,7 @@ public final class BrowserSessionManager {
         }
         if (!mine || task == null || call.task().isEmpty() || !call.task().equals(task)) throw noTask();
         if (saved.locked()) throw locked();
+        active();
     }
 
     private void requireViewer(String session) throws BrowserException {

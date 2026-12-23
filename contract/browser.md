@@ -2,7 +2,7 @@
 
 What `tsfunnel` can ask the app to do with the managed browser. The actions go
 over the same sealed local link as every other RPC (`{action, params,
-deadline_ms, caller_id}` to `127.0.0.1:18787`). `BrowserRpc.java` reads and
+deadline_ms, caller_id, auth_gen}` to `127.0.0.1:18787`). `BrowserRpc.java` reads and
 answers them, `browser/BrowserSessionManager.java` holds the rules, and
 `browser/ManagedBrowserEngine.java` is all that is known about the engine.
 
@@ -27,7 +27,7 @@ at the latest, or one second before the deadline.
 
 Success is `{"ok": true, ...}`. Failure is `{"error_code", "error", "outcome"?}`:
 
-- `outcome: "sent"`: `browser_click`, `browser_type`, `browser_scroll`,
+- `outcome: "sent"`: `browser_click`, `browser_type`, `browser_press`, `browser_scroll`,
   `browser_evaluate`, `browser_cdp` or `browser_owner_input` was delivered once.
   With `evaluate_failed`, `cdp_failed` or `output_too_large` it was delivered as
   well and may have changed the page. Such an answer has no `task`.
@@ -51,7 +51,14 @@ page. An input that was sent and interrupted right after has no `task`.
 
 `state` is `idle`, `ready`, `waiting_for_owner`, `owner_active`,
 `owner_disconnected` or `owner_tabs` (the agent released, and tabs of the
-owner's are still open).
+owner's are still open). Unclaimed retained tabs close when the next task starts.
+A ready task expires after ten idle minutes. Invitations and owner turns suspend expiry.
+Every sealed browser envelope includes `auth_gen`. Android checks this generation and
+single-client revocations under the task lock before an initial open. Local Stop and Clear
+send the ended `task_id` to `/control/browser-ended`. A late completion cannot cancel a new reservation.
+Only owner tab lists include titles. Sensitive snapshot nodes omit `value`.
+WebKey accepts Enter, Tab, Escape, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft,
+ArrowRight, Home, End, PageUp, PageDown and Space.
 
 ## Agent actions
 
@@ -60,14 +67,15 @@ owner's are still open).
 | `browser_status` | | `available`, `reason?`, `busy`, `state`, `take_blocked?`, `task?` |
 | `browser_open` | `url`, `mode?="desktop"`, `task_id?` | `page` |
 | `browser_tabs` | `task_id` | `tabs` |
-| `browser_goto` | `task_id`, `page`, `url` | |
+| `browser_goto` | `task_id`, `page`, `url` | final `url`, `title` |
 | `browser_back`, `browser_reload`, `browser_close` | `task_id`, `page` | |
 | `browser_resize` | `task_id`, `page`, `mode` | |
-| `browser_snapshot` | `task_id`, `page` | `page`, `nodes`: `[{role, name, ref?}]`, `truncated` |
-| `browser_find` | `task_id`, `page`, `target` | the same, at most 50 nodes |
+| `browser_snapshot` | `task_id`, `page` | `page`, `url`, `title`, `nodes`: `[{role, name, ref?, checked?, disabled?, href?, value?}]`, `truncated` |
+| `browser_find` | `task_id`, `page`, `target` | `page`, `nodes` (at most 50), `truncated` |
 | `browser_read_field` | `task_id`, `page`, `target` | `value` (20,000 characters), `truncated` |
 | `browser_click` | `task_id`, `page`, `target` | `outcome`, `popups`: `[{label, openedBy, opener}]`, `blockedPopups?` |
-| `browser_type` | `task_id`, `page`, `target`, `text` (10,000 characters) | the same |
+| `browser_type` | `task_id`, `page`, `target`, `text` (10,000 characters), `submit?=false` | the same, optional Enter after typing |
+| `browser_press` | `task_id`, `page`, `key` (WebKey) | the same |
 | `browser_scroll` | `task_id`, `page`, `direction`: `up` or `down`, `target?` | the same, `moved` |
 | `browser_wait` | `task_id`, `page`, `target`, `state?="visible"` or `"hidden"`, `timeout_ms?=10000` (30,000) | |
 | `browser_screenshot` | `task_id`, `page`, `format?="jpeg"` or `"png"` | `mime_type`, `base64`, `image_width`, `image_height` |
@@ -84,7 +92,8 @@ owner's are still open).
 - A reference is good for one page, one document and that page's newest
   snapshot. A navigation, a resize, another snapshot or a turn of the owner's
   ends it. No reference is given twice in a task.
-- A snapshot holds what is in view, at most 400 nodes, never what fields hold.
+- A snapshot holds up to 400 visible nodes. Short ordinary field values may appear.
+  Fields recognized as sensitive never include a value.
   `browser_read_field` refuses passwords, codes and card details.
   `browser_evaluate` and `browser_cdp` do not (see below).
 - `browser_type` replaces what a field holds; in a list it picks the option
@@ -115,9 +124,10 @@ port. The engine is asked inside the app.
   64 KiB for a script or 256 KiB for a method is `output_too_large`.
 - `error` of `evaluate_failed` and `cdp_failed` is the page's or Chromium's own
   message, up to a limit. It is for the client and in no log.
-- A script may hold the page for 4 seconds. What it awaits has until
-  `deadline_ms`; after that the answer is `deadline_exceeded` with
-  `outcome: "unknown"`, and the script may still be going.
+- Both calls have a four-second deadline including Promise waits. A stalled renderer
+  can cost the tab. Success requires `outcome: "sent"`. CDP also requires `json`.
+  Nested JSON arrays are allowed inside the params object. Debugger, profilers,
+  screenshot and viewport overrides are refused. Use screenshot or resize instead.
 - `url` of `Page.navigate` and `Target.createTarget` is checked like the `url` of
   `browser_goto`. Everything the page then loads is checked as always.
 - `unsupported`, because they reach past the page (`DevToolsRules.java`): the
@@ -136,14 +146,14 @@ port. The engine is asked inside the app.
 | `browser_owner_status` | | |
 | `browser_owner_invite` | `page?` | Suspends the agent's task before the owner has confirmed. |
 | `browser_invite_end` | | Declined or expired: ends the agent's task. |
-| `browser_owner_begin` | `session`, `page?` | Takes control. Also how a lost connection comes back. |
+| `browser_owner_begin` | `session`, `page?`, `task_id?`, `prepare_token?` | Takes control. Also how a lost connection comes back. |
 | `browser_owner_frame` | `session`, `after?=0`, `wait_ms?=10000` | The next picture, see below. |
 | `browser_owner_input` | `session`, `page`, `document`, `seq`, `kind`, ... | One input, see below. |
 | `browser_owner_tab` | `session`, `op`, ... | `select`, `back`, `reload` or `close` with `page`; `goto` with `page`, `url`; `resize` with `page`, `mode`; `open` with `url`, `mode?="mobile"`. |
 | `browser_owner_disconnect` | `session` | Nobody has the browser until the owner comes back or ends the task. |
 | `browser_owner_return` | `session`, `page` | Gives the task back. The client has to take a snapshot before it acts. |
 | `browser_owner_end` | `session?`, `takeover?` | Ends the task, closes all tabs and preserves site data. Any paired client may start a new task. |
-| `browser_revoke` | `client_id?` | Detaches that client, or all clients when omitted. A claimed owner hold survives revocation. |
+| `browser_revoke` | `client_id?` | Detaches that client, or all clients when omitted. A single revoke preserves the owner viewer. Revoke All also sends an unbound `take_end`. |
 
 All but `browser_owner_frame` and `browser_owner_input` answer with
 `available`, `reason?`, `state`, `client_id`, `task_id?`, `locked`, `used`,
@@ -218,8 +228,7 @@ back what an earlier one has done:
 - **They reach sign-ins.** `browser_cdp` can read, set and delete cookies of all
   sites in the shared profile, `HttpOnly` ones included. A copied cookie stays
   good after Revoke All, until the site ends that session.
-- **They can hang a page.** Then `browser_owner_begin` fails with `busy`, and the
-  owner can only end the task.
+- **They can hang a page.** The engine closes a stalled tab on timeout or during handoff.
 
 A tab that the owner opens during the takeover (`browser_owner_tab` with `open`)
 starts without the scripts of the agent's pages, so it is the better place for a

@@ -223,6 +223,12 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         }
 
         @Override
+        public void press(OwnerInput.Key key, Op op) throws BrowserException {
+            enter(op);
+            send("press " + key, op);
+        }
+
+        @Override
         public boolean scroll(boolean down, Node node, Op op) throws BrowserException {
             enter(op);
             send(down ? "down" : "up", op);

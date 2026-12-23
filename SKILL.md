@@ -38,15 +38,17 @@ Check `status.browser.available`. Begin with `run` and a new task.
 
 Supply the returned `task_id` on each continuation. Use `browser.tabs()` for labels and `browser.page("p1")` to resolve a live tab. A popup appears in the action's `popups` or a later tab list. The original handle stays bound. Use a fresh snapshot after a change and resolve `stale_ref` or `ambiguous_selector` before acting. Never guess a label or replay a click to recover a missing receipt.
 
+`page.goto(url)` returns the final URL and title. Catch `navigation_failed` and inspect the tab. A snapshot includes URL, title and optional node states. Pass short refs and labels through inline `args`. Use `page.type("weather",{target:"@1",submit:true})` to press Enter after typing, or `page.press("Enter")` on a focused field. Omit submit to type only. For the phone use `phone.back()` to go back. The phone lease starts on the first phone call.
+
 Use `page.evaluate(script, arg?)` or `page.cdp(method, params?)` only for what the other methods cannot do. Never use them to read passwords, codes or cookies, and leave no listener, timer or observer in a page before `request_control`: it would watch the owner.
 
-For an image use `screenshot` with `target:"browser"`, `task_id` and `page`. Act through a page selector, never an Android coordinate. Use `target:"both"` only for work authorized on both targets. On `task_lost` inspect `status`. When finished, call `release` with `target:"browser"` and `task_id`. This preserves site data and owner tabs.
+For an image use `screenshot` with `target:"browser"`, `task_id` and `page`. Act through a page selector, never an Android coordinate. Use `target:"both"` only for work authorized on both targets. On `task_lost` inspect `status`. When finished, call `release` with `target:"browser"` and `task_id`. This preserves site data. Retained owner tabs yield to a new task. Idle tasks expire after ten minutes outside handoffs. Release also cancels your own unclaimed invitation.
 
 ## Manual steps and saved scripts
 
 For sign-in or a manual step, call `request_control` with the target and, for the browser, `task_id` and `page`. Share the returned link with the owner. Stop and wait for explicit return. An expired invitation or disconnect does not establish completion. During `owner_control` the owner has exclusive access. After return, consult `status` and read a new tree or snapshot of the surviving page.
 
-Use `scripts` to list, get, save or delete. Supply the declared target and any `args_schema` on save. Run a saved script with `run` using `name` and optional `args`. Its target is fixed. Changes apply directly to all paired clients. Saving and running always require a successful typecheck.
+Use `scripts` to list, get, save or delete. Supply the declared target and any `args_schema` on save. Run a saved script with `run` using `name` and optional `args`. Its optional target must match the saved target. Changes apply directly to all paired clients. Saving and running always require a successful typecheck.
 
 ## Files and updates
 

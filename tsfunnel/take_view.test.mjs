@@ -1202,3 +1202,60 @@ test('a stale browser confirmation asks the owner to check the site again', asyn
   assert.equal(el.notice.textContent, JSON.parse(strings).take_browser_stale);
   assert.deepEqual(calls.map(c => c.op), ['status', 'claim']);
 });
+
+test('a held key with a delayed ack leaves the viewer usable and sequences contiguous', async () => {
+  let ack;
+  const {claim, el, calls, events} = await browserViewer({input:new Promise(r => { ack = r; })});
+  await claim();
+  for (let i = 0; i < 450; i++) {
+    events.keydown({key:'ArrowDown', repeat:i > 0, preventDefault(){}});
+  }
+  for (let i = 0; i < 200; i++) events.keydown({key:'Backspace', preventDefault(){}});
+  events.keydown({key:'Enter', preventDefault(){}});
+  ack({ok:true});
+  await flush();
+  const inputs = calls.filter(c => c.op === 'input');
+  assert.ok(inputs.length < 10);
+  assert.equal(inputs.at(-1).key,'enter');
+  assert.deepEqual(inputs.map(c => c.seq), inputs.map((_,i) => i+1));
+  assert.equal(el.viewer.hidden,false);
+  assert.ok(!calls.some(c => c.op === 'disconnect'));
+});
+
+test('browser backpressure drops a refused key without replaying or losing the viewer', async () => {
+  for (const seq of [0,1]) {
+    const {claim, el, calls, events, api} = await browserViewer({input:{error:'busy',seq}});
+    await claim();
+    events.keydown({key:'ArrowDown', preventDefault(){}});
+    await flush();
+    api.input = {ok:true};
+    events.keydown({key:'Enter', preventDefault(){}});
+    await flush();
+    assert.equal(el.viewer.hidden,false);
+    assert.deepEqual(calls.filter(c => c.op === 'input').map(c => [c.key,c.seq]), [['down',1],['enter',seq+1]]);
+  }
+});
+
+test('tab controls show titles and limits, close the selection and normalize hosts', async () => {
+  const {claim, el, calls, api, push} = await browserViewer();
+  await claim();
+  push({...webFrame,id:2,tabs:[{label:'p1',title:'  Example  '},{label:'p2'},{label:'p3'}]});
+  await flush();
+  assert.equal(el.tabs.children[0].textContent,'p1 · Example');
+  assert.ok(el.newTab.disabled);
+  assert.match(el.newTab.title,/Close one/);
+  api.tab = {...webFrame, version:1};
+  await el.closeTab.onclick();
+  assert.equal(calls.at(-1).tabOp,'close');
+  el.address.value=' example.org ';
+  await el.openTab.onsubmit({preventDefault(){}});
+  assert.equal(calls.at(-1).url,'https://example.org');
+});
+
+test('sign out clears the owner view', async () => {
+  const {el,calls} = await viewer();
+  await el.signout.onclick();
+  assert.equal(calls.at(-1).op,'signout');
+  assert.equal(el.login.hidden,false);
+  assert.equal(el.ready.hidden,true);
+});

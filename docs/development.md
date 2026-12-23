@@ -44,7 +44,7 @@ When reviewing a tool or option, ask these questions.
 
 For example, a future file export tool could accept a client-bound, short-lived
 reference to content from several sources. A screenshot would remain a read.
-Writing to shared storage would require `phone:control` and report its own
+Writing to shared storage would require a paired token and report its own
 outcome. This is a design example, not an available API.
 
 Combining operations can make sense when separate calls would lose a necessary

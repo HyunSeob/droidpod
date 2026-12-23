@@ -318,7 +318,7 @@ func tool(name, description string, input map[string]any) map[string]any {
 }
 
 var mcpTools = []map[string]any{
-	tool("run", "Checked synchronous TypeScript body with target, or saved name. Use return. Continue browser work with task_id. Never repeat sent or uncertain steps.", schema(nil, map[string]any{
+	tool("run", "Checked synchronous TypeScript body with target, or saved name (optional target must match). Use return. Continue browser work with task_id. Never repeat sent or uncertain steps.", schema(nil, map[string]any{
 		"code": scriptCodeProp, "name": scriptNameProp, "target": runTargetProp, "task_id": taskProp, "args": scriptArgsProp, "timeout_ms": scriptTimeoutProp,
 	})),
 	tool("help", "List namespaces or inspect a topic such as phone.click or page.wait. No lease.", schema(nil, map[string]any{"topic": nonblank("")})),
@@ -356,7 +356,7 @@ var mcpTools = []map[string]any{
 		"code":        scriptCodeProp,
 	})),
 	tool("request_control", "Invite the owner for a manual step. Share the link and wait for explicit return via status.", schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp, "page": pageProp})),
-	tool("release", "Give up your phone lease or finish a browser task by task_id. Cannot end owner control.", schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp})),
+	tool("release", "Give up your phone lease or finish a browser task by task_id. Cancels your unclaimed invitation. Cannot end owner control.", schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp})),
 	tool("files", "Client-bound Android files. Inline up to 700 KiB, POST/GET /files up to 8 MiB. Reuse operation_id for retries.", schema([]string{"action"}, map[string]any{
 		"action":       enumProp("Operation: copy, write, list, or get.", "copy", "write", "list", "get"),
 		"source":       fileIDProp,

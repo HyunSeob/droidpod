@@ -192,8 +192,6 @@ func TestTakeSurvivesInterruption(t *testing.T) {
 	takeDo(t, a, "input", view, "disconnected")
 	for _, interrupt := range []func(){
 		func() { a.setPaused(true); a.setPaused(false) },
-		func() { a.revokeClient("agent") },
-		func() { a.revokeAll() },
 	} {
 		view = takeClaim(t, a, "")
 		interrupt()

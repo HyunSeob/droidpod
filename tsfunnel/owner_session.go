@@ -198,7 +198,7 @@ func (a *App) clearOwnerCookie(w http.ResponseWriter, r *http.Request) {
 }
 
 // endOwnerSessions signs out one session (key) or, with key "", all of them.
-func (a *App) endOwnerSessions(key string) int {
+func (a *App) endOwnerSessions(key string) (int, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	n := 0
@@ -209,8 +209,7 @@ func (a *App) endOwnerSessions(key string) int {
 		delete(a.state.OwnerSessions, key)
 		n = 1
 	}
-	_ = a.saveStateLocked()
-	return n
+	return n, a.saveStateLocked()
 }
 
 // ownerSessionCount counts the sessions still signed in. It changes nothing.

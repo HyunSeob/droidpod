@@ -237,6 +237,7 @@ func (a *App) handleToken(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
 		return
 	}
+	gen := a.authGen.Load()
 	if a.isPaused() {
 		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", pausedMessage)
 		return
@@ -249,17 +250,17 @@ func (a *App) handleToken(w http.ResponseWriter, r *http.Request) {
 	form := parseTokenForm(r, raw)
 	switch form.Get("grant_type") {
 	case deviceGrantType:
-		a.exchangeDevice(w, r, form)
+		a.exchangeDevice(w, r, form, gen)
 	case "authorization_code":
-		a.exchangeCode(w, r, form)
+		a.exchangeCode(w, r, form, gen)
 	case "refresh_token":
-		a.exchangeRefresh(w, r, form)
+		a.exchangeRefresh(w, r, form, gen)
 	default:
 		oauthError(w, http.StatusBadRequest, "unsupported_grant_type", "")
 	}
 }
 
-func (a *App) exchangeCode(w http.ResponseWriter, r *http.Request, form url.Values) {
+func (a *App) exchangeCode(w http.ResponseWriter, r *http.Request, form url.Values, gen uint64) {
 	code := form.Get("code")
 	verifier := form.Get("code_verifier")
 	sentID, sentSecret, secretSent := clientCredentials(r, form)
@@ -301,6 +302,10 @@ func (a *App) exchangeCode(w http.ResponseWriter, r *http.Request, form url.Valu
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "PKCE verification failed")
 		return
 	}
+	if a.isPaused() || gen != a.authGen.Load() {
+		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "")
+		return
+	}
 	access, refresh := a.issueTokensLocked(rec.ClientID, now)
 	_ = a.saveStateLocked()
 	log.Printf("[OAuth] Issued token for client=%s", rec.ClientID)
@@ -311,7 +316,7 @@ func (a *App) exchangeCode(w http.ResponseWriter, r *http.Request, form url.Valu
 // refresh token. The old refresh token stops working after refreshReuseGrace;
 // the old access token is left to run out by itself, so a client that
 // refreshed in one process does not cut off another that still holds it.
-func (a *App) exchangeRefresh(w http.ResponseWriter, r *http.Request, form url.Values) {
+func (a *App) exchangeRefresh(w http.ResponseWriter, r *http.Request, form url.Values, gen uint64) {
 	rt := form.Get("refresh_token")
 	sentID, sentSecret, secretSent := clientCredentials(r, form)
 	now := a.now()
@@ -339,6 +344,10 @@ func (a *App) exchangeRefresh(w http.ResponseWriter, r *http.Request, form url.V
 			status, code = http.StatusUnauthorized, "invalid_client"
 		}
 		oauthError(w, status, code, problem)
+		return
+	}
+	if a.isPaused() || gen != a.authGen.Load() {
+		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "")
 		return
 	}
 	// Retire the token that was just used, on every record that carries it:

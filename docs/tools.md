@@ -4,19 +4,19 @@
 
 ## DroidPod 1.0
 
-`tools/list` advertises nine tools on every connection. Check `status` for the grants on this token. `help` and the generated `droidpod://script-api` resource show only the operations available to that token. Use `droidpod://guide` for a practical walkthrough.
+`tools/list` advertises nine tools on every connection. Pairing enables both targets for every client. Existing tokens gain full access when upgrading to 1.0. The agent must follow the user's permissions. See `help` and `droidpod://script-api` for signatures. Use `droidpod://guide` for a practical walkthrough.
 
 | Tool | Input and result |
 | --- | --- |
-| `run` | Inline `code` plus `target` (phone, browser or both), or saved `name`. Optional `args`, `timeout_ms`, `approval_id` and browser `task_id`. Returns the result and execution counters. |
+| `run` | Inline `code` plus `target` (phone, browser or both), or saved `name`. Optional `args`, `timeout_ms` and browser `task_id`. Returns the result and execution counters. |
 | `help` | Omit arguments for namespaces. Supply `topic` such as `phone.read` or `page.click` for a signature and example. No lease. |
 | `screenshot` | One `target`. Browser requires `task_id` and `page`. Only phone accepts crop, zoom and grid. Returns an MCP image and metadata. |
-| `status` | No arguments. API version, grants, policy, capabilities, availability and recovery state. |
+| `status` | No arguments. API version, capabilities, recovery state and the caller’s own recent phone actions in `last_actions`. |
 | `scripts` | `action` is `list`, `get`, `save` or `delete`. See [Scripts](#scripts). |
 | `request_control` | `target` and, for a browser, `task_id` and `page`. Returns a short-lived invitation link. |
 | `release` | `target` and, for a browser, `task_id`. Ends the caller's work. |
-| `files` | Client-bound Android file operations. Requires `phone:control`. |
-| `update` | No arguments. Requires `phone:control` and approval through the owner's update settings. |
+| `files` | Client-bound Android file operations. |
+| `update` | No arguments. Requires approval through the owner's update settings. |
 
 A phone workflow passes a synchronous TypeScript body to `run`.
 
@@ -26,7 +26,7 @@ A phone workflow passes a synchronous TypeScript body to `run`.
 
 ## Browser tasks
 
-Request `browser:control` explicitly during pairing. Check `status.browser.available` before starting. A phone-only installation can report `browser_unavailable`. A browser grant gives access to a client-bound profile, including its signed-in sites. Neither target implies access to the other.
+Check `status.browser.available` before starting. All paired clients share the browser profile and signed-in sites. Only the client that starts a live task can continue it.
 
 Start a task with `run` using `target:"browser"` and `return browser.open(args.url).snapshot()`. Pass a URL in `args`. The result includes an opaque `task_id`. Reuse that ID in each continuation. Reacquire the page from its label in the task summary. This example assumes the first page is `p1` and its latest snapshot contains `@21`.
 
@@ -37,11 +37,15 @@ if (popup) return browser.page(popup.label).snapshot()
 return page.snapshot()
 ```
 
-Use `browser.tabs()` to find delayed popups. A label continues to identify the same tab across navigation. Use a current ref, `{role,name}` or `{css}`. On `stale_ref` or `ambiguous_selector` observe again and pick a unique target. Browser screenshots are display-only. No page input accepts screenshot coordinates. Browser-only work leaves the phone free. A mixed run reserves the phone and browser before executing.
+Use `browser.tabs()` to find delayed popups. A label continues to identify the same tab across navigation. Use a current ref, `{role,name}` or `{css}`. On `stale_ref` or `ambiguous_selector` observe again and pick a unique target. Browser screenshots are display-only. No page input accepts screenshot coordinates. Browser-only work leaves the phone free. A mixed run reserves the browser first. The phone lease begins at the first phone RPC. A later phone conflict can follow a successful browser action.
+
+`page.goto(url)` returns the final `url` and `title`. Catch `navigation_failed` to inspect the Chromium error and choose another destination. A snapshot includes the URL, title and nodes with optional `checked`, `disabled`, `href` and ordinary field `value`. Sensitive field values are omitted. Inline `args` can carry short refs like `@21` and labels like `p1`.
+
+Use `page.type("날씨", {target:"@21", submit:true})` to press Enter after typing. The default is false. An interrupted submission may have changed the field. Check before retrying. `page.press(key)` accepts Enter, Tab, Escape, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown and Space. Both return popup receipts. On Android, `phone.back()` is shorthand for `phone.globalAction("back")`. A script may catch `reached_end` from `phone.scroll`.
 
 Choose desktop (1440 × 900, the default) or mobile (390 × 844) with the `mode` option to `browser.open`. Change the preset with `page.resize("mobile")` and take a fresh snapshot. Use `page.scroll("down", {target:"@21"})` for a scrollable element or omit the options for the viewport. `page.wait` defaults to visible and 10 seconds. Set `timeout_ms` from 0 to 30000. Localhost, loopback, link-local, unspecified addresses and DroidPod's own host are blocked. Private LAN sites are allowed.
 
-If the first open has an unknown outcome, check `status` for a recovered task ID before deciding what to do. A lost task requires a new start. Never replay an uncertain input. Release a finished browser task with `target:"browser"` and `task_id`. Release preserves signed-in site data and leaves owner-opened tabs to the owner. Uploads and downloads in the managed browser are unavailable.
+If the first open has an unknown outcome, check `status` for a recovered task ID before deciding what to do. A lost task requires a new start. Never replay an uncertain input. Release a finished browser task with `target:"browser"` and `task_id`. Release preserves signed-in site data and retains owner-opened tabs until the next task starts. A ready task expires after ten idle minutes. Waiting for the owner or an active or disconnected owner hold suspends expiry. Uploads and downloads in the managed browser are unavailable.
 
 Two functions cover what the others cannot do. Prefer `snapshot`, `find` and `click` where they are enough.
 
@@ -53,8 +57,8 @@ const status = page.evaluate<number>("async url => (await fetch(url)).status", "
 const metrics = page.cdp("Page.getLayoutMetrics")
 ```
 
-- `page.evaluate(script, arg?)` runs JavaScript in the page and returns JSON data. `script` is a string holding an expression, or a function that is called with `arg`. A Promise is awaited. The type you name for the result is not checked. `script`, `arg` and the result are up to 64 KiB each. The script may hold the page for 4 seconds and has 15 seconds in all. What the page throws arrives as `evaluate_failed`.
-- `page.cdp(method, params?)` calls one Chromium DevTools method on that page. There are no events. `params` is up to 64 KiB and the result up to 256 KiB. A refusal by Chromium is `cdp_failed`. Methods that reach past the page, such as those of `Browser`, `Target` and `Fetch`, are `unsupported`.
+- `page.evaluate(script, arg?)` runs JavaScript in the page and returns JSON data. `script` is a string holding an expression, or a function that is called with `arg`. A Promise is awaited. The type you name for the result is not checked. `script`, `arg` and the result are up to 64 KiB each. The four-second limit includes Promise resolution. What the page throws arrives as `evaluate_failed`.
+- `page.cdp(method, params?)` calls one Chromium DevTools method on that page. There are no events. Calls time out after four seconds. A hung tab can close. Use `screenshot` for captures and `page.resize` for viewport changes. Debugger and profiler domains are blocked. `params` is a plain object that may contain nested JSON arrays, up to 64 KiB and the result up to 256 KiB. A refusal by Chromium is `cdp_failed`. Methods that reach past the page, such as those of `Browser`, `Target` and `Fetch`, are `unsupported`.
 - Both count as an input. `evaluate_failed`, `cdp_failed` and `output_too_large` carry `outcome: "sent"`: the page may have changed. After `unknown`, observe before you decide what remains.
 - What a script leaves in a page, such as a listener, stays there during Take Control and can see what the owner types. Leave nothing behind before `request_control`. See [Security](security.md).
 
@@ -69,14 +73,11 @@ During direct control, all clients receive only a minimal `owner_control: true`
 status. Other tool calls return `owner_control`, including scripts and notification
 reads. Files and notification webhooks stop too. If a call was interrupted, its
 outcome can be unknown. Never replay it automatically. After the owner returns
-control, read a fresh screen before proceeding. Return restores existing grants
-and restores the requesting client's short phone lease for a phone handoff.
+control, read a fresh screen before proceeding. Return restores the requesting client's short phone lease for a phone handoff.
 A browser invitation suspends that task while leaving the phone available. After
 return, check `status` for the surviving page and take a fresh snapshot before input.
 If that page closed, snapshot a remaining tab. Declining an invitation or letting it expire ends the agent task.
-After **End task**, `profile_locked` requires fresh owner authorization or a profile clear.
-For `profile_in_use`, the owner must clear site data before switching clients.
-For `browser_not_authorized`, ask the owner to pair this client with browser control.
+Before the owner claims an invitation, the requesting client can cancel it with `release` for that target. Include `task_id` for the browser. Once claimed, only the owner can end the hold. **End task** closes all tabs and allows a fresh task with the same signed-in sites.
 
 ## Accessibility connection
 
@@ -259,7 +260,7 @@ changed, while `screenshot_id` remains the coordinate mapping and is replaced by
 
 ### File transfers (`files`, `POST /files`, `GET /files/{id}`)
 
-`files` (`phone:control`, no screen lease) transfers validated files in both directions without exposing arbitrary filesystem paths:
+`files` (no screen lease) transfers validated files in both directions without exposing arbitrary filesystem paths:
 
 - **`copy`** saves a short-lived, client-bound `file_id` (from `screenshot` or `POST /files`) to `gallery` (`Pictures/DroidPod`, JPEG/PNG/WebP only) or `downloads` (`Download/DroidPod`, images plus PDF, TXT, CSV). Optional `filename` overrides the default name; optional `operation_id` adds client-scoped retry idempotency in addition to per-handle deduplication.
   ```json
@@ -270,10 +271,10 @@ changed, while `screenshot_id` remains the coordinate mapping and is replaced by
   ```json
   {"action": "write", "filename": "openchat-cover.png", "mime_type": "image/png", "destination": "gallery", "operation_id": "cover-001", "data_base64": "<base64>"}
   ```
-- **`POST /files`** (OAuth Bearer with `phone:control`) accepts raw binary or `multipart/form-data` (`file` field) uploads up to **8 MiB** (`X-Filename` / `X-Sha256` headers or query params) and returns a 5-minute client-bound `file_id` to pass to `files` `copy` (avoiding Base64 in LLM tool calls).
+- **`POST /files`** (OAuth bearer token) accepts raw binary or `multipart/form-data` (`file` field) uploads up to **8 MiB** (`X-Filename` / `X-Sha256` headers or query params) and returns a 5-minute client-bound `file_id` to pass to `files` `copy` (avoiding Base64 in LLM tool calls).
 - **`list`** lists files in `location: "inbox"` (default — files the phone owner explicitly confirmed through Android's Share → **DroidPod Inbox** menu, retained 24 hours) or `location: "handles"` (this client's active 5-minute handles), with optional `query` and `limit` (1–50, default 20).
 - **`get`** fetches an `inbox_...` file or this client's `file_...` handle. Default `encoding: "base64"` returns inline Base64 for files <= 700 KiB (larger files return `file_too_large` with `download_path: "/files/<id>"`); `encoding: "metadata"` returns metadata and `download_path` without bytes.
-- **`GET /files/{id}`** (OAuth Bearer with `phone:control`) streams raw binary bytes up to **8 MiB** for an owner-confirmed `inbox_...` file or a `file_...` handle belonging to the calling client, with `X-Sha256`, `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store`.
+- **`GET /files/{id}`** (OAuth bearer token) streams raw binary bytes up to **8 MiB** for an owner-confirmed `inbox_...` file or a `file_...` handle belonging to the calling client, with `X-Sha256`, `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store`.
 
 Success on `copy` / `write` is `outcome: "sent"` with storage facts:
 
@@ -291,11 +292,10 @@ When MediaStore renames a file because the name is already taken, `file_name` an
 | Provided `sha256` does not match decoded bytes | `checksum_mismatch` | Recompute lowercase hex SHA-256 of the raw file bytes and retry |
 | Reused `operation_id` with different file/destination/name | `operation_id_conflict` | Choose a fresh `operation_id` for each distinct write |
 | Unknown `destination`/`action`, bad filename, cross-action keys | `invalid_args` | Fix the call; tsfunnel rejects it before it reaches the phone |
-| Token has only `phone:read` | `insufficient_scope` | Existing scope gate; never sent to the phone |
 | Android 9 and older without the storage permission | `storage_permission_required` | Owner grants the permission once, then retry |
 | MediaStore or the phone refused the write | `gallery_failed` / `save_failed` | Retry; check free storage if it keeps failing |
 
-Writing to shared storage and reading inbox files require `phone:control`. On Android 10 and newer the app owns the MediaStore entry it writes and needs no extra storage permission. On Android 9 and older writing to `gallery` or `downloads` requires the storage permission granted in Settings → Apps → DroidPod → Permissions. Reading files from the phone never uses broad storage permissions: only files the phone owner explicitly confirms on DroidPod's Share Inbox screen (or handles already issued to the calling client) are accessible.
+On Android 10 and newer the app owns the MediaStore entry it writes and needs no extra storage permission. On Android 9 and older writing to `gallery` or `downloads` requires the storage permission granted in Settings → Apps → DroidPod → Permissions. Reading files from the phone never uses broad storage permissions: only files the phone owner explicitly confirms on DroidPod's Share Inbox screen (or handles already issued to the calling client) are accessible.
 
 ## Editors missing from the tree
 
@@ -406,7 +406,7 @@ that repeats further down (`OK`, a date, an amount) is kept. A row's `text` is i
 
 ## Scripts
 
-Each run uses a fresh VM and a frozen `args` object. The server type-checks the entire synchronous TypeScript body, up to 32 KiB UTF-8, before a new reservation, approval consumption or input. A `stage:"typecheck"` failure reports `executed:false`, `outcome:"not_sent"`, zero calls and bounded diagnostics with one-based line and column. Fix the source before retrying. A runtime failure may follow earlier successful actions. Inspect the execution counters and observe the target.
+Each run uses a fresh VM and a frozen `args` object. The server type-checks the entire synchronous TypeScript body, up to 32 KiB UTF-8, before a new reservation or input. A `stage:"typecheck"` failure reports `executed:false`, `outcome:"not_sent"`, zero calls and bounded diagnostics with one-based line and column. Fix the source before retrying. A runtime failure may follow earlier successful actions. Inspect the execution counters and observe the target.
 
 Use `scripts` with `action:"list"` to find names and `action:"get"` with `name` to read one. To save a checked version, supply `name`, `target`, `code` and optionally `description` and `args_schema`. For example, this saved script takes one required string.
 
@@ -414,11 +414,9 @@ Use `scripts` with `action:"list"` to find names and `action:"get"` with `name` 
 {"action":"save","name":"find_label","target":"phone","args_schema":{"label":{"type":"string"}},"code":"return phone.find(args.label)"}
 ```
 
-Each field has a `type` of `string`, `number`, `boolean`, `null`, `array` or `object`. Set `optional:true` for an optional field, use `items` for the array element definition and `properties` for nested object fields. An omitted schema means an empty argument object. Call `run` with `{"name":"find_label","args":{"label":"Search"}}`. A named run uses the approved target. Delete through `scripts` with `action:"delete"` and `name`.
+Each field has a `type` of `string`, `number`, `boolean`, `null`, `array` or `object`. Set `optional:true` for an optional field, use `items` for the array element definition and `properties` for nested object fields. An omitted schema means an empty argument object. Call `run` with `{"name":"find_label","args":{"label":"Search"}}`. A named run uses its saved target. If supplied, `target` must match. Delete through `scripts` with `action:"delete"` and `name`.
 
-Saved names are shared across targets. If some scripts are outside your read grants, saving an unlisted name returns `insufficient_scope` whether the name is taken or free. You can still update a listed script with control of both its current and proposed targets.
-
-Under `off` only list and get are available for scripts. Under `saved_only` use an enabled, approved saved script or request review. The default `run_approve_save` allows inline runs and requires approval for saving or deleting. `full` permits direct changes under the target grants. If the result supplies `approval_url`, share it with the owner. After approval repeat the same request with `approval_id`. The client, original source, arguments, script name, API version, target and task must match.
+Saved names are shared across targets. All paired clients may list, run, edit and delete shared scripts directly. Check the current source and obtain the user’s permission before consequential changes.
 
 Existing 0.x JavaScript remains readable. A named run stops with `legacy_script` until the agent rewrites the body with namespaced operations and explicitly saves the TypeScript version. No implicit conversion or execution occurs.
 
@@ -454,7 +452,7 @@ most once a day per client and version. `status` and `update` do not carry the n
 | `checked_at` | When GitHub was last asked, in Unix milliseconds; `auto_check: false` while the daily check is off |
 
 `update` asks GitHub again, then starts the download and answers at once: `sent` with `from` and `to`,
-or `not_sent` with `up_to_date: true`. It needs `phone:control`, and answers `busy` while another client is
+or `not_sent` with `up_to_date: true`. It answers `busy` while another client is
 using the phone. Nothing in the call says which version or file to install: it is always the latest official
 release, and DroidPod checks it before Android installs it
 (see [updates](security.md#updates)). Other inputs are refused with `update_running` during the installation.

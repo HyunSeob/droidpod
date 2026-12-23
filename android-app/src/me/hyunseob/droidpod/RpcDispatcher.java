@@ -79,6 +79,7 @@ final class RpcDispatcher {
     private static volatile String screenCaller = "";
 
     private static final class JournalEntry {
+        String caller;
         String tool;
         long ts;
         String outcome = "in_flight";
@@ -177,7 +178,7 @@ final class RpcDispatcher {
 
         if (!inputLock.tryLock()) {
             return BridgeException.notSent("busy",
-                    "Another input (phone_" + busyWith + ") is still running on the phone.").toJson(true);
+                    "Another input is still running on the phone.").toJson(true);
         }
         if (Updater.installing()) {
             inputLock.unlock();
@@ -286,9 +287,25 @@ final class RpcDispatcher {
         }
     }
 
+    static void releaseClient(String clientId) {
+        synchronized (journal) {
+            journal.removeIf(e -> clientId.equals(e.caller));
+        }
+        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+        if (ax != null && !TakeControl.blocked(ax) && clientId.equals(screenCaller)) ax.endControl();
+    }
+
+    private static String toolName(String action) {
+        return switch (action) {
+            case "files", "update", "release", "screenshot" -> action;
+            default -> "run";
+        };
+    }
+
     private static JournalEntry journalBegin(String action, JSONObject p) {
         JournalEntry e = new JournalEntry();
-        e.tool = "phone_" + action;
+        e.caller = p.optString(PARAM_CALLER_ID, "");
+        e.tool = toolName(action);
         e.ts = System.currentTimeMillis();
         e.summary = summarize(action, p);
         synchronized (journal) {
@@ -308,10 +325,11 @@ final class RpcDispatcher {
         }
     }
 
-    private static JSONArray journalJson() throws Exception {
+    private static JSONArray journalJson(String caller) throws Exception {
         JSONArray arr = new JSONArray();
         synchronized (journal) {
             for (JournalEntry e : journal) {
+                if (caller.isEmpty() || !caller.equals(e.caller)) continue;
                 JSONObject o = new JSONObject();
                 o.put("tool", e.tool);
                 o.put("ts", e.ts);
@@ -450,7 +468,7 @@ final class RpcDispatcher {
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
 
         if ("status".equals(action)) {
-            PhoneAccessibilityService.validateOptions(p, NO_KEYS, false, "phone_status", null);
+            PhoneAccessibilityService.validateOptions(p, NO_KEYS, false, "status", null);
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
             BridgeService.refreshPowerAndDataState(ctx);
             boolean accessibilityEnabled = ax != null;
@@ -463,7 +481,7 @@ final class RpcDispatcher {
             BridgeState st = BridgeState.get();
             JSONObject out = new JSONObject();
             out.put("standalone_on_phone", true);
-            out.put("funnel_ready", st.funnelReady);
+            out.put("funnel_ready", st.childFunnel && st.funnelReady);
             out.put("tailscale_online", st.tsOnline);
             out.put("tailscale_key_expired", st.tsKeyExpired);
             if (st.tsKeyExpiryAt > 0L) out.put("tailscale_key_expiry_at", st.tsKeyExpiryAt);
@@ -498,7 +516,7 @@ final class RpcDispatcher {
             out.put("sensitive_guard", guard);
             // Says only that a protected app is up, never what it shows.
             out.put("sensitive_app_active", sensitiveActive);
-            if (inputLock.isLocked()) out.put("busy_with", "phone_" + busyWith);
+            if (inputLock.isLocked()) out.put("busy_with", toolName(busyWith));
 
             JSONArray issues = collectStatusIssues(accessibilityEnabled, accessibilityConfigured,
                     notifListenerEnabled,
@@ -506,7 +524,7 @@ final class RpcDispatcher {
             if (issues.length() > 0) out.put("issues", issues);
 
             out.put("update", Updater.statusJson(ctx));
-            out.put("last_actions", journalJson());
+            out.put("last_actions", journalJson(p.optString(PARAM_CALLER_ID, "")));
             out.put("model", Build.MODEL);
             out.put("android", Build.VERSION.RELEASE);
             out.put("sdk", Build.VERSION.SDK_INT);
@@ -538,28 +556,28 @@ final class RpcDispatcher {
         }
 
         if ("list_apps".equals(action)) {
-            PhoneAccessibilityService.validateOptions(p, LIST_APPS_KEYS, false, "phone_list_apps", null);
+            PhoneAccessibilityService.validateOptions(p, LIST_APPS_KEYS, false, "phone.apps", null);
             return listApps(p.optString("query", ""));
         }
 
         if ("open_app".equals(action)) {
-            PhoneAccessibilityService.validateOptions(p, OPEN_APP_KEYS, true, "phone_open_app", null);
+            PhoneAccessibilityService.validateOptions(p, OPEN_APP_KEYS, true, "phone.openApp", null);
             return openApp(p, deadline);
         }
 
         if ("open_url".equals(action)) {
-            PhoneAccessibilityService.validateOptions(p, OPEN_URL_KEYS, true, "phone_open_url", null);
+            PhoneAccessibilityService.validateOptions(p, OPEN_URL_KEYS, true, "phone.openUrl", null);
             return openUrl(p, deadline);
         }
 
         if ("release".equals(action)) {
             // The client gave the screen up (phone_release); tsfunnel holds the lease itself.
-            PhoneAccessibilityService.validateOptions(p, RELEASE_KEYS, false, "phone_release", null);
+            PhoneAccessibilityService.validateOptions(p, RELEASE_KEYS, false, "release", null);
             // An input goes on when the client that sent it hangs up, and the
             // screen is not free before it has ended.
             if (!inputLock.tryLock()) {
                 throw BridgeException.failed("busy",
-                        "An input (phone_" + busyWith + ") is still running on the phone.");
+                        "An input is still running on the phone.");
             }
             try {
                 // This can arrive late, when another client is using the screen already.
@@ -571,7 +589,7 @@ final class RpcDispatcher {
         }
 
         if ("update".equals(action)) {
-            PhoneAccessibilityService.validateOptions(p, NO_KEYS, true, "phone_update", null);
+            PhoneAccessibilityService.validateOptions(p, NO_KEYS, true, "update", null);
             // Leaves a second to answer in after a check that took all it could.
             return Updater.fromAgent(ctx, p.optString(PARAM_CALLER_ID, ""),
                     Math.max(1000L, deadline - SystemClock.uptimeMillis() - 1000L));
@@ -594,7 +612,7 @@ final class RpcDispatcher {
                         : BridgeException.failed("notification_listener_disabled", msg);
             }
             if (reply) return ns.reply(p, p.optString(PARAM_CALLER_ID, ""));
-            PhoneAccessibilityService.validateOptions(p, NOTIFICATIONS_KEYS, false, "phone_notifications", null);
+            PhoneAccessibilityService.validateOptions(p, NOTIFICATIONS_KEYS, false, "phone.notifications", null);
             return ns.getNotifications(
                     p.optString("package_filter", ""),
                     PhoneAccessibilityService.boundedInt(p, "limit", 30, 1, 100, false),
@@ -633,7 +651,7 @@ final class RpcDispatcher {
             return ax.click(p);
         }
         if ("clipboard".equals(action)) {
-            PhoneAccessibilityService.validateOptions(p, CLIPBOARD_KEYS, true, "phone_clipboard", null);
+            PhoneAccessibilityService.validateOptions(p, CLIPBOARD_KEYS, true, "phone.clipboard", null);
             ax.guardInput(false);
             if ("read".equals(p.opt("action")) && !p.has("text")) {
                 return ClipboardActivity.read(ax, deadline);

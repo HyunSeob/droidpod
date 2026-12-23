@@ -499,6 +499,7 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	cat := catalogForRequest(r)
 	// Request parameters come from the query on GET and from the form the
 	// consent page posts back, so one reader covers both.
+	gen := a.authGen.Load()
 	if a.isPaused() {
 		// The kill switch also closes the door to new clients, before any
 		// request parameter is looked at.
@@ -528,7 +529,6 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	// The client and its redirect target are checked before anything else:
 	// until they are known-good, errors must not be sent to redirect_uri.
-	gen := a.authGen.Load()
 	a.mu.Lock()
 	client, known := a.state.Clients[d.ClientID]
 	registeredCount := len(a.state.Clients)
@@ -590,7 +590,7 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	if !a.unlessRevoked(gen, func() {
 		a.mu.Lock()
 		// A single-client revoke can race the phone's pairing-code lookup.
-		if _, registered := a.state.Clients[d.ClientID]; !registered {
+		if _, registered := a.state.Clients[d.ClientID]; !registered || a.isPaused() || gen != a.authGen.Load() {
 			a.mu.Unlock()
 			return
 		}

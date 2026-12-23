@@ -286,7 +286,7 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 					hint += " Use " + old + " with target phone."
 				}
 				for _, o := range operations {
-					if o.receiver == "phone" && o.action != "" && (name == "phone_"+o.action || name == "phone_notifications" && o.name == "notifications") {
+					if o.receiver == "phone" && o.name != "back" && o.action != "" && (name == "phone_"+o.action || name == "phone_notifications" && o.name == "notifications") {
 						hint += " Use run with target phone and phone." + o.name + "(...)."
 						break
 					}
@@ -326,6 +326,11 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 				return a.requestTakeFor(id, caller, nil, "")
 			}
 			if name == "release" {
+				if a.cancelInvitation(caller.ClientID, "") {
+					if a.lease.snapshot(caller.ClientID) == nil {
+						return scriptToolResult(id, map[string]any{"released": true, "invitation_cancelled": true})
+					}
+				}
 				return a.handleRelease(ctx, id, caller)
 			}
 			args = maps.Clone(args)

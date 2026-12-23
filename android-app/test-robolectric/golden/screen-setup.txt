@@ -386,7 +386,7 @@ ScrollView
           Text "Off. Add a URL to push new notifications as they arrive." color=#FF9AA4B0 size=12 top=10
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           Text "Managed Browser" color=#FFF1F3F5 size=16
-          Text "Paired clients share this browser and its signed-in sites, one task at a time. It works with the screen off. You can take control to enter passwords or codes." color=#FF9AA4B0 size=12 top=4
+          Text "Paired clients share this browser and its signed-in sites, one task at a time. It works with the screen off. Scripts previously run in an existing tab may still observe your input. Open a fresh tab before entering passwords or sensitive codes." color=#FF9AA4B0 size=12 top=4
           LinearLayout top=14
             LinearLayout
               Text "Let agents use the browser" color=#FFF1F3F5 size=14

@@ -558,7 +558,7 @@
 
     <!-- Managed Browser -->
     <string name="settings_browser_title">托管浏览器</string>
-    <string name="settings_browser_desc">已配对的客户端共享此浏览器及其中已登录的网站，每次只能执行一个任务。屏幕关闭时也能使用。你可以接管控制来输入密码或验证码。</string>
+    <string name="settings_browser_desc">已配对的客户端共享此浏览器及其中已登录的网站，每次只能执行一个任务。屏幕关闭时也能使用。现有标签页中先前运行的脚本仍可能监视你的输入。输入密码或敏感验证码前，请先打开新标签页。</string>
     <string name="browser_enabled_title">允许智能体使用浏览器</string>
     <string name="browser_enabled_desc">关闭后所有标签页会立即关闭。只能在此处重新开启。</string>
     <string name="browser_requires_android_10">需要 Android 10 或更高版本</string>

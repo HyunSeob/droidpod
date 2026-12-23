@@ -156,6 +156,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 if (!openProfile.equals(profile)) {
                     CefriumProfile files = CefriumProfile.get(profile);
                     files.setResourceInterceptor(new Requests());
+                    files.setAcceptLanguages(app.getResources().getConfiguration().getLocales().toLanguageTags());
                     // The phone's address on its own networks is not the pages' business.
                     files.setWebRtcIpHandlingPolicy(CefriumWebRtcIpPolicy.PUBLIC_INTERFACE_ONLY);
                     openProfile = profile;
@@ -314,6 +315,16 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         };
     }
 
+    /** Both CDP and promise evaluation must finish even when V8 is idle. */
+    static Op scriptDeadline(Op op) {
+        long until = Math.min(op.deadline() - ANSWER_MS, SystemClock.uptimeMillis() + SCRIPT_MS);
+        return with(op, until, () -> {
+            if (SystemClock.uptimeMillis() >= until) {
+                throw BrowserException.failed("deadline_exceeded", "The page did not answer in time.");
+            }
+        });
+    }
+
     private interface Check {
         void run() throws BrowserException;
     }
@@ -341,6 +352,17 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private final TabListener listener;
         private volatile Mode mode;
         private volatile String url = "";
+        private volatile String title = "";
+        private String requested = "";
+
+        @Override
+        public void onTitleChanged(CefriumBrowser from, String text) {
+            title = text == null ? "" : text.substring(0, Math.min(512, text.length()));
+        }
+
+        @Override
+        public String title() { return title; }
+
         private volatile boolean closed;
         /** Changes with every document, so that an input for one never lands in the next. */
         private volatile long document;
@@ -432,11 +454,13 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             String params = "{\"url\":" + JSONObject.quote(target) + "}";
             navigate(op, () -> {
                 long current = navigation;
+                synchronized (load) { requested = target; }
                 browser.executeDevToolsMethod("Page.navigate", params, (ok, json) -> {
                     if (ok && navigationAccepted(json)) return;
                     synchronized (load) {
                         if (current != navigation) return;
-                        if (error == 0) error = -2; // Chromium ERR_FAILED. Never repeat errorText.
+                        if (error == 0) error = navigationError(json);
+                        quietSince = SystemClock.uptimeMillis();
                         began = true;
                         loading = false;
                         load.notifyAll();
@@ -486,6 +510,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     began = false;
                     moved = false;
                     error = 0;
+                    requested = "";
+                    quietSince = SystemClock.uptimeMillis();
                     refused = "";
                 }
                 step.run();
@@ -537,8 +563,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         @Override
         public boolean onBeforeNavigate(CefriumBrowser from, CefriumNavigationRequest request) {
             String code = policy.refusal(request.getUrl(), true);
+            if (request.isForMainFrame()) {
+                synchronized (load) { requested = request.getUrl(); }
+                if (code != null) refuse(code);
+            }
             if (code == null) return false;
-            if (request.isForMainFrame()) refuse(code);
             return true;
         }
 
@@ -556,6 +585,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override
         public void onLoadStart(CefriumBrowser from, String now) {
+            title = "";
             synchronized (load) {
                 moved = true;
                 crashed = false;
@@ -589,7 +619,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         @Override
         public void onLoadError(CefriumBrowser from, CefriumLoadError failure) {
             synchronized (load) {
-                if (failure.getErrorCode() != ERR_ABORTED) error = failure.getErrorCode();
+                if (failure.getErrorCode() != ERR_ABORTED && requested.equals(failure.getFailedUrl())
+                        && failure.getErrorCode() != -2) error = failure.getErrorCode();
                 load.notifyAll();
             }
         }
@@ -681,24 +712,35 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             public String call(String method, String params, boolean commit, Op op) throws BrowserException {
                 PageDriver.Answer answer = awaitPage(send(method, params, () -> {
                     if (commit) commit(op);
-                }, op), op, Long.MAX_VALUE);
+                }, op, false), op, Long.MAX_VALUE);
                 return answer.ok() ? answer.json() : null;
             }
 
             /** Not about one document, unlike an input to something that was seen in it. */
             @Override
             public PageDriver.Answer ask(String method, String params, Op op) throws BrowserException {
-                CompletableFuture<PageDriver.Answer> sent = send(method, params, op::commit, op);
+                Op bounded = scriptDeadline(op);
+                bounded.check();
+                CompletableFuture<PageDriver.Answer> sent = send(method, params, () -> {
+                    bounded.check();
+                    op.commit();
+                }, bounded, true);
                 try {
-                    PageDriver.Answer answer = awaitPage(sent, op, Long.MAX_VALUE);
+                    PageDriver.Answer answer = awaitPage(sent, bounded, Long.MAX_VALUE);
+                    bounded.check();
                     if (!answer.ok() && closed) throw pageClosed();
                     return answer;
+                } catch (BrowserException failure) {
+                    // A pending promise or a blocked renderer can keep running after cancellation.
+                    if (failure.code.equals("output_too_large")) return new PageDriver.Answer(true, null, true);
+                    if (!sent.isDone() || failure.code.equals("deadline_exceeded")) retire();
+                    throw failure;
                 } finally {
                     answered(sent);
                 }
             }
 
-            private CompletableFuture<PageDriver.Answer> send(String method, String params, Check before, Op op)
+            private CompletableFuture<PageDriver.Answer> send(String method, String params, Check before, Op op, boolean agent)
                     throws BrowserException {
                 CompletableFuture<PageDriver.Answer> answer = new CompletableFuture<>();
                 use(op, () -> {
@@ -709,7 +751,12 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     browser.executeDevToolsMethod(method, params, (ok, json) -> {
                         answered(answer);
                         if (!ok && json != null && json.contains(BROWSER_GONE)) lost();
-                        answer.complete(new PageDriver.Answer(ok, json));
+                        // Cefrium delivers a Java String. Reject oversized results here, before
+                        // retaining it in the future, parsing or making another copy.
+                        if (agent && json != null && json.length() > BrowserSessionManager.MAX_CDP_RESULT) {
+                            answer.completeExceptionally(BrowserException.failed("output_too_large",
+                                    "The DevTools result is too large. Ask for less."));
+                        } else answer.complete(new PageDriver.Answer(ok, json));
                     });
                     return null;
                 });
@@ -777,6 +824,18 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         @Override
         public void click(Node node, Op op) throws BrowserException {
             new Visit().page.click(mode, node, op);
+        }
+
+        @Override
+        public void press(OwnerInput.Key key, Op op) throws BrowserException {
+            Visit visit = new Visit();
+            visit.page.checkKey(op);
+            use(op, () -> {
+                visit.commit(op);
+                browser.setFocus(true);
+                press(code(key));
+                return null;
+            });
         }
 
         @Override
@@ -899,12 +958,19 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     if (onMain(within, () -> !visit.outdated() && quiet())) return;
                 }
             } catch (BrowserException e) {
-                if (!over()) throw e;
                 op.check();
+                if (!over() && SystemClock.uptimeMillis() >= limit) retire();
+                else if (!over()) throw e;
             }
         }
 
-        /** Whether the page is gone, along with all that was asked of it. */
+        /** Remove a stalled tab even if the renderer cannot send a close event. */
+        private void retire() {
+            if (closed) return;
+            close();
+            listener.onClosed(this);
+        }
+
         private boolean over() {
             synchronized (load) {
                 return closed || crashed;
@@ -1085,6 +1151,30 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 browser.flushCookies();
                 browser.close();
             });
+        }
+    }
+
+    /** Prefer the per-navigation DevTools failure over a generic ERR_FAILED. */
+    static int navigationError(String json) {
+        if (json == null) return -2;
+        try {
+            return switch (new JSONObject(json).optString("errorText")) {
+                case "net::ERR_NAME_NOT_RESOLVED" -> -105;
+                case "net::ERR_CONNECTION_REFUSED" -> -102;
+                case "net::ERR_CONNECTION_TIMED_OUT" -> -118;
+                case "net::ERR_INTERNET_DISCONNECTED" -> -106;
+                case "net::ERR_ADDRESS_UNREACHABLE" -> -109;
+                case "net::ERR_CONNECTION_RESET" -> -101;
+                case "net::ERR_TIMED_OUT" -> -7;
+                case "net::ERR_SSL_PROTOCOL_ERROR" -> -107;
+                case "net::ERR_CERT_COMMON_NAME_INVALID" -> -200;
+                case "net::ERR_CERT_DATE_INVALID" -> -201;
+                case "net::ERR_CERT_AUTHORITY_INVALID" -> -202;
+                case "net::ERR_TOO_MANY_REDIRECTS" -> -310;
+                default -> -2;
+            };
+        } catch (JSONException malformed) {
+            return -2;
         }
     }
 

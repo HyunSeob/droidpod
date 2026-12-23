@@ -92,6 +92,7 @@ final class TsSupervisor {
                     env.put("TS_STATE_DIR", stateDir.getAbsolutePath());
                     env.put("LOCAL_RPC_URL", "http://127.0.0.1:" + BridgeService.LOCAL_RPC_PORT + "/rpc");
                     env.put("LOCAL_SECRET", BridgeService.localSecret);
+                    env.put("DROIDPOD_AUTH_GEN", Long.toString(BrowserRpc.nextGeneration(svc)));
                     env.put("LOCAL_CONTROL_ADDR", "127.0.0.1:" + BridgeService.LOCAL_CONTROL_PORT);
                     env.put("TS_MODE", mode);
                     // The kill switch has to hold across every restart of the child.

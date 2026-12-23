@@ -120,6 +120,9 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 			failure["hint"] = hint
 			return scriptToolResult(id, failure)
 		}
+		if d.Target != "" && d.Target != saved.Target {
+			return scriptArgError(id, "target does not match this saved script.")
+		}
 		d, code = saved.scriptDefinition, saved.Code
 	}
 	if taskID != "" && d.Target == "phone" {
@@ -158,26 +161,27 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 		}
 		var task *browserRun
 		var issue *phoneError
-		reserve := func() bool {
-			if d.Target != "phone" {
-				task, issue = a.reserveBrowser(c, taskID)
-				return issue == nil
-			}
-			return true
+		if d.Target != "phone" {
+			task, issue = a.reserveBrowser(c, taskID)
 		}
-		var ttl time.Duration
-		committed := false
-		if d.Target != "browser" && c.ClientID != "" && a.lease != nil {
-			finish, hold, conflict := a.lease.reserve(c, "run", screenControl, reserve)
+		var releasePhone func()
+		var blocked *leaseConflict
+		defer func() {
+			if releasePhone != nil {
+				releasePhone()
+			}
+		}()
+		acquirePhone := func() (int64, bool) {
+			if c.ClientID == "" || a.lease == nil {
+				return 0, true
+			}
+			finish, hold, conflict := a.lease.acquire(c, "run", screenControl)
 			if conflict != nil {
-				return leaseBusyResult(id, true, conflict)
+				blocked = conflict
+				return 0, false
 			}
-			if finish != nil {
-				defer func() { finish(committed) }()
-				ttl = hold
-			}
-		} else {
-			reserve()
+			releasePhone = finish
+			return hold.Milliseconds(), true
 		}
 		if issue != nil {
 			return errorResult(id, true, issue)
@@ -201,11 +205,14 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 		if !unchanged() {
 			return refused(id, "script_changed", errScriptChanged.Error())
 		}
-		committed = true
+
+		result := a.runScript(ctx, scriptOptions{Checked: &script, Caller: c, AcquirePhone: acquirePhone, Task: task, Admission: unchanged, Timeout: timeout})
+		if blocked != nil && result["outcome"] == outcomeNotSent && task == nil {
+			return leaseBusyResult(id, true, blocked)
+		}
 		if saved != nil {
 			a.scripts.recordRun(name)
 		}
-		result := a.runScript(ctx, scriptOptions{Checked: &script, Caller: c, LeaseTTLMs: ttl.Milliseconds(), Task: task, Admission: unchanged, Timeout: timeout})
 		if task != nil && task.valid() {
 			// A lost first receipt does not mean Android failed to create a task.
 			// Recover its id without repeating the navigation. If this read also

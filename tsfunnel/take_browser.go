@@ -176,7 +176,7 @@ func (a *App) prepareBrowser(ctx context.Context, owner string) (any, string) {
 	}
 	// Ask Android to select the tab for confirmation if owner_status
 	// listed only labels. A passive status check must never do this.
-	if state == "ready" || state == "owner_tabs" && ownerPageOrigin(st, page) == "" {
+	if state == "ready" || state == "owner_tabs" {
 		if a.asOwner(owner, func() error { return nil }) != nil {
 			return nil, "unauthorized"
 		}
@@ -187,7 +187,7 @@ func (a *App) prepareBrowser(ctx context.Context, owner string) (any, string) {
 			a.queueInviteEnd()
 			a.flushInviteEnd()
 			return nil, pe.Code
-		} else if state != "owner_tabs" || (pe.Code != "task_not_found" && pe.Code != "no_agent" && pe.Code != "busy") {
+		} else {
 			return nil, pe.Code
 		}
 	}
@@ -206,10 +206,8 @@ func (a *App) prepareBrowser(ctx context.Context, owner string) (any, string) {
 			a.mu.Unlock()
 			c = rpcCaller{ClientID: taskClient, ClientName: name}
 		}
-		req := takeRequest{client: c, taskClient: taskClient, task: id, prepare: optString(st, "prepare_token"), page: page, browser: true, generation: a.authGen.Load(), expiry: a.now().Add(takeRequestTTL)}
-		if state == "owner_tabs" {
-			req.origin = ownerPageOrigin(st, page)
-		}
+		req := takeRequest{direct: true, client: c, taskClient: taskClient, task: id, prepare: optString(st, "prepare_token"), page: page, browser: true, generation: a.authGen.Load(), expiry: a.now().Add(takeRequestTTL)}
+		req.origin = ownerPageOrigin(st, page)
 		r := browserRun{browserTask: browserTask{client: taskClient, id: id, started: id != "", pending: req.expiry}}
 		if !r.updateTabs(st["tabs"], true) {
 			code = "bridge_bad_response"
@@ -455,7 +453,11 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 		frame.ScreenshotID = strconv.FormatUint(frame.ID, 10)
 	}
 	if op == "claim" && (result.State != "owner_active" || result.Locked == nil || !*result.Locked) {
-		a.disconnectBrowser(m.Session, result.Takeover)
+		// For a first claim abortBrowserClaim must still be able to end
+		// this exact session. Only a reconnect preserves a prior hold.
+		if bound.takeover != 0 {
+			a.disconnectBrowser(m.Session, result.Takeover)
+		}
 		return nil, "bridge_bad_response"
 	}
 	if op == "claim" {
@@ -463,13 +465,6 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 		mismatch := bound.task != "" && bound.task != result.Task || bound.taskClient != "" && bound.taskClient != result.Client ||
 			bound.page != "" && bound.page != frame.Page
 		if mismatch || frame.Origin != m.Origin {
-			a.disconnectBrowser(m.Session, result.Takeover)
-			// Some bridges only select a retained tab on begin (there is
-			// no agent to invite). Require explicit confirmation of the
-			// newly available origin before issuing any viewer session.
-			if !mismatch && bound.task == "" && bound.page != "" && m.Origin == "" && frame.Origin != "" {
-				return &takeFrame{Origin: frame.Origin}, "confirm_origin"
-			}
 			return nil, "page_changed"
 		}
 	}
@@ -482,11 +477,54 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 	return &frame, ""
 }
 
+// t.op serializes a new claim with other changes of viewer. Never undo a
+// disconnected owner's existing turn. A lost end receipt stays fail-closed.
+func (a *App) abortBrowserClaim(generation uint64, session string) {
+	t := &a.take
+	t.mu.Lock()
+	current := generation == t.generation && t.browser && t.blocked() && t.viewer == ""
+	t.mu.Unlock()
+	if !current {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	st, pe := a.browserCall(ctx, rpcCaller{}, "browser_owner_status", nil)
+	if pe != nil {
+		return
+	}
+	switch st["state"] {
+	case "owner_active":
+		ended, failure := a.browserCall(ctx, rpcCaller{}, "browser_owner_end", map[string]any{"session": session})
+		if failure != nil || ended["state"] != "idle" || ended["locked"] != false {
+			return
+		}
+	case "waiting_for_owner":
+		if _, pe = a.browserCall(ctx, rpcCaller{}, "browser_invite_end", nil); pe != nil && !lostTask(pe.Code) {
+			return
+		}
+	case "idle", "owner_tabs", "ready":
+		if st["locked"] == true {
+			return
+		}
+	default:
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.generation == generation && t.viewer == "" && t.browser {
+		a.finishTakeLocked(nil)
+	}
+}
+
 // Only an explicit local Stop, Clear or disable sends this sealed notification.
 // Verify the browser is still idle before retiring a viewer. In particular,
 // an idle status during recovery must never release a hold by itself.
 func (a *App) controlBrowserEnded(w http.ResponseWriter, r *http.Request) {
-	if !readControlBody(w, r, &struct{}{}) {
+	var ended struct {
+		Task string `json:"task_id"`
+	}
+	if !readControlBody(w, r, &ended) {
 		return
 	}
 	t, b := &a.take, &a.browser
@@ -503,7 +541,8 @@ func (a *App) controlBrowserEnded(w http.ResponseWriter, r *http.Request) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	b.mu.Lock()
-	if revision != b.revision {
+	if revision != b.revision || b.active != nil && (ended.Task == "" || b.task.id != ended.Task) ||
+		b.task.id != "" && b.task.id != ended.Task || t.browser && t.bound.task != "" && ended.Task != t.bound.task {
 		b.mu.Unlock()
 		writeControlJSON(w, 409, map[string]bool{"ok": false})
 		return

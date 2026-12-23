@@ -20,7 +20,8 @@ final class DevToolsRules {
 
     private static final Set<String> DOMAINS = Set.of(
             // The engine as a whole: permissions, downloads into any folder, its end.
-            "Browser", "SystemInfo", "Tracing",
+            "Browser", "SystemInfo", "Tracing", "Debugger", "HeapProfiler", "Profiler",
+            "DOMDebugger", "EventBreakpoints", "Memory", "Preload", "HeadlessExperimental",
             // Tabs that DroidPod does not know of or that are not the task's.
             "Target",
             // Another address for a request that has passed the check, or a port on the phone.
@@ -37,7 +38,11 @@ final class DevToolsRules {
             // As Fetch, and a request that is not the page's own.
             "Network.setRequestInterception", "Network.continueInterceptedRequest", "Network.loadNetworkResource",
             // The owner's tabs are the owner's to close.
-            "Page.close");
+            "Page.close", "Page.crash", "Page.setWebLifecycleState", "Page.stopLoading",
+            "Page.startScreencast", "Page.printToPDF", "Page.captureSnapshot",
+            "Runtime.terminateExecution", "Runtime.setMaxCallStackSizeToCapture",
+            "Input.setIgnoreInputEvents", "Emulation.setVirtualTimePolicy", "Emulation.setScriptExecutionDisabled",
+            "Emulation.setVisibleSize", "Emulation.setPageScaleFactor", "Emulation.setDisplayFeaturesOverride");
 
     private DevToolsRules() {
     }
@@ -46,6 +51,12 @@ final class DevToolsRules {
     static void requireAllowed(String method, String url, Predicate<String> ownHost) throws BrowserException {
         if (method == null || !METHOD.matcher(method).matches()) {
             throw BrowserException.notSent("invalid_args", "method is the name of a DevTools method, like DOM.getDocument.");
+        }
+        if (method.equals("Page.captureScreenshot")) {
+            throw BrowserException.notSent("unsupported", "Use the screenshot MCP tool with target browser.");
+        }
+        if (method.endsWith(".setDeviceMetricsOverride") || method.endsWith(".clearDeviceMetricsOverride")) {
+            throw BrowserException.notSent("unsupported", "Use page.resize to change the viewport.");
         }
         if (NAVIGATES.contains(method)) BrowserUrls.requireOpenable(url, ownHost);
         if (METHODS.contains(method) || DOMAINS.contains(method.substring(0, method.indexOf('.')))) {

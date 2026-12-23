@@ -109,12 +109,13 @@ Open the verification link on the same HTTPS host as the phone’s MCP URL. Matc
 (e.g. `ABCD-EFGH-JKLM`) against the one your agent shows. Review the permissions and enter the
 **six-digit phone code** only on that page. Decline unexpected requests. Return to the agent after
 approval. It checks for a token every five seconds and has ten minutes to finish. No local callback
-is needed. If a client omits `scope` in Device Flow, the server defaults to read-only (`phone:read`).
-Clients requesting `phone:read phone:control` let you approve full access or narrow it to read-only
-on the consent page (older releases up to v0.7.1 do not show this selector; request `phone:read`
-directly or update DroidPod if you want read-only access).
+is needed.
 
-Managed browser access requires explicit `browser:control` consent. This can expose signed-in sites. Phone access alone never grants it.
+**Review clients before upgrading to 1.0.** Every existing token gains full access
+on upgrade, including tokens that used to be read-only. Revoke untrusted clients
+first. Both pairing methods grant all nine tools on the phone and in the shared
+browser, including signed-in sites. The requested OAuth scope does not limit access.
+Choose a client that follows your instructions about when to act.
 
 ### 6. Verify the connection
 
@@ -126,7 +127,7 @@ You can skip it and still use the phone.
 
 The agent can wake the display on supported
 devices and open a lock screen that needs no PIN, but you must enter a PIN, pattern or password
-yourself. With control access, unlock the phone and ask
+yourself. Unlock the phone and ask
 *"Open Calculator on my phone, calculate 123 × 456 and read back the result."* Expect **56,088**.
 
 Once everything works, consider starring [DroidPod on GitHub](https://github.com/HyunSeob/droidpod) if you find it useful.
@@ -151,8 +152,8 @@ password, choose **New tab** and open the site yourself: that tab starts without
 the scripts of the agent's page.
 
 **Return control** lets the named client see signed-in pages again after a fresh
-snapshot. **End task** closes every tab and keeps the profile locked until you
-explicitly authorize browser access again or clear the site data. If disconnected,
+snapshot. **End task** closes all tabs. Any paired client can start a new task
+using saved site data. Use **Clear** on the phone to remove saved sign-ins. If disconnected,
 open `/take` and reconnect or end the task. You can still end it after a restart
 even if all tabs were lost. Declining a pending request ends the agent's task.
 
@@ -176,7 +177,8 @@ the picture.
    up Take Control with a passkey**. You can also replace `/mcp` in the
    phone’s HTTPS URL with `/take#setup`. If signed out, privately enter the
    phone’s pairing code. Signing in directly on `/take` with a pairing code
-   or passkey keeps this browser signed in for up to 30 days.
+   or passkey keeps this browser signed in for up to 30 days. Use **Sign out**
+   on `/take` to end this session. End or return control before signing out.
 2. Choose **Save a passkey**. On a PC, choose to save on another device if
    the browser offers it, then scan the system QR code with your iPhone.
    A key saved only on the PC might not be available on the phone.
@@ -368,7 +370,7 @@ DroidPod looks for a new release on GitHub once a day. When there is one, a noti
    On Android 10 and older, tap **Enable screenshots** again: Android ends that consent whenever the app
    restarts.
 
-An agent with control access hears about the new version too and can install it with
+A paired agent hears about the new version too and can install it with
 [`update`](tools.md#updating-droidpod). Two switches under **Settings → Updates** turn off the daily
 check and updates by agents.
 

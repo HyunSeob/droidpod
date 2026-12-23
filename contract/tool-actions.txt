@@ -21,6 +21,7 @@ phone.scroll | scroll | yes | control
 phone.drag | drag | yes | control
 phone.pinch | pinch | yes | control
 phone.key | key | yes | control
+phone.back | global_action | yes | control
 phone.globalAction | global_action | yes | control
 phone.openApp | open_app | yes | control
 phone.openUrl | open_url | yes | control

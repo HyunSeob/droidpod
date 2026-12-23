@@ -224,6 +224,25 @@ public class PageDriverTest {
         }
     }
 
+    @Test
+    public void anIdlePromiseAndCdpHaveIndependentWallClockDeadlines() throws Exception {
+        for (String method : List.of("Runtime.evaluate", "Network.getCookies")) {
+            Op bounded = CefriumBrowserEngine.scriptDeadline(op);
+            bounded.check();
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(4000));
+            assertEquals(method, "deadline_exceeded", assertThrows(BrowserException.class, bounded::check).code);
+            CefriumBrowserEngine.scriptDeadline(op).check();
+        }
+    }
+
+    @Test
+    public void navigationFailuresUseTheCurrentChromiumError() {
+        assertEquals(-105, CefriumBrowserEngine.navigationError("{\"errorText\":\"net::ERR_NAME_NOT_RESOLVED\"}"));
+        assertEquals(-201, CefriumBrowserEngine.navigationError("{\"errorText\":\"net::ERR_CERT_DATE_INVALID\"}"));
+        assertEquals(-102, CefriumBrowserEngine.navigationError("{\"errorText\":\"net::ERR_CONNECTION_REFUSED\"}"));
+        assertEquals(-2, CefriumBrowserEngine.navigationError("{}"));
+    }
+
     private Chromium page;
     private PageDriver driver;
     private final Free op = new Free();
@@ -424,7 +443,9 @@ public class PageDriverTest {
         assertEquals("[DOM.querySelector {\"selector\":\"a\"}]", page.done.toString());
         assertEquals("output_too_large", driver.cdp("DOM.querySelector", "{}", 11, op).error());
         page.said = new PageDriver.Answer(true, "");
-        assertEquals("{}", driver.cdp("DOM.enable", "{}", 11, op).json());
+        assertEquals("cdp_failed", driver.cdp("DOM.enable", "{}", 11, op).error());
+        page.said = new PageDriver.Answer(true, null, true);
+        assertEquals("output_too_large", driver.cdp("DOM.enable", "{}", 11, op).error());
         page.said = new PageDriver.Answer(false, "{\"code\":-32601,\"message\":\"'DOM.nothing' wasn't found\"}");
         Reply refused = driver.cdp("DOM.nothing", "{}", 11, op);
         assertEquals("cdp_failed", refused.error());

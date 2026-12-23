@@ -557,7 +557,7 @@
 
     <!-- Managed Browser -->
     <string name="settings_browser_title">전용 브라우저</string>
-    <string name="settings_browser_desc">연결된 클라이언트는 로그인된 사이트를 포함해 이 브라우저를 공유하며, 한 번에 한 작업만 할 수 있습니다. 화면이 꺼져 있어도 작동합니다. 비밀번호나 코드는 직접 제어해 입력할 수 있습니다.</string>
+    <string name="settings_browser_desc">연결된 클라이언트는 로그인된 사이트를 포함해 이 브라우저를 공유하며, 한 번에 한 작업만 할 수 있습니다. 화면이 꺼져 있어도 작동합니다. 기존 탭에서 실행된 스크립트가 지금도 입력 내용을 볼 수 있습니다. 비밀번호나 인증 코드는 새 탭을 열고 입력하세요.</string>
     <string name="browser_enabled_title">에이전트의 브라우저 사용 허용</string>
     <string name="browser_enabled_desc">끄면 열린 탭이 바로 모두 닫힙니다. 다시 켜는 것은 이 화면에서만 할 수 있습니다.</string>
     <string name="browser_requires_android_10">Android 10 이상이 필요합니다</string>

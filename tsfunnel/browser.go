@@ -15,6 +15,7 @@ import (
 
 var pageLabel = regexp.MustCompile(pagePattern)
 var webRef = regexp.MustCompile("^@[1-9][0-9]{0,15}$")
+var webKeys = []string{"Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Space"}
 var cdpMethod = regexp.MustCompile(`^[A-Z][A-Za-z]{0,49}\.[a-z][A-Za-z]{0,79}$`)
 
 // Android measures the script, its argument and DevTools parameters too.
@@ -23,6 +24,7 @@ const maxPageScriptBytes = 64 << 10
 type browserTab struct {
 	Label    string `json:"label"`
 	OpenedBy string `json:"openedBy"`
+	Title    string `json:"title,omitempty"`
 	Opener   string `json:"opener,omitempty"`
 }
 
@@ -222,6 +224,10 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 			switch {
 			case o.name == "open" && k == "mode" && (v == "desktop" || v == "mobile"):
 			case (o.name == "scroll" || o.name == "type") && k == "target" && validWebTarget(v):
+			case o.name == "type" && k == "submit":
+				if _, ok := v.(bool); !ok {
+					invalid()
+				}
 			case o.name == "wait" && k == "state" && (v == "visible" || v == "hidden"):
 			case o.name == "wait" && k == "timeout_ms":
 				if n, ok := wholeNumber(v); !ok || n < 0 || n > 30000 {
@@ -237,6 +243,9 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		if !validWebTarget(p["target"]) {
 			invalid()
 		}
+	}
+	if o.name == "press" && !slices.Contains(webKeys, optString(p, "key")) {
+		invalid()
 	}
 	if o.name == "page" && !pageLabel.MatchString(optString(p, "page")) {
 		invalid()
@@ -347,6 +356,16 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 				}
 				clean["ref"] = value
 			}
+			for _, k := range []string{"checked", "disabled", "href", "value"} {
+				if x, has := n[k]; has {
+					_, flag := x.(bool)
+					_, str := x.(string)
+					if (k == "checked" || k == "disabled") && !flag || (k == "value" || k == "href") && !str {
+						return bad()
+					}
+					clean[k] = x
+				}
+			}
 			nodes[i] = clean
 		}
 	}
@@ -381,12 +400,20 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		if r.page == label {
 			r.page = ""
 		}
-	case "snapshot":
+	case "goto", "snapshot":
+		url, hasURL := m["url"].(string)
+		title, hasTitle := m["title"].(string)
+		if !hasURL || !hasTitle {
+			return bad()
+		}
+		if o.name == "goto" {
+			return s.vm.ToValue(map[string]any{"url": url, "title": title})
+		}
 		if _, alive := r.tab(r.page); label == r.page || !alive {
 			r.page = label
 			r.fresh = false
 		}
-		return s.vm.ToValue(map[string]any{"nodes": m["nodes"], "page": label, "truncated": m["truncated"] == true})
+		return s.vm.ToValue(map[string]any{"url": url, "title": title, "nodes": m["nodes"], "page": label, "truncated": m["truncated"] == true})
 	case "find":
 		return s.vm.ToValue(m["nodes"])
 	case "readField":
@@ -397,11 +424,14 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		return s.vm.ToValue(value)
 	case "evaluate", "cdp":
 		raw, present := m["json"]
+		if m["outcome"] != outcomeSent || o.name == "cdp" && !present {
+			return bad()
+		}
 		if !present {
 			return goja.Undefined()
 		}
 		text, ok := raw.(string)
-		if !ok {
+		if !ok || len(text) > 256<<10 || o.name == "evaluate" && len(text) > maxPageScriptBytes {
 			return bad()
 		}
 		// Parsed in the VM: plain objects with their keys in the page's order.
@@ -410,7 +440,7 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 			return bad()
 		}
 		return value
-	case "click", "type":
+	case "click", "type", "press":
 		if m["popups"] == nil {
 			m["popups"] = []any{}
 		}
@@ -439,7 +469,15 @@ func (s *scriptRun) pageCode(name string, p map[string]any, v goja.Value) string
 		return ""
 	}
 	if key == "params" {
-		p[key] = s.objArg(name, true, v)
+		e := s.newExporter(maxPageScriptBytes + maxExportEntries*24) // exact encoded size checked below
+		e.jsonParams = true
+		e.rejectUndefinedKeys = map[string]bool{}
+		x, err := e.export(v)
+		obj, ok := x.(map[string]any)
+		if err != nil || !ok {
+			return "params must be a plain object containing JSON data, up to 64 KiB, 4096 entries and 16 levels."
+		}
+		p[key] = obj
 	} else {
 		arg, err := s.exportJSON(v, maxPageScriptBytes)
 		if err != nil || arg == nil && !goja.IsNull(v) {
@@ -498,6 +536,16 @@ func (r *browserRun) updateTabs(raw any, replace bool) bool {
 
 func (a *App) browserTool(ctx context.Context, id any, name string, args map[string]any, c rpcCaller) map[string]any {
 	a.expireInvitations()
+	if name == "release" && a.cancelInvitation(c.ClientID, optString(args, "task_id")) {
+		a.flushInviteEnd()
+		a.browser.mu.Lock()
+		pending := a.browser.cleanup
+		a.browser.mu.Unlock()
+		if pending {
+			return refused(id, "busy", "The invitation was cancelled. Check status while the browser closes.")
+		}
+		return scriptToolResult(id, map[string]any{"released": true, "invitation_cancelled": true})
+	}
 	r, pe := a.reserveBrowser(c, optString(args, "task_id"))
 	if pe != nil {
 		return errorResult(id, true, pe)

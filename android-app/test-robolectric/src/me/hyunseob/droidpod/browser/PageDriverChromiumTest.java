@@ -132,6 +132,25 @@ public class PageDriverChromiumTest {
     }
 
     @Test
+    public void snapshotStateOmitsCredentials() throws Exception {
+        page.show("<input aria-label=Search value=weather><input type=password value=hidden>"
+                + "<input autocomplete=one-time-code value=123456><input type=checkbox checked disabled>"
+                + "<a href='https://example.org/path'>Go</a>");
+        var nodes = driver.snapshot(Mode.DESKTOP, 100, op).nodes();
+        assertTrue(nodes.toString(), nodes.stream().anyMatch(n -> "weather".equals(n.value())));
+        assertTrue(nodes.stream().noneMatch(n -> n.value() != null && !"weather".equals(n.value())));
+        assertTrue(nodes.stream().anyMatch(n -> Boolean.TRUE.equals(n.checked()) && Boolean.TRUE.equals(n.disabled())));
+        assertTrue(nodes.stream().anyMatch(n -> "https://example.org/path".equals(n.href())));
+        page.eval("document.querySelector('input[type=password]').focus()");
+        try {
+            driver.checkKey(op);
+            throw new AssertionError("typing in password field");
+        } catch (BrowserException e) {
+            assertEquals("sensitive_field", e.code);
+        }
+    }
+
+    @Test
     public void ordinaryFieldsAreRead() throws Exception {
         String[] open = {
             "<input type=text name=q>", "<input type=email name=email>", "<input name=shippingAddress>",
@@ -350,6 +369,9 @@ public class PageDriverChromiumTest {
         gives("11", "f + s", null);
         gives("\"Total\"", "(sel) => document.querySelector(sel)?.textContent", "\"h1.t\"");
         gives("3", "function(x) { return x + 1 }", "2");
+        gives("2", "x => x; // trailing await", "2");
+        gives("3", "function f(x){return x}; /* comment */", "3");
+        gives(JSONObject.quote("https://test/await"), "'https://test/await'; /* trailing */", null);
         gives("[1,{\"b\":null}]", "x => x", "[1,{\"b\":null}]");
         gives("\"undefined\"", "x => typeof x", null);
         gives("\"object\"", "x => typeof x", "null");

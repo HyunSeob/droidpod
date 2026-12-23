@@ -423,7 +423,11 @@ func tsErrors(sf *ast.SourceFile, ds []*ast.Diagnostic) map[string]any {
 	for _, d := range ds[:min(len(ds), tsMaxDiagnostics)] {
 		out = append(out, tsPosition(sf, d.Pos(), d.String()))
 	}
-	return tsFailure("type_error", out[0].Message, out...)
+	failure := tsFailure("type_error", out[0].Message, out...)
+	if strings.Contains(out[0].Message, "WebTarget") {
+		failure["hint"] = "Use a fresh snapshot ref like @21, {css} or {role,name}. Validate strings against snapshot nodes before passing them to page.click."
+	}
+	return failure
 }
 
 func tsForbidden(sf *ast.SourceFile) *tsDiagnostic {

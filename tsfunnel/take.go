@@ -10,7 +10,7 @@ import (
 )
 
 // A normal phone lease expires after a short period of inactivity. This
-// barrier survives disconnect, expiry, pause, revocation and process death.
+// barrier survives disconnect, expiry, pause, a client revoke and process death.
 // Only explicit release by the owner (web or local control) opens it.
 type takeControl struct {
 	epoch                 atomic.Uint64 // Odd while blocked. A delayed request cannot cross a handoff.
@@ -40,6 +40,7 @@ type takeControl struct {
 type takeDeniedKey struct{}
 
 type takeRequest struct {
+	direct                 bool
 	browser                bool
 	task, page, taskClient string
 	prepare                string // Android confirmation token, never sent to the viewer.
@@ -130,10 +131,32 @@ func (t *takeControl) interruptClient(client string) {
 			delete(t.pending, key)
 		}
 	}
-	if t.client.ClientID == client || t.client.ClientID == "" && t.blocked() {
-		t.freezeLocked()
-		t.request, t.client, t.bound = "", rpcCaller{}, takeRequest{}
+	if t.client.ClientID == client {
+		// The owner keeps the viewer, but can no longer return to this client.
+		t.client, t.bound.client = rpcCaller{}, rpcCaller{}
+		t.bound.task, t.bound.taskClient = "", ""
 	}
+}
+
+// Serialize with claim's removal of the invitation. A direct owner
+// preparation has no agent token and cannot be cancelled by a client.
+func (a *App) cancelInvitation(client, task string) bool {
+	t := &a.take
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if client == "" || t.blocked() {
+		return false
+	}
+	for key, p := range t.pending {
+		if !p.direct && p.client.ClientID == client && p.task == task && p.browser == (task != "") {
+			delete(t.pending, key)
+			if p.browser {
+				a.queueInviteEnd()
+			}
+			return true
+		}
+	}
+	return false
 }
 
 func (t *takeControl) interrupt() {
@@ -290,6 +313,9 @@ func (a *App) finishTakeLocked(returned *takeFrame) string {
 			b.task.pending = time.Time{}
 			b.task.page = returned.Page
 			b.task.tabs = *returned.Tabs
+			for i := range b.task.tabs {
+				b.task.tabs[i].Title = ""
+			}
 			b.task.fresh = true
 		} else {
 			b.task = browserTask{}
@@ -365,6 +391,28 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op := r.URL.Path[len("/take/api/"):]
+	if op == "signout" {
+		a.ownerGate.Lock()
+		defer a.ownerGate.Unlock()
+		if a.ownerSession(r) != owner {
+			writeControlJSON(w, 401, map[string]string{"error": "unauthorized"})
+			return
+		}
+		_, saveErr := a.endOwnerSessions(owner)
+		t := &a.take
+		t.mu.Lock()
+		if t.owner == owner {
+			t.freezeLocked()
+		}
+		t.mu.Unlock()
+		a.clearOwnerCookie(w, r)
+		if saveErr != nil {
+			writeControlJSON(w, 500, map[string]string{"error": "save_failed"})
+			return
+		}
+		writeControlJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
 	if op == "stream" {
 		a.serveTakeStream(w, r, owner, msg)
 		return
@@ -383,10 +431,29 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 		if code == "unauthorized" {
 			status = http.StatusUnauthorized
 		}
+		if op == "input" {
+			writeControlJSON(w, status, a.inputError(owner, msg, code))
+			return
+		}
 		writeControlJSON(w, status, map[string]string{"error": code})
 		return
 	}
 	writeControlJSON(w, 200, data)
+}
+
+// A busy input may have been refused before or after sequence consumption.
+// Only its authenticated browser viewer may learn the last accepted number.
+func (a *App) inputError(owner string, m takeMessage, code string) map[string]any {
+	reply := map[string]any{"error": code}
+	if code == "busy" {
+		t := &a.take
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.browser && t.viewer != "" && t.viewer == m.Session && t.owner == owner {
+			reply["seq"] = t.sequence
+		}
+	}
+	return reply
 }
 
 // takeOperation checks the session twice. Never hold ownerGate across a
@@ -593,6 +660,15 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	}
 
 	if op == "claim" {
+		if req.browser {
+			defer func() {
+				// A failed first claim never implicitly returns a held turn.
+				// Reconcile it with an explicit end before lifting the barrier.
+				if answer == nil {
+					a.abortBrowserClaim(generation, m.Session)
+				}
+			}()
+		}
 		a.flushInviteEnd()
 		a.cancelRuns("")
 		if drain != nil {
@@ -623,7 +699,10 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		}
 		t.cancel = nil
 		if ctx.Err() != nil {
-			t.freezeLocked()
+			// The first browser claim has its own session-bound cleanup.
+			if op != "claim" || !req.browser {
+				t.freezeLocked()
+			}
 			code = "disconnected"
 			if op == "input" {
 				code = "unknown"
@@ -657,18 +736,6 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			}
 		}
 		if code != "" {
-			// Android refused before taking control. Undo only a new hold,
-			// never a disconnected viewer's hold or an uncertain begin.
-			if op == "claim" && req.browser && (code == "task_not_found" || code == "stale_input") {
-				if failure := a.finishTakeLocked(nil); failure != "" {
-					code = failure
-				}
-			}
-			if op == "claim" && code == "confirm_origin" && data != nil {
-				// The bridge may clear the viewed page on disconnect.
-				// Only this origin survives until the next confirmation.
-				t.bound.origin = data.Origin
-			}
 			return nil
 		}
 		switch op {

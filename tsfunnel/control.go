@@ -194,6 +194,24 @@ func (a *App) revokeAll() (clients, tokens int, err error) {
 		a.lease.clear()
 	}
 	a.revokeBrowser("")
+	if a.take.blocked() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		// An unbound take_end ends either kind of local hold.
+		raw, callErr := a.callPhoneRPC(ctx, "take_end", nil)
+		var ended struct {
+			OK bool `json:"ok"`
+		}
+		if callErr == nil && json.Unmarshal(raw, &ended) == nil && ended.OK {
+			a.take.mu.Lock()
+			if a.finishTakeLocked(nil) != "" {
+				err = errors.New("could not persist end of owner turn")
+			}
+			a.take.mu.Unlock()
+		} else if err == nil {
+			err = errors.New("could not end owner turn")
+		}
+	}
 	a.recordEvent(activityAllRevoked, "", "", "", "")
 	return clients, tokens, err
 }
@@ -300,11 +318,11 @@ func (a *App) controlHandler() http.Handler {
 		if err != nil {
 			log.Printf("[Control] revoke_all could not persist state: %v", err)
 			writeControlJSON(w, http.StatusInternalServerError, map[string]any{
-				"ok": false, "error": "persist_failed", "revoked_clients": clients, "revoked_tokens": tokens,
+				"ok": false, "error": "persist_failed", "auth_gen": a.authGen.Load(), "revoked_clients": clients, "revoked_tokens": tokens,
 			})
 			return
 		}
-		writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked_clients": clients, "revoked_tokens": tokens})
+		writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "auth_gen": a.authGen.Load(), "revoked_clients": clients, "revoked_tokens": tokens})
 	})
 	mux.HandleFunc("/control/pause", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

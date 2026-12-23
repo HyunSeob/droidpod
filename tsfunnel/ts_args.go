@@ -79,7 +79,12 @@ func tsJSONType(value any, schema *tsField, present bool, depth int, budget *int
 		kind = schema.Type
 	}
 	switch kind {
-	case "string", "number", "boolean", "null":
+	case "string":
+		if v, ok := value.(string); ok && schema == nil && len(v) <= 17 && (webRef.MatchString(v) || pageLabel.MatchString(v)) {
+			return `"` + v + `"`, nil
+		}
+		return kind, nil
+	case "number", "boolean", "null":
 		return kind, nil
 	case "array":
 		values, _ := value.([]any)

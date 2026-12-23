@@ -19,7 +19,7 @@ async function post(path, data, keepalive = false) {
       signal: controller.signal, redirect: 'error', keepalive,
     });
     const body = await res.json();
-    if (!res.ok || body.error) throw new Error(body.error || 'failed');
+    if (!res.ok || body.error) throw Object.assign(new Error(body.error || 'failed'), {seq:body.seq});
     return body;
   } finally {
     clearTimeout(timeout);
@@ -301,8 +301,9 @@ function controls() {
   if (live?.browser) {
     $('giveBack').disabled = !ready;
     $('endTask').disabled = !!live.sending;
-    $('tabs').disabled = $('webBack').disabled = $('reload').disabled = !ready;
+    $('closeTab').disabled = $('tabs').disabled = $('webBack').disabled = $('reload').disabled = !ready;
     $('newTab').disabled = live.sending || live.tabCount >= 3;
+    $('newTab').title = live.tabCount >= 3 ? labels.take_browser_limit : labels.take_browser_open;
     $('zoom').disabled = $('keyboard').disabled = !live.frame;
   }
   $('release').disabled = !!live?.sending;
@@ -450,7 +451,7 @@ async function connectPeer(v) {
       if ('ack' in record) {
         const finish = p.acks.get(record.ack);
         if (!finish) throw new Error('unknown');
-        finish(record.error);
+        finish(record.error, record.seq);
       } else {
         if (record.path !== 1) throw new Error('invalid_frame');
         expectFrame();
@@ -500,10 +501,10 @@ async function connectPeer(v) {
 function peerInput(p, message) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => finish('unknown'), 12000);
-    function finish(error) {
+    function finish(error, seq) {
       clearTimeout(timer);
       p.acks.delete(message.seq);
-      if (error) reject(new Error(error));
+      if (error) reject(Object.assign(new Error(error), {seq}));
       else resolve();
     }
     p.acks.set(message.seq, finish);
@@ -862,6 +863,18 @@ $('register').onclick = () => authenticate('register');
 $('pair').onsubmit = e => { e.preventDefault(); authenticate('pair'); };
 $('retry').onclick = status;
 $('claim').onclick = claim;
+$('signout').onclick = async () => {
+  $('signout').disabled = true;
+  try {
+    await post('api/signout', {});
+    consent = null;
+    gate('login', '');
+  } catch (err) {
+    gateError(err);
+  } finally {
+    $('signout').disabled = false;
+  }
+};
 $('release').onclick = $('giveBack').onclick = () => confirmDecision('release');
 $('endTask').onclick = () => confirmDecision('end');
 $('recover').onclick = () => confirmDecision('recover');
@@ -893,13 +906,15 @@ function confirmDecision(op) {
 }
 
 function showTabs(v, tabs = []) {
-  const key = tabs.map(t => t.label).join(',');
+  const key = JSON.stringify(tabs.map(t => [t.label, t.title]));
   if (v.tabs !== key) {
     v.tabs = key;
     v.tabCount = tabs.length;
     $('tabs').replaceChildren(...tabs.map(t => {
       const option = document.createElement('option');
-      option.textContent = option.value = t.label;
+      option.value = t.label;
+      const title = (t.title || '').trim().replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
+      option.textContent = title ? t.label + ' · ' + Array.from(title).slice(0, 32).join('') : t.label;
       return option;
     }));
   }
@@ -942,7 +957,11 @@ async function tab(op, value) {
       v.changing = false;
       v.version++;
       if (v.next?.version === v.version) receive(v, v.next);
-      v.tabWarning = navigation ? labels.take_browser_navigation_failed : labels.take_input_failed;
+      v.tabWarning = navigation ? labels.take_browser_navigation_failed :
+        err.message === 'no_history' ? labels.take_browser_no_history :
+        err.message === 'tab_limit' ? labels.take_browser_limit :
+        ['blocked_address','protected_ui','blocked_scheme','invalid_url'].includes(err.message) ?
+          labels.take_browser_blocked : labels.take_input_failed;
       warn(v.tabWarning);
     } else disconnect(v, labels.take_unknown);
   } finally {
@@ -956,6 +975,7 @@ async function tab(op, value) {
     }
   }
 }
+$('closeTab').onclick = () => tab('close');
 $('tabs').onchange = () => tab('select', $('tabs').value);
 $('webBack').onclick = () => tab('back');
 $('reload').onclick = () => tab('reload');
@@ -965,7 +985,8 @@ $('newTab').onclick = () => {
 };
 $('openTab').onsubmit = e => {
   e.preventDefault();
-  const url = $('address').value;
+  const address = $('address').value.trim();
+  const url = /^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i.test(address) ? address : 'https://' + address;
   $('openTab').hidden = true;
   $('address').value = '';
   return tab('open', url);
@@ -973,13 +994,15 @@ $('openTab').onsubmit = e => {
 
 // Ordered input without replay. A queued gesture stays tied to its
 // original document. Never coalesce across a key, gesture or navigation.
-function webInput(kind, data = {}) {
+function webInput(kind, data = {}, repeat = false) {
   const v = live;
   if (!v?.browser || !v.frame || document.hidden || v.ending || v.changing) return;
   const message = {page:v.page, document:v.document, kind, ...data};
   const last = v.queue.at(-1);
   if (v.tabWarning) { v.tabWarning = ''; warn(''); }
   if (last?.kind === kind && last.page === message.page && last.document === message.document) {
+    if ((repeat || kind === 'key' && v.queue.length >= 3) &&
+        data.key === last.key && data.text === last.text) return;
     if (kind === 'wheel') {
       last.dx += message.dx;
       last.dy += message.dy;
@@ -989,7 +1012,12 @@ function webInput(kind, data = {}) {
     }
     if (kind === 'compose' || data.phase === 'move' && last.phase === 'move') v.queue.pop();
   }
-  if (v.queue.length >= 128) return disconnect(v, labels.take_unknown);
+  // Keep space for a pointer up/cancel. Assign sequence numbers only on send.
+  const ending = data.phase === 'up' || data.phase === 'cancel';
+  if (v.queue.length >= (ending ? 128 : 120)) {
+    if (!repeat && kind !== 'wheel' && data.phase !== 'move') warn(labels.take_input_failed);
+    return;
+  }
   v.queue.push(message);
   if (!v.sending) drainInputs(v);
 }
@@ -1006,7 +1034,13 @@ async function drainInputs(v) {
   } catch (err) {
     if (live !== v) return;
     v.queue = [];
-    if (err.message === 'stale_input') {
+    if (err.message === 'busy' && (err.seq === v.seq || err.seq === v.seq - 1)) {
+      // Drop the refused gesture. Never retry an input without a fresh user action.
+      v.seq = err.seq;
+      clearDraft();
+      discardGestures();
+      warn(labels.take_busy);
+    } else if (err.message === 'stale_input') {
       clearDraft();
       setEditor(false);
       discardGestures();
@@ -1104,8 +1138,13 @@ window.addEventListener('keydown', e => {
     ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down', Home:'home',
     End:'end', PageUp:'page_up', PageDown:'page_down', ' ':'space'}[e.key];
   if (hangul && key === 'backspace' && e.target === $('draft')) return;
-  if (key) { e.preventDefault(); flushDraft(); webInput('key', {key}); }
-  else if (e.target !== $('draft') && e.key.length === 1) { e.preventDefault(); webInput('commit', {text:e.key}); }
+  if (!key && (e.target === $('draft') || e.key.length !== 1)) return;
+  e.preventDefault();
+  const now = performance.now();
+  if (e.repeat && (live.queue.length >= 2 || now - live.lastKeyAt < 80)) return;
+  live.lastKeyAt = now;
+  if (key) { flushDraft(); webInput('key', {key}, e.repeat); }
+  else webInput('commit', {text:e.key}, e.repeat);
 });
 
 $('send').onclick = () => {

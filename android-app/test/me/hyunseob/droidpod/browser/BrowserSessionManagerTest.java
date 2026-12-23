@@ -33,12 +33,13 @@ public final class BrowserSessionManagerTest {
     /** What outlives a restart, and the switches a test turns. */
     private static final class World implements BrowserSessionManager.Host {
         Saved saved = Saved.NEW;
+        long offset;
         volatile boolean paused;
         volatile boolean disabled;
         boolean full;
 
         @Override public long now() {
-            return System.nanoTime() / 1_000_000;
+            return offset + System.nanoTime() / 1_000_000;
         }
 
         @Override public boolean paused() {
@@ -150,6 +151,9 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().references();
         new BrowserSessionManagerTest().targets();
         new BrowserSessionManagerTest().ownerTabs();
+        new BrowserSessionManagerTest().retainedTabsYield();
+        new BrowserSessionManagerTest().lateOpen();
+        new BrowserSessionManagerTest().expiry();
         new BrowserSessionManagerTest().takeover();
         new BrowserSessionManagerTest().takeoverDuringAnInput();
         new BrowserSessionManagerTest().invitation();
@@ -249,11 +253,15 @@ public final class BrowserSessionManagerTest {
         refused("tab_limit", this::open, "a fourth is refused");
         eq(3, engine.tabs.size(), "and never opened");
 
-        first.after = () -> that(first.popup("https://pay.example/") == null, "a fourth window is not kept");
+        first.after = () -> {
+            for (int i = 0; i < 3; i++) {
+                that(first.popup("https://pay.example/") == null, "another window is not kept");
+            }
+        };
         Receipt receipt = m.click(call(), "p1", BUY);
-        eq(1, receipt.blockedPopups(), "the input tells of the blocked window");
+        eq(3, receipt.blockedPopups(), "the input counts every blocked window");
         that(receipt.popups().isEmpty(), "and lists none");
-        eq(1, m.summary(call()).blockedPopups(), "so does the task");
+        eq(3, m.summary(call()).blockedPopups(), "so does the task");
         eq(0, m.summary(call()).blockedPopups(), "once");
         eq(3, m.tabs(call()).size(), "still three");
         m.close(call(), "p2");
@@ -384,6 +392,50 @@ public final class BrowserSessionManagerTest {
         refused("invalid_args", () -> m.type(call(), "p1", BUY, "x".repeat(10_001)), "too much text");
     }
 
+    private void retainedTabsYield() throws Exception {
+        open();
+        begin("viewer", "");
+        m.ownerOpen("viewer", "https://shop.example/", Mode.MOBILE, soon());
+        FakeTab retained = engine.last();
+        m.ownerReturn("viewer", "p2", 0, soon());
+        m.release(call());
+        that(!m.status("next").busy(), "a returned tab cannot monopolize the browser");
+        m.open(call("next", ""), URL, Mode.DESKTOP);
+        that(retained.closed, "the next client never inherits a live page");
+    }
+
+    private void lateOpen() throws Exception {
+        Call old = call("old", "");
+        m.revoked(null, 2);
+        refused("task_not_found", () -> m.open(old, URL, Mode.DESKTOP), "late initial open");
+        m.revoked("old", 2);
+        refused("task_not_found", () -> m.open(new Call("old", "", soon(), () -> false, 2), URL, Mode.DESKTOP),
+                "single-client revoke");
+        m.open(new Call("other", "", soon(), () -> false, 2), URL, Mode.DESKTOP);
+        m.revoked(null, 2);
+        that(m.status("other").task() != null, "duplicate confirmation cannot revoke a newer pairing");
+    }
+
+    private void expiry() throws Exception {
+        FakeTab first = open();
+        world.offset += 590_000;
+        m.expireIdle();
+        eq(State.READY, state(), "still held");
+        m.invite(call(), "p1");
+        world.offset += 700_000;
+        m.expireIdle();
+        eq(State.WAITING, state(), "invite suspends timeout");
+        begin("owner", "p1");
+        world.offset += 700_000;
+        m.expireIdle();
+        eq(State.OWNER, state(), "owner never times out");
+        m.ownerReturn("owner", "p1", 0, soon());
+        world.offset += 600_001;
+        m.expireIdle();
+        that(first.closed && state() == State.IDLE, "idle task closed");
+        m.open(call("other", ""), URL, Mode.DESKTOP);
+    }
+
     private void ownerTabs() throws Exception {
         FakeTab mine = open();
         begin("viewer", "");
@@ -400,7 +452,7 @@ public final class BrowserSessionManagerTest {
         that(mine.closed && !engine.last().closed, "and closes the rest");
         eq(State.OWNER_TABS, state(), "until the owner decides");
         refused("task_not_found", () -> m.snapshot(call(), "p2"), "the agent's task is over");
-        refused("busy", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "no new task pushes it aside");
+        eq("p2", m.ownerStatus().page(), "owner sees the origin of the selected tab before claiming");
         refused("busy", () -> m.clearProfile(), "nor a cleared profile");
         begin("viewer", "");
         refused("no_agent", () -> m.ownerReturn("viewer", "p2", 0, soon()), "there is nobody to return it to");
@@ -751,6 +803,7 @@ public final class BrowserSessionManagerTest {
         refused("task_not_found", () -> m.snapshot(call(), "p1"), "at once");
         String next = m.open(call("next", ""), URL, Mode.DESKTOP).task();
         m.release(call("next", next));
+        restart();
         task = "";
         open();
         begin("viewer", "");
@@ -1192,6 +1245,7 @@ public final class BrowserSessionManagerTest {
         m.clearProfile();
         m.revoked("agent");
         world.disabled = false;
+        restart();
         task = "";
         open();
         m.snapshot(call(), "p1");
@@ -1248,6 +1302,7 @@ public final class BrowserSessionManagerTest {
 
     private void scriptsAndTheOwner() throws Exception {
         for (boolean method : new boolean[] {false, true}) {
+            restart();
             Step step = method ? () -> cdp("DOM.enable") : () -> evaluate("1");
             task = "";
             FakeTab tab = open();
@@ -1298,6 +1353,8 @@ public final class BrowserSessionManagerTest {
             }
         }
         for (String beyond : new String[] {"Browser.close", "Browser.crash", "Browser.grantPermissions", "Browser.setDownloadBehavior",
+                "Page.captureScreenshot", "Emulation.setDeviceMetricsOverride", "Debugger.pause",
+                "HeapProfiler.enable", "Profiler.start", "Page.crash", "Emulation.setVirtualTimePolicy",
                 "Page.setDownloadBehavior", "Page.close", "DOM.setFileInputFiles", "Input.dispatchDragEvent", "Target.getTargets",
                 "Target.attachToTarget", "Target.sendMessageToTarget", "Fetch.enable", "Fetch.continueRequest",
                 "Network.setRequestInterception", "Network.loadNetworkResource", "Security.setIgnoreCertificateErrors",
@@ -1306,13 +1363,13 @@ public final class BrowserSessionManagerTest {
         }
         refused("unsupported", () -> m.cdp(call(), "p1", "Target.createTarget", URL, "{}"), "no tab that DroidPod does not know");
         eq(List.of("load"), tab.done, "none of them reached the page");
-        for (String fine : new String[] {"DOM.enable", "Runtime.evaluate", "Accessibility.getFullAXTree", "Page.captureScreenshot",
+        for (String fine : new String[] {"DOM.enable", "Runtime.evaluate", "Accessibility.getFullAXTree",
                 "Input.dispatchMouseEvent", "Network.getCookies", "Emulation.setTimezoneOverride", "CSS.getComputedStyleForNode"}) {
             cdp(fine);
         }
         m.cdp(call(), "p1", "Page.navigate", URL, "{}");
         m.cdp(call(), "p1", "Network.setCookie", "about:blank", "{}");
-        eq(11, tab.done.size(), "the rest does");
+        eq(10, tab.done.size(), "the rest does");
     }
 
     private static void urls() {

@@ -195,7 +195,7 @@ func (a *App) handleVerify(w http.ResponseWriter, r *http.Request) {
 	devicePage(w, 200, cat, cat.T("device_approved_title"), body)
 }
 
-func (a *App) exchangeDevice(w http.ResponseWriter, r *http.Request, form url.Values) {
+func (a *App) exchangeDevice(w http.ResponseWriter, r *http.Request, form url.Values, gen uint64) {
 	w.Header().Set("Cache-Control", "no-store")
 	id, secret, sent := clientCredentials(r, form)
 	if id == "" || len(form["device_code"]) != 1 || form.Get("device_code") == "" {
@@ -208,7 +208,7 @@ func (a *App) exchangeDevice(w http.ResponseWriter, r *http.Request, form url.Va
 	now := a.now()
 	var problem string
 	switch {
-	case a.isPaused():
+	case a.isPaused() || gen != a.authGen.Load():
 		problem = "temporarily_unavailable"
 	case a.clientAuthProblemLocked(id, id, secret, sent) != "":
 		problem = "invalid_client"

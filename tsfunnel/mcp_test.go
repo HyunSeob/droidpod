@@ -16,6 +16,7 @@ import (
 )
 
 type bridgeRequest struct {
+	AuthGen     uint64         `json:"auth_gen"`
 	ScriptEpoch *int64         `json:"script_epoch,omitempty"`
 	Action      string         `json:"action"`
 	Params      map[string]any `json:"params"`

@@ -4,7 +4,7 @@
   "result": {
     "tools": [
       {
-        "description": "Checked synchronous TypeScript body with target, or saved name. Use return. Continue browser work with task_id. Never repeat sent or uncertain steps.",
+        "description": "Checked synchronous TypeScript body with target, or saved name (optional target must match). Use return. Continue browser work with task_id. Never repeat sent or uncertain steps.",
         "inputSchema": {
           "additionalProperties": false,
           "if": {
@@ -73,18 +73,6 @@
                   "required": [
                     "target"
                   ]
-                }
-              },
-              {
-                "if": {
-                  "required": [
-                    "name"
-                  ]
-                },
-                "then": {
-                  "properties": {
-                    "target": false
-                  }
                 }
               },
               {
@@ -767,7 +755,7 @@
         "name": "request_control"
       },
       {
-        "description": "Give up your phone lease or finish a browser task by task_id. Cannot end owner control.",
+        "description": "Give up your phone lease or finish a browser task by task_id. Cancels your unclaimed invitation. Cannot end owner control.",
         "inputSchema": {
           "additionalProperties": false,
           "if": {

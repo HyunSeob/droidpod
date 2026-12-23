@@ -33,7 +33,7 @@ import org.json.JSONObject;
  * it had when it was seen. Both have to be the same when it is used: pages
  * reuse a node for something else.
  *
- * <p>What is typed into a page is not told, and what a field for a password, a
+ * <p>What a field for a password, a
  * code or a card holds is neither read nor shown, wherever the page repeats it.
  * {@link #SECRET} is the one rule for which fields those are.
  */
@@ -55,7 +55,8 @@ final class PageDriver {
     }
 
     /** The result of a method, or the protocol's error. */
-    record Answer(boolean ok, String json) {
+    record Answer(boolean ok, String json, boolean oversized) {
+        Answer(boolean ok, String json) { this(ok, json, false); }
     }
 
     /** Native input. Every method asks {@link Op#commit} right before it delivers. */
@@ -211,6 +212,14 @@ final class PageDriver {
         }
     }
 
+    void checkKey(Op op) throws BrowserException {
+        for (String frame : frames(op)) {
+            JSONObject result = call("Runtime.evaluate", params("expression", FOCUSED_SECRET,
+                    "contextId", world(frame, op), "returnByValue", true), false, op);
+            if (value(result).optBoolean("secret", true)) throw refused("sensitive_field");
+        }
+    }
+
     void type(Node node, String text, Op op) throws BrowserException {
         Element e = (Element) node.handle();
         try {
@@ -264,12 +273,17 @@ final class PageDriver {
      * its promise takes is up to the operation.
      */
     Reply evaluate(String script, String arg, int maxResult, long timeoutMs, Op op) throws BrowserException {
-        Answer answer = cdp.ask("Runtime.evaluate", params("expression", expression(script, arg), "awaitPromise", true,
+        Answer answer = cdp.ask("Runtime.evaluate", params("expression", boundedExpression(script, arg, maxResult), "awaitPromise", true,
                 "returnByValue", true, "silent", true, "timeout", Math.max(1, timeoutMs)).toString(), op);
+        if (answer.oversized()) return bounded(null, maxResult);
         if (!answer.ok()) return Reply.failed(EVALUATE_FAILED, reason(answer.json()));
         try {
             JsonReader thrown = JsonReader.member(answer.json(), "exceptionDetails");
-            if (thrown != null) return Reply.failed(EVALUATE_FAILED, thrown(thrown.nextRaw(MAX_THROWN)));
+            if (thrown != null) {
+                String message = thrown(thrown.nextRaw(MAX_THROWN));
+                if (message.contains("DroidPodResultTooLarge")) return bounded(null, maxResult);
+                return Reply.failed(EVALUATE_FAILED, message);
+            }
             JsonReader result = JsonReader.member(answer.json(), "result");
             if (result == null) throw new JSONException("result");
             result.beginObject();
@@ -293,9 +307,10 @@ final class PageDriver {
 
     Reply cdp(String method, String params, int maxResult, Op op) throws BrowserException {
         Answer answer = cdp.ask(method, params, op);
+        if (answer.oversized()) return bounded(null, maxResult);
         if (!answer.ok()) return Reply.failed(CDP_FAILED, reason(answer.json()));
         String json = answer.json();
-        return json == null || json.isEmpty() ? Reply.of("{}")
+        return json == null || json.isEmpty() ? Reply.failed(CDP_FAILED, "Missing DevTools response.")
                 : bounded(json.length() > maxResult ? null : json, maxResult);
     }
 
@@ -308,19 +323,64 @@ final class PageDriver {
      * <p>Only a script with {@code await} in it gets an async function: what runs
      * after an await is ended by the timeout as well, but without an answer.
      */
+    private static String boundedExpression(String script, String arg, int limit) {
+        // Serialize once in the renderer. Never send an unbounded value (or a
+        // getter that returns different data on a second read) across JNI.
+        return """
+                (v => {
+                  const pack = x => {
+                    if (typeof x === 'string' && x.length > %1$d) throw Error('DroidPodResultTooLarge');
+                    const s = JSON.stringify(x);
+                    if (s === undefined) return undefined;
+                    if (s.length > %1$d || new TextEncoder().encode(s).length > %1$d)
+                      throw Error('DroidPodResultTooLarge');
+                    return JSON.parse(s);
+                  };
+                  return v && typeof v.then === 'function' ? Promise.resolve(v).then(pack) : pack(v);
+                })(
+                """.formatted(limit) + expression(script, arg) + "\n)";
+    }
+
     static String expression(String script, String arg) {
         String call = arg == null ? "f()" : "f(JSON.parse(" + JSONObject.quote(arg) + "))";
         String other = arg == null ? "f" : "(() => { throw new TypeError('The script is not a function, so it takes no arg.') })()";
-        boolean waits = AWAIT.matcher(script).find();
+        String tokens = codeOnly(script);
+        boolean waits = AWAIT.matcher(tokens).find();
         String async = waits ? "async " : "";
         return "(" + async + "s => { const f = " + (waits ? "await " : "") + "s(); return typeof f === 'function' ? "
-                + call + " : " + other + "; })(" + async + "() => (" + withoutEnd(script) + "\n))";
+                + call + " : " + other + "; })(" + async + "() => (" + withoutEnd(script, tokens) + "\n))";
+    }
+
+    /** Keep offsets for slicing. A quoted literal counts as one token, a comment as whitespace. */
+    private static String codeOnly(String source) {
+        char[] text = source.toCharArray();
+        for (int i = 0; i < text.length; ) {
+            int start = i;
+            char c = text[i++];
+            if (c == '\'' || c == '"' || c == 96) {
+                while (i < text.length) {
+                    char ch = text[i++];
+                    if (ch == '\\' && i < text.length) i++;
+                    else if (ch == c) break;
+                }
+                Arrays.fill(text, start, i, '#');
+            } else if (c == '/' && i < text.length && text[i] == '/') {
+                while (i < text.length && "\r\n\u2028\u2029".indexOf(text[i]) < 0) i++;
+                Arrays.fill(text, start, i, ' ');
+            } else if (c == '/' && i < text.length && text[i] == '*') {
+                int end = source.indexOf("*/", i + 1);
+                if (end < 0) break;
+                i = end + 2;
+                Arrays.fill(text, start, i, ' ');
+            }
+        }
+        return new String(text);
     }
 
     /** An expression is often written with the semicolon of a statement. */
-    private static String withoutEnd(String script) {
-        int end = script.length();
-        while (end > 0 && (script.charAt(end - 1) == ';' || Character.isWhitespace(script.charAt(end - 1)))) end--;
+    private static String withoutEnd(String script, String tokens) {
+        int end = tokens.length();
+        while (end > 0 && (tokens.charAt(end - 1) == ';' || Character.isWhitespace(tokens.charAt(end - 1)))) end--;
         return script.substring(0, end);
     }
 
@@ -374,6 +434,8 @@ final class PageDriver {
         boolean editable;
         /** What it holds, when somebody can type into it. */
         String held = "";
+        Boolean checked, disabled;
+        String href;
         /** A text that repeats what a secret field holds. */
         boolean secret;
         int dom;
@@ -452,11 +514,19 @@ final class PageDriver {
                         || NAMED.contains(n.role) && !inside && page.pointer(n.dom);
                 if (acts || NAMED.contains(n.role)) {
                     if (page.shows(n)) {
-                        // What was typed is never told, so nothing in a field is either.
+                        // Keep credentials and their echoes out of names, links and values.
                         String role = n.editable && !INTERACTIVE.contains(n.role) ? "textbox" : n.role;
                         String name = clip(name(n, page.tree), MAX_NAME);
                         if (acts || !name.isEmpty() && !said.contains(name)) {
-                            add(role, name, acts ? new Element(frame, n.dom, n.dom, n.rawRole, n.rawName) : null);
+                            Element handle = acts ? new Element(frame, n.dom, n.dom, n.rawRole, n.rawName) : null;
+                            add(role, name, handle);
+                            if (handle != null && !out.isEmpty() && last().handle() == handle) {
+                                String href = n.href != null && n.href.length() <= 2048 && !tells(n.href, page.tree)
+                                        && (n.href.startsWith("https://") || n.href.startsWith("http://")) ? n.href : null;
+                                String value = !n.secret && FIELDS.contains(role) && !n.held.isEmpty()
+                                        && n.held.length() <= MAX_LINE && !tells(n.held, page.tree) ? n.held : null;
+                                out.set(out.size() - 1, new Node(role, name, handle, n.checked, n.disabled, href, value));
+                            }
                         }
                         if (!name.isEmpty()) said = name;
                     }
@@ -756,7 +826,7 @@ final class PageDriver {
         List<String> held = new ArrayList<>();
         if (fields.isEmpty()) return held;
         for (Ax ax : nodes) {
-            ax.secret = texts.contains(ax.dom);
+            ax.secret = texts.contains(ax.dom) || fields.contains(ax.dom);
             String value = fields.contains(ax.dom) ? bare(ax.held) : "";
             if (value.length() >= MIN_SECRET) held.add(value);
         }
@@ -808,8 +878,13 @@ final class PageDriver {
                         in.beginObject();
                         for (String part; (part = in.nextKey()) != null; ) {
                             if (part.equals("name")) name = in.nextString();
-                            else if (part.equals("value")) value = value(in);
+                            else if (part.equals("value")) value = propertyValue(in);
                             else in.skip();
+                        }
+                        if (name.equals("url")) ax.href = value;
+                        if ("true".equals(value) || "false".equals(value)) {
+                            if (name.equals("checked")) ax.checked = Boolean.valueOf(value);
+                            if (name.equals("disabled")) ax.disabled = Boolean.valueOf(value);
                         }
                         if (name.equals("editable")) ax.editable = value.equals("plaintext") || value.equals("richtext");
                     }
@@ -822,6 +897,17 @@ final class PageDriver {
     }
 
     /** The string in an object's {@code value}; empty for anything else. */
+    private static String propertyValue(JsonReader in) throws JSONException {
+        String value = "";
+        in.beginObject();
+        for (String key; (key = in.nextKey()) != null; ) {
+            if (!key.equals("value")) in.skip();
+            else if (in.isString()) value = in.nextString();
+            else value = in.nextRaw(8);
+        }
+        return value;
+    }
+
     private static String value(JsonReader in) throws JSONException {
         String value = "";
         in.beginObject();
@@ -1353,7 +1439,8 @@ final class PageDriver {
             const fields = secrets();
             if (!fields.length) return null;
             const tells = teller(fields);
-            const out = fields.slice(0, 100);
+            if (fields.length > 100) throw Error("Too many sensitive fields");
+            const out = fields.slice();
             for (const n of all('*')) {
               if (n.isContentEditable || native(n) || out.length >= 400) continue;
               for (const t of n.childNodes) if (t.nodeType === 3 && tells(t.data, t)) out.push(t);
@@ -1365,6 +1452,13 @@ final class PageDriver {
      * Whether a person is asked for a secret here. A frame of another site
      * cannot be looked into, so it goes by what the page calls it.
      */
+    private static final String FOCUSED_SECRET = "(() => {" + SECRET + """
+            let e = document.activeElement;
+            while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+            for (; e; e = up(e)) if (secret(e)) return {secret:true};
+            return {secret:false};
+            })()""";
+
     private static final String ASKS = "(() => {" + SECRET + """
             const about = f => {
               let from = '';

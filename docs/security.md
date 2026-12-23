@@ -27,24 +27,23 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   connection can carry up to eight concurrent streams. Across both protocols the server runs at most 256
   request handlers at once. Idle connections close after 2 minutes. The server imposes no overall time
   limit on the MCP event stream or running tool calls.
-- **Scopes are enforced.** Every client sees the same nine tools. The declarations, help and
-  host methods follow the grant. `phone:read` and `browser:control` are independent.
-  Control includes reading that target. New browser grants require control to open a task. Browser access can reuse signed-in website sessions.
-  It requires explicit consent, including after a phone-only client refreshes its tokens.
-  An omitted scope gives phone control in the authorization-code flow and phone read access
-  in Device Flow. The owner can narrow a phone or combined request to phone read access. Revoke existing tokens
-  before reducing a client's access. Owner control blocks observations on both targets.
+- **Pairing grants full access.** Both OAuth flows issue the single `droidpod` grant
+  regardless of the requested scope. **Existing tokens gain all 1.0 access on upgrade**,
+  even if previously read-only. Revoke clients you do not trust before upgrading.
+  Every paired client can use all nine tools and both targets. Agents must enforce the
+  user's instructions. Browser tasks are client-bound, but cookies and signed-in sites
+  are shared across clients.
 - **The code never reaches an agent.** It is redacted from every screen tree, DroidPod's own screen cannot be
   screenshotted, tapped or typed into through MCP, and on Android 13+ it is left out of the recents
   thumbnail. A connected agent therefore cannot read the code and hand it to someone else.
 - **Revoke All.** One button (with confirmation) deletes every client registration, access token, refresh
-  token and pending approval, and signs every browser out of the owner pages. Tokens stop working on the
+  token and pending pairing request, ends Take Control and signs out all owner browsers. Tokens stop working on the
   next request.
 - **Pause.** A kill switch in the top card: while paused, `/mcp` answers `503 server_paused`, no new client
   can be approved, no token is issued or refreshed, and the app refuses local commands as a second layer.
   It stays paused across restarts and reboots until you tap **Resume**.
 - **Recent activity.** **Home → Access & Protection → Recent activity** lists which client called which tool
-  when and how it ended, plus pairing, wrong codes, revokes, pauses and script decisions. It never holds an
+  when and how it ended, plus pairing, wrong codes, revokes, pauses and script changes. It never holds an
   argument, screen content, typed text, a notification, an app name, a URL or script code: only a client's
   name and the start of its id, the tool, the outcome, an error code from a fixed list, the duration, and for
   scripts the saved script's name and the number of steps. A client picks its own name; one that holds a link
@@ -57,7 +56,7 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   only on the phone: there is no tool for it, and screen trees leave the list out.
 - **Recents screen.** DroidPod's window is kept out of the app switcher's thumbnails, which a screenshot could
   otherwise capture. On Android 11 and 12 this also blocks your own screenshots of the DroidPod app.
-- **Clipboard.** Clients with control access, including existing ones, can read and replace clipboard text.
+- **Clipboard.** All paired clients, including existing ones, can read and replace clipboard text.
   On Android 10 and later a read briefly moves focus to DroidPod and may dismiss the keyboard.
   Empty or non-text clips return `clipboard_unavailable`. Sensitive clips, Tailscale keys containing `tskey-`, the saved auth key, DroidPod secrets and recognized
   protected notification text return `clipboard_protected`. A clip can outlive its source app. Sensitive
@@ -69,15 +68,10 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
 - **Tailnet Only mode.** If no cloud client needs the phone, take it off the public internet altogether:
   see [Network mode](setup.md#network-mode-public-funnel-or-tailnet-only).
 
-- **Scripts run under the owner's policy.** `run` type-checks the complete TypeScript body before
-  reserving the requested targets or consuming a one-time approval. Each host call checks
-  grants and guards again. The policy (`off`, `saved_only`, `run_approve_save` by default, `full`)
-  is set only on the phone or on the owner pages. A one-time approval binds the client, source,
-  arguments, script name, API version, target and browser task. Approvals, switches and deletes apply only to the
-  version of a script the owner was shown (`script_changed` otherwise). `off` is strict: nothing runs, is
-  saved or deleted, no approval can be requested, and no temporary full access applies; agents can only
-  list and read saved scripts. Temporary full access lasts at most 60 minutes. A policy change that cannot
-  be written to disk is undone. A script stops for good, whatever it catches, on owner stop, request cancellation,
+- **Scripts run with paired access.** Every save and run passes TypeScript preflight.
+  Clients can directly change shared scripts. A deletion on the phone checks the
+  displayed code hash. Each host call checks for revocation and active guards.
+  A script stops for good, whatever it catches, on owner stop, request cancellation,
   an explicit timeout, Pause, Revoke, an `unknown` outcome or any protection refusal,
   including one nested in a step's answer (`screen.error`, `stopped_by`). Script code, arguments and error
   codes a script chose are never written to the log.
@@ -86,30 +80,23 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   the caller set an optional deadline. It imposes no default run duration or input quota. A script
   without an exit condition can keep using CPU and holding the screen until interrupted.
   In **Settings → Scripts**, **Stop all running scripts** cancels current runs across clients.
-  It leaves the policy and other requests alone. An input already sent may still take effect.
-  To prevent new runs as well, switch the script policy to **Off** or pause DroidPod.
+  Other requests can still run. An input already sent may still take effect.
+  To prevent new runs as well, pause DroidPod or revoke the client.
 - **The script engine is contained.** Scripts run in goja, a pure-Go JavaScript engine, with no file,
   network, process or timer access. Source maps are disabled, so a `//# sourceMappingURL=` comment cannot
   make the parser read a file. A value leaving a script (its result, an output, a log line, a phone
   function's options) is converted within fixed limits (depth 16, 4,096 entries, 64 KiB per string,
   256 KiB in all) without running any script code: getters and proxies are skipped. One regular-expression
   search is cut off after 1 second.
-- **Owner approval page.** `/approve/<id>` (one pending script request) is served on the same listener.
-  Signing in takes the pairing code, under the same lockout as pairing; a browser that approves a client
-  with the code is signed in only if the owner ticks *Remember this browser* (off by default; never tick
-  it in a browser on the DroidPod phone itself). The sign-in is a `droidpod_owner` cookie (HttpOnly,
-  SameSite=Strict, and Secure on the Funnel and tailnet listeners) kept for 30 days; the server stores
-  only its hash, and at most 10 sign-ins. Opening `/approve/<id>` never changes anything, not even a
-  sign-in's last use: every decision is a form post that carries a token bound to that sign-in, and the
-  sign-in is checked again together with the change. An approval request expires after 5 minutes.
-  Revoke All and Pause close the approval page; the app offers Revoke All while any owner browser is
-  signed in, and manages policies and saved scripts directly on the phone. Agents cannot open DroidPod's
-  own address on the phone (`protected_ui`).
+- **Owner sessions.** Pairing also signs in the owner only when the owner chooses
+  *Remember this browser*. Never choose it on the DroidPod phone. The server stores
+  only a hash of the HttpOnly, Secure, SameSite=Strict cookie. **Sign out** on
+  `/take` ends the current session only. The same-origin POST rechecks the session.
+  Agents cannot open DroidPod's own address on the phone (`protected_ui`).
 - **[Take Control](setup.md#take-control).** A signed-in owner can explicitly
   take over an unlocked phone or a managed browser task from a separate browser. A remembered owner
   session grants this ability too. Signing in directly on `/take` with a pairing
-  code or passkey starts a 30-day owner session for both Take Control and script
-  approvals. Using it does not extend the expiry. The viewer can see the pairing code, change
+  code or passkey starts a 30-day owner session for Take Control. Using it does not extend the expiry. The viewer can see the pairing code, change
   settings in DroidPod, and use apps and notifications protected from agents.
   Android still enforces the lock screen, capture consent and secure windows.
   Only the active viewer receives private frames. Agent reads, inputs, scripts
@@ -117,7 +104,9 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   explicitly returns control. An invitation or an MCP token cannot grant
   viewer access. Browser input names the viewer session, page, document and sequence number.
   The owner can end a disconnected hold even after process loss. Ending a browser task
-  closes all tabs and keeps the profile locked until explicit authorization or clearing.
+  closes its tabs. Site data remains available to all paired clients until cleared.
+  A script installed earlier on the same page may still observe what the owner types.
+  Use a new tab for passwords and codes. DevTools can access cookies across sites.
   Revoke All also removes registered passkeys on the phone.
 
 **What protects your data on the phone**
@@ -153,7 +142,7 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   revocation, protected-app detection, protected-app list changes, and service restart. Uploaded handles
   (up to 8 MiB per file, 16 MiB per client, 32 MiB total) stay in memory and are cleared on pause,
   client revocation, revoke-all, and service restart. Inline `files` `write` and `get` are capped
-  at 700 KiB; `POST /files` and `GET /files/{id}` require OAuth Bearer with `phone:control`, check pause
+  at 700 KiB; `POST /files` and `GET /files/{id}` require an OAuth bearer token, check pause
   and revocation, validate MIME allowlists plus magic-byte sniffing, never log file IDs/names/contents,
   and travel over the sealed loopback link. Reverse file access never reads arbitrary gallery or
   Download folders: agents can only read their own handles or files in the private Share Inbox
@@ -162,13 +151,13 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
 - **Narrow launch surface.** `phone.openUrl` opens `http(s)` only unless a deep link is explicitly allowed,
   and never `intent:`, `file:` or `content:` URLs.
 - **The lock screen holds.** DroidPod stores no PIN, pattern or password and never enters one, so a phone that
-  asks for a credential stays locked until you open it. A client with control access can open a lock screen
+  asks for a credential stays locked until you open it. A paired client can open a lock screen
   that asks for nothing (set to Swipe, while Extend Unlock holds the phone open, or right after your face or
   fingerprint unlocked it), and can lock the phone.
 
 **Updates**<a id="updates"></a>
 
-DroidPod can replace itself with a newer release, started by you in the app or by a client with control access.
+DroidPod can replace itself with a newer release, started by you in the app or by a paired client.
 
 - **What may be installed.** Only the latest release of this repository, at an address built into the app.
   Nothing a client, a link or another app sends can change the address, the version or the file. Before
@@ -180,7 +169,7 @@ DroidPod can replace itself with a newer release, started by you in the app or b
 - **The permission to install apps.** Android has one switch for all app installs and none for "its own
   updates only". DroidPod uses it for nothing else, and the file stays in its private storage, where no other
   app can replace it. You can switch it off again after an update.
-- **Updates by agents.** On by default for clients with control access; **Settings → Updates** turns it off,
+- **Updates by agents.** On by default for paired clients. **Settings → Updates** turns it off,
   and only there. An agent can also operate Android's own screens for it, the install permission and the
   question before an update: all it can reach that way is the update DroidPod has already checked. Pause,
   Revoke and the switch stop an update a client started, until Android is installing it.

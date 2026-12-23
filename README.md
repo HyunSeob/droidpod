@@ -82,8 +82,7 @@ and a client that supports remote MCP over Streamable HTTP with OAuth.
    **Pair your agent.** Add the phone’s **MCP URL** to your client as a remote connector.
    Review the requested permissions and enter the six-digit code only on the DroidPod
    consent page at the same HTTPS host as the MCP URL. **Never paste the pairing code into chat.**
-5. **Check the connection.** Ask the agent to call `status`. If you granted control,
-   unlock the phone and try the following prompt.
+5. **Check the connection.** Ask the agent to call `status`. Unlock the phone and try the following prompt.
 
 > Open Calculator on my phone, calculate 123 × 456 and read back the result.
 
@@ -139,7 +138,8 @@ and can request a screenshot when it needs visual context.
 
 When a task needs your input, ask the agent for a Take Control link or open
 `/take` on your phone’s DroidPod HTTPS host. Sign in on a personal browser,
-check the requesting client and take over the actual Android screen. You can
+check the client and take over the Android screen or a managed browser task.
+Scripts already running in a tab can watch your input. Open a fresh tab for passwords and codes. You can
 tap, swipe, enter text and explicitly return control. The signed-in owner can
 also operate DroidPod and apps protected from agents. Android’s lock screen
 and capture restrictions still apply. Closing the tab keeps agents blocked.
@@ -147,11 +147,13 @@ and capture restrictions still apply. Closing the tab keeps agents blocked.
 
 ## Security and privacy
 
-- **Use a dedicated phone.** An agent with control access can read messages, operate apps
+- **Use a dedicated phone.** A paired agent can read messages, operate apps
   and send replies. Keep only accounts you are willing to share with the agent on that device.
   Text in apps and notifications can also mislead an agent.
-- **Check the consent page.** Read-only access includes screens and notifications.
-  Control access also allows actions such as tapping, typing and sending messages.
+- **Review existing clients before upgrading.** DroidPod 1.0 grants every paired token
+  all nine tools on both targets, including access to signed-in websites. Existing
+  tokens gain full access on upgrade, even if previously read-only. Revoke any
+  clients you no longer trust before upgrading.
 - **Choose who can connect.** Public Funnel is the default and exposes the endpoint to the
   internet. Tailnet Only limits connections to your tailnet. Both require OAuth for MCP access.
 - **Keep screen on while controlling** is on by default in **Settings**. Each control action can
@@ -188,7 +190,7 @@ and capture restrictions still apply. Closing the tab keeps agents blocked.
   device and keep the on-screen **Pause** as a fallback.
 - **Webhooks are optional.** Enabling one sends notification content to the destination you configure.
 - **Updates come from GitHub Releases.** DroidPod checks for a new version once a day and installs it
-  from the app, or when an agent with control access asks for it. It accepts only a newer DroidPod
+  from the app, or when a paired agent asks for it. It accepts only a newer DroidPod
   signed with the same key. Both the check and updates by agents can be switched off in **Settings → Updates**.
 
 ## Documentation
@@ -198,7 +200,7 @@ and capture restrictions still apply. Closing the tab keeps agents blocked.
 | [Setup and troubleshooting](docs/setup.md) | Permissions, Tailscale policy, client setup, Device Flow and updates |
 | [MCP tools](docs/tools.md) | All nine tools, selectors, list reading, scripts, screen trees, action results and safety checks |
 | [Notification webhook](docs/webhook.md) | App filters, payloads and signature verification |
-| [Security and privacy](docs/security.md) | OAuth scopes, pairing, token lifetime and data protection |
+| [Security and privacy](docs/security.md) | OAuth pairing, token lifetime and data protection |
 | [Development](docs/development.md) | Architecture, tests, APK builds, signing and releases |
 | [Agent setup guide](docs/agent-setup.md) | Walk a user through pairing and verify the connection |
 | [DroidPod skill](SKILL.md) | Operate a connected phone, verify results and recover from errors |

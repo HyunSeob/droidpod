@@ -2148,8 +2148,9 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             int message = done;
             try {
+                String task = endsTask ? BrowserRpc.taskId(this) : "";
                 change.run(SystemClock.uptimeMillis() + 10_000);
-                if (endsTask) ControlClient.browserEnded();
+                if (endsTask) ControlClient.browserEnded(task);
             } catch (BridgeException e) {
                 Log.w(TAG, "The browser could not be changed: " + e.code);
                 message = R.string.toast_browser_failed;

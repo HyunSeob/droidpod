@@ -113,6 +113,21 @@ public class BrowserRpcTest {
     }
 
     @Test
+    public void browserKeysAndNavigation() throws Exception {
+        FakeTab tab = open();
+        ok(agent("browser_type", "{'task_id':'$T','page':'p1','target':{'css':'textbox'},'text':'날씨','submit':true}"));
+        assertEquals("press ENTER", tab.done.get(tab.done.size() - 1));
+        assertEquals("sent", ok(agent("browser_press",
+                "{'task_id':'$T','page':'p1','key':'ArrowDown'}")).getString("outcome"));
+        assertEquals("press DOWN", tab.done.get(tab.done.size() - 1));
+        refused(agent("browser_press", "{'task_id':'$T','page':'p1','key':'enter'}"), "invalid_args");
+        refused(agent("browser_type", "{'task_id':'$T','page':'p1','text':'x','submit':null}"), "invalid_args");
+        JSONObject location = ok(agent("browser_goto", "{'task_id':'$T','page':'p1','url':'https://a.example/'}"));
+        assertEquals("https://a.example/", location.getString("url"));
+        assertTrue(location.has("title"));
+    }
+
+    @Test
     public void whatAnAgentIsAnswered() throws Exception {
         same("{'ok':true,'available':true,'busy':false,'state':'idle'}",
                 agent("browser_status", "{}"));
@@ -121,7 +136,7 @@ public class BrowserRpcTest {
         same("{'ok':true,'available':true,'busy':false,'state':'ready'," + ready + "}",
                 agent("browser_status", "{}"));
         same("{'ok':true,'page':'p1','nodes':[{'role':'heading','name':'Title'},{'role':'button','name':'Buy','ref':'@1'},"
-                        + "{'role':'textbox','name':'Search','ref':'@2'}],'truncated':false," + ready + "}",
+                        + "{'role':'textbox','name':'Search','ref':'@2'}],'truncated':false,'url':'" + URL + "','title':''," + ready + "}",
                 agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"));
         same("{'ok':true,'popups':[]," + ready + ",'outcome':'sent'}",
                 agent("browser_click", "{'task_id':'$T','page':'p1','target':'@1'}"));
@@ -727,6 +742,8 @@ public class BrowserRpcTest {
         assertTrue(tab.closed);
         refused(agent("browser_tabs", "{'task_id':'$T'}"), "task_not_found");
         BrowserRpc.clearProfile(ctx, SystemClock.uptimeMillis() + 5_000);
+        refused(agent("browser_open", "{'url':'https://a.example/'}"), "task_not_found");
+        newProcess();
         tab = open();
         try {
             ControlClient.revokeAll(ctx);

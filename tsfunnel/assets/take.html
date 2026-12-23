@@ -40,6 +40,7 @@
       <p>{{.T "take_pc"}}</p>
       <button id="register">{{.T "take_register"}}</button>
     </details>
+    <button id="signout">{{.T "take_signout"}}</button>
   </div>
   <button id="retry" hidden>{{.T "take_again"}}</button>
   <a id="direct" href="/take" hidden>{{.T "take_direct"}}</a>
@@ -55,10 +56,11 @@
       <button id="webBack">{{.T "take_back"}}</button>
       <button id="reload">{{.T "take_browser_reload"}}</button>
       <select id="tabs" aria-label="{{.T "take_browser_tabs"}}"></select>
+      <button id="closeTab" aria-label="{{.T "take_browser_close"}}" title="{{.T "take_browser_close"}}">×</button>
       <button id="newTab">{{.T "take_browser_open"}}</button>
     </div>
     <form id="openTab" hidden autocomplete="off">
-      <input type="url" required id="address" inputmode="url" placeholder="https://" aria-label="{{.T "take_browser_address"}}">
+      <input type="text" required id="address" autocapitalize="none" spellcheck="false" inputmode="url" placeholder="https://" aria-label="{{.T "take_browser_address"}}">
       <button type="submit">{{.T "take_browser_open"}}</button>
     </form>
   </div>

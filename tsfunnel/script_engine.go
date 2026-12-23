@@ -101,11 +101,12 @@ func scriptLogCode(code string) string {
 }
 
 type scriptOptions struct {
-	Task       *browserRun
-	Admission  func() bool
-	Timeout    time.Duration
-	Caller     rpcCaller
-	LeaseTTLMs int64
+	Task         *browserRun
+	Admission    func() bool
+	Timeout      time.Duration
+	Caller       rpcCaller
+	LeaseTTLMs   int64
+	AcquirePhone func() (int64, bool)
 	// Checked programs have already passed preflight. Browser bindings,
 	// like the phone methods, are installed afresh in this run's VM.
 	Checked *checkedScript
@@ -164,8 +165,8 @@ type scriptRun struct {
 	// the script runs so the script cannot replace it.
 	gopd goja.Callable
 	// jsonParse is the built-in JSON.parse, taken at the same time.
-	jsonParse       goja.Callable
-	objectPrototype *goja.Object
+	jsonParse                       goja.Callable
+	objectPrototype, arrayPrototype *goja.Object
 
 	mu    sync.Mutex
 	abort *scriptAbort
@@ -439,7 +440,14 @@ func (s *scriptRun) finish(val goja.Value, ab *scriptAbort) map[string]any {
 	} else {
 		out["error_code"] = ab.Code
 		if s.opts.Task != nil && (strings.HasPrefix(ab.Call, "page.") || strings.HasPrefix(ab.Call, "browser.")) {
-			out["hint"] = "Inspect status and browser.tabs(), then take a fresh page snapshot. Never repeat an uncertain input."
+			switch ab.Code {
+			case "sensitive_field", "busy":
+				out["hint"] = hintFor(ab.Code, nil)
+			case "unsupported":
+				out["hint"] = "For captures use the screenshot MCP tool. For viewport changes use page.resize. Check help for supported methods."
+			default:
+				out["hint"] = "Inspect status and browser.tabs(), then take a fresh page snapshot. Never repeat an uncertain input."
+			}
 		} else if ab.failure != nil && ab.failure.hint != "" && ab.Code == "no_focused_field" {
 			out["hint"] = ab.failure.hint
 		} else if s.outcome() == outcomeSent && ab.Code == "invalid_args" {
@@ -610,6 +618,7 @@ type exporter struct {
 	entries             int
 	bytes               int
 	stack               map[*goja.Object]bool
+	jsonParams          bool
 	rejectUndefinedKeys map[string]bool
 }
 
@@ -652,6 +661,9 @@ func (e *exporter) spend(n int) error {
 
 func (e *exporter) value(v goja.Value, depth int) (any, error) {
 	if v == nil || goja.IsUndefined(v) {
+		if e.jsonParams {
+			return nil, errOptionObject
+		}
 		return exportOmit{}, nil
 	}
 	if goja.IsNull(v) {
@@ -666,6 +678,9 @@ func (e *exporter) value(v goja.Value, depth int) (any, error) {
 			return x, e.spend(20)
 		case float64:
 			if math.IsNaN(x) || math.IsInf(x, 0) {
+				if e.jsonParams {
+					return nil, errOptionObject
+				}
 				return nil, e.spend(4)
 			}
 			return x, e.spend(24)
@@ -681,6 +696,9 @@ func (e *exporter) value(v goja.Value, depth int) (any, error) {
 			str := x.String()
 			return str, e.spend(len(str) + 2)
 		}
+		if e.jsonParams {
+			return nil, errOptionObject
+		}
 		return exportOmit{}, nil // a symbol
 	}
 	if depth >= maxExportDepth || e.stack[obj] {
@@ -689,7 +707,11 @@ func (e *exporter) value(v goja.Value, depth int) (any, error) {
 	// When exporting options, never convert a Map, typed array or other
 	// exotic object into an empty set of options. Check proxies before
 	// inspecting the prototype. Leave result and log conversion unchanged.
-	if e.rejectUndefinedKeys != nil {
+	if e.jsonParams && obj.ExportType() != proxyExportType && obj.ClassName() == "Array" {
+		if depth == 0 || obj.Prototype() != e.s.arrayPrototype {
+			return nil, errOptionObject
+		}
+	} else if e.rejectUndefinedKeys != nil {
 		if obj.ExportType() != reflect.TypeOf(map[string]any{}) || obj.ClassName() != "Object" {
 			return nil, errOptionObject
 		}
@@ -735,6 +757,9 @@ func (e *exporter) array(obj *goja.Object, depth int) (any, error) {
 	if n < 0 || n > int64(e.entries) {
 		return nil, errExportTooLarge
 	}
+	if e.jsonParams && (len(obj.GetOwnPropertyNames()) != int(n)+1 || len(obj.Symbols()) != 0) {
+		return nil, errOptionObject
+	}
 	e.entries -= int(n)
 	if err := e.spend(2 + int(n)); err != nil {
 		return nil, err
@@ -743,6 +768,9 @@ func (e *exporter) array(obj *goja.Object, depth int) (any, error) {
 	for i := int64(0); i < n; i++ {
 		v, ok := e.prop(obj, strconv.FormatInt(i, 10))
 		if !ok {
+			if e.jsonParams {
+				return nil, errOptionObject
+			}
 			out = append(out, nil)
 			continue
 		}
@@ -855,6 +883,7 @@ func (s *scriptRun) exportJSON(v goja.Value, maxBytes int) (any, error) {
 func (s *scriptRun) install() error {
 	vm := s.vm
 	s.objectPrototype = vm.NewObject().Prototype()
+	s.arrayPrototype = vm.NewArray().Prototype()
 	if gopd, ok := goja.AssertFunction(vm.Get("Object").ToObject(vm).Get("getOwnPropertyDescriptor")); ok {
 		s.gopd = gopd
 	} else {
@@ -939,6 +968,9 @@ func (s *scriptRun) phoneBinding(o operation) func(goja.FunctionCall) goja.Value
 			return s.output(c)
 		}
 		maxArgs := 1
+		if name == "back" {
+			maxArgs = 0
+		}
 		if o.key != "" && name != "apps" {
 			maxArgs = 2
 		}
@@ -947,7 +979,9 @@ func (s *scriptRun) phoneBinding(o operation) func(goja.FunctionCall) goja.Value
 		}
 		v := c.Argument(0)
 		var p map[string]any
-		if o.key == "" {
+		if name == "back" {
+			p = map[string]any{"action": "back"}
+		} else if o.key == "" {
 			p = s.objArg(name, o.control, v)
 		} else if o.key == "scale" && goja.IsNumber(v) {
 			p = map[string]any{o.key: v.ToFloat()}
@@ -1284,6 +1318,18 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 	if !s.preflight(name) {
 		return nil
 	}
+	if !strings.HasPrefix(action, "browser_") && s.opts.AcquirePhone != nil {
+		hold, ok := s.opts.AcquirePhone()
+		if !ok {
+			s.stop("busy", "Another client has the phone. Check status.", name)
+			return nil
+		}
+		s.opts.LeaseTTLMs = hold
+		s.opts.AcquirePhone = nil
+		if !s.preflight(name) {
+			return nil
+		}
+	}
 	ttl := s.opts.LeaseTTLMs
 	if strings.HasPrefix(action, "browser_") {
 		ttl = 0
@@ -1350,6 +1396,9 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		return nil
 	}
 	outcome, _ := m["outcome"].(string)
+	if action == "scroll" && m["error_code"] == "reached_end" && outcome == "" {
+		outcome = outcomeNotSent
+	}
 	if strings.HasPrefix(action, "browser_") {
 		if m["owner_control"] == true || m["error_code"] == "owner_control" {
 			m["error_code"], m["error"] = "owner_control", "The owner has control."
@@ -1365,9 +1414,11 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 			switch {
 			case outcome == outcomeUnknown || outcome == outcomeSent:
 				// Never downgrade an explicit delivery or uncertainty.
+			case code == "navigation_failed":
+				outcome = outcomeSent
 			case code != "" && browserRefusal(code):
 				outcome = outcomeNotSent
-			case code == "" && outcome == "" && m["ok"] == true && action != "browser_click" && action != "browser_type" && action != "browser_scroll":
+			case code == "" && outcome == "" && m["ok"] == true && action != "browser_click" && action != "browser_type" && action != "browser_scroll" && action != "browser_press" && action != "browser_cdp" && action != "browser_evaluate":
 				outcome = outcomeSent
 			default:
 				outcome = outcomeUnknown
@@ -1467,7 +1518,9 @@ func (s *scriptRun) throw(call, code, outcome, msg string, result map[string]any
 		_ = obj.Set("outcome", outcome)
 	}
 	f := &scriptFailure{err: obj, code: code}
-	if code == "no_focused_field" {
+	if code == "unsupported" && call == "page.cdp" {
+		f.hint = "Use the screenshot MCP tool for captures and page.resize for viewport changes."
+	} else if code == "no_focused_field" {
 		f.hint, _ = result["hint"].(string)
 	}
 	if f.hint != "" {

@@ -17,6 +17,7 @@ func browserError(code string) *phoneError {
 	msg := map[string]string{
 		"busy":                "Another browser task is active. Wait for it to finish.",
 		"browser_unavailable": "Managed browser unavailable on this phone.",
+		"sensitive_field":     "Call request_control and let the owner enter sensitive information.",
 		"snapshot_required":   "Take a new snapshot of the returned page before input.",
 		"task_not_found":      "This browser task is gone. Inspect status before starting another.",
 		"task_lost":           "No such live browser task. Inspect status before starting another.",
@@ -121,8 +122,6 @@ func browserIssue(st map[string]any) *phoneError {
 		return browserError("busy")
 	case st["state"] == "waiting_for_owner":
 		return browserError("waiting_for_owner")
-	case st["state"] == "owner_tabs":
-		return browserError("busy")
 	}
 	return nil
 }
@@ -140,7 +139,7 @@ func (a *App) reconcileBrowser(ctx context.Context, c rpcCaller) {
 		return
 	}
 	st, pe := a.browserCall(ctx, c, "browser_status", nil)
-	if pe != nil || st["state"] != "idle" || st["task"] != nil || st["take_blocked"] == true {
+	if pe != nil || (st["state"] != "idle" && st["state"] != "owner_tabs") || st["task"] != nil || st["take_blocked"] == true {
 		return
 	}
 	b.mu.Lock()

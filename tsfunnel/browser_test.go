@@ -33,10 +33,10 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 		"snapshot": "task_id page", "find": "task_id page target", "read_field": "task_id page target",
 		"click": "task_id page target", "type": "task_id page target text", "scroll": "task_id page direction target",
 		"wait": "task_id page target state timeout_ms", "screenshot": "task_id page format", "release": "task_id",
-		"invite": "task_id page", "owner_status": "", "owner_invite": "page", "invite_end": "", "owner_begin": "session page",
+		"invite": "task_id page", "owner_status": "", "owner_invite": "page", "invite_end": "", "owner_begin": "session page task_id prepare_token",
 		"owner_frame": "session after wait_ms", "owner_input": "session page document seq kind phase pointer x y dx dy key text",
-		"owner_tab": "session page op mode url", "owner_disconnect": "session", "owner_return": "session page",
-		"owner_end": "session allow_reuse", "revoke": "client_id", "clear_profile": "", "authorize": "client_id",
+		"owner_tab": "session page op mode url", "owner_disconnect": "session takeover", "owner_return": "session page takeover",
+		"owner_end": "session allow_reuse takeover", "revoke": "client_id", "clear_profile": "", "authorize": "client_id",
 	}[action]
 	if !ok {
 		t.Errorf("unknown browser action %s", action)
@@ -344,7 +344,7 @@ func TestBrowserHoldRecovery(t *testing.T) {
 			b.mu.Lock()
 			defer b.mu.Unlock()
 			for i, action := range b.actions {
-				if action == "browser_owner_end" && b.params[i]["session"] != nil {
+				if action == "browser_owner_end" && (b.params[i]["session"] != nil || b.params[i]["takeover"] != nil) {
 					t.Fatal("unexpected viewer")
 				}
 			}
@@ -592,7 +592,7 @@ func TestBrowserActivityCodes(t *testing.T) {
  profile_locked profile_in_use busy tab_limit task_not_found task_lost page_not_found owner_tab stale_ref ambiguous_selector no_match snapshot_required
  page_crashed page_closed waiting_for_owner owner_control stale_input no_agent node_disabled not_editable not_visible obscured sensitive_field no_history
  unsupported update_running navigation_failed navigation_timeout page_changed page_too_large wait_timeout screenshot_failed browser_failed deadline_exceeded
- request_cancelled storage_error internal_error`) {
+ request_cancelled storage_error internal_error disabled_by_owner android_version engine_failed`) {
 		if !activityCodes[code] {
 			t.Error(code)
 		}
@@ -837,5 +837,122 @@ func TestSaveCannotProbeHiddenScriptNames(t *testing.T) {
 				t.Fatal(out)
 			}
 		}
+	}
+}
+
+func TestBrowserConfirmationAndTurn(t *testing.T) {
+	for _, source := range []string{"agent", "owner"} {
+		t.Run(source, func(t *testing.T) {
+			a, b, f := browserApp(t)
+			task := startWeb(t, a, webCaller)
+			token := "first"
+			turn := uint64(1<<53 + 1) // Do not round-trip a Java long through float64.
+			f.hook = func(req bridgeRequest) any {
+				switch req.Action {
+				case "browser_owner_status", "browser_owner_invite", "browser_owner_begin":
+					out := map[string]any{"ok": true, "available": true, "client_id": f.profile, "task_id": task,
+						"state": f.state, "page": f.page, "origin": testOrigin, "tabs": f.tabs, "prepare_token": token}
+					if req.Action == "browser_owner_begin" {
+						if req.Params["task_id"] != task || req.Params["prepare_token"] != token {
+							t.Error("begin did not name the confirmed task and token")
+						}
+						out["state"], out["locked"], out["takeover"] = "owner_active", true, turn
+					}
+					return out
+				case "browser_owner_disconnect", "browser_owner_return", "browser_owner_end":
+					if req.Params["takeover"] != float64(turn) || req.Params["session"] == nil {
+						t.Error("missing or stale turn")
+					}
+				}
+				return nil
+			}
+			var key string
+			if source == "owner" {
+				key = takeDo(t, a, "browser", takeMessage{}, "").(map[string]string)["request"]
+			} else {
+				key = browserLink(t, a, task)
+				info := takeDo(t, a, "status", takeMessage{Request: key}, "").(map[string]any)
+				if info["prepare_token"] != nil {
+					t.Error("confirmation token exposed")
+				}
+			}
+			claim := takeDo(t, a, "claim", takeMessage{Request: key, Origin: testOrigin}, "").(map[string]string)
+			if a.take.bound.takeover != turn || claim["takeover"] != "" {
+				t.Fatal("turn was rounded or exposed")
+			}
+			takeDo(t, a, "disconnect", takeMessage{Session: claim["session"]}, "")
+			token, turn = "second", turn+1
+			view := browserClaim(t, a, key)
+			if source == "owner" {
+				takeDo(t, a, "end", view, "")
+			} else {
+				takeDo(t, a, "release", view, "")
+			}
+			if b.count("browser_owner_begin") != 2 || b.count("browser_owner_disconnect") != 1 || a.take.blocked() {
+				t.Fatal(b.list())
+			}
+		})
+	}
+}
+
+func TestBrowserStaleConfirmation(t *testing.T) {
+	for _, code := range []string{"task_not_found", "stale_input"} {
+		for _, reconnect := range []bool{false, true} {
+			a, b, f := browserApp(t)
+			key := browserLink(t, a, startWeb(t, a, webCaller))
+			if reconnect {
+				takeDo(t, a, "disconnect", browserClaim(t, a, key), "")
+			}
+			f.fail["owner_begin"] = code
+			takeDo(t, a, "claim", takeMessage{Request: key, Origin: testOrigin}, code)
+			if a.take.blocked() != reconnect || a.take.viewer != "" || b.count("browser_owner_end")+b.count("browser_invite_end") != 0 {
+				t.Fatal(code, reconnect, b.list())
+			}
+		}
+	}
+}
+
+func TestBrowserDisabledByOwner(t *testing.T) {
+	a, b, f := browserApp(t)
+	f.hook = func(req bridgeRequest) any {
+		if req.Action == "browser_status" {
+			return map[string]any{"ok": true, "available": false, "reason": "disabled_by_owner", "state": "idle"}
+		}
+		return nil
+	}
+	st := a.browserStatus(t.Context(), webCaller)
+	if st["available"] != false || st["reason"] != "disabled_by_owner" || st["error_code"] != "browser_unavailable" || !strings.Contains(optString(st, "hint"), "owner") {
+		t.Fatal(st)
+	}
+	out := checkedRun(t, a, webCaller, "browser", "", `browser.open("https://example.org")`)
+	if out["error_code"] != "browser_unavailable" || b.count("browser_open") != 0 {
+		t.Fatal(out, b.list())
+	}
+}
+
+func TestBrowserRecoveryConfirmsTaskWithoutRestoringClient(t *testing.T) {
+	a, b, f := browserApp(t)
+	task := startWeb(t, a, webCaller)
+	key := browserLink(t, a, task)
+	takeDo(t, a, "disconnect", browserClaim(t, a, key), "")
+	a = newApp(filepath.Dir(a.statePath), a.localRPCURL, "secret")
+	a.publicBase = "https://phone.example.com"
+	f.hook = func(req bridgeRequest) any {
+		switch req.Action {
+		case "browser_owner_status":
+			return map[string]any{"ok": true, "client_id": f.profile, "task_id": task, "state": f.state,
+				"page": f.page, "origin": testOrigin, "prepare_token": "recovery"}
+		case "browser_owner_begin":
+			if req.Params["task_id"] != task || req.Params["prepare_token"] != "recovery" {
+				t.Error("recovery lost the displayed task or confirmation")
+			}
+		}
+		return nil
+	}
+	view := browserClaim(t, a, "")
+	takeDo(t, a, "release", view, "no_agent")
+	takeDo(t, a, "end", view, "")
+	if b.count("browser_owner_return") != 0 || a.take.blocked() {
+		t.Fatal(b.list())
 	}
 }

@@ -30,6 +30,12 @@ final class SafeUrlsTest {
             "content://me.hyunseob.droidpod/x",
         };
         for (String u : bad) Check.that(!SafeUrls.isTailscale(u), "must be refused: " + u);
+        Check.eq("TS_LOGIN_URL=[url]", SafeUrls.forLog("TS_LOGIN_URL=https://login.tailscale.com/a/1"),
+                "a sign-in event must not put the link in logcat");
+        Check.eq("[tsnet] go to: [url] or [url]", SafeUrls.forLog(
+                "[tsnet] go to: https://login.tailscale.com/a/1 or HTTP://example.org/?secret=1"),
+                "tsnet can repeat addresses in untagged output");
+        Check.eq("MODE=tailnet", SafeUrls.forLog("MODE=tailnet"), "keep ordinary diagnostics");
         Check.eq("", SafeUrls.tailscaleOrEmpty("https://evil.example/"), "tailscaleOrEmpty drops other links");
 
         String own = "https://droidpod.tail1234.ts.net/mcp";

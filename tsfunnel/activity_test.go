@@ -645,11 +645,16 @@ func TestActivityIsNotReachableRemotely(t *testing.T) {
 // Every code the app can answer with has to be in activityCodes, or the owner
 // sees "other" instead of the reason.
 func TestActivityKnowsTheAppsErrorCodes(t *testing.T) {
-	files, _ := filepath.Glob(filepath.Join("..", "android-app", "src", "me", "hyunseob", "droidpod", "*.java"))
-	if len(files) == 0 {
-		t.Fatal("no app sources found")
+	root := filepath.Join("..", "android-app", "src", "me", "hyunseob", "droidpod")
+	var files []string
+	for _, dir := range []string{root, filepath.Join(root, "browser")} {
+		sources, err := filepath.Glob(filepath.Join(dir, "*.java"))
+		if err != nil || len(sources) == 0 {
+			t.Fatalf("no app sources in %s: %v", dir, err)
+		}
+		files = append(files, sources...)
 	}
-	pattern := regexp.MustCompile(`BridgeException\s*\.\s*(?:notSent|unknown|failed|guarded)\(\s*"([a-z_]+)"`)
+	pattern := regexp.MustCompile(`(?:Bridge|Browser)Exception\s*\.\s*(?:notSent|unknown|failed|guarded)\(\s*"([a-z_]+)"`)
 	seen := 0
 	for _, f := range files {
 		src, err := os.ReadFile(f)

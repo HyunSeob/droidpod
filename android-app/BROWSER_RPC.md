@@ -6,7 +6,9 @@ deadline_ms, caller_id}` to `127.0.0.1:18787`). `BrowserRpc.java` reads and
 answers them, `browser/BrowserSessionManager.java` holds the rules, and
 `browser/ManagedBrowserEngine.java` is all that is known about the engine.
 
-No MCP tool, script function or owner page calls them yet.
+The `run` tool uses these actions for browser scripts. The browser targets of
+`status`, `screenshot`, `request_control` and `release` use the same bridge.
+The owner takes control on `/take`.
 
 ## Who calls
 
@@ -215,12 +217,14 @@ refused with `owner_control`.
 - Hosts, in every one of these places: never DroidPod's own (`protected_ui`),
   nor loopback, link-local or unspecified addresses (`blocked_address`). They are
   compared after percent-decoding and IDNA mapping, as a browser does it, and
-  `phone_open_url` uses the same code. Private networks (`192.168.x.x`) are
+  `phone.openUrl` uses the same code. Private networks (`192.168.x.x`) are
   allowed. A name that resolves to a blocked address is not recognized; the
   local links are sealed for that reason.
 - Logs hold the action's name, the class of an exception, how many tabs were
   closed on the phone, and the way a page's process ended: never an address, a
-  page's content or an input.
+  page's content or an input. Cefrium 0.23 logs addresses passed to
+  `loadUrl`, so only the initial `about:blank` goes through it. Real addresses
+  go through `Page.navigate` with the same navigation and request checks.
 
 ## Known limits
 

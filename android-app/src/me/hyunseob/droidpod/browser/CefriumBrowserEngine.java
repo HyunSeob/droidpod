@@ -40,6 +40,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 /**
  * The managed browser on Cefrium, which is Chromium in this app's own process
@@ -345,6 +347,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         // What became of the last load, under `load`.
         private final Object load = new Object();
+        private long navigation;
         private boolean began;
         private boolean loading;
         private boolean moved;
@@ -418,13 +421,50 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override
         public void load(String target, Op op) throws BrowserException {
-            navigate(op, () -> browser.loadUrl(target), false);
+            // Cefrium 0.23 logs the address in both native browser creation and
+            // loadUrl. Create the renderer with a constant, then send the real
+            // address through Chromium's page protocol. The navigation client
+            // and resource interceptor still check each request and redirect.
+            boolean first = url.isEmpty();
+            if (first) navigate(op, () -> browser.loadUrl("about:blank"), false);
+            String params = "{\"url\":" + JSONObject.quote(target) + "}";
+            navigate(op, () -> {
+                long current = navigation;
+                browser.executeDevToolsMethod("Page.navigate", params, (ok, json) -> {
+                    if (ok && navigationAccepted(json)) return;
+                    synchronized (load) {
+                        if (current != navigation) return;
+                        if (error == 0) error = -2; // Chromium ERR_FAILED. Never repeat errorText.
+                        began = true;
+                        loading = false;
+                        load.notifyAll();
+                    }
+                });
+            }, false);
+            // The blank page belongs to the engine. Back on a new tab must
+            // still report no_history. Leave later navigations alone.
+            if (first && use(op, () -> {
+                List<CefriumBrowser.NavigationEntry> entries = browser.getNavigationEntries();
+                return entries.size() == 2 && "about:blank".equals(entries.get(0).url);
+            })) new Visit().call("Page.resetNavigationHistory", "{}", false, op);
+        }
+
+        private boolean navigationAccepted(String json) {
+            if (json == null) return false;
+            try {
+                JSONObject reply = new JSONObject(json);
+                return !reply.has("errorText") && reply.has("frameId");
+            } catch (JSONException invalid) {
+                return false;
+            }
         }
 
         @Override
         public void back(Op op) throws BrowserException {
             navigate(op, () -> {
-                if (!browser.canGoBack()) {
+                // canGoBack can still describe the tab before its history was reset.
+                List<CefriumBrowser.NavigationEntry> entries = browser.getNavigationEntries();
+                if (entries.isEmpty() || entries.get(0).current || !browser.canGoBack()) {
                     throw BrowserException.notSent("no_history", "There is no page to go back to.");
                 }
                 browser.goBack();
@@ -440,6 +480,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private void navigate(Op op, Check step, boolean quiet) throws BrowserException {
             use(op, () -> {
                 synchronized (load) {
+                    navigation++;
                     began = false;
                     moved = false;
                     error = 0;

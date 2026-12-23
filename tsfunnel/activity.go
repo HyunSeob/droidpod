@@ -148,6 +148,7 @@ var legacyActivityTools = map[string]bool{
 var activityCodes = func() map[string]bool {
 	m := map[string]bool{}
 	for _, c := range []string{
+		"disabled_by_owner", "android_version", "engine_failed",
 		"task_not_found", "profile_locked", "profile_in_use", "browser_not_authorized", "page_crashed", "page_not_found", "snapshot_required", "sensitive_field", "blocked_address", "waiting_for_owner", "no_agent", "no_history", "navigation_failed", "navigation_timeout", "page_changed", "page_too_large", "browser_failed",
 		"type_error", "legacy_script", "legacy_tool", "task_lost", "owner_tab", "page_closed", "stale_ref", "tab_limit", "browser_unavailable", "accessibility_disabled", "action_timeout", "ambiguous_app", "ambiguous_selector", "app_not_found",
 		"append_unsupported", "approval_denied", "approval_pending", "bad_request", "blocked_app",

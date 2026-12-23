@@ -158,10 +158,10 @@ final class TsSupervisor {
                             // so only tagged lines can change any state.
                             if (line.startsWith(EVENT_PREFIX)) {
                                 String event = line.substring(EVENT_PREFIX.length());
-                                Log.i(TAG, "[tsfunnel] " + event);
+                                Log.i(TAG, "[tsfunnel] " + SafeUrls.forLog(event));
                                 svc.handleTsEvent(event);
                             } else {
-                                Log.i(TAG, "[tsfunnel] " + line);
+                                Log.i(TAG, "[tsfunnel] " + SafeUrls.forLog(line));
                             }
                         }
                     }

@@ -13,6 +13,11 @@ final class SafeUrls {
     private SafeUrls() {
     }
 
+    /** tsnet prints the sign-in link both in its log and in an event for the UI. */
+    static String forLog(String line) {
+        return line.contains("://") ? line.replaceAll("(?i)https?://\\S+", "[url]") : line;
+    }
+
     /** An https link on tailscale.com or one of its subdomains, with no user info or port. */
     static boolean isTailscale(String url) {
         if (url == null || url.isEmpty() || url.length() > 2048) return false;

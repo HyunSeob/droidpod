@@ -205,7 +205,7 @@ func (a *App) prepareBrowser(ctx context.Context, owner string) (any, string) {
 			a.mu.Unlock()
 			c = rpcCaller{ClientID: profile, ClientName: name}
 		}
-		req := takeRequest{client: c, profile: profile, task: id, page: page, browser: true, generation: a.authGen.Load(), expiry: a.now().Add(takeRequestTTL)}
+		req := takeRequest{client: c, profile: profile, task: id, prepare: optString(st, "prepare_token"), page: page, browser: true, generation: a.authGen.Load(), expiry: a.now().Add(takeRequestTTL)}
 		if state == "owner_tabs" {
 			req.origin = ownerPageOrigin(st, page)
 		}
@@ -242,7 +242,7 @@ func (a *App) prepareBrowser(ctx context.Context, owner string) (any, string) {
 	return map[string]string{"request": key}, ""
 }
 
-func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[string]any, req takeRequest) (any, string) {
+func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[string]any, req takeRequest, key string, generation uint64) (any, string) {
 	st, pe := a.browserCall(ctx, rpcCaller{}, "browser_owner_status", nil)
 	if a.asOwner(owner, func() error { return nil }) != nil {
 		return nil, "unauthorized"
@@ -257,8 +257,39 @@ func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[stri
 		}
 		return nil, pe.Code
 	}
-	if info["state"] == "pending" && (req.task != optString(st, "task_id") || req.profile != optString(st, "client_id")) {
-		return nil, "request_expired"
+	// Keep the confirmation on the server. A late status reply must
+	// never overwrite the preparation for a later turn.
+	if req.browser && (req.task != optString(st, "task_id") || req.profile != optString(st, "client_id")) {
+		if info["state"] == "pending" {
+			return nil, "request_expired"
+		}
+		info["lost"] = true
+		return info, ""
+	}
+	if token := optString(st, "prepare_token"); token != "" {
+		t := &a.take
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if generation != t.generation || t.viewer != "" {
+			return nil, "disconnected"
+		}
+		if info["state"] == "pending" {
+			p, ok := t.pending[key]
+			if !ok || t.blocked() {
+				return nil, "request_expired"
+			}
+			p.prepare = token
+			t.pending[key] = p
+		} else if t.blocked() {
+			// A restart preserves the barrier but no return address.
+			// Bind recovery to the displayed task without restoring a client.
+			if !t.bound.browser {
+				t.bound.browser = true
+				t.bound.task = optString(st, "task_id")
+				t.bound.profile = optString(st, "client_id")
+			}
+			t.bound.prepare = token
+		}
 	}
 	page := optString(st, "page")
 	if page == "" {
@@ -273,10 +304,21 @@ func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[stri
 	return info, ""
 }
 
-func (a *App) disconnectBrowser(session string) {
+func viewerArgs(session string, takeover uint64) map[string]any {
+	p := map[string]any{}
+	if session != "" {
+		p["session"] = session
+		if takeover != 0 {
+			p["takeover"] = takeover
+		}
+	}
+	return p
+}
+
+func (a *App) disconnectBrowser(session string, takeover uint64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	a.browserCall(ctx, rpcCaller{}, "browser_owner_disconnect", map[string]any{"session": session})
+	a.browserCall(ctx, rpcCaller{}, "browser_owner_disconnect", viewerArgs(session, takeover))
 }
 
 func browserInput(m takeMessage) (map[string]any, string) {
@@ -309,11 +351,18 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 	switch op {
 	case "claim":
 		action = "begin"
+		if bound.task != "" {
+			args["task_id"] = bound.task
+		}
+		if bound.prepare != "" {
+			args["prepare_token"] = bound.prepare
+		}
 		if bound.page != "" {
 			args["page"] = bound.page
 		}
 	case "release":
 		action = "return"
+		args = viewerArgs(m.Session, bound.takeover)
 		if bound.task == "" || bound.client.ClientID == "" {
 			return nil, "no_agent"
 		}
@@ -323,9 +372,7 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 		args["page"] = m.Page
 	case "end":
 		action = "end"
-		if m.Session == "" {
-			delete(args, "session")
-		}
+		args = viewerArgs(m.Session, bound.takeover)
 		args["allow_reuse"] = false
 	case "frame":
 		action = "frame"
@@ -368,13 +415,14 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 	}
 	var result struct {
 		takeFrame
-		OK      bool   `json:"ok"`
-		Code    string `json:"error_code"`
-		Outcome string `json:"outcome"`
-		Client  string `json:"client_id"`
-		Task    string `json:"task_id"`
-		State   string `json:"state"`
-		Locked  *bool  `json:"locked"`
+		OK       bool   `json:"ok"`
+		Code     string `json:"error_code"`
+		Outcome  string `json:"outcome"`
+		Client   string `json:"client_id"`
+		Task     string `json:"task_id"`
+		State    string `json:"state"`
+		Locked   *bool  `json:"locked"`
+		Takeover uint64 `json:"takeover"`
 	}
 	if json.Unmarshal(raw, &result) != nil {
 		return nil, "unknown"
@@ -407,14 +455,15 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 		frame.ScreenshotID = strconv.FormatUint(frame.ID, 10)
 	}
 	if op == "claim" && (result.State != "owner_active" || result.Locked == nil || !*result.Locked) {
-		a.disconnectBrowser(m.Session)
+		a.disconnectBrowser(m.Session, result.Takeover)
 		return nil, "bridge_bad_response"
 	}
 	if op == "claim" {
+		frame.takeover = result.Takeover
 		mismatch := bound.task != "" && bound.task != result.Task || bound.profile != "" && bound.profile != result.Client ||
 			bound.page != "" && bound.page != frame.Page
 		if mismatch || frame.Origin != m.Origin {
-			a.disconnectBrowser(m.Session)
+			a.disconnectBrowser(m.Session, result.Takeover)
 			// Some bridges only select a retained tab on begin (there is
 			// no agent to invite). Require explicit confirmation of the
 			// newly available origin before issuing any viewer session.

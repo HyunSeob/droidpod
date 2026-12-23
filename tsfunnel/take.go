@@ -42,6 +42,8 @@ type takeDeniedKey struct{}
 type takeRequest struct {
 	browser             bool
 	task, page, profile string
+	prepare             string // Android confirmation token, never sent to the viewer.
+	takeover            uint64 // Turn returned by Android for this connection.
 	origin              string // Owner-only confirmation metadata, never part of browserTask.
 	generation          uint64
 	client              rpcCaller
@@ -443,6 +445,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				return nil
 			}
 			info := map[string]any{"state": state, "client": client.displayName(), "paused": a.isPaused()}
+			generation = t.generation
 			req = t.pending[m.Request]
 			if t.blocked() {
 				req = t.bound
@@ -582,7 +585,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	if answer != nil && op == "status" {
 		info := answer.(map[string]any)
 		if info["target"] == "browser" && info["state"] != "active" {
-			return a.browserTakeStatus(ctx, owner, info, req)
+			return a.browserTakeStatus(ctx, owner, info, req, m.Request, generation)
 		}
 	}
 	if code != "" || answer != nil {
@@ -654,6 +657,13 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			}
 		}
 		if code != "" {
+			// Android refused before taking control. Undo only a new hold,
+			// never a disconnected viewer's hold or an uncertain begin.
+			if op == "claim" && req.browser && (code == "task_not_found" || code == "stale_input") {
+				if failure := a.finishTakeLocked(nil); failure != "" {
+					code = failure
+				}
+			}
 			if op == "claim" && code == "confirm_origin" && data != nil {
 				// The bridge may clear the viewed page on disconnect.
 				// Only this origin survives until the next confirmation.
@@ -665,7 +675,9 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		case "claim":
 			t.viewer, t.owner, t.sequence = m.Session, owner, 0
 			if browser {
-				t.disconnect = func() { a.disconnectBrowser(m.Session) }
+				turn := data.takeover
+				t.disconnect = func() { a.disconnectBrowser(m.Session, turn) }
+				t.bound.takeover, t.bound.prepare = turn, ""
 				t.bound.page, t.bound.origin = data.Page, ""
 				t.version = 0
 				t.document = 0
@@ -722,6 +734,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 }
 
 type takeFrame struct {
+	takeover     uint64        // Private to the bridge.
 	Version      uint64        `json:"version,omitempty"`
 	ID           uint64        `json:"id,omitempty"`
 	Page         string        `json:"page,omitempty"`

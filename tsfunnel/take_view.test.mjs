@@ -1195,3 +1195,10 @@ test('a document change keeps queued wheels separate and a held pointer bound to
     ['down',9],['wheel',9],['wheel',10],['cancel',9],
   ]);
 });
+
+test('a stale browser confirmation asks the owner to check the site again', async () => {
+  const {claim, el, calls} = await browserViewer({claim: {error: 'stale_input'}});
+  await claim();
+  assert.equal(el.notice.textContent, JSON.parse(strings).take_browser_stale);
+  assert.deepEqual(calls.map(c => c.op), ['status', 'claim']);
+});

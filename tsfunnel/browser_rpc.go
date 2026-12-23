@@ -112,7 +112,11 @@ func (r *browserRun) observe(raw any) bool {
 func profileIssue(st map[string]any) *phoneError {
 	switch {
 	case st["available"] != true:
-		return browserError("browser_unavailable")
+		issue := browserError("browser_unavailable")
+		if st["reason"] == "disabled_by_owner" {
+			issue.Msg = "The owner switched off the managed browser in DroidPod settings."
+		}
+		return issue
 	case st["take_blocked"] == true:
 		return browserError("owner_control")
 	case st["locked"] == true:
@@ -187,7 +191,7 @@ func (a *App) browserStatus(ctx context.Context, c rpcCaller) map[string]any {
 		return map[string]any{"available": false, "error_code": pe.Code}
 	}
 	result := map[string]any{"available": st["available"] == true, "authorized": st["authorized"] == true, "locked": st["locked"] == true, "state": st["state"]}
-	if reason := optString(st, "reason"); reason == "android_version" || reason == "engine_failed" {
+	if reason := optString(st, "reason"); reason == "android_version" || reason == "engine_failed" || reason == "disabled_by_owner" {
 		result["reason"] = reason
 	}
 	if issue := profileIssue(st); issue != nil {

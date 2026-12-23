@@ -551,8 +551,17 @@ public class BrowserRpcTest {
             }
         }, "agent"));
         for (Thread thread : threads) thread.start();
-        long until = System.nanoTime() + 4_000_000_000L;
-        while (System.nanoTime() < until && wrong.get() == null) Thread.sleep(20);
+        // Exercise the race for at least four seconds. On a busy host the
+        // preference commits can take longer. Keep the same coverage floor
+        // and stop immediately on a violation, even during the extra time.
+        long start = System.nanoTime();
+        long exercise = Duration.ofSeconds(4).toNanos();
+        long limit = Duration.ofSeconds(30).toNanos();
+        while (wrong.get() == null) {
+            long elapsed = System.nanoTime() - start;
+            if (elapsed >= limit || (elapsed >= exercise && turns.get() > 50 && checks.get() > 50)) break;
+            Thread.sleep(20);
+        }
         over.set(true);
         for (Thread thread : threads) thread.join();
         assertNull(wrong.get(), wrong.get());

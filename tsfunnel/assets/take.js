@@ -47,7 +47,7 @@ function gateError(err) {
     case 'browser_unavailable': case 'task_not_found': case 'page_closed':
       return gate('retry', labels.take_browser_missing, true);
     case 'confirm_origin': return status();
-    case 'page_changed': return gate('retry', labels.take_browser_stale, true);
+    case 'stale_input': case 'page_changed': return gate('retry', labels.take_browser_stale, true);
     case 'busy': return gate('retry', labels.take_busy, true);
     default: return gate('retry', labels.take_offline, true);
   }

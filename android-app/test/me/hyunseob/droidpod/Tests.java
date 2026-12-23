@@ -17,6 +17,8 @@ public final class Tests {
         SelectorTest.run();
         ListMergeTest.run();
         FileRulesTest.run();
+        WebGateTest.run();
+        WebTextTest.run();
         System.out.println(Check.checks + " checks, " + Check.failures + " failed");
         if (Check.failures > 0) System.exit(1);
     }

@@ -65,6 +65,13 @@ returns only `{"ok":true,"service":"droidpod"}`. The app and server use encrypte
 loopback connections with a fresh secret each launch. Neither remote clients nor
 webhooks can reach these ports.
 
+Pages of [`phone_web`](tools.md#websites) reach the network only through a small proxy inside
+the app. It resolves each name, refuses it if any answer is not a public address or is on the
+phone's own IPv6 network (/56), connects to the address it checked and allows ports 80 and 443 only. If Android System WebView does not
+accept the proxy, no page is opened. WebRTC, which sends UDP past a proxy, is removed from pages
+before they run. A page made to get around that can still send connection-check packets to an
+address on the home network, but cannot open or read anything there.
+
 Request bodies are limited to 64 KiB for OAuth and 1 MiB for MCP. Body reads have
 30 seconds, HTTP/1.x headers and TLS I/O 10 seconds each. Certificate lookup can
 outlast that timeout. Limits are 256 connections, 256 handlers and eight streams
@@ -140,6 +147,11 @@ A local touch at the exact start of a remote gesture can reach the app.
 
 ## Local data and device access
 
+- **Website logins.** When the owner logs in to a site for `phone_web` and keeps the login, its
+  cookies stay in the app's private storage. Every client with control access can then act on
+  that site as the owner. Passwords are not stored by DroidPod. Log out under **Website logins**.
+  Revoking a client closes its page but keeps these logins. Other cookies that sites set while a
+  client reads them stay too, until **Clear all website data**.
 - **Backups.** Cloud backup and device transfer exclude app data. Set up and
   pair again on a new phone. Recents hides DroidPod’s window. On Android 11–12
   this also prevents local screenshots of DroidPod.

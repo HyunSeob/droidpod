@@ -599,4 +599,27 @@
     <string name="diag_ts_online">Tailscale online</string>
     <string name="diag_control_bound">Local control listening</string>
     <string name="diag_control_bind_failed">Could not listen on local control port</string>
+
+    <!-- phone_web: pages without a screen, and the owner's part in them -->
+    <string name="channel_web_name">Website login requests</string>
+    <string name="channel_web_desc">An AI client asks you to log in or finish something on a website</string>
+    <string name="web_needs_you">Login request: %1$s</string>
+    <string name="web_needs_you_text">Opens %2$s. Asked by %1$s</string>
+    <string name="web_asked_by">Website login · asked by %1$s</string>
+    <string name="web_not_secure">Not encrypted. Do not type a password here.</string>
+    <string name="web_odd_letters">This address uses special letters that can imitate another site. Check it carefully.</string>
+    <string name="web_stay_signed_in">Keep me logged in</string>
+    <string name="web_done">Done</string>
+    <string name="web_sites_title">Website logins</string>
+    <string name="web_sites_desc">Sites you logged in to for AI clients. Every client with control access can use them.</string>
+    <string name="web_sites_manage">Manage</string>
+    <string name="web_sites_none">You are not logged in to any website here.</string>
+    <string name="web_sign_out_ask">Log out of %1$s?</string>
+    <string name="web_sign_out">Log out</string>
+    <string name="web_sign_out_all">Clear all website data</string>
+    <string name="web_sign_out_all_ask">This logs you out of every website here and closes the pages of all clients.</string>
+    <string name="activity_tool_web">Read a website</string>
+    <string name="activity_tool_web_tap">Tapped on a website</string>
+    <string name="activity_tool_web_type">Typed on a website</string>
+    <string name="activity_tool_web_hand_over">Asked you to finish a website</string>
 </resources>

@@ -370,7 +370,7 @@ func TestScriptReadOnlyScopeCannotSendInputs(t *testing.T) {
 		t.Error("a read-only script reached the phone with an input")
 	}
 	for _, fn := range []string{`type("x")`, `scroll("down")`, `globalAction("home")`, `openApp("Chrome")`,
-		`openUrl("https://example.com")`, `notificationAction({action_key:"k"})`, `replyNotification({reply_key: "k", message: "m"})`, `readList()`} {
+		`openUrl("https://example.com")`, `notificationAction({action_key:"k"})`, `replyNotification({reply_key: "k", message: "m"})`, `readList()`, `web({action:"read"})`} {
 		out := runTestScript(t, app, readCaller, fn+"; return 1;", nil)
 		if out["error_code"] != "insufficient_scope" {
 			t.Errorf("%s with phone:read: %v", fn, out)

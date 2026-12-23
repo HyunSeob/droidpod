@@ -69,6 +69,16 @@ var errorHints = map[string]string{
 	"paused":                         "DroidPod is paused on the phone. Ask the user to tap Resume in the DroidPod app.",
 	"screenshot_consent":             "On Android 10 and older, screenshots need the user's consent in the DroidPod app. Ask the user to open DroidPod on the phone and tap Enable screenshots, then retry. While that consent dialog is showing, remote reads and inputs are refused (protected_ui) until the user answers it.",
 	"invalid_args":                   "Nothing was sent. Check tools/list for allowed options and ranges.",
+	"address_not_allowed":            "phone_web opens public websites only: no devices of the home network, no address of this phone and no other app.",
+	"confirm_required":               "Nothing was sent. Tell the user what this does and what it costs, and repeat the call with confirm:true only after they agree to it.",
+	"load_failed":                    "Check the address, or try another result.",
+	"no_page":                        "Start with action search or open. A page is closed after 10 minutes without a call.",
+	"notifications_off":              "Ask the user to allow notifications for DroidPod in Android settings, or to log in some other way.",
+	"owner_only":                     "Use action hand_over and ask the user to type it on the phone.",
+	"page_closed":                    "Open the page again.",
+	"page_failed":                    "Use action read to see what the page shows now.",
+	"page_timeout":                   "Use action read to see how far the page came, or try another site.",
+	"waiting_for_owner":              "The user has to open the notification on the phone, finish the page and tap Done. Tell them, stop, and use action read once they say it is done.",
 	"wait_timeout":                   "The condition did not hold within timeout_ms. Check the screen or screen_summary for dialogs or an unexpected screen.",
 }
 
@@ -279,6 +289,15 @@ func renderResultMap(m map[string]any) (string, bool) {
 		isError = true
 		addHint(m, code)
 	}
+	// The text of a web page reads best, and costs least, as it is.
+	pageText, isPage := m["page"].(string)
+	if isPage {
+		delete(m, "page")
+		if facts, _ := m["facts"].(string); facts != "" {
+			delete(m, "facts")
+			pageText = "facts:\n" + facts + "\n\n" + pageText
+		}
+	}
 	screenText := ""
 	if sc, ok := m["screen"].(map[string]any); ok {
 		if f, _ := sc["format"].(string); f == "json" {
@@ -291,6 +310,9 @@ func renderResultMap(m map[string]any) (string, bool) {
 	var parts []string
 	if len(m) > 0 {
 		parts = append(parts, marshalResult(m))
+	}
+	if pageText != "" {
+		parts = append(parts, pageText)
 	}
 	if screenText != "" {
 		parts = append(parts, screenText)

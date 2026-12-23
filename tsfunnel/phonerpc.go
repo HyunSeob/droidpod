@@ -29,7 +29,7 @@ const (
 
 // phoneBudgetFor is the budget tsfunnel asks the phone to keep for action.
 func phoneBudgetFor(action string) int64 {
-	if action == "read_list" {
+	if action == "read_list" || action == "web" {
 		return longPhoneBudgetMs
 	}
 	return phoneBudgetMs
@@ -113,7 +113,7 @@ var knownRPCActions = map[string]bool{
 	"status": true, "get_tree": true, "find": true, "screenshot": true, "wait": true,
 	"click": true, "type": true, "clipboard": true, "scroll": true, "drag": true,
 	"pinch": true, "key": true, "global_action": true, "open_app": true, "open_url": true,
-	"list_apps": true, "get_notifications": true, "reply_notification": true, "notification_action": true, "read_list": true,
+	"list_apps": true, "get_notifications": true, "reply_notification": true, "notification_action": true, "read_list": true, "web": true,
 	"files": true, "release": true, "update": true, "pairing_code": true,
 	"take_begin": true, "take_frame": true, "take_input": true, "take_end": true, "take_idle_end": true,
 }
@@ -165,7 +165,7 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 	// DroidPod's own pages (/approve, /oauth) are the owner's: an
 	// agent opening them in the phone's browser, which may hold the owner
 	// cookie, could approve its own requests. The phone checks this too.
-	if action == "open_url" {
+	if action == "open_url" || action == "web" {
 		if raw, _ := params["url"].(string); a.isSelfHostURL(raw) {
 			return nil, &phoneError{outcomeNotSent, "protected_ui", "DroidPod's own pages cannot be opened on the phone by an agent"}
 		}

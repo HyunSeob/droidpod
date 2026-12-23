@@ -194,6 +194,7 @@ final class ControlClient {
             NotificationBridgeService.clearActions(clientId);
             Updater.cancelAgentUpdate(clientId);
             FileTransferStore.shared().clearClient(clientId);
+            WebPages.drop(clientId);
         }
         int status = res.optInt("http_status", 0);
         if (status == 404) {
@@ -267,6 +268,7 @@ final class ControlClient {
             NotificationBridgeService.clearActions(null);
             Updater.cancelAgentUpdate(null);
             FileTransferStore.shared().clear();
+            WebPages.drop(null);
         }
         if (!res.optBoolean("ok", false)) {
             throw new IOException("revoke_all failed: " + res.optString("error", "unknown"));

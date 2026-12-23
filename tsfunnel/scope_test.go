@@ -85,6 +85,7 @@ func TestReadOnlyScopeCannotControl(t *testing.T) {
 		"phone_notification_action": {"action_key": "k"},
 		"phone_reply_notification":  {"key": "k", "text": "ok"},
 		"phone_read_list":           {"direction": "down"},
+		"phone_web":                 {"action": "open", "url": "https://example.com"},
 		"phone_update":              {},
 		"phone_request_control":     {},
 	}

@@ -722,6 +722,11 @@ public class MainActivity extends Activity {
         changeGuardApps.setOnClickListener(v -> showGuardApps());
         accessCard.addView(settingRow(getString(R.string.guard_apps_title), guardAppsText, changeGuardApps),
                 topMargin(10));
+        TextView webDesc = text(getString(R.string.web_sites_desc), 12, TEXT_DIM, false);
+        webDesc.setLineSpacing(dp(2), 1f);
+        TextView webSites = inlineAction(getString(R.string.web_sites_manage), BLUE, true);
+        webSites.setOnClickListener(v -> showWebSites());
+        accessCard.addView(settingRow(getString(R.string.web_sites_title), webDesc, webSites), topMargin(10));
 
         if (LegacyScreenCapture.isLegacy()) {
             // Android 10 and older: screenshots need MediaProjection consent,
@@ -1635,6 +1640,33 @@ public class MainActivity extends Activity {
                 updateUi();
             });
         }, "droidpod-revoke-one").start();
+    }
+
+    // ---- Websites the owner signed in to for phone_web ----------------------
+
+    private void showWebSites() {
+        String[] sites = WebPages.sites(this).toArray(new String[0]);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(R.string.web_sites_title)
+                .setNegativeButton(R.string.action_close, null);
+        if (sites.length == 0) {
+            b.setMessage(R.string.web_sites_none);
+        } else {
+            b.setItems(sites, (d, which) -> new AlertDialog.Builder(this)
+                    .setMessage(getString(R.string.web_sign_out_ask, sites[which]))
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .setPositiveButton(R.string.web_sign_out, (x, w) -> WebPages.signOut(this, sites[which]))
+                    .show());
+        }
+        // Also for what a page stored without the owner signing in.
+        b.setNeutralButton(R.string.web_sign_out_all, (d, which) -> new AlertDialog.Builder(this)
+                .setMessage(R.string.web_sign_out_all_ask)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.web_sign_out_all, (x, w) -> {
+                    WebPages.drop(null);
+                    WebPages.signOutAll(this);
+                })
+                .show());
+        b.show();
     }
 
     // ---- Protected apps -----------------------------------------------------

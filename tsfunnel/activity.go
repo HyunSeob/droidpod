@@ -75,7 +75,8 @@ const activityTempFull = "temp_full"
 // activityDetails lists the kinds of entries and, for each, the details it
 // may carry.
 var activityDetails = map[string][]string{
-	activityCall:            {"list", "get", "save", "delete", "copy", "write", "upload", "download"}, // phone_scripts / phone_files actions
+	activityCall: {"list", "get", "save", "delete", "copy", "write", "upload", "download",
+		"search", "open", "read", "tap", "type", "back", "hand_over", "close"}, // phone_scripts, phone_files and phone_web actions
 	activityPaired:          {"read", "control"},
 	activityPairingFailed:   nil,
 	activityPairingLocked:   nil,
@@ -120,25 +121,25 @@ const (
 var activityCodes = func() map[string]bool {
 	m := map[string]bool{}
 	for _, c := range []string{
-		"accessibility_disabled", "action_timeout", "ambiguous_app", "ambiguous_selector", "app_not_found",
+		"accessibility_disabled", "action_timeout", "address_not_allowed", "ambiguous_app", "ambiguous_selector", "app_not_found",
 		"append_unsupported", "approval_denied", "approval_pending", "bad_request", "blocked_app",
 		"blocked_notification", "blocked_scheme", "bridge_bad_response", "bridge_error", "bridge_interrupted",
-		"bridge_timeout", "bridge_unreachable", "bridge_unverified", "busy", "checksum_mismatch", "clipboard_protected", "clipboard_unavailable",
+		"bridge_timeout", "bridge_unreachable", "bridge_unverified", "busy", "checksum_mismatch", "clipboard_protected", "clipboard_unavailable", "confirm_required",
 		"deadline_exceeded", "deep_link_not_allowed",
 		"device_locked", "duplicate_suspected", "field_changed", "file_id_not_found", "file_too_large", "gallery_failed", "gesture_cancelled", "gesture_rejected", "gesture_timeout",
 		"global_action_failed", "ime_action_failed", "ime_changed", "ime_password", "ime_text_incomplete",
 		"ime_text_unavailable", "ime_unsupported", "ime_unverified", "in_flight", "insufficient_scope", "insufficient_storage", "internal_error",
-		"invalid_args", "invalid_file_type", "invalid_regex", "invalid_url", "launch_failed", "no_active_window",
-		"no_focused_field", "no_handler", "no_ime_action", "no_list", "no_match", "no_pinch_area", "no_screenshot",
+		"invalid_args", "invalid_file_type", "invalid_regex", "invalid_url", "launch_failed", "load_failed", "no_active_window",
+		"no_focused_field", "no_handler", "no_ime_action", "no_list", "no_match", "no_page", "no_pinch_area", "no_screenshot",
 		"no_scroll_area", "node_disabled", "not_editable", "not_replyable", "not_scrollable", "not_visible",
 		"notification_changed", "notification_gone", "notification_listener_disabled",
-		"notification_listener_unbound", "obscured",
-		"operation_id_conflict", "out_of_bounds", "owner_control", "paused", "protected_ui", "reached_end", "request_cancelled", "revoked",
+		"notification_listener_unbound", "notifications_off", "obscured",
+		"operation_id_conflict", "out_of_bounds", "owner_control", "owner_only", "page_closed", "page_failed", "page_timeout", "paused", "protected_ui", "reached_end", "request_cancelled", "revoked",
 		"save_failed", "save_unconfirmed", "screen_off", "screenshot_consent", "screenshot_failed", "screenshot_timeout", "script_changed", "script_delete_failed",
 		"script_disabled", "script_not_approved", "script_not_found", "script_policy_blocked",
 		"script_save_failed", "set_text_failed", "stale_input", "stale_node", "stale_screenshot", "storage_error", "storage_permission_required", "unknown_action", "unknown_selection", "unknown_tool",
 		"unsupported", "update_agents_off", "update_cancelled", "update_check_failed", "update_not_official",
-		"update_permission_missing", "update_running", "wait_timeout", "wake_failed", activityOtherCode,
+		"update_permission_missing", "update_running", "wait_timeout", "waiting_for_owner", "wake_failed", activityOtherCode,
 	} {
 		m[c] = true
 	}
@@ -181,6 +182,9 @@ func (e activityEntry) quiet() bool {
 		return e.Kind == activityPairingFailed || e.Kind == activityPairingLocked
 	}
 	if e.Tool == "phone_files" && (e.Detail == "list" || e.Detail == "get" || e.Detail == "download") {
+		return true
+	}
+	if e.Tool == "phone_web" && e.Detail != "tap" && e.Detail != "type" && e.Detail != "hand_over" {
 		return true
 	}
 	switch e.Result {
@@ -681,7 +685,7 @@ func (a *App) startCall(ctx context.Context, name string, args map[string]any) (
 		if _, known := toolActions[name]; !known {
 			e.ErrorCode = "unknown_tool"
 		}
-		if name == "phone_scripts" || name == "phone_files" {
+		if name == "phone_scripts" || name == "phone_files" || name == "phone_web" {
 			e.Detail = optString(args, "action")
 		}
 		a.activity.add(e)

@@ -53,6 +53,18 @@
     "phone_notification_action": [{"action_key":"button"}],
     "phone_reply_notification": [{"reply_key":"r","message":"Hi","operation_id":"reply","allow_duplicate":false}],
     "phone_read_list": [{"within":"##list","group_selector":"##"}, {},{"direction":"down","max_scrolls":0,"max_items":1,"within":{"res_id":"items"},"item_res_id":"row","stop_on_text":"Done","stop_regex":"end","exact":false,"group_selector":{"class":"Heading"},"return_tree":false,"settle":"none"}],
+    "phone_web": [
+      {"action":"search","query":"a"},
+      {"action":"open","url":"https://example.org","find":"price"},
+      {"action":"open","result":1},
+      {"action":"read","part":2},
+      {"action":"read","find":"price"},
+      {"action":"tap","text":"Buy","confirm":true,"find":"total"},
+      {"action":"type","text":"a","field":"Search","submit":true,"confirm":false,"find":"b"},
+      {"action":"back","find":"a"},
+      {"action":"hand_over"},
+      {"action":"close"}
+    ],
     "phone_update": [{}],
     "phone_script": [{"code":"return 0;"},{"code":"return args;","args":{"timeout_ms":null,"nested":[null]},"timeout_ms":1,"approval_id":"a"}],
     "phone_run_script": [{"name":"job"},{"name":"job","args":{"free":null},"timeout_ms":60000,"approval_id":"a"}],
@@ -100,6 +112,12 @@
     {"name":"phone_clipboard","args":{"action":"read","text":""}},
     {"name":"phone_files","args":{"action":"write","filename":"test.txt","destination":"downloads","mime_type":"text/plain","data_base64":"YWJj"}},
     {"name":"phone_files","args":{"action":"list","encoding":"metadata"}},
+    {"name":"phone_web","args":{"action":"search"}},
+    {"name":"phone_web","args":{"action":"open"}},
+    {"name":"phone_web","args":{"action":"open","url":"https://example.org","result":1}},
+    {"name":"phone_web","args":{"action":"read","find":"a","part":1}},
+    {"name":"phone_web","args":{"action":"tap"}},
+    {"name":"phone_web","args":{"action":"back","confirm":true}},
     {"name":"phone_script","args":{"code":"return 1;","timeout_ms":0}}
   ]
 }

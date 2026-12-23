@@ -54,6 +54,11 @@ ScrollView
               Text "Protected apps" color=#FFF1F3F5 size=14
               Text "No apps selected" color=#FF9AA4B0 size=12 top=2
             Text "Change" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
+          LinearLayout top=10
+            LinearLayout
+              Text "Website logins" color=#FFF1F3F5 size=14
+              Text "Sites you logged in to for AI clients. Every client with control access can use them." color=#FF9AA4B0 size=12 top=2
+            Text "Manage" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
           View bg=#FF2A3038 top=14
           LinearLayout top=14
             LinearLayout
@@ -159,35 +164,40 @@ ScrollView
 -             View bg=#FF2A3038 top=16
 -             Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
 -             Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
+-         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
+-           Text "Access & Protection" color=#FFF1F3F5 size=16
 +           Text "Tailscale hostname" color=#FF9AA4B0 size=13 top=14
 +           LinearLayout top=8
 +             Field "droidpod" hint="" color=#FFF1F3F5 size=14 bg=#FF141619 stroke=#FF353D47/1 pad=12,0,12,0
 +             Button "Save & Restart" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 +           View bg=#FF2A3038 top=16
-+           LinearLayout top=14
-+             LinearLayout
-+               Text "Tailscale node" color=#FFF1F3F5 size=14
-+               Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions, paired clients, saved scripts and recent activity stay saved." color=#FF9AA4B0 size=12 top=2
-+             Button "Reset" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
-  ...
-          LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
--           Text "Access & Protection" color=#FFF1F3F5 size=16
-+           Text "Display" color=#FFF1F3F5 size=16
   ...
               LinearLayout
 -               Text "Connected clients" color=#FFF1F3F5 size=14
 -               Text "None paired yet" color=#FF9AA4B0 size=13 top=2
 -             Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 disabled alpha=0.4 tappable
 -           View bg=#FF2A3038 top=14
-+               Text "Keep screen on while controlling" color=#FFF1F3F5 size=14
-+               Text "Keeps an unlocked screen on for up to 30 seconds after each control action. Reading does not extend it. Pause releases it immediately." color=#FF9AA4B0 size=12 top=2
-+             Switch "" color=#FFFFFFFF size=14 on desc="Keep screen on while controlling"
-+           View bg=#FF2A3038 top=16
++               Text "Tailscale node" color=#FFF1F3F5 size=14
++               Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions, paired clients, saved scripts and recent activity stay saved." color=#FF9AA4B0 size=12 top=2
++             Button "Reset" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
++           Text "Display" color=#FFF1F3F5 size=16
   ...
               LinearLayout
 -               Text "Protect sensitive apps" color=#FFF1F3F5 size=14
 -               Text "Only apps you select are protected" color=#FF9AA4B0 size=12 top=2
 -             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
+-           LinearLayout top=10
++               Text "Keep screen on while controlling" color=#FFF1F3F5 size=14
++               Text "Keeps an unlocked screen on for up to 30 seconds after each control action. Reading does not extend it. Pause releases it immediately." color=#FF9AA4B0 size=12 top=2
++             Switch "" color=#FFFFFFFF size=14 on desc="Keep screen on while controlling"
++           View bg=#FF2A3038 top=16
++           LinearLayout top=14
+  ...
+              LinearLayout
+-               Text "Protected apps" color=#FFF1F3F5 size=14
+-               Text "No apps selected" color=#FF9AA4B0 size=12 top=2
+-             Text "Change" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
 +               Text "AMOLED black screen" color=#FFF1F3F5 size=14
 +               Text "Remote control continues until the screen sleeps. Double-tap to exit. Press Volume Down twice to pause access while the screen is black." color=#FF9AA4B0 size=12 top=2
 +             Button "Start" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
@@ -214,9 +224,9 @@ ScrollView
 +           Text "AI clients can run JavaScript on the phone in one call and save scripts to run again. The policy decides what needs your approval; a request you must approve opens as a link the client gives you." color=#FF9AA4B0 size=12 top=4
   ...
               LinearLayout
--               Text "Protected apps" color=#FFF1F3F5 size=14
--               Text "No apps selected" color=#FF9AA4B0 size=12 top=2
--             Text "Change" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
+-               Text "Website logins" color=#FFF1F3F5 size=14
+-               Text "Sites you logged in to for AI clients. Every client with control access can use them." color=#FF9AA4B0 size=12 top=2
+-             Text "Manage" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
 -           View bg=#FF2A3038 top=14
 +               Text "Policy" color=#FFF1F3F5 size=14
 +               Text "Unavailable while the server is starting" color=#FF9AA4B0 size=12 top=2

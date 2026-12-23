@@ -36,7 +36,7 @@ final class RpcDispatcher {
     static final String PARAM_CALLER_ID = "_caller_id";
     private static final Set<String> MUTATING = new HashSet<>(Arrays.asList(
             "click", "type", "clipboard", "files", "scroll", "drag", "pinch", "key", "global_action", "open_app",
-            "open_url", "notification_action", "reply_notification", "read_list", "update"));
+            "open_url", "notification_action", "reply_notification", "read_list", "update", "web"));
     private static final Set<String> OVERLAY_ACTIONS = new HashSet<>(Arrays.asList(
             "get_tree", "screenshot", "wait", "click", "type", "clipboard", "scroll", "drag", "pinch", "key", "global_action",
             "open_app", "open_url", "notification_action", "read_list", "update"));
@@ -141,7 +141,8 @@ final class RpcDispatcher {
         // phone_files list/get stay behind phone:control (MUTATING contract), but read
         // files without touching the screen so they never block screen inputs or evict
         // the 5-entry input journal.
-        boolean serializeInput = mutating && !isReadOnlyFilesCall(action, p);
+        // phone_web has a page of its own for each client and never touches the screen.
+        boolean serializeInput = mutating && !isReadOnlyFilesCall(action, p) && !"web".equals(action);
         boolean showOverlay = OVERLAY_ACTIONS.contains(action);
         PhoneAccessibilityService ax = showOverlay ? PhoneAccessibilityService.instance : null;
         // A read can carry the previous control's full TTL. Never renew from the read path.
@@ -163,7 +164,9 @@ final class RpcDispatcher {
             boolean overlayStarted = startOverlay(ax, callerName, action);
             JSONObject result;
             try {
-                result = dispatchInner(action, p, deadline);
+                result = "web".equals(action)
+                        ? WebPages.get(ctx).run(p, p.optString(PARAM_CALLER_ID, ""), callerName, deadline)
+                        : dispatchInner(action, p, deadline);
             } catch (BridgeException e) {
                 result = failure(e, p, mutating, deadline);
             } catch (Throwable t) {

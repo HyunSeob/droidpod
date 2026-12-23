@@ -576,4 +576,27 @@
     <string name="diag_ts_online">Tailscale 在线</string>
     <string name="diag_control_bound">本地控制开始监听</string>
     <string name="diag_control_bind_failed">本地控制端口监听失败</string>
+
+    <!-- phone_web: pages without a screen, and the owner's part in them -->
+    <string name="channel_web_name">网站登录请求</string>
+    <string name="channel_web_desc">AI 客户端请你在网站上登录或完成操作</string>
+    <string name="web_needs_you">登录请求：%1$s</string>
+    <string name="web_needs_you_text">将打开 %2$s。请求方：%1$s</string>
+    <string name="web_asked_by">网站登录 · 请求方：%1$s</string>
+    <string name="web_not_secure">未加密。请勿在此输入密码。</string>
+    <string name="web_odd_letters">此地址包含可能冒充其他网站的特殊字符，请仔细核对。</string>
+    <string name="web_stay_signed_in">保持登录状态</string>
+    <string name="web_done">完成</string>
+    <string name="web_sites_title">网站登录</string>
+    <string name="web_sites_desc">你为 AI 客户端登录的网站。所有具有控制权限的客户端都可以使用。</string>
+    <string name="web_sites_manage">管理</string>
+    <string name="web_sites_none">你尚未在此登录任何网站。</string>
+    <string name="web_sign_out_ask">要退出登录 %1$s 吗？</string>
+    <string name="web_sign_out">退出登录</string>
+    <string name="web_sign_out_all">清除所有网站数据</string>
+    <string name="web_sign_out_all_ask">这会退出此处登录的所有网站，并关闭所有客户端的页面。</string>
+    <string name="activity_tool_web">读取网站</string>
+    <string name="activity_tool_web_tap">点按网站</string>
+    <string name="activity_tool_web_type">在网站上输入</string>
+    <string name="activity_tool_web_hand_over">请你完成网站操作</string>
 </resources>

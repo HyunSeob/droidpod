@@ -138,6 +138,11 @@ final class ActivityLog {
                 return ctx.getString(R.string.activity_tool_reply_notification);
             case "phone_read_list":
                 return ctx.getString(R.string.activity_tool_read_list);
+            case "phone_web":
+                if ("tap".equals(e.detail)) return ctx.getString(R.string.activity_tool_web_tap);
+                if ("type".equals(e.detail)) return ctx.getString(R.string.activity_tool_web_type);
+                if ("hand_over".equals(e.detail)) return ctx.getString(R.string.activity_tool_web_hand_over);
+                return ctx.getString(R.string.activity_tool_web);
             case "phone_update":
                 return ctx.getString(R.string.activity_tool_update);
             case "phone_script":

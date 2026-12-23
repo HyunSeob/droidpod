@@ -10,7 +10,7 @@ followed by one line per screen node when a tree is included.
 - [Arguments](#arguments) · [Outcomes and retries](#the-outcome-contract) · [Screen lease](#one-client-at-a-time)
 - [Screen tree](#the-screen-tree) · [Selectors](#selectors) · [Lists](#reading-a-list) · [Keyboard input](#keyboard-input)
 - [Images](#image-coordinates) · [Files](#file-transfers-phone_files-post-files-get-filesid) · [Notification buttons](#notification-buttons)
-- [Owner handoff](#owner-handoff) · [Scripts](scripts.md) · [Updates](#updating-droidpod) · [Safety](#safety-behaviors)
+- [Owner handoff](#owner-handoff) · [Websites](#websites) · [Scripts](scripts.md) · [Updates](#updating-droidpod) · [Safety](#safety-behaviors)
 
 ## Tool index
 
@@ -38,6 +38,7 @@ followed by one line per screen node when a tree is included.
 | `phone_notification_action` | Send one [notification button](#notification-buttons) by `action_key`. May open an app and takes the screen lease |
 | `phone_reply_notification` | Answer through a notification's inline reply without opening the app; `operation_id`, `allow_duplicate` |
 | `phone_read_list` | Collect the rows of a scrolling list in one call: read, scroll, merge, repeat. See [Reading a list](#reading-a-list) |
+| `phone_web` | Search, read and use [websites](#websites) as text, without the phone's screen or the screen lease |
 | `phone_update` | Update the DroidPod app itself to its latest release. Takes no arguments. See [updating DroidPod](#updating-droidpod) |
 | `phone_script` | Run synchronous JavaScript on the phone in one call. See [Scripts](scripts.md) |
 | `phone_run_script` | Run a saved script by `name`, with `args` |
@@ -451,6 +452,44 @@ A single screen can succeed with `not_sent`. Scrolling yields `sent`.
   explains missing trees after protection or app switches.
 - `phone_scroll` with `until_text` also reports protection in `stopped_by` and
   `error_code`. Uncertain delivery returns `unknown` with prior scroll count.
+
+## Websites
+
+`phone_web` gives each client a web page of its own that is on no screen. It works while the
+phone is locked or in use, takes no screen lease and answers with the page as text.
+
+| `action` | Arguments | What it does |
+| --- | --- | --- |
+| `search` | `query` | Numbered results. Uses Google, then Bing if Google shows none |
+| `open` | `url` or `result`, `find` | Open a public address or a search result |
+| `read` | `find` or `part` | Read the page again, or the next part of a long one |
+| `tap` | `text`, `confirm`, `find` | Tap the control with these words |
+| `type` | `text`, `field`, `submit`, `confirm`, `find` | Fill a field or choose from a list |
+| `back` | `find` | Go back one page |
+| `hand_over` | | Ask the owner to finish the page on the phone |
+| `close` | | Close the page |
+
+The first line is JSON. What follows is the page: `▸` can be tapped, `‹…›` is a link inside a
+line, `✎` takes text and `▾` is a list. `facts` holds what the site states about itself for
+search engines, such as a price, opening hours or ingredients. Pass `find` to get only the
+lines around a word instead of up to 6,000 characters.
+
+- Buttons that look like buying, sending, booking or deleting return `confirm_required` until the
+  call carries `confirm: true`. This is a reminder for the client, not a lock. It goes by the words on
+  the button in English, Spanish, Korean, Chinese and Hebrew, and does not stop links.
+- Fields recognized as a password, card number or one-time code are not filled in (`owner_only`).
+- `hand_over` posts a notification with the site and the client's name. The owner opens the page from
+  it, checks the address shown above it, logs in and taps **Done**. Until then `read`, `tap`, `type`
+  and `back` return `waiting_for_owner`, and the page is left out of trees and screenshots. A new
+  `search` or `open` withdraws a request while the owner does not have it open. `notifications_off`
+  means Android does not let DroidPod notify the owner.
+- With **Keep me logged in**, cookies stay on the phone for later calls by any client with control
+  access. Without it they are removed when the page closes. **Website logins** in the app lists the
+  sites and logs out of them. No tool returns cookies.
+- Only public addresses on ports 80 and 443 are reachable (`address_not_allowed`). The home network,
+  the tailnet, loopback and DroidPod's own pages are not, even through a redirect or a WebSocket.
+- A page closes after 10 minutes without a call, or two hours while it waits for the owner. It also
+  closes when DroidPod is paused or the client is revoked.
 
 ## Scripts
 

@@ -78,6 +78,16 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density"
             android:theme="@style/SeeThrough" />
 
+        <!-- A page of phone_web that the owner opened from its notification, to log in. -->
+        <activity
+            android:name=".WebActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density" />
+
         <!-- Receives files explicitly shared to DroidPod via Android's Share menu.
              Shows an owner confirmation dialog on DroidPod's own UI (protected_ui)
              before saving into the private Share Inbox. -->

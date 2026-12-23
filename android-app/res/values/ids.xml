@@ -4,4 +4,6 @@
          and everything in them, out of what remote clients can read. -->
     <item name="activity_log" type="id" />
     <item name="connection_diagnostics" type="id" />
+    <!-- A page of phone_web while the owner logs in on it (WebActivity). -->
+    <item name="web_page" type="id" />
 </resources>

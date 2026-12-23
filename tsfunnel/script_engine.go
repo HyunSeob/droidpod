@@ -850,7 +850,7 @@ func (s *scriptRun) install() error {
 			// Reject a stray options argument instead of dropping it.
 			maxArgs := 2
 			switch action {
-			case "status", "get_tree", "drag", "list_apps", "get_notifications", "reply_notification", "notification_action", "read_list":
+			case "status", "get_tree", "drag", "list_apps", "get_notifications", "reply_notification", "notification_action", "read_list", "web":
 				maxArgs = 1
 			}
 			if len(call.Arguments) > maxArgs {
@@ -1001,6 +1001,7 @@ func (s *scriptRun) install() error {
 		"notifications":      phone("notifications", "get_notifications", false, firstObj("notifications", false), nil),
 		"notificationAction": phone("notificationAction", "notification_action", true, firstObj("notificationAction", true), nil),
 		"replyNotification":  phone("replyNotification", "reply_notification", true, firstObj("replyNotification", true), nil),
+		"web":                phone("web", "web", true, firstObj("web", true), nil),
 		"readList":           phone("readList", "read_list", true, firstObj("readList", true), nil),
 		// readField runs in JS. Give it only checked own data properties,
 		// without inherited defaults or getters from Object.prototype.

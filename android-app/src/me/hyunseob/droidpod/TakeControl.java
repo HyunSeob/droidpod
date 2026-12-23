@@ -154,6 +154,11 @@ final class TakeControl {
         return false;
     }
 
+    /** The owner is waiting for agents to finish, so a long wait should end. */
+    static boolean wanted() {
+        return gate.hasQueuedThreads();
+    }
+
     static void exitAgent() {
         gate.readLock().unlock();
     }

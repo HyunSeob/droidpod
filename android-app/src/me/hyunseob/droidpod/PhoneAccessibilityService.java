@@ -1588,13 +1588,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final String ACTIVITY_LOG_ID = BridgeService.PACKAGE + ":id/activity_log";
 
     private static final String DIAGNOSTICS_ID = BridgeService.PACKAGE + ":id/connection_diagnostics";
+    private static final String WEB_PAGE_ID = BridgeService.PACKAGE + ":id/web_page";
 
-    /** Owner-only activity log and connection report, independent of the app guard. */
+    /** Owner-only activity log, connection report and phone_web page (WebActivity), independent of the app guard. */
     static boolean isOwnerOnlyNode(AccessibilityNodeInfo n) {
         CharSequence pkg = n.getPackageName();
         return pkg != null && BridgeService.PACKAGE.contentEquals(pkg)
                 && (ACTIVITY_LOG_ID.equals(n.getViewIdResourceName())
-                        || DIAGNOSTICS_ID.equals(n.getViewIdResourceName()));
+                        || DIAGNOSTICS_ID.equals(n.getViewIdResourceName())
+                        || WEB_PAGE_ID.equals(n.getViewIdResourceName()));
     }
 
     /**

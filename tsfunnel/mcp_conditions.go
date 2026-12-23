@@ -142,6 +142,17 @@ func argumentRules(action string, props map[string]any) []argumentRule {
 		operation("write", []string{"filename", "destination", "mime_type", "data_base64", "operation_id"}, "sha256")
 		operation("list", nil, "location", "query", "limit")
 		operation("get", []string{"file_id"}, "encoding")
+	case "web":
+		operation("search", []string{"query"})
+		operation("open", nil, "url", "result", "find")
+		add(when(fieldIs("action", "open"), alternatives("oneOf", requires("url"), requires("result"))), "open requires either url or result.")
+		operation("read", nil, "find", "part")
+		add(when(requires("part"), without("find")), "Use either find or part.")
+		operation("tap", []string{"text"}, "confirm", "find")
+		operation("type", []string{"text"}, "field", "submit", "confirm", "find")
+		operation("back", nil, "find")
+		operation("hand_over", nil)
+		operation("close", nil)
 	case "clipboard":
 		operation("read", nil)
 		operation("write", []string{"text"})

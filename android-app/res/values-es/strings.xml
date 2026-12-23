@@ -581,4 +581,27 @@
     <string name="diag_ts_online">Tailscale en línea</string>
     <string name="diag_control_bound">Control local en escucha</string>
     <string name="diag_control_bind_failed">No se pudo escuchar en el puerto de control local</string>
+
+    <!-- phone_web: pages without a screen, and the owner's part in them -->
+    <string name="channel_web_name">Solicitudes de inicio de sesión web</string>
+    <string name="channel_web_desc">Un cliente de IA te pide iniciar sesión o terminar algo en un sitio web</string>
+    <string name="web_needs_you">Solicitud de inicio de sesión: %1$s</string>
+    <string name="web_needs_you_text">Abre %2$s. Solicitado por %1$s</string>
+    <string name="web_asked_by">Inicio de sesión web · solicitado por %1$s</string>
+    <string name="web_not_secure">Sin cifrar. No escribas ninguna contraseña aquí.</string>
+    <string name="web_odd_letters">Esta dirección usa letras especiales que pueden imitar otro sitio. Revísala con cuidado.</string>
+    <string name="web_stay_signed_in">Mantener la sesión iniciada</string>
+    <string name="web_done">Listo</string>
+    <string name="web_sites_title">Sesiones en sitios web</string>
+    <string name="web_sites_desc">Sitios en los que iniciaste sesión para clientes de IA. Los puede usar cualquier cliente con acceso de control.</string>
+    <string name="web_sites_manage">Administrar</string>
+    <string name="web_sites_none">Aquí no tienes la sesión iniciada en ningún sitio web.</string>
+    <string name="web_sign_out_ask">¿Cerrar la sesión en %1$s?</string>
+    <string name="web_sign_out">Cerrar sesión</string>
+    <string name="web_sign_out_all">Borrar todos los datos de sitios web</string>
+    <string name="web_sign_out_all_ask">Se cerrará tu sesión en todos estos sitios web y se cerrarán las páginas de todos los clientes.</string>
+    <string name="activity_tool_web">Leyó un sitio web</string>
+    <string name="activity_tool_web_tap">Tocó en un sitio web</string>
+    <string name="activity_tool_web_type">Escribió en un sitio web</string>
+    <string name="activity_tool_web_hand_over">Te pidió terminar algo en un sitio web</string>
 </resources>

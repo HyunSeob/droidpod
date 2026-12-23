@@ -92,8 +92,12 @@ hashes. The `droidpod_owner` cookie uses HttpOnly, SameSite=Strict and Secure ov
 
 An invitation or MCP token alone cannot grant viewer access. The active owner
 can see the pairing code, change settings and operate protected apps. Android
-still controls capture and the lock screen. Agents and webhooks stay blocked
-across disconnects until the owner returns control.
+still controls capture and the lock screen. Agents and webhooks stay blocked until
+manual return or [verified automatic return](take-control.md#return-control).
+After five idle minutes, even with the tab closed, automatic return requires a
+valid owner session and an unlocked Home screen. Widgets, recent tasks and
+notifications may expose private content. Notifications stay private until
+the server confirms return.
 
 Opening `/approve/<id>` makes no change. Decisions require a session-bound form
 and a fresh session check. Pairing lockout applies. Requests expire after five

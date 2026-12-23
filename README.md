@@ -117,8 +117,8 @@ the screen as text or request a screenshot.
 ## Take Control
 
 Use [a trusted browser](docs/take-control.md) to operate the phone yourself, including
-protected apps and DroidPod settings. Agents and webhooks stay blocked until you
-explicitly return control, even if you close the tab.
+protected apps and DroidPod settings. After five minutes without input, DroidPod tries
+to go Home and restore agent access, even if you close the tab.
 
 ## Security and privacy
 

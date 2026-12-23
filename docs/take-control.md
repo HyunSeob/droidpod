@@ -4,7 +4,7 @@
 
 Use a trusted browser on a separate device. The viewer can operate DroidPod,
 see the pairing code and access apps and notifications protected from agents.
-Agents and webhooks stay blocked until you [return control](#return-control).
+**After five minutes without input, agents may regain access even if you close the tab.**
 
 ## Before you start
 
@@ -34,16 +34,25 @@ Tap or swipe on the viewer. Use the keyboard button to replace the focused field
 
 ## Return control
 
-Hide private content, including visible notifications. Choose **End** or **Return**,
+Agents and webhooks are blocked during takeover. Hide private content, including
+visible notifications. Choose **End** or **Return**,
 check the device and requesting agent, then confirm or cancel. Agents regain
 screen access on return. Notifications posted during control stay out of the feed
 and webhook, but the app itself may still show the content.
 
+**Automatic return.** Taking control, reconnecting or sending successful input
+starts a five-minute timer. Watching or closing the tab does not reset it.
+DroidPod may wake the display. It presses Home once and waits up to 10 seconds
+for the launcher. Home leaves widgets, recent tasks and notifications intact.
+
+Agents stay blocked unless the owner session is valid and Android confirms an
+unlocked Home screen. A delay of 30 seconds or more cancels automatic return,
+as do pause, revocation and restart.
+
 ## Reconnect or end a session
 
-Closing the tab, losing the connection, pausing or restarting keeps agents blocked.
-Reopen `/take` and reconnect explicitly. If a previous connection
-is still active, wait 15 seconds. You can also end the session in the
+If disconnected, reopen `/take` and reconnect explicitly. If a previous
+connection is still active, wait 15 seconds. You can also end the session in the
 DroidPod app. **Revoke All** invalidates all owner sessions and removes
 passkey registrations on the phone. Use the pairing code for recovery.
 

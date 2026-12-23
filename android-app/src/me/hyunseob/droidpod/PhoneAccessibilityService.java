@@ -1023,6 +1023,46 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return !ws.isEmpty() && LockScreen.isShowing(this) && !LockScreen.needsCredential(this);
     }
 
+    boolean sendIdleHome() {
+        return performGlobalAction(GLOBAL_ACTION_HOME);
+    }
+
+    // A cached foreground package may outlive the window. Require a live,
+    // focused launcher with no second app, keyboard or overlay above it.
+    boolean onlyHomeVisible(String home, long deadline) {
+        refreshCache();
+        boolean found = false;
+        WindowPackages packages = new WindowPackages(deadline);
+        Rect bounds = new Rect();
+        int[] size = screenSize();
+        Rect display = new Rect(0, 0, size[0], size[1]);
+        for (AccessibilityWindowInfo w : windowsSafe(deadline)) {
+            w.getBoundsInScreen(bounds);
+            // A dismissed keyboard can remain in the window list below the display.
+            if (!bounds.isEmpty() && !Rect.intersects(display, bounds) && !w.isActive() && !w.isFocused()) continue;
+            if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                if (found || !w.isActive() || !w.isFocused() || !home.equals(packages.of(w))
+                        || !Rect.intersects(display, bounds)) return false;
+                found = true;
+            } else if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM || w.isActive() || w.isFocused()
+                    || !SYSTEM_UI.equals(packages.of(w)) || !isSystemBar(bounds, display)) {
+                return false;
+            }
+        }
+        return found && now() < deadline;
+    }
+
+    private static boolean isSystemBar(Rect bar, Rect display) {
+        if (bar.isEmpty() || !display.contains(bar)) return false;
+        // Status bars span the top. Gesture handles can be shorter and centered on an edge.
+        if (bar.top == 0 && bar.width() == display.width()) return bar.height() <= display.height() / 8;
+        if (bar.bottom == display.bottom && bar.width() > bar.height()) {
+            return bar.height() <= display.height() / 8 && bar.contains(display.centerX(), bar.top);
+        }
+        return (bar.left == 0 || bar.right == display.right) && bar.height() > bar.width()
+                && bar.width() <= display.width() / 8 && bar.contains(bar.left, display.centerY());
+    }
+
     private int displayRotation() {
         try {
             DisplayManager dmgr = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);

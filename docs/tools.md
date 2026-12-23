@@ -89,9 +89,11 @@ URL and stop working. The invitation replaces that client’s previous one. Open
 the link alone leaves `take_control:"pending"` until takeover or expiry (10 minutes).
 
 During takeover only minimal `phone_status` with `owner_control:true` remains.
-Other tools return `owner_control`. Files and webhooks stop. After explicit return,
-grants resume and the requester gets a short lease. Read the screen again.
-Expiry does not confirm success. Never replay interrupted inputs blindly.
+Other tools return `owner_control`. Files and webhooks stop. Control can
+[return automatically](take-control.md#return-control) after five idle minutes.
+On return, existing grants resume and the requester gets a short lease. Check
+`phone_status` and read a fresh screen to verify the manual step succeeded.
+Never replay interrupted inputs blindly.
 
 ## Accessibility connection
 

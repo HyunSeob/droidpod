@@ -82,7 +82,7 @@ and a client that supports remote MCP over Streamable HTTP with OAuth.
    **Pair your agent.** Add the phone’s **MCP URL** to your client as a remote connector.
    Review the requested permissions and enter the six-digit code only on the DroidPod
    consent page at the same HTTPS host as the MCP URL. **Never paste the pairing code into chat.**
-5. **Check the connection.** Ask the agent to call `phone_status`. If you granted control,
+5. **Check the connection.** Ask the agent to call `status`. If you granted control,
    unlock the phone and try the following prompt.
 
 > Open Calculator on my phone, calculate 123 × 456 and read back the result.
@@ -98,7 +98,7 @@ under **Settings → Network** on the phone before restarting the server.
 Paste this into a chat that can read [the agent setup guide](docs/agent-setup.md).
 
 ```text
-Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through DroidPod setup one step at a time. If there is no MCP connector menu or it fails, do not stop just because that menu is missing: check whether your shell or HTTP tool (such as curl or Python) can send HTTPS requests and save tokens privately in a workspace file (never in chat or logs), and if so use OAuth Device Flow to call MCP directly. I’ll enter the pairing code only on the DroidPod consent page. Verify with phone_status. If phone_status succeeds and you support skills, offer to install the optional DroidPod skill (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md) once. Install it only with my explicit consent. If blocked, tell me which step failed and what to try next.
+Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through DroidPod setup one step at a time. If there is no MCP connector menu or it fails, do not stop just because that menu is missing: check whether your shell or HTTP tool (such as curl or Python) can send HTTPS requests and save tokens privately in a workspace file (never in chat or logs), and if so use OAuth Device Flow to call MCP directly. I’ll enter the pairing code only on the DroidPod consent page. Verify with status. If status succeeds and you support skills, offer to install the optional DroidPod skill (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md) once. Install it only with my explicit consent. If blocked, tell me which step failed and what to try next.
 ```
 
 </details>
@@ -196,7 +196,7 @@ and capture restrictions still apply. Closing the tab keeps agents blocked.
 | Guide | Contents |
 | --- | --- |
 | [Setup and troubleshooting](docs/setup.md) | Permissions, Tailscale policy, client setup, Device Flow and updates |
-| [MCP tools](docs/tools.md) | All 25 tools, selectors, list reading, scripts, screen trees, action results and safety checks |
+| [MCP tools](docs/tools.md) | All nine tools, selectors, list reading, scripts, screen trees, action results and safety checks |
 | [Notification webhook](docs/webhook.md) | App filters, payloads and signature verification |
 | [Security and privacy](docs/security.md) | OAuth scopes, pairing, token lifetime and data protection |
 | [Development](docs/development.md) | Architecture, tests, APK builds, signing and releases |

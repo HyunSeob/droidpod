@@ -49,6 +49,18 @@ func TestToolActionsMatchTheContract(t *testing.T) {
 			t.Errorf("%s: input must be yes or no and screen none, read or control: %q", tool, row)
 			continue
 		}
+		if method, ok := strings.CutPrefix(tool, "phone."); ok {
+			found := false
+			for _, op := range operations {
+				if op.receiver == "phone" && op.name == method && op.action == action && op.control == input {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("unregistered method %s", tool)
+			}
+			continue
+		}
 		if listed[tool] {
 			t.Errorf("%s is listed twice", tool)
 		}
@@ -232,7 +244,7 @@ func TestEmbeddedGuideMatchesSkill(t *testing.T) {
 	if guideResourceText != want {
 		t.Fatalf("tsfunnel/guides/guide.md differs from SKILL.md body; keep them in sync")
 	}
-	if strings.TrimSpace(scriptAPIResourceText) == "" {
-		t.Fatal("tsfunnel/guides/script-api.md is empty")
+	if strings.TrimSpace(scriptGuide(storedGrants(scopeFull), "")) == "" {
+		t.Fatal("generated script guide is empty")
 	}
 }

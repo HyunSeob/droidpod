@@ -13,10 +13,10 @@ import (
 type tsContract map[string]tsField
 
 type tsField struct {
-	Type       string // string, number, boolean, null, array or object
-	Optional   bool
-	Properties tsContract
-	Items      *tsField
+	Type       string     `json:"type"` // string, number, boolean, null, array or object
+	Optional   bool       `json:"optional,omitempty"`
+	Properties tsContract `json:"properties,omitempty"`
+	Items      *tsField   `json:"items,omitempty"`
 }
 
 var errTSArgs = errors.New("args must match the saved argument contract")
@@ -158,4 +158,84 @@ func tsJSONType(value any, schema *tsField, present bool, depth int, budget *int
 	default:
 		return "", errTSArgs
 	}
+}
+
+// Keys are data, never TypeScript. The public schema uses a local recursive
+// reference so nested fields are closed in exactly the same way as the root.
+func contractSchema() map[string]any {
+	ref := map[string]any{"$ref": "#/properties/args_schema/$defs/field"}
+	obj := map[string]any{"type": "object", "additionalProperties": ref}
+	field := schema([]string{"type"}, map[string]any{
+		"type":     enumProp("", "string", "number", "boolean", "null", "object", "array"),
+		"optional": prop("boolean", ""), "properties": obj, "items": ref,
+	})
+	field["allOf"] = []any{
+		when(fieldIs("type", "array"), requires("items")).schema,
+		when(requires("items"), fieldIs("type", "array")).schema,
+		when(requires("properties"), fieldIs("type", "object")).schema,
+	}
+	return map[string]any{"type": "object", "additionalProperties": ref, "$defs": map[string]any{"field": field}}
+}
+
+func parseContract(raw any) (tsContract, error) {
+	if raw == nil {
+		return tsContract{}, nil
+	}
+	data, err := json.Marshal(raw)
+	if err != nil || len(data) > maxScriptCodeBytes {
+		return nil, errTSShape
+	}
+	fields, ok := raw.(map[string]any)
+	if !ok {
+		return nil, errTSArgs
+	}
+	var valid func(any, int) bool
+	valid = func(value any, depth int) bool {
+		m, ok := value.(map[string]any)
+		if !ok || depth > 32 {
+			return false
+		}
+		for k, v := range m {
+			switch k {
+			case "type":
+			case "optional":
+				if _, ok := v.(bool); !ok {
+					return false
+				}
+			case "items":
+				if m["type"] != "array" || !valid(v, depth+1) {
+					return false
+				}
+			case "properties":
+				children, ok := v.(map[string]any)
+				if !ok || m["type"] != "object" {
+					return false
+				}
+				for _, child := range children {
+					if !valid(child, depth+1) {
+						return false
+					}
+				}
+			default:
+				return false
+			}
+		}
+		switch m["type"] {
+		case "array":
+			return m["items"] != nil
+		case "object", "string", "boolean", "number", "null":
+			return true
+		}
+		return false
+	}
+	for _, v := range fields {
+		if !valid(v, 1) {
+			return nil, errors.New("invalid args_schema field: use type, optional, object properties or array items")
+		}
+	}
+	var c tsContract
+	if json.Unmarshal(data, &c) != nil {
+		return nil, errTSArgs
+	}
+	return c, nil
 }

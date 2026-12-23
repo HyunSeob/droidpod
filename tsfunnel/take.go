@@ -18,6 +18,8 @@ type takeControl struct {
 	running               int
 	drained               chan struct{}
 	pending               map[string]takeRequest
+	browser               bool
+	bound                 takeRequest
 	request               string
 	client                rpcCaller
 	viewer, owner         string
@@ -35,8 +37,10 @@ type takeControl struct {
 type takeDeniedKey struct{}
 
 type takeRequest struct {
-	client rpcCaller
-	expiry time.Time
+	task, page, profile string
+	generation          uint64
+	client              rpcCaller
+	expiry              time.Time
 }
 
 const (
@@ -105,6 +109,20 @@ func (t *takeControl) freezeLocked() {
 
 // Interrupts discard the return address too. The owner can still recover
 // from the authenticated direct page, without resurrecting any client.
+func (t *takeControl) interruptClient(client string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for key, req := range t.pending {
+		if req.client.ClientID == client {
+			delete(t.pending, key)
+		}
+	}
+	if t.client.ClientID == client || t.client.ClientID == "" && t.blocked() {
+		t.freezeLocked()
+		t.request, t.client = "", rpcCaller{}
+	}
+}
+
 func (t *takeControl) interrupt() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -124,7 +142,7 @@ func takeInterrupted(id any) map[string]any {
 
 // A request is only an invitation. Without an authenticated confirmation it
 // cannot lock out other clients, stop webhooks or expose a frame.
-func (a *App) requestTake(id any, caller rpcCaller) map[string]any {
+func (a *App) requestTakeFor(id any, caller rpcCaller, r *browserRun, page string) map[string]any {
 	t := &a.take
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -136,7 +154,7 @@ func (a *App) requestTake(id any, caller rpcCaller) map[string]any {
 		t.pending = make(map[string]takeRequest)
 	}
 	for key, p := range t.pending {
-		if !now.Before(p.expiry) || p.client.ClientID == caller.ClientID {
+		if !now.Before(p.expiry) || p.client.ClientID == caller.ClientID && (p.task != "") == (r != nil) {
 			delete(t.pending, key)
 		}
 	}
@@ -144,7 +162,17 @@ func (a *App) requestTake(id any, caller rpcCaller) map[string]any {
 		return errorResult(id, true, &phoneError{outcomeNotSent, "busy", "Too many pending owner requests."})
 	}
 	key := randomB64(24)
-	t.pending[key] = takeRequest{rpcCaller{ClientID: caller.ClientID, ClientName: caller.displayName()}, now.Add(takeRequestTTL)}
+	req := takeRequest{client: caller, generation: a.authGen.Load(), expiry: now.Add(takeRequestTTL)}
+	if r != nil {
+		if !r.valid() {
+			return ownerBusy(id, true)
+		}
+		req.task, req.page, req.profile = r.id, page, caller.ClientID
+		r.pending = req.expiry
+		// Publish the suspension before making the invitation claimable.
+		r.finish()
+	}
+	t.pending[key] = req
 	return textResult(id, marshalResult(map[string]any{"outcome": outcomeSent, "state": "pending", "url": a.publicBase + "/take#" + key, "expires_in": int(takeRequestTTL.Seconds()), "message": "Share the link with the owner. Wait for explicit return and read the screen again."}), false)
 }
 
@@ -160,7 +188,7 @@ func (t *takeControl) waitingForOwner(id string, now time.Time) bool {
 }
 
 // No URL, target, client name, caller metadata or RPC name is accepted
-// from the browser. The only target in this release is the physical phone.
+// from the browser. The server resolves the bound target from the invitation.
 type takeMessage struct {
 	Binary       bool        `json:"binary,omitempty"`
 	Endpoint     string      `json:"endpoint,omitempty"`
@@ -208,8 +236,11 @@ func (t *takeControl) inspectLocked(request string, now time.Time) (string, rpcC
 func (a *App) setTakeBlockedLocked(block bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	previous := a.state.BrowserHold
+	a.state.BrowserHold = block && a.take.browser
 	a.state.TakeBlocked = block
 	if err := a.saveStateLocked(); err != nil {
+		a.state.BrowserHold = previous
 		a.state.TakeBlocked = a.take.blocked()
 		return err
 	}
@@ -223,7 +254,18 @@ func (a *App) finishTakeLocked() string {
 	t := &a.take
 	a.lease.clear()
 	// Give the original client its normal short lease, never new grants.
-	if t.client.ClientID != "" {
+	if t.browser {
+		b := &a.browser
+		b.mu.Lock()
+		if b.task.id != "" && b.task.id == t.bound.task && b.task.client == t.bound.profile && t.client.ClientID != "" {
+			b.task.pending = time.Time{}
+			b.task.page = t.bound.page
+			b.task.fresh = true
+		} else {
+			b.task = browserTask{}
+		}
+		b.mu.Unlock()
+	} else if t.client.ClientID != "" {
 		finish, _, _ := a.lease.acquire(t.client, "", screenControl)
 		finish()
 	}
@@ -232,6 +274,7 @@ func (a *App) finishTakeLocked() string {
 	}
 	t.freezeLocked()
 	t.request, t.client = "", rpcCaller{}
+	t.browser, t.bound = false, takeRequest{}
 	return ""
 }
 
@@ -346,7 +389,16 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				code = state
 				return nil
 			}
-			answer = map[string]any{"state": state, "client": client.displayName(), "paused": a.isPaused()}
+			info := map[string]any{"state": state, "client": client.displayName(), "paused": a.isPaused()}
+			req := t.pending[m.Request]
+			if t.blocked() {
+				req = t.bound
+			}
+			if req.task != "" {
+				info["target"] = "browser"
+				info["page"] = req.page
+			}
+			answer = info
 			return nil
 		}
 		if a.isPaused() {
@@ -364,7 +416,25 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				return nil
 			}
 			if !t.blocked() {
+				req := t.pending[m.Request]
+				if m.Request != "" && (req.generation != a.authGen.Load() || a.callerRevoked(req.client)) {
+					code = "request_expired"
+					return nil
+				}
+				if req.task != "" {
+					b := &a.browser
+					b.mu.Lock()
+					_, hasPage := b.task.tab(req.page)
+					live := b.active == nil && b.task.started && b.task.id == req.task && b.task.client == req.profile && req.profile == req.client.ClientID && b.task.pending.Equal(req.expiry) && a.now().Before(req.expiry) && hasPage
+					b.mu.Unlock()
+					if !live {
+						code = "request_expired"
+						return nil
+					}
+				}
+				t.browser, t.bound = req.task != "", req
 				if a.setTakeBlockedLocked(true) != nil {
+					t.browser, t.bound = false, takeRequest{}
 					code = "save_failed"
 					return nil
 				}
@@ -525,6 +595,18 @@ type takeFrame struct {
 
 func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame, string) {
 	args := map[string]any{"session": m.Session}
+	a.take.mu.Lock()
+	browser, bound := a.take.browser, a.take.bound
+	a.take.mu.Unlock()
+	if browser {
+		if bound.task == "" && op != "release" {
+			return nil, "task_lost"
+		}
+		if op == "input" && (m.Action == "home" || m.Action == "recents") {
+			return nil, "invalid_args"
+		}
+		args["target"], args["client_id"], args["task_id"], args["page"] = "browser", bound.profile, bound.task, bound.page
+	}
 	var action string
 	switch op {
 	case "claim":
@@ -565,6 +647,10 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 	default:
 		return nil, "invalid_args"
 	}
+	if browser {
+		// A phone-only dispatcher must never receive a browser frame or gesture.
+		action = "browser_" + action
+	}
 	raw, err := a.callPhoneRPC(ctx, action, args)
 	if err != nil {
 		if pe, ok := err.(*phoneError); ok {
@@ -576,6 +662,7 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 		return nil, "bridge_error"
 	}
 	var result struct {
+		Page    string `json:"page"`
 		OK      bool   `json:"ok"`
 		Outcome string `json:"outcome"`
 		Code    string `json:"error_code"`
@@ -614,6 +701,14 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 		if !result.OK {
 			return nil, "bridge_bad_response"
 		}
+	}
+	if browser && op == "release" && result.Page != "" {
+		if !pageLabel.MatchString(result.Page) {
+			return nil, "bridge_bad_response"
+		}
+		a.take.mu.Lock()
+		a.take.bound.page = result.Page
+		a.take.mu.Unlock()
 	}
 	return &result.takeFrame, ""
 }

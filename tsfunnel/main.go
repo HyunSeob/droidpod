@@ -123,6 +123,7 @@ type App struct {
 	scripts *scriptStore
 	// Preflight is local to this server. The declaration cache fills lazily.
 	preflightTS tsPreflight
+	browser     browserCoordinator
 	// activity is the owner's record of tool calls and access changes
 	// (mcp-activity.jsonl next to the state file).
 	activity *activityLog
@@ -282,6 +283,7 @@ func newApp(stateDir, localRPCURL, localSecret string) *App {
 	a.loadState()
 	if a.state.TakeBlocked || os.Getenv("DROIDPOD_TAKE_BLOCKED") == "1" {
 		a.take.epoch.Store(1)
+		a.take.browser = a.state.BrowserHold
 		a.state.TakeBlocked = true
 	}
 	return a
@@ -330,7 +332,11 @@ func (a *App) authenticateBearer(r *http.Request) (rpcCaller, bool) {
 	if rec.ExpiresAt > 0 && a.now().UnixMilli() > rec.ExpiresAt {
 		return rpcCaller{}, false
 	}
-	caller := rpcCaller{ClientID: rec.ClientID, Scope: rec.Scope, TokenHash: tokenHash(tok), AuthGen: a.authGen.Load()}
+	scope, ok := rec.grantedScope()
+	if !ok {
+		return rpcCaller{}, false
+	}
+	caller := rpcCaller{ClientID: rec.ClientID, Scope: scope, TokenHash: tokenHash(tok), AuthGen: a.authGen.Load()}
 	if c, ok := a.state.Clients[rec.ClientID]; ok {
 		caller.ClientName = c.ClientName
 	}

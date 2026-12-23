@@ -27,14 +27,13 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   connection can carry up to eight concurrent streams. Across both protocols the server runs at most 256
   request handlers at once. Idle connections close after 2 minutes. The server imposes no overall time
   limit on the MCP event stream or running tool calls.
-- **Scopes are enforced.** A client asks for `phone:read`, `phone:control` or both, and the consent page says
-  in words what it will be able to do. A token approved for `phone:read` alone can read the screen, apps and
-  notifications; the tools that tap, type, scroll, open apps or links, or reply are left out of its tool list
-  and answer `insufficient_scope` without anything being sent to the phone. `phone:control` includes reading.
-  With no explicit scope, the authorization-code flow grants both scopes. Device Flow defaults to read-only.
-  On the consent page, you can narrow a full request to read-only (`phone:read`) before approving; a read-only
-  request cannot be widened through the consent selector. Re-approving a client as read-only does not downgrade
-  already-issued full tokens — revoke the client first to lower existing access.
+- **Scopes are enforced.** Every client sees the same nine tools. The declarations, help and
+  host methods follow the grant. `phone:read` and `browser:read` are independent. Each target's
+  control scope includes reading that target. Browser access can reuse signed-in website sessions.
+  It requires explicit consent, including after a phone-only client refreshes its tokens.
+  An omitted scope gives phone control in the authorization-code flow and phone read access
+  in Device Flow. The owner can narrow the request to reading only. Revoke existing tokens
+  before reducing a client's access. Owner control blocks observations on both targets.
 - **The code never reaches an agent.** It is redacted from every screen tree, DroidPod's own screen cannot be
   screenshotted, tapped or typed into through MCP, and on Android 13+ it is left out of the recents
   thumbnail. A connected agent therefore cannot read the code and hand it to someone else.
@@ -70,12 +69,11 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
 - **Tailnet Only mode.** If no cloud client needs the phone, take it off the public internet altogether:
   see [Network mode](setup.md#network-mode-public-funnel-or-tailnet-only).
 
-- **Scripts run under the owner's policy.** `phone_script` and saved scripts use the same phone functions
-  as the tools, with the same scope checks, guards and outcome contract; a script cannot do anything a
-  client could not do step by step. The policy (`off`, `saved_only`, `run_approve_save` by default, `full`)
-  is set only on the phone or on the owner pages, never through MCP. Saving a script, and under
-  `saved_only` running one, needs the owner's approval; an *allow once* approval covers one run of that
-  exact code with those exact arguments from that client. Approvals, switches and deletes apply only to the
+- **Scripts run under the owner's policy.** `run` type-checks the complete TypeScript body before
+  reserving the requested targets or consuming a one-time approval. Each host call checks
+  grants and guards again. The policy (`off`, `saved_only`, `run_approve_save` by default, `full`)
+  is set only on the phone or on the owner pages. A one-time approval binds the client, source,
+  arguments, script name, API version, target and browser task. Approvals, switches and deletes apply only to the
   version of a script the owner was shown (`script_changed` otherwise). `off` is strict: nothing runs, is
   saved or deleted, no approval can be requested, and no temporary full access applies; agents can only
   list and read saved scripts. Temporary full access lasts at most 60 minutes. A policy change that cannot
@@ -151,14 +149,14 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   (at most 8 files / 8 MiB per client, 32 MiB total) and are cleared on pause, screen off, client
   revocation, protected-app detection, protected-app list changes, and service restart. Uploaded handles
   (up to 8 MiB per file, 16 MiB per client, 32 MiB total) stay in memory and are cleared on pause,
-  client revocation, revoke-all, and service restart. Inline `phone_files` `write` and `get` are capped
+  client revocation, revoke-all, and service restart. Inline `files` `write` and `get` are capped
   at 700 KiB; `POST /files` and `GET /files/{id}` require OAuth Bearer with `phone:control`, check pause
   and revocation, validate MIME allowlists plus magic-byte sniffing, never log file IDs/names/contents,
   and travel over the sealed loopback link. Reverse file access never reads arbitrary gallery or
   Download folders: agents can only read their own handles or files in the private Share Inbox
   (`no_backup/inbox`, max 32 files / 64 MiB, 24 h retention) that the phone owner explicitly confirmed
   on DroidPod's own Share confirmation dialog (`protected_ui`, unreachable by remote input).
-- **Narrow launch surface.** `phone_open_url` opens `http(s)` only unless a deep link is explicitly allowed,
+- **Narrow launch surface.** `phone.openUrl` opens `http(s)` only unless a deep link is explicitly allowed,
   and never `intent:`, `file:` or `content:` URLs.
 - **The lock screen holds.** DroidPod stores no PIN, pattern or password and never enters one, so a phone that
   asks for a credential stays locked until you open it. A client with control access can open a lock screen

@@ -123,7 +123,7 @@ func TestPhoneFilesMCPValidation(t *testing.T) {
 		"sha256":       sha256HexBytes(testPNG1x1),
 		"data_base64":  base64.StdEncoding.EncodeToString(testPNG1x1),
 	}
-	text, isErr := callTool(t, app, ctx, "phone_files", validWrite)
+	text, isErr := callTool(t, app, ctx, "files", validWrite)
 	if isErr {
 		t.Fatalf("valid write failed: %s", text)
 	}
@@ -131,7 +131,7 @@ func TestPhoneFilesMCPValidation(t *testing.T) {
 	// Oversized inline payload returns file_too_large with max_bytes.
 	big := make([]byte, maxInlineFileBytes+1)
 	copy(big, testPNG1x1)
-	text, isErr = callTool(t, app, ctx, "phone_files", map[string]any{
+	text, isErr = callTool(t, app, ctx, "files", map[string]any{
 		"action":       "write",
 		"filename":     "huge.png",
 		"mime_type":    "image/png",
@@ -145,7 +145,7 @@ func TestPhoneFilesMCPValidation(t *testing.T) {
 	}
 
 	// Wrong magic bytes returns invalid_file_type.
-	text, isErr = callTool(t, app, ctx, "phone_files", map[string]any{
+	text, isErr = callTool(t, app, ctx, "files", map[string]any{
 		"action":       "write",
 		"filename":     "fake.png",
 		"mime_type":    "image/png",
@@ -159,7 +159,7 @@ func TestPhoneFilesMCPValidation(t *testing.T) {
 	}
 
 	// PDF to gallery returns invalid_file_type.
-	text, isErr = callTool(t, app, ctx, "phone_files", map[string]any{
+	text, isErr = callTool(t, app, ctx, "files", map[string]any{
 		"action":       "write",
 		"filename":     "doc.pdf",
 		"mime_type":    "application/pdf",
@@ -173,7 +173,7 @@ func TestPhoneFilesMCPValidation(t *testing.T) {
 	}
 
 	// Checksum mismatch returns checksum_mismatch.
-	text, isErr = callTool(t, app, ctx, "phone_files", map[string]any{
+	text, isErr = callTool(t, app, ctx, "files", map[string]any{
 		"action":       "write",
 		"filename":     "cover.png",
 		"mime_type":    "image/png",
@@ -188,7 +188,7 @@ func TestPhoneFilesMCPValidation(t *testing.T) {
 	}
 
 	// Cross-action arguments rejected with invalid_args.
-	text, isErr = callTool(t, app, ctx, "phone_files", map[string]any{
+	text, isErr = callTool(t, app, ctx, "files", map[string]any{
 		"action":      "copy",
 		"source":      "file_abc",
 		"destination": "downloads",
@@ -200,10 +200,10 @@ func TestPhoneFilesMCPValidation(t *testing.T) {
 	}
 
 	// list and get valid calls pass validation.
-	if text, isErr := callTool(t, app, ctx, "phone_files", map[string]any{"action": "list", "location": "inbox", "limit": 10}); isErr {
+	if text, isErr := callTool(t, app, ctx, "files", map[string]any{"action": "list", "location": "inbox", "limit": 10}); isErr {
 		t.Fatalf("valid list failed: %s", text)
 	}
-	if text, isErr := callTool(t, app, ctx, "phone_files", map[string]any{"action": "get", "file_id": "inbox_abc123", "encoding": "metadata"}); isErr {
+	if text, isErr := callTool(t, app, ctx, "files", map[string]any{"action": "get", "file_id": "inbox_abc123", "encoding": "metadata"}); isErr {
 		t.Fatalf("valid get failed: %s", text)
 	}
 }
@@ -445,10 +445,10 @@ func TestHTTPFileUploadAndDownload(t *testing.T) {
 	entries := app.activity.list()
 	seenUpload, seenDownload := false, false
 	for _, e := range entries {
-		if e.Tool == "phone_files" && e.Detail == "upload" && e.Result == outcomeSent {
+		if e.Tool == "files" && e.Detail == "upload" && e.Result == outcomeSent {
 			seenUpload = true
 		}
-		if e.Tool == "phone_files" && e.Detail == "download" && e.Result == outcomeSent {
+		if e.Tool == "files" && e.Detail == "download" && e.Result == outcomeSent {
 			seenDownload = true
 		}
 		raw, _ := json.Marshal(e)
@@ -461,15 +461,15 @@ func TestHTTPFileUploadAndDownload(t *testing.T) {
 	}
 	// M3: read-only file operations (list/get/download) must be classified as quiet (reads group).
 	for _, detail := range []string{"list", "get", "download"} {
-		e := activityEntry{Kind: activityCall, Tool: "phone_files", Detail: detail, Result: outcomeSent}
+		e := activityEntry{Kind: activityCall, Tool: "files", Detail: detail, Result: outcomeSent}
 		if !e.quiet() {
-			t.Errorf("phone_files %s should be quiet (reads group), not inputs group", detail)
+			t.Errorf("files %s should be quiet (reads group), not inputs group", detail)
 		}
 	}
 	for _, detail := range []string{"copy", "write", "upload"} {
-		e := activityEntry{Kind: activityCall, Tool: "phone_files", Detail: detail, Result: outcomeSent}
+		e := activityEntry{Kind: activityCall, Tool: "files", Detail: detail, Result: outcomeSent}
 		if e.quiet() {
-			t.Errorf("phone_files %s should be non-quiet (inputs group)", detail)
+			t.Errorf("files %s should be non-quiet (inputs group)", detail)
 		}
 	}
 }

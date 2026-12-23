@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -370,10 +369,6 @@ func TestTSConcurrent(t *testing.T) {
 }
 
 func TestTSDeclarations(t *testing.T) {
-	data, err := os.ReadFile("../plans/script-api.d.ts")
-	if err != nil || string(data) != tsAPI {
-		t.Fatalf("embedded host fixture drifted: %v", err)
-	}
 	c := newTSChecker()
 	if _, fail := c.check(t.Context(), tsRequest{Target: "phone", Code: "return 1"}); fail != nil {
 		t.Fatal(fail)

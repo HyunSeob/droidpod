@@ -96,7 +96,7 @@ func TestFunnelCancelOneStreamDuringRPC(t *testing.T) {
 	}
 	result := make(chan rpcResult, 1)
 	go func() {
-		resp, err := c.Do(transportMCP(base, token, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"phone_status","arguments":{}}}`))
+		resp, err := c.Do(transportMCP(base, token, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}`))
 		result <- rpcResult{resp, err}
 	}()
 	select {

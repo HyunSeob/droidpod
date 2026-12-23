@@ -64,7 +64,7 @@ func takeClaim(t *testing.T, a *App, request string) takeMessage {
 func takeLink(t *testing.T, a *App) string {
 	t.Helper()
 	ctx := withCaller(context.Background(), rpcCaller{ClientID: "agent", ClientName: "Pickle", Scope: scopeFull})
-	text, failed := callTool(t, a, ctx, "phone_request_control", nil)
+	text, failed := callTool(t, a, ctx, "request_control", phoneTarget())
 	if failed {
 		t.Fatal(text)
 	}
@@ -139,7 +139,7 @@ func TestTakeBlocksEveryClientAndNotification(t *testing.T) {
 		ctx := withCaller(context.Background(), rpcCaller{ClientID: id})
 		for name := range toolActions {
 			text, bad := callTool(t, a, ctx, name, nil)
-			if name == "phone_status" {
+			if name == "status" {
 				if bad || decode(t, text)["owner_control"] != true {
 					t.Errorf("unsafe status %s", text)
 				}
@@ -223,7 +223,7 @@ func TestTakeDrainsAndCancelsBeforeFirstFrame(t *testing.T) {
 	})
 	defer close(done)
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest("POST", a.publicBase+"/mcp", strings.NewReader(`[{"id":1,"method":"tools/call","params":{"name":"phone_get_tree"}},{"id":2,"method":"tools/call","params":{"name":"phone_click","arguments":{"x":1,"y":2}}}]`))
+	r := httptest.NewRequest("POST", a.publicBase+"/mcp", strings.NewReader(`[{"id":1,"method":"tools/call","params":{"name":"run","arguments":{"code":"phone.read()","target":"phone"}}},{"id":2,"method":"tools/call","params":{"name":"run","arguments":{"code":"phone.click({x:1,y:2})","target":"phone"}}}]`))
 	r.Header.Set("Authorization", "Bearer example")
 	sent := make(chan struct{})
 	go func() { a.ServeHTTP(w, r); close(sent) }()
@@ -291,14 +291,14 @@ func TestTakeStorageFailureStaysClosed(t *testing.T) {
 func TestTakeStopsScriptBeforeOwnerInput(t *testing.T) {
 	started := make(chan struct{})
 	a := takeTestApp(t, func(req bridgeRequest) any {
-		if req.Action == "status" {
+		if req.Action == "get_tree" {
 			close(started)
 			return map[string]any{"screen_on": true}
 		}
 		return nil
 	})
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest("POST", a.publicBase+"/mcp", strings.NewReader(marshalResult(scriptCall(1, `status(); sleep(5000); click("submit");`))))
+	r := httptest.NewRequest("POST", a.publicBase+"/mcp", strings.NewReader(marshalResult(scriptCall(1, `phone.read(); phone.sleep(5000); phone.click("submit");`))))
 	r.Header.Set("Authorization", "Bearer example")
 	sent := make(chan struct{})
 	go func() { a.ServeHTTP(w, r); close(sent) }()
@@ -326,7 +326,7 @@ func TestTakeWaitingStatusIsCallerSpecific(t *testing.T) {
 	key := takeLink(t, a)
 	check := func(client string, want bool) {
 		t.Helper()
-		text, failed := callTool(t, a, withCaller(context.Background(), rpcCaller{ClientID: client}), "phone_status", nil)
+		text, failed := callTool(t, a, withCaller(context.Background(), rpcCaller{ClientID: client}), "status", nil)
 		if failed || (decode(t, text)["take_control"] == "pending") != want {
 			t.Fatal("unexpected invitation status", text)
 		}

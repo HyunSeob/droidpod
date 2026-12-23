@@ -51,16 +51,14 @@ func (a *App) handleDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, secret, sent := clientCredentials(r, form)
-	scope := scopeRead
-	for _, s := range strings.Fields(form.Get("scope")) {
-		switch s {
-		case scopeRead:
-		case scopeControl:
-			scope = scopeFull
-		default:
-			oauthError(w, 400, "invalid_scope", "")
-			return
-		}
+	g, valid := parseScopes(form.Get("scope"))
+	if !valid {
+		oauthError(w, 400, "invalid_scope", "")
+		return
+	}
+	scope := g.scope()
+	if scope == "" {
+		scope = scopeRead
 	}
 	a.mu.Lock()
 	if a.isPaused() {
@@ -177,7 +175,7 @@ func (a *App) handleVerify(w http.ResponseWriter, r *http.Request) {
 			devicePage(w, 400, cat, cat.T("device_err_invalid_title"), esc(cat.T("device_err_try_again")))
 			return
 		}
-		d.ReadOnly = scopeAllowsControl(d.Scope) && granted == scopeRead
+		d.ReadOnly = granted != d.Scope
 		if !a.approvePairing(w, cat, d, form.Get("pairing_code")) {
 			return
 		}

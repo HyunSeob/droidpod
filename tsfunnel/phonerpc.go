@@ -109,7 +109,17 @@ func (a *App) callPhoneRPCWithMeta(ctx context.Context, action string, params ma
 	return a.callPhoneRPCBudget(ctx, action, params, caller, leaseTTLMs, phoneBudgetFor(action))
 }
 
+func init() {
+	for _, o := range operations {
+		if strings.HasPrefix(o.action, "browser_") {
+			knownRPCActions[o.action] = true
+		}
+	}
+}
+
 var knownRPCActions = map[string]bool{
+	"browser_take_begin": true, "browser_take_end": true, "browser_take_frame": true, "browser_take_input": true, "browser_status": true, "browser_release": true, "browser_screenshot": true, "browser_clear_profile": true,
+
 	"status": true, "get_tree": true, "find": true, "screenshot": true, "wait": true,
 	"click": true, "type": true, "clipboard": true, "scroll": true, "drag": true,
 	"pinch": true, "key": true, "global_action": true, "open_app": true, "open_url": true,
@@ -165,7 +175,7 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 	// DroidPod's own pages (/approve, /oauth) are the owner's: an
 	// agent opening them in the phone's browser, which may hold the owner
 	// cookie, could approve its own requests. The phone checks this too.
-	if action == "open_url" {
+	if action == "open_url" || action == "browser_open" || action == "browser_goto" {
 		if raw, _ := params["url"].(string); a.isSelfHostURL(raw) {
 			return nil, &phoneError{outcomeNotSent, "protected_ui", "DroidPod's own pages cannot be opened on the phone by an agent"}
 		}

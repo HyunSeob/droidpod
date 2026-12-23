@@ -75,7 +75,7 @@ const activityTempFull = "temp_full"
 // activityDetails lists the kinds of entries and, for each, the details it
 // may carry.
 var activityDetails = map[string][]string{
-	activityCall:            {"list", "get", "save", "delete", "copy", "write", "upload", "download"}, // phone_scripts / phone_files actions
+	activityCall:            {"list", "get", "save", "delete", "copy", "write", "upload", "download"}, // scripts / files actions
 	activityPaired:          {"read", "control"},
 	activityPairingFailed:   nil,
 	activityPairingLocked:   nil,
@@ -120,7 +120,7 @@ const (
 var activityCodes = func() map[string]bool {
 	m := map[string]bool{}
 	for _, c := range []string{
-		"accessibility_disabled", "action_timeout", "ambiguous_app", "ambiguous_selector", "app_not_found",
+		"type_error", "legacy_script", "legacy_tool", "task_lost", "owner_tab", "page_closed", "stale_ref", "tab_limit", "browser_unavailable", "accessibility_disabled", "action_timeout", "ambiguous_app", "ambiguous_selector", "app_not_found",
 		"append_unsupported", "approval_denied", "approval_pending", "bad_request", "blocked_app",
 		"blocked_notification", "blocked_scheme", "bridge_bad_response", "bridge_error", "bridge_interrupted",
 		"bridge_timeout", "bridge_unreachable", "bridge_unverified", "busy", "checksum_mismatch", "clipboard_protected", "clipboard_unavailable",
@@ -180,7 +180,7 @@ func (e activityEntry) quiet() bool {
 	if e.Kind != activityCall {
 		return e.Kind == activityPairingFailed || e.Kind == activityPairingLocked
 	}
-	if e.Tool == "phone_files" && (e.Detail == "list" || e.Detail == "get" || e.Detail == "download") {
+	if e.Tool == "files" && (e.Detail == "list" || e.Detail == "get" || e.Detail == "download") {
 		return true
 	}
 	switch e.Result {
@@ -595,7 +595,7 @@ func (a *App) recordEvent(kind, clientID, clientName, script, detail string) {
 // recordPaired adds the approval of a client with the scope it was given.
 func (a *App) recordPaired(clientID, clientName, scope string) {
 	detail := "read"
-	if scopeAllowsControl(scope) {
+	if g := storedGrants(scope); g.phoneControl || g.browserControl {
 		detail = "control"
 	}
 	a.recordEvent(activityPaired, clientID, clientName, "", detail)
@@ -662,7 +662,7 @@ func noteScreenError(ctx context.Context, res json.RawMessage) {
 
 // startCall notes a tools/call and returns the context to run it in and the
 // function that records it, with its answer, once it has ended. Nothing is
-// taken from args but the phone_scripts action.
+// taken from args but the scripts action.
 func (a *App) startCall(ctx context.Context, name string, args map[string]any) (context.Context, func(answer map[string]any)) {
 	note := &callNote{}
 	caller, _ := callerFromContext(ctx)
@@ -678,10 +678,10 @@ func (a *App) startCall(ctx context.Context, name string, args map[string]any) (
 				e.Result = activityFailed
 			}
 		}
-		if _, known := toolActions[name]; !known {
+		if _, known := toolActions[name]; !known && e.ErrorCode != "legacy_tool" {
 			e.ErrorCode = "unknown_tool"
 		}
-		if name == "phone_scripts" || name == "phone_files" {
+		if name == "scripts" || name == "files" {
 			e.Detail = optString(args, "action")
 		}
 		a.activity.add(e)

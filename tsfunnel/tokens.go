@@ -190,8 +190,8 @@ func (a *App) issueTokensLocked(clientID, scope string, now time.Time) (access, 
 	refresh = "rt_" + randomB64(32)
 	key := tokenHash(access)
 	a.state.Tokens[key] = TokenRecord{
-		ClientID:         clientID,
-		Scope:            scope,
+		ClientID: clientID,
+		Scope:    scope, BrowserConsent: storedGrants(scope).browser,
 		RefreshHash:      tokenHash(refresh),
 		ExpiresAt:        now.Add(accessTokenTTL).UnixMilli(),
 		RefreshExpiresAt: now.Add(refreshTokenTTL).UnixMilli(),
@@ -339,6 +339,11 @@ func (a *App) exchangeRefresh(w http.ResponseWriter, r *http.Request, form url.V
 		oauthError(w, status, code, problem)
 		return
 	}
+	scope, valid := matched.grantedScope()
+	if !valid {
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "")
+		return
+	}
 	// Retire the token that was just used, on every record that carries it:
 	// before rotation each refresh stored the same one again. The time is
 	// set once, so using it again inside the grace does not extend it.
@@ -349,7 +354,7 @@ func (a *App) exchangeRefresh(w http.ResponseWriter, r *http.Request, form url.V
 			a.state.Tokens[tok] = t
 		}
 	}
-	access, refresh := a.issueTokensLocked(matched.ClientID, matched.Scope, now)
+	access, refresh := a.issueTokensLocked(matched.ClientID, scope, now)
 	_ = a.saveStateLocked()
-	writeTokens(w, access, refresh, matched.Scope)
+	writeTokens(w, access, refresh, scope)
 }

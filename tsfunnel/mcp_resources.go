@@ -14,9 +14,6 @@ var guideResourceText string
 //go:embed guides/migration.md
 var migrationResourceText string
 
-//go:embed guides/script-api.md
-var scriptAPIResourceText string
-
 type mcpResource struct {
 	URI         string
 	Name        string
@@ -39,9 +36,8 @@ var mcpResources = []mcpResource{
 		URI:         "droidpod://script-api",
 		Name:        "script-api",
 		Title:       "DroidPod Script API Reference",
-		Description: "Complete phone_script API including globals, signatures, defaults, return shapes, catchable vs fatal errors, approval flow, and examples.",
+		Description: "Checked TypeScript methods, defaults, recovery and examples for granted targets.",
 		MimeType:    "text/markdown",
-		Text:        scriptAPIResourceText,
 	},
 }
 
@@ -78,6 +74,9 @@ func readMCPResource(id any, params map[string]any, caller rpcCaller, hasCaller 
 	}
 	for _, r := range mcpResources {
 		if r.URI == uri {
+			if r.Name == "script-api" {
+				r.Text = scriptGuide(storedGrants(caller.Scope), "")
+			}
 			if hasCaller {
 				log.Printf("[MCP] resources/read %s (client=%s)", r.URI, caller.ClientID)
 			} else {

@@ -247,7 +247,7 @@ func TestDeviceFlowDownscoping(t *testing.T) {
 	}
 	// Verify downscoped Device Flow token is actually blocked from mutating MCP calls.
 	req, _ := http.NewRequest("POST", s.URL+"/mcp", strings.NewReader(
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"phone_global_action","arguments":{"action":"home"}}}`))
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"update","arguments":{}}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+out["access_token"].(string))
 	resp, err := http.DefaultClient.Do(req)

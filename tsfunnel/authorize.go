@@ -364,7 +364,9 @@ func consentHeadHTML(cat *catalog) string {
 // inject HTML.
 func consentIntroHTML(cat *catalog, clientName, scope string) string {
 	key := "consent_intro_read"
-	if scopeAllowsControl(scope) {
+	if !storedGrants(scope).phone {
+		key = "consent_intro_browser"
+	} else if scopeAllowsControl(scope) {
 		key = "consent_intro_full"
 	}
 	tmpl := esc(cat.T(key))
@@ -387,6 +389,13 @@ func renderConsent(w http.ResponseWriter, status int, cat *catalog, d consentDat
 		name := esc(d.ClientName)
 		b.WriteString(consentBrandMark + "<h1>" + esc(cat.T("consent_heading")) + "</h1></div>\n")
 		b.WriteString("<p>" + consentIntroHTML(cat, d.ClientName, d.Scope) + "</p>\n")
+		if g := storedGrants(d.Scope); g.browser {
+			msg := cat.T("browser_read")
+			if g.browserControl {
+				msg = cat.T("browser_full")
+			}
+			b.WriteString("<p>" + esc(msg) + " " + esc(cat.T("browser_sessions")) + "</p>")
+		}
 		b.WriteString("<dl>\n<dt>" + esc(cat.T("label_client")) + "</dt><dd>" + name + "</dd>\n")
 		if d.UserCode != "" {
 			b.WriteString("<dt>" + esc(cat.T("label_request_code")) + "</dt><dd>" + esc(d.UserCode) + "</dd>")
@@ -413,14 +422,30 @@ func renderConsent(w http.ResponseWriter, status int, cat *catalog, d consentDat
 				b.WriteString(`<input type="hidden" name="` + f[0] + `" value="` + esc(f[1]) + `">` + "\n")
 			}
 		}
-		if scopeAllowsControl(d.Scope) {
+		g := storedGrants(d.Scope)
+		if g.phoneControl || g.browserControl {
+			fullDesc, readDesc := cat.T("scope_full_desc"), cat.T("scope_read_desc")
+			if g.browser {
+				fullDesc, readDesc = cat.T("browser_full"), cat.T("browser_read")
+				if !g.browserControl {
+					fullDesc = readDesc
+				}
+				if g.phoneControl {
+					fullDesc = cat.T("scope_full_desc") + " " + fullDesc
+				} else if g.phone {
+					fullDesc = cat.T("scope_read_desc") + " " + fullDesc
+				}
+				if g.phone {
+					readDesc = cat.T("scope_read_desc") + " " + readDesc
+				}
+			}
 			fullChecked, readChecked := " checked", ""
 			if d.ReadOnly {
 				fullChecked, readChecked = "", " checked"
 			}
 			b.WriteString(`<fieldset class="scopes"><legend>` + esc(cat.T("scope_choose_label")) + `</legend>`)
-			b.WriteString(`<label class="opt"><input type="radio" name="grant_scope" value="` + scopeFull + `"` + fullChecked + `><span><span class="opt-t">` + esc(cat.T("scope_full_title")) + `<code>` + scopeFull + `</code></span><span class="opt-d">` + esc(cat.T("scope_full_desc")) + `</span></span></label>`)
-			b.WriteString(`<label class="opt"><input type="radio" name="grant_scope" value="` + scopeRead + `"` + readChecked + `><span><span class="opt-t">` + esc(cat.T("scope_read_title")) + `<code>` + scopeRead + `</code></span><span class="opt-d">` + esc(cat.T("scope_read_desc")) + `</span></span></label>`)
+			b.WriteString(`<label class="opt"><input type="radio" name="grant_scope" value="` + esc(g.scope()) + `"` + fullChecked + `><span><span class="opt-t">` + esc(cat.T("scope_full_title")) + `<code>` + esc(g.scope()) + `</code></span><span class="opt-d">` + esc(fullDesc) + `</span></span></label>`)
+			b.WriteString(`<label class="opt"><input type="radio" name="grant_scope" value="` + esc(g.reads()) + `"` + readChecked + `><span><span class="opt-t">` + esc(cat.T("scope_read_title")) + `<code>` + esc(g.reads()) + `</code></span><span class="opt-d">` + esc(readDesc) + `</span></span></label>`)
 			b.WriteString(`</fieldset>` + "\n")
 		}
 		autofocus := ""
@@ -558,6 +583,10 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	// What is shown, approved and stored is the scope DroidPod enforces, not
 	// the raw request.
+	if _, valid := parseScopes(d.Scope); !valid {
+		oauthError(w, 400, "invalid_scope", "")
+		return
+	}
 	d.Scope = normalizeScope(d.Scope)
 
 	// The client and its redirect target are checked before anything else:
@@ -606,7 +635,7 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: cat.T("err_body_unreadable")})
 		return
 	}
-	d.ReadOnly = scopeAllowsControl(d.Scope) && granted == scopeRead
+	d.ReadOnly = granted != d.Scope
 
 	if !a.approvePairing(w, cat, d, r.PostForm.Get("pairing_code")) {
 		return

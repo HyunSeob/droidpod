@@ -51,6 +51,7 @@ func (a *App) handleTakeView(w http.ResponseWriter, r *http.Request) {
 		cat := catalogForRequest(r)
 		labels := make(map[string]string)
 		for _, k := range []string{
+			"take_browser_privacy", "take_browser_text", "take_browser_confirm", "take_privacy", "take_text", "take_screen",
 			"take_return_short", "take_end_short", "take_ts_direct", "take_ts_relay", "take_claim", "take_reconnect", "take_offline", "take_busy", "take_unknown", "take_input_failed",
 			"take_expired", "take_guarded", "take_unavailable", "take_code_locked", "take_auth_failed",
 			"take_switching", "take_notification", "take_capture_consent", "take_screen_off", "take_locked", "take_accessibility",

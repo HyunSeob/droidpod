@@ -103,7 +103,7 @@ func (s *leaseSnapshot) toMap() map[string]any {
 
 // screenLease serializes multi-step phone screen sessions across OAuth clients.
 // One client holds the screen from its first screen tool until it gives it up
-// (phone_release) or its idle TTL expires; another client calling a screen
+// (release) or its idle TTL expires; another client calling a screen
 // tool in the meantime is rejected immediately with busy rather than
 // interleaved or queued.
 type screenLease struct {
@@ -149,8 +149,18 @@ func (l *screenLease) ttlForLocked(use screenUse) time.Duration {
 // blocking. On success, it returns a release function (which must be called
 // when the tool completes) and the idle TTL that will apply on completion.
 func (l *screenLease) acquire(caller rpcCaller, tool string, use screenUse) (func(), time.Duration, *leaseConflict) {
+	finish, ttl, conflict := l.reserve(caller, tool, use, nil)
+	if conflict != nil {
+		return nil, 0, conflict
+	}
+	return func() { finish(true) }, ttl, nil
+}
+
+// For a mixed run the screen lock is held through the nonblocking profile
+// check. A conflict commits no lease change, even for an existing reader.
+func (l *screenLease) reserve(caller rpcCaller, tool string, use screenUse, next func() bool) (func(bool), time.Duration, *leaseConflict) {
 	if use == screenNone || caller.ClientID == "" {
-		return func() {}, 0, nil
+		return func(bool) {}, 0, nil
 	}
 
 	l.mu.Lock()
@@ -179,6 +189,10 @@ func (l *screenLease) acquire(caller rpcCaller, tool string, use screenUse) (fun
 		}
 	}
 
+	if next != nil && !next() {
+		return nil, 0, nil
+	}
+	previousOwner, previousControl, previousTool := l.ownerID, l.hasControl, l.activeTool
 	l.ownerID = caller.ClientID
 	l.ownerName = caller.displayName()
 	l.inFlight++
@@ -190,8 +204,29 @@ func (l *screenLease) acquire(caller rpcCaller, tool string, use screenUse) (fun
 	ttl := l.ttlForLocked(use)
 
 	var once sync.Once
-	return func() {
+	generation := l.acquired
+	return func(committed bool) {
 		once.Do(func() {
+			if !committed {
+				// Roll back a provisional reservation only if a later call has not
+				// superseded it. Never clear a pre-existing lease on a failed admission.
+				l.mu.Lock()
+				if l.acquired == generation && l.ownerID == caller.ClientID {
+					if previousOwner == "" {
+						l.resetLocked()
+					} else {
+						l.inFlight--
+						l.hasControl = previousControl
+						l.activeTool = previousTool
+						if l.inFlight == 0 {
+							l.activeTool = ""
+						}
+					}
+					l.mu.Unlock()
+					return
+				}
+				l.mu.Unlock()
+			}
 			l.finish(caller.ClientID, use)
 		})
 	}, ttl, nil

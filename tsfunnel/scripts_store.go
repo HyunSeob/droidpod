@@ -29,8 +29,31 @@ const (
 
 var scriptNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
+type scriptDefinition struct {
+	APIVersion string     `json:"api_version,omitempty"`
+	Target     string     `json:"target,omitempty"`
+	Contract   tsContract `json:"args_schema,omitempty"`
+}
+
+// Phone-side changes must also detect a target or argument contract change.
+func (d scriptDefinition) versionHash(code string) string {
+	if d.APIVersion == "" {
+		return codeHash(code)
+	}
+	raw, _ := json.Marshal(d)
+	return codeHash(string(raw) + "\x00" + code)
+}
+func (s *SavedScript) version() string { return s.versionHash(s.Code) }
+func (s *SavedScript) target() string {
+	if s.APIVersion == "" {
+		return "phone"
+	}
+	return s.Target
+}
+
 // SavedScript is one reusable script.
 type SavedScript struct {
+	scriptDefinition
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Code        string `json:"code"`
@@ -45,6 +68,8 @@ type SavedScript struct {
 
 // scriptSummary is a saved script without its code, for lists.
 type scriptSummary struct {
+	APIVersion  string `json:"api_version,omitempty"`
+	Target      string `json:"target,omitempty"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	CreatedBy   string `json:"created_by"`
@@ -65,7 +90,7 @@ func (s *SavedScript) summary() scriptSummary {
 		Name: s.Name, Description: s.Description, CreatedBy: s.CreatedBy,
 		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, LastRunAt: s.LastRunAt,
 		RunCount: s.RunCount, Approved: s.Approved, Enabled: s.Enabled,
-		CodeHash: codeHash(s.Code),
+		CodeHash: s.version(), APIVersion: s.APIVersion, Target: s.Target,
 	}
 }
 
@@ -154,6 +179,9 @@ func validScriptFile(f scriptFile) (map[string]*SavedScript, error) {
 		}
 		s.Description = clipRunes(s.Description, maxScriptDescRunes)
 		s.CreatedBy = clipRunes(s.CreatedBy, maxScriptCreatorRunes)
+		if s.APIVersion != "" && s.Contract == nil {
+			s.Contract = tsContract{}
+		}
 		out[s.Name] = s
 	}
 	return out, nil
@@ -271,7 +299,7 @@ func (st *scriptStore) put(name, desc, code, createdBy string, approved, enabled
 // saveIfHash is put that, when check is set, applies only if what is saved
 // under name is still what the owner saw: no script when prevHash is "", or
 // the version whose code hashes to prevHash.
-func (st *scriptStore) saveIfHash(name, desc, code, createdBy string, approved, enabled, check bool, prevHash string) (*SavedScript, error) {
+func (st *scriptStore) saveIfHash(name, desc, code, createdBy string, approved, enabled, check bool, prevHash string, definition ...scriptDefinition) (*SavedScript, error) {
 	if err := validateScriptName(name); err != nil {
 		return nil, err
 	}
@@ -285,7 +313,7 @@ func (st *scriptStore) saveIfHash(name, desc, code, createdBy string, approved, 
 	if check {
 		cur := ""
 		if exists {
-			cur = codeHash(prev.Code)
+			cur = prev.version()
 		}
 		if cur != prevHash {
 			return nil, errScriptChanged
@@ -303,6 +331,9 @@ func (st *scriptStore) saveIfHash(name, desc, code, createdBy string, approved, 
 		UpdatedAt:   now,
 		Approved:    approved,
 		Enabled:     enabled,
+	}
+	if len(definition) > 0 {
+		s.scriptDefinition = definition[0]
 	}
 	if exists {
 		s.CreatedAt = prev.CreatedAt
@@ -334,7 +365,7 @@ func (st *scriptStore) deleteIfHash(name, expectedHash string) error {
 	if !ok {
 		return errScriptNotFound
 	}
-	if expectedHash != "" && codeHash(prev.Code) != expectedHash {
+	if expectedHash != "" && prev.version() != expectedHash {
 		return errScriptChanged
 	}
 	delete(st.scripts, name)
@@ -359,7 +390,7 @@ func (st *scriptStore) setFlagsIfHash(name, expectedHash string, approved, enabl
 	if !ok {
 		return nil, errScriptNotFound
 	}
-	if expectedHash != "" && codeHash(prev.Code) != expectedHash {
+	if expectedHash != "" && prev.version() != expectedHash {
 		return nil, errScriptChanged
 	}
 	next := *prev

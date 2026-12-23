@@ -48,7 +48,7 @@ func (a *App) authenticateFileRequest(w http.ResponseWriter, r *http.Request) (r
 		writeJSON(w, http.StatusForbidden, map[string]any{
 			"error":      "insufficient_scope",
 			"error_code": "insufficient_scope",
-			"message":    "this connection was approved for " + scopeRead + " only, so it cannot use /files",
+			"message":    "/files requires phone:control",
 		})
 		return rpcCaller{}, false
 	}
@@ -76,7 +76,7 @@ func (a *App) recordFileHTTP(caller rpcCaller, detail string, startedMs int64, o
 		At:         startedMs,
 		ClientID:   caller.ClientID,
 		ClientName: caller.ClientName,
-		Tool:       "phone_files",
+		Tool:       "files",
 		Detail:     detail,
 		Result:     res,
 		ErrorCode:  errCode,
@@ -85,7 +85,7 @@ func (a *App) recordFileHTTP(caller rpcCaller, detail string, startedMs int64, o
 }
 
 // handleFileUpload handles POST /files (raw binary or multipart/form-data) and
-// returns a short-lived client-bound file_id (up to 8 MiB) for phone_files copy.
+// returns a short-lived client-bound file_id (up to 8 MiB) for files copy.
 func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 	epoch := a.take.epoch.Load()
 	if epoch&1 != 0 {

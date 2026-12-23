@@ -137,10 +137,10 @@ func TestScriptPolicyOffBlocksRunsAndSaves(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{"phone_script", map[string]any{"code": "return status();"}},
-		{"phone_run_script", map[string]any{"name": "hello"}},
-		{"phone_scripts", map[string]any{"action": "save", "name": "x", "code": "return 1;"}},
-		{"phone_scripts", map[string]any{"action": "delete", "name": "hello"}},
+		{"run", map[string]any{"target": "phone", "code": "return phone.read();"}},
+		{"run", map[string]any{"name": "hello"}},
+		{"scripts", map[string]any{"action": "save", "target": "phone", "name": "x", "code": "return 1;"}},
+		{"scripts", map[string]any{"action": "delete", "name": "hello"}},
 	} {
 		out, isError := callScriptTool(t, app, fullCaller, call.tool, call.args)
 		if !isError || out["error_code"] != "script_policy_blocked" || out["outcome"] != outcomeNotSent {
@@ -167,10 +167,10 @@ func TestScriptPolicyOffBlocksRunsAndSaves(t *testing.T) {
 		t.Errorf("a blocked script reached the phone: %v", b.list())
 	}
 	// Listing and reading stay open so the agent knows what exists.
-	if out, isError := callScriptTool(t, app, fullCaller, "phone_scripts", map[string]any{"action": "list"}); isError || len(out["scripts"].([]any)) != 1 {
+	if out, isError := callScriptTool(t, app, fullCaller, "scripts", map[string]any{"action": "list"}); isError || len(out["scripts"].([]any)) != 1 {
 		t.Errorf("list under off = %v", out)
 	}
-	if out, isError := callScriptTool(t, app, readCaller, "phone_scripts", map[string]any{"action": "get", "name": "hello"}); isError || out["script"].(map[string]any)["code"] != "return 1;" {
+	if out, isError := callScriptTool(t, app, readCaller, "scripts", map[string]any{"action": "get", "name": "hello"}); isError || out["script"].(map[string]any)["code"] != "return 1;" {
 		t.Errorf("get under off = %v", out)
 	}
 	if _, ok := app.scripts.get("hello"); !ok {
@@ -184,15 +184,15 @@ func TestSavedOnlyAllowOnceIsSingleUseAndBound(t *testing.T) {
 	owner := ownerBrowser(t, srv)
 	app.setScriptPolicy(scriptPolicySavedOnly, false)
 
-	args := map[string]any{"code": "return status().screen_on;"}
-	out, _ := callScriptTool(t, app, fullCaller, "phone_script", args)
+	args := map[string]any{"target": "phone", "code": "return (phone.read() as any).screen_on;"}
+	out, _ := callScriptTool(t, app, fullCaller, "run", args)
 	id, _ := out["approval_id"].(string)
 	if out["error_code"] != "script_policy_blocked" || id == "" {
 		t.Fatalf("ad-hoc under saved_only = %v", out)
 	}
 	// Asking again before a decision gives the same pending request.
 	args["approval_id"] = id
-	again, _ := callScriptTool(t, app, fullCaller, "phone_script", args)
+	again, _ := callScriptTool(t, app, fullCaller, "run", args)
 	if again["approval_id"] != id || again["error_code"] != "approval_pending" {
 		t.Errorf("retry before the decision = %v", again)
 	}
@@ -203,21 +203,21 @@ func TestSavedOnlyAllowOnceIsSingleUseAndBound(t *testing.T) {
 	}
 	// Another client cannot use the approval.
 	other := rpcCaller{ClientID: "client_other", ClientName: "Other", Scope: scopeFull}
-	if o, _ := callScriptTool(t, app, other, "phone_script", args); o["ok"] == true {
+	if o, _ := callScriptTool(t, app, other, "run", args); o["ok"] == true {
 		t.Errorf("another client used the approval: %v", o)
 	}
 	// Different code cannot use it either.
-	if o, _ := callScriptTool(t, app, fullCaller, "phone_script", map[string]any{"code": "click('x'); return 1;", "approval_id": id}); o["ok"] == true {
+	if o, _ := callScriptTool(t, app, fullCaller, "run", map[string]any{"target": "phone", "code": "phone.click('x'); return 1;", "approval_id": id}); o["ok"] == true {
 		t.Errorf("other code used the approval: %v", o)
 	}
-	ran, isError := callScriptTool(t, app, fullCaller, "phone_script", args)
+	ran, isError := callScriptTool(t, app, fullCaller, "run", args)
 	if isError || ran["ok"] != true || ran["result"] != true {
 		t.Fatalf("approved run = %v", ran)
 	}
-	if o, _ := callScriptTool(t, app, fullCaller, "phone_script", args); o["ok"] == true {
+	if o, _ := callScriptTool(t, app, fullCaller, "run", args); o["ok"] == true {
 		t.Errorf("an allow_once approval ran twice: %v", o)
 	}
-	if n := b.count("status"); n != 1 {
+	if n := b.count("get_tree"); n != 1 {
 		t.Errorf("the phone saw %d runs, want 1", n)
 	}
 }
@@ -226,9 +226,9 @@ func TestSaveNeedsApprovalThenRetrySucceeds(t *testing.T) {
 	app, _ := newScriptApp(t, nil)
 	srv := ownerServer(t, app)
 	owner := ownerBrowser(t, srv)
-	code := "// Reads the balance\nreturn readField('Total');"
-	args := map[string]any{"action": "save", "name": "balance", "code": code}
-	out, _ := callScriptTool(t, app, fullCaller, "phone_scripts", args)
+	code := "// Reads the balance\nreturn phone.readField('Total');"
+	args := map[string]any{"action": "save", "target": "phone", "name": "balance", "code": code}
+	out, _ := callScriptTool(t, app, fullCaller, "scripts", args)
 	if out["error_code"] != "script_policy_blocked" {
 		t.Fatalf("save under the default policy = %v", out)
 	}
@@ -238,7 +238,7 @@ func TestSaveNeedsApprovalThenRetrySucceeds(t *testing.T) {
 	// The page shows the code, escaped, and offers to save it.
 	u := localURL(srv, out["approval_url"].(string))
 	_, page := getPage(t, owner, u)
-	if !strings.Contains(page, "return readField(&#39;Total&#39;);") || !strings.Contains(page, `value="approve_save"`) {
+	if !strings.Contains(page, "return phone.readField(&#39;Total&#39;);") || !strings.Contains(page, `value="approve_save"`) {
 		t.Errorf("approval page does not show the escaped code:\n%s", page)
 	}
 	if _, page := decideOnPage(t, owner, u, url.Values{"action": {"approve_save"}}); !strings.Contains(page, "Approved") {
@@ -249,10 +249,10 @@ func TestSaveNeedsApprovalThenRetrySucceeds(t *testing.T) {
 		t.Fatalf("saved script = %+v", s)
 	}
 	args["approval_id"] = out["approval_id"]
-	if o, isError := callScriptTool(t, app, fullCaller, "phone_scripts", args); isError || o["saved"] != true {
+	if o, isError := callScriptTool(t, app, fullCaller, "scripts", args); isError || o["saved"] != true {
 		t.Errorf("retry after approval = %v", o)
 	}
-	if o, isError := callScriptTool(t, app, fullCaller, "phone_run_script", map[string]any{"name": "balance"}); isError || o["result"] != "Total: 12,300 won" {
+	if o, isError := callScriptTool(t, app, fullCaller, "run", map[string]any{"name": "balance"}); isError || o["result"] != "Total: 12,300 won" {
 		t.Errorf("run saved = %v", o)
 	}
 	if s, _ := app.scripts.get("balance"); s.RunCount != 1 || s.LastRunAt == 0 {
@@ -263,25 +263,25 @@ func TestSaveNeedsApprovalThenRetrySucceeds(t *testing.T) {
 func TestFullPolicySavesDirectlyAndReadOnlyCannotSave(t *testing.T) {
 	app, _ := newScriptApp(t, nil)
 	app.setScriptPolicy(scriptPolicyFull, false)
-	if o, _ := callScriptTool(t, app, readCaller, "phone_scripts", map[string]any{"action": "save", "name": "a", "code": "return 1;"}); o["error_code"] != "insufficient_scope" {
+	if o, _ := callScriptTool(t, app, readCaller, "scripts", map[string]any{"action": "save", "target": "phone", "name": "a", "code": "return 1;"}); o["error_code"] != "insufficient_scope" {
 		t.Errorf("read-only save = %v", o)
 	}
-	if o, isError := callScriptTool(t, app, fullCaller, "phone_scripts", map[string]any{"action": "save", "name": "a", "code": "return 1;", "description": "one"}); isError || o["saved"] != true {
+	if o, isError := callScriptTool(t, app, fullCaller, "scripts", map[string]any{"action": "save", "target": "phone", "name": "a", "code": "return 1;", "description": "one"}); isError || o["saved"] != true {
 		t.Fatalf("save under full = %v", o)
 	}
 	if s, _ := app.scripts.get("a"); !s.Approved || !s.Enabled {
 		t.Errorf("saved under full = %+v", s)
 	}
 	for _, bad := range []map[string]any{
-		{"action": "save", "name": "Bad Name", "code": "return 1;"},
-		{"action": "save", "name": "ok", "code": strings.Repeat("x", maxScriptCodeBytes+1)},
-		{"action": "save", "name": "ok", "code": "  "},
+		{"action": "save", "target": "phone", "name": "Bad Name", "code": "return 1;"},
+		{"action": "save", "target": "phone", "name": "ok", "code": strings.Repeat("x", maxScriptCodeBytes+1)},
+		{"action": "save", "target": "phone", "name": "ok", "code": "  "},
 	} {
-		if o, _ := callScriptTool(t, app, fullCaller, "phone_scripts", bad); o["error_code"] != "invalid_args" {
+		if o, _ := callScriptTool(t, app, fullCaller, "scripts", bad); o["error_code"] != "invalid_args" {
 			t.Errorf("save %v = %v", bad["name"], o["error_code"])
 		}
 	}
-	if o, isError := callScriptTool(t, app, fullCaller, "phone_scripts", map[string]any{"action": "delete", "name": "a"}); isError || o["deleted"] != true {
+	if o, isError := callScriptTool(t, app, fullCaller, "scripts", map[string]any{"action": "delete", "name": "a"}); isError || o["deleted"] != true {
 		t.Errorf("delete under full = %v", o)
 	}
 }
@@ -290,8 +290,8 @@ func TestRunScriptNeedsApprovedAndEnabled(t *testing.T) {
 	app, b := newScriptApp(t, nil)
 	srv := ownerServer(t, app)
 	owner := ownerBrowser(t, srv)
-	app.scripts.put("draft", "", "return status().screen_on;", "Agent", false, true)
-	out, _ := callScriptTool(t, app, fullCaller, "phone_run_script", map[string]any{"name": "draft"})
+	app.scripts.saveIfHash("draft", "", "return (phone.read() as any).screen_on;", "Agent", false, true, false, "", scriptDefinition{"1.0", "phone", tsContract{}})
+	out, _ := callScriptTool(t, app, fullCaller, "run", map[string]any{"name": "draft"})
 	if out["error_code"] != "script_not_approved" {
 		t.Fatalf("unapproved = %v", out)
 	}
@@ -299,23 +299,23 @@ func TestRunScriptNeedsApprovedAndEnabled(t *testing.T) {
 	if s, _ := app.scripts.get("draft"); !s.Approved {
 		t.Fatal("approve_save did not approve the saved script")
 	}
-	if o, _ := callScriptTool(t, app, fullCaller, "phone_run_script", map[string]any{"name": "draft"}); o["ok"] != true {
+	if o, _ := callScriptTool(t, app, fullCaller, "run", map[string]any{"name": "draft"}); o["ok"] != true {
 		t.Errorf("approved run = %v", o)
 	}
 	off := false
 	app.scripts.setFlags("draft", nil, &off)
-	if o, _ := callScriptTool(t, app, fullCaller, "phone_run_script", map[string]any{"name": "draft"}); o["error_code"] != "script_disabled" {
+	if o, _ := callScriptTool(t, app, fullCaller, "run", map[string]any{"name": "draft"}); o["error_code"] != "script_disabled" {
 		t.Errorf("disabled = %v", o)
 	}
 	// Disabled stays off even under full.
 	app.setScriptPolicy(scriptPolicyFull, false)
-	if o, _ := callScriptTool(t, app, fullCaller, "phone_run_script", map[string]any{"name": "draft"}); o["error_code"] != "script_disabled" {
+	if o, _ := callScriptTool(t, app, fullCaller, "run", map[string]any{"name": "draft"}); o["error_code"] != "script_disabled" {
 		t.Errorf("disabled under full = %v", o)
 	}
-	if o, _ := callScriptTool(t, app, fullCaller, "phone_run_script", map[string]any{"name": "nope"}); o["error_code"] != "script_not_found" {
+	if o, _ := callScriptTool(t, app, fullCaller, "run", map[string]any{"name": "nope"}); o["error_code"] != "script_not_found" {
 		t.Errorf("missing = %v", o)
 	}
-	if n := b.count("status"); n != 1 {
+	if n := b.count("get_tree"); n != 1 {
 		t.Errorf("phone saw %d runs, want 1", n)
 	}
 }
@@ -326,7 +326,7 @@ func TestTemporaryElevationExpires(t *testing.T) {
 	app.now = clock.now
 	srv := ownerServer(t, app)
 	owner := ownerBrowser(t, srv)
-	out, _ := callScriptTool(t, app, fullCaller, "phone_scripts", map[string]any{"action": "save", "name": "temp", "code": "return 1;"})
+	out, _ := callScriptTool(t, app, fullCaller, "scripts", map[string]any{"action": "save", "target": "phone", "name": "temp", "code": "return 1;"})
 	if _, page := decideOnPage(t, owner, localURL(srv, out["approval_url"].(string)), url.Values{"action": {"temp_full_15m"}}); !strings.Contains(page, "All scripts are allowed") {
 		t.Fatalf("temp_full_15m:\n%s", page)
 	}
@@ -337,14 +337,14 @@ func TestTemporaryElevationExpires(t *testing.T) {
 	if p.Policy != scriptPolicyRunApproveSave || p.EffectivePolicy != scriptPolicyFull || p.TempPolicyUntil != clock.t.Add(15*time.Minute).UnixMilli() {
 		t.Fatalf("policy during elevation = %+v", p)
 	}
-	if o, _ := callScriptTool(t, app, fullCaller, "phone_scripts", map[string]any{"action": "save", "name": "direct", "code": "return 2;"}); o["saved"] != true {
+	if o, _ := callScriptTool(t, app, fullCaller, "scripts", map[string]any{"action": "save", "target": "phone", "name": "direct", "code": "return 2;"}); o["saved"] != true {
 		t.Errorf("save during elevation = %v", o)
 	}
 	clock.t = clock.t.Add(16 * time.Minute)
 	if p := app.scriptPolicy(); p.EffectivePolicy != scriptPolicyRunApproveSave || p.TempPolicyUntil != 0 {
 		t.Errorf("policy after expiry = %+v", p)
 	}
-	if o, _ := callScriptTool(t, app, fullCaller, "phone_scripts", map[string]any{"action": "save", "name": "late", "code": "return 3;"}); o["error_code"] != "script_policy_blocked" {
+	if o, _ := callScriptTool(t, app, fullCaller, "scripts", map[string]any{"action": "save", "target": "phone", "name": "late", "code": "return 3;"}); o["error_code"] != "script_policy_blocked" {
 		t.Errorf("save after expiry = %v", o)
 	}
 	// An elevation in the file longer than the cap is cut back on load.
@@ -364,11 +364,11 @@ func TestDenyIsFinal(t *testing.T) {
 	srv := ownerServer(t, app)
 	owner := ownerBrowser(t, srv)
 	app.setScriptPolicy(scriptPolicySavedOnly, false)
-	args := map[string]any{"code": "return status();"}
-	out, _ := callScriptTool(t, app, fullCaller, "phone_script", args)
+	args := map[string]any{"target": "phone", "code": "return phone.read();"}
+	out, _ := callScriptTool(t, app, fullCaller, "run", args)
 	decideOnPage(t, owner, localURL(srv, out["approval_url"].(string)), url.Values{"action": {"deny"}})
 	args["approval_id"] = out["approval_id"]
-	if o, _ := callScriptTool(t, app, fullCaller, "phone_script", args); o["error_code"] != "approval_denied" || o["approval_url"] != nil {
+	if o, _ := callScriptTool(t, app, fullCaller, "run", args); o["error_code"] != "approval_denied" || o["approval_url"] != nil {
 		t.Errorf("retry after deny = %v", o)
 	}
 	if len(b.list()) != 0 {
@@ -379,10 +379,10 @@ func TestDenyIsFinal(t *testing.T) {
 func TestPhoneStatusReportsScripts(t *testing.T) {
 	app, _ := newScriptApp(t, nil)
 	app.scripts.put("one", "", "return 1;", "x", true, true)
-	text, _ := callTool(t, app, withCaller(context.Background(), fullCaller), "phone_status", nil)
+	text, _ := callTool(t, app, withCaller(context.Background(), fullCaller), "status", nil)
 	sc, _ := decode(t, text)["scripts"].(map[string]any)
 	if sc["policy"] != scriptPolicyRunApproveSave || sc["saved_count"] != float64(1) || sc["manage_url"] != nil {
-		t.Errorf("phone_status.scripts = %v", sc)
+		t.Errorf("status.scripts = %v", sc)
 	}
 }
 

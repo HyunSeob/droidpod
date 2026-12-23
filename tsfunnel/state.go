@@ -35,7 +35,9 @@ type PersistedState struct {
 	// challenges live only in memory and do not survive a restart.
 	Passkeys *passkeyOwner `json:"passkeys,omitempty"`
 	// Losing the connection to the owner must never restore agent access.
-	TakeBlocked bool `json:"take_blocked,omitempty"`
+	BrowserHold    bool   `json:"browser_hold,omitempty"`
+	BrowserProfile string `json:"browser_profile,omitempty"`
+	TakeBlocked    bool   `json:"take_blocked,omitempty"`
 }
 
 type OAuthClient struct {
@@ -62,8 +64,9 @@ type OAuthClient struct {
 // token and holds the hash of the refresh token (see tokenHash). Times are
 // Unix milliseconds.
 type TokenRecord struct {
-	ClientID string `json:"client_id"`
-	Scope    string `json:"scope"`
+	BrowserConsent bool   `json:"browser_consent,omitempty"`
+	ClientID       string `json:"client_id"`
+	Scope          string `json:"scope"`
 	// RefreshToken is only read from state files written before tokens were
 	// hashed. Loading moves it to RefreshHash.
 	RefreshToken string `json:"refresh_token,omitempty"`

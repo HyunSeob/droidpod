@@ -810,3 +810,14 @@ test('code and passkey sign-in need no remember choice', async () => {
     op:'login-finish', flow:'f', credential:{id:'mock'},
   });
 });
+
+test('a managed tab has its own consent, controls and return warning', async () => {
+  const status = {state: 'pending', client: 'Pickle', target: 'browser', page: 'p2'};
+  const {el, calls, claim} = await viewer('#invitation', {status});
+  assert.match(el.privacy.textContent, /DroidPod Browser · p2/);
+  assert.equal(el.home.hidden, true);
+  assert.equal(el.recents.hidden, true);
+  await claim();
+  assert.match(el.check.textContent, /signed-in pages/);
+  assert.deepEqual(calls.find(c => c.op === 'claim'), {op: 'claim', request: 'invitation'});
+});

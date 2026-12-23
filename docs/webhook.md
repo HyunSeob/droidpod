@@ -3,7 +3,7 @@
 # Notification webhook
 
 DroidPod can push each new notification to an HTTP endpoint of yours the moment it arrives, so an agent or
-automation does not have to poll `phone_notifications`. Set it up under **Settings → Notification webhook**:
+automation does not have to poll `phone.notifications`. Set it up under **Settings → Notification webhook**:
 
 - **Webhook URL.** `https://…` or `http://…`. Leave it empty to turn the webhook off.
 - **Signing secret** (optional). When set, every delivery is signed with it.
@@ -39,7 +39,7 @@ X-DroidPod-Signature: sha256=3f6c…  (only when a signing secret is set)
 | `room` | Conversation or group title. Present only when the notification has one |
 | `timestamp` | When it was posted, in Unix seconds |
 | `replyable` | Whether it offers an inline reply |
-| `reply_key` | Present when `replyable`. Pass it to `phone_reply_notification` to answer through MCP |
+| `reply_key` | Present when `replyable`. Pass it to `phone.replyNotification` to answer through MCP |
 
 A test event is `{"event":"test","service":"droidpod","timestamp":1800000000}`.
 

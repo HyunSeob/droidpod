@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	_ "embed"
 	"errors"
 	"strings"
 	"sync"
@@ -24,9 +23,6 @@ import (
 	"tailscale.com/util/lru"
 )
 
-//go:embed script-api.d.ts
-var tsAPI string
-
 const (
 	tsCheckTimeout   = 2 * time.Second
 	tsMaxDiagnostics = 8
@@ -43,6 +39,8 @@ const (
 
 type tsRequest struct {
 	Code, Target, APIRev string
+	Scope                string
+	Saving               bool
 	Args                 map[string]any
 	Contract             tsContract
 }
@@ -62,6 +60,7 @@ type tsDiagnostic struct {
 
 type tsSignature struct {
 	target, apiRev string
+	grants         grants
 	argsType       [32]byte
 }
 
@@ -97,7 +96,7 @@ func newTSChecker() *tsChecker {
 
 // The caller verifies policy and supplies the authorized target. Rechecking
 // authority, reserving targets and spending an approval belong in admitAndRun,
-// including on a cache hit. The 0.x handlers do not enter this path.
+// including on a cache hit.
 type tsPreflight func(context.Context, tsRequest, func(checkedScript) map[string]any) map[string]any
 
 func (c *tsChecker) preflight(ctx context.Context, req tsRequest, admitAndRun func(checkedScript) map[string]any) map[string]any {
@@ -197,12 +196,32 @@ func (c *tsChecker) check(parent context.Context, req tsRequest) (script checked
 	default:
 		return checkedScript{}, tsFailure("type_error", "Expected target phone, browser or both.")
 	}
-	shape, data, err := tsArgs(req.Args, req.Contract)
+	g := grants{true, true, true, true}
+	if req.Scope != "" {
+		g = storedGrants(req.Scope)
+	}
+	if !g.permits(req.Target, false) {
+		return checkedScript{}, tsFailure("insufficient_scope", "Target not granted.")
+	}
+	if req.Target == "phone" {
+		g.browser, g.browserControl = false, false
+	}
+	if req.Target == "browser" {
+		g.phone, g.phoneControl = false, false
+	}
+	var shape, data string
+	var err error
+	if req.Saving {
+		budget := maxScriptResultBytes / 2
+		shape, err = tsJSONType(nil, &tsField{Type: "object", Properties: req.Contract}, false, 0, &budget)
+	} else {
+		shape, data, err = tsArgs(req.Args, req.Contract)
+	}
 	if err != nil {
 		return checkedScript{}, tsFailure("type_error", err.Error())
 	}
 	key := tsKey{
-		tsSignature: tsSignature{target: req.Target, apiRev: req.APIRev, argsType: sha256.Sum256([]byte(shape))},
+		tsSignature: tsSignature{grants: g, target: req.Target, apiRev: req.APIRev, argsType: sha256.Sum256([]byte(shape))},
 		source:      sha256.Sum256([]byte(req.Code)),
 	}
 	script = checkedScript{c.cached(key), req.Target, data}
@@ -258,6 +277,7 @@ type tsHost struct {
 	compiler.CompilerHost
 	declarations map[string]*ast.SourceFile
 	scriptCtx    context.Context
+	apiKey       string
 }
 
 func (h tsHost) GetSourceFile(opts ast.SourceFileParseOptions) *ast.SourceFile {
@@ -272,21 +292,34 @@ func (h tsHost) GetSourceFile(opts ast.SourceFileParseOptions) *ast.SourceFile {
 	if name == tsGlobalsPath {
 		return h.CompilerHost.GetSourceFile(opts)
 	}
-	if sf := h.declarations[name]; sf != nil {
+	key := name
+	if name == tsAPIPath {
+		key = h.apiKey
+	}
+	if sf := h.declarations[key]; sf != nil {
 		return sf
 	}
 	sf := h.CompilerHost.GetSourceFile(opts)
 	if sf != nil {
-		h.declarations[name] = sf
+		h.declarations[key] = sf
 	}
 	return sf
 }
 
-func (c *tsChecker) host(ctx context.Context, globals, body string) tsHost {
+func (c *tsChecker) host(ctx context.Context, globals, body string, selected ...grants) tsHost {
+	g := grants{phone: true, phoneControl: true}
+	if len(selected) > 0 && selected[0] != (grants{}) {
+		g = selected[0]
+	}
+	key := tsAPIPath
+	if g.scope() != scopeFull {
+		key += ":" + g.scope()
+	}
+
 	fs := tsFiles{iovfs.From(tsgo.Libraries, true), map[string]string{
-		tsScriptPath: tsPrefix + body + tsSuffix, tsAPIPath: tsAPI, tsGlobalsPath: globals,
+		tsScriptPath: tsPrefix + body + tsSuffix, tsAPIPath: apiDeclarations(g), tsGlobalsPath: globals,
 	}}
-	return tsHost{compiler.NewCompilerHost("/", fs, "/libs", nil, nil, nil), c.declarations, ctx}
+	return tsHost{compiler.NewCompilerHost("/", fs, "/libs", nil, nil, nil), c.declarations, ctx, key}
 }
 
 var errTSEmitLimit = errors.New("Emitted JavaScript exceeds 512 KiB.")
@@ -321,7 +354,7 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 	base := c.bases.Get(sig)
 	if base == nil {
 		base = compiler.NewProgram(compiler.ProgramOptions{
-			Host: c.host(context.Background(), globals, ""), SingleThreaded: core.TSTrue,
+			Host: c.host(context.Background(), globals, "", sig.grants), SingleThreaded: core.TSTrue,
 			Config: &tsoptions.ParsedCommandLine{ParsedConfig: &tsoptions.ParsedOptions{
 				FileNames: []string{tsAPIPath, tsGlobalsPath, tsScriptPath},
 				CompilerOptions: &core.CompilerOptions{
@@ -344,7 +377,7 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 	if ctx.Err() != nil {
 		return tsCompiled{}, tsCanceled(ctx)
 	}
-	p, _, _ := base.UpdateProgram(tsScriptPath, c.host(ctx, globals, body), nil)
+	p, _, _ := base.UpdateProgram(tsScriptPath, c.host(ctx, globals, body, sig.grants), nil)
 	sf := p.GetSourceFile(tsScriptPath)
 	if ds := p.GetSyntacticDiagnostics(ctx, sf); len(ds) != 0 {
 		return tsCompiled{}, tsErrors(sf, ds)

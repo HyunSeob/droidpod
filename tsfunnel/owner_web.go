@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -208,6 +209,13 @@ func (a *App) renderApproval(w http.ResponseWriter, status int, cat *catalog, r 
 	}
 	if r.Description != "" {
 		b.WriteString("<dt>" + esc(cat.T("label_description")) + "</dt><dd>" + esc(r.Description) + "</dd>\n")
+	}
+	if r.APIVersion != "" {
+		b.WriteString("<dt>" + esc(cat.T("label_target")) + "</dt><dd>" + esc(r.APIVersion+" / "+r.Target) + "</dd>")
+		if r.Contract != nil {
+			schema, _ := json.Marshal(r.Contract)
+			b.WriteString("<dt>" + esc(cat.T("label_contract")) + "</dt><dd><code>" + esc(string(schema)) + "</code></dd>")
+		}
 	}
 	if r.Kind == approvalRunScript && r.ArgsJSON != "" {
 		// The approval holds for these args only.
@@ -435,18 +443,22 @@ func (a *App) decide(cat *catalog, req *approvalRequest, form url.Values) (flash
 // for, on exactly the version the owner read: each store change checks the
 // code hash under the store's lock (errScriptChanged otherwise).
 func (a *App) applyApproval(req *approvalRequest) error {
+	version := req.VersionHash
+	if version == "" {
+		version = req.CodeHash
+	}
 	switch req.Kind {
 	case approvalSaveScript:
-		_, err := a.scripts.saveIfHash(req.ScriptName, req.Description, req.Code, req.ClientName, true, true, true, req.PrevHash)
+		_, err := a.scripts.saveIfHash(req.ScriptName, req.Description, req.Code, req.ClientName, true, true, true, req.PrevHash, scriptDefinition{req.APIVersion, req.Target, req.Contract})
 		return err
 	case approvalDeleteScript:
-		if err := a.scripts.deleteIfHash(req.ScriptName, req.CodeHash); err != nil && !errors.Is(err, errScriptNotFound) {
+		if err := a.scripts.deleteIfHash(req.ScriptName, version); err != nil && !errors.Is(err, errScriptNotFound) {
 			return err
 		}
 		return nil
 	case approvalRunScript:
 		on := true
-		_, err := a.scripts.setFlagsIfHash(req.ScriptName, req.CodeHash, &on, &on)
+		_, err := a.scripts.setFlagsIfHash(req.ScriptName, version, &on, &on)
 		return err
 	}
 	return errApprovalAction

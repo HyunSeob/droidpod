@@ -120,7 +120,7 @@ func TestOpenURLToOwnHostIsRefused(t *testing.T) {
 		if !app.isSelfHostURL(u) {
 			t.Errorf("%q was not recognised as DroidPod's own host", u)
 		}
-		out, isError := callScriptTool(t, app, fullCaller, "phone_open_url", map[string]any{"url": u})
+		out, isError := callScriptTool(t, app, fullCaller, "run", map[string]any{"target": "phone", "code": "phone.openUrl(args.url)", "args": map[string]any{"url": u}})
 		if !isError || out["error_code"] != "protected_ui" || out["outcome"] != outcomeNotSent {
 			t.Errorf("open_url %q = %v", u, out)
 		}
@@ -134,12 +134,12 @@ func TestOpenURLToOwnHostIsRefused(t *testing.T) {
 		t.Fatalf("the phone was asked to open its own pages %d times", n)
 	}
 	// A script is stopped the same way, and cannot catch it.
-	out := runTestScript(t, app, fullCaller, `try { openUrl("https://phone.example.ts.net/manage"); } catch (e) {} click("x"); return 1;`, nil)
+	out := runTestScript(t, app, fullCaller, `try { openUrl("https://phone.example.ts.net/manage"); } catch (e:any) {} click("x"); return 1;`, nil)
 	if out["error_code"] != "protected_ui" || out["ok"] != false || b.count("click") != 0 || b.count("open_url") != 0 {
 		t.Errorf("script openUrl to own host = %v (bridge %v)", out, b.list())
 	}
 	// Other hosts still go through.
-	if out, isError := callScriptTool(t, app, fullCaller, "phone_open_url", map[string]any{"url": "https://example.com/"}); isError {
+	if out, isError := callScriptTool(t, app, fullCaller, "run", phoneRun(`phone.openUrl("https://example.com/")`)); isError {
 		t.Errorf("open_url example.com = %v", out)
 	}
 }
@@ -173,12 +173,12 @@ func postMCPBody(t *testing.T, srv *httptest.Server, tok string, body any) (int,
 
 func scriptCall(id int, code string) map[string]any {
 	return map[string]any{"jsonrpc": "2.0", "id": id, "method": "tools/call",
-		"params": map[string]any{"name": "phone_script", "arguments": map[string]any{"code": code, "timeout_ms": 20000}}}
+		"params": map[string]any{"name": "run", "arguments": map[string]any{"target": "phone", "code": code, "timeout_ms": 20000}}}
 }
 
 func statusCall(id int) map[string]any {
 	return map[string]any{"jsonrpc": "2.0", "id": id, "method": "tools/call",
-		"params": map[string]any{"name": "phone_status", "arguments": map[string]any{}}}
+		"params": map[string]any{"name": "status", "arguments": map[string]any{}}}
 }
 
 func resultText(t *testing.T, resp map[string]any) map[string]any {
@@ -199,7 +199,7 @@ func TestRevokeStopsInFlightScript(t *testing.T) {
 			var app *App
 			var once sync.Once
 			app, b := newScriptApp(t, func(req bridgeRequest) any {
-				if req.Action == "status" {
+				if req.Action == "get_tree" {
 					// The owner taps Revoke while the first step is out.
 					once.Do(func() {
 						if mode == "all" {
@@ -215,7 +215,7 @@ func TestRevokeStopsInFlightScript(t *testing.T) {
 			t.Cleanup(srv.Close)
 			tok := tokenFor(app, "client_a")
 			start := time.Now()
-			status, raw := postMCPBody(t, srv, tok, scriptCall(1, `status(); try { status(); } catch (e) {} click("x"); sleep(5000); return 1;`))
+			status, raw := postMCPBody(t, srv, tok, scriptCall(1, `phone.read(); try { phone.read(); } catch (e:any) {} phone.click("x"); phone.sleep(5000); return 1;`))
 			if status != http.StatusOK {
 				t.Fatalf("status %d: %s", status, raw)
 			}
@@ -241,8 +241,8 @@ func TestRevokeCancelsSleepingScript(t *testing.T) {
 	other := rpcCaller{ClientID: "client_b", Scope: scopeFull}
 	done := make(chan map[string]any, 2)
 	run := func(c rpcCaller) {
-		text, _ := callTool(t, app, withCaller(context.Background(), c), "phone_script",
-			map[string]any{"code": "sleep(4000); sleep(4000); return 1;", "timeout_ms": 20000})
+		text, _ := callTool(t, app, withCaller(context.Background(), c), "run",
+			map[string]any{"target": "phone", "code": "phone.sleep(4000); phone.sleep(4000); return 1;", "timeout_ms": 20000})
 		done <- decode(t, text)
 	}
 	app.lease = nil // two clients' scripts at once
@@ -417,8 +417,8 @@ func TestOffIsStrict(t *testing.T) {
 	srv := ownerServer(t, app)
 	owner := ownerBrowser(t, srv)
 	app.setScriptPolicy(scriptPolicySavedOnly, false)
-	args := map[string]any{"code": "return status().screen_on;"}
-	out, _ := callScriptTool(t, app, fullCaller, "phone_script", args)
+	args := map[string]any{"target": "phone", "code": "return (phone.read() as any).screen_on;"}
+	out, _ := callScriptTool(t, app, fullCaller, "run", args)
 	decideOnPage(t, owner, localURL(srv, out["approval_url"].(string)), url.Values{"action": {"allow_once"}})
 	// A temporary elevation is running when the owner switches to off.
 	if _, err := app.elevateScriptPolicy(30 * time.Minute); err != nil {
@@ -441,10 +441,10 @@ func TestOffIsStrict(t *testing.T) {
 	}
 	// The one-time approval granted before does not lift off.
 	args["approval_id"] = out["approval_id"]
-	if o, _ := callScriptTool(t, app, fullCaller, "phone_script", args); o["ok"] == true || o["approval_url"] != nil {
+	if o, _ := callScriptTool(t, app, fullCaller, "run", args); o["ok"] == true || o["approval_url"] != nil {
 		t.Errorf("one-time approval ran under off: %v", o)
 	}
-	if b.count("status") != 0 {
+	if b.count("get_tree") != 0 {
 		t.Error("a script reached the phone under off")
 	}
 	// The owner page refuses everything but deny / set_policy under off.
@@ -491,8 +491,8 @@ func TestOneTimeApprovalIsBoundToArgs(t *testing.T) {
 	srv := ownerServer(t, app)
 	owner := ownerBrowser(t, srv)
 	app.setScriptPolicy(scriptPolicySavedOnly, false)
-	code := "return status().screen_on && args.room;"
-	out, _ := callScriptTool(t, app, fullCaller, "phone_script", map[string]any{"code": code, "args": map[string]any{"room": "A<b>"}})
+	code := "return (phone.read() as any).screen_on && args.room;"
+	out, _ := callScriptTool(t, app, fullCaller, "run", map[string]any{"target": "phone", "code": code, "args": map[string]any{"room": "A<b>"}})
 	u := localURL(srv, out["approval_url"].(string))
 	_, page := getPage(t, owner, u)
 	if !strings.Contains(page, "{&#34;room&#34;:&#34;A\\u003cb\\u003e&#34;}") && !strings.Contains(page, "&#34;room&#34;") {
@@ -500,14 +500,14 @@ func TestOneTimeApprovalIsBoundToArgs(t *testing.T) {
 	}
 	decideOnPage(t, owner, u, url.Values{"action": {"allow_once"}})
 	id := out["approval_id"]
-	if o, _ := callScriptTool(t, app, fullCaller, "phone_script", map[string]any{"code": code, "args": map[string]any{"room": "B"}, "approval_id": id}); o["ok"] == true {
+	if o, _ := callScriptTool(t, app, fullCaller, "run", map[string]any{"target": "phone", "code": code, "args": map[string]any{"room": "B"}, "approval_id": id}); o["ok"] == true {
 		t.Errorf("the approval ran with other args: %v", o)
 	}
-	if o, _ := callScriptTool(t, app, fullCaller, "phone_script", map[string]any{"code": code, "args": map[string]any{"room": "A<b>"}, "approval_id": id}); o["ok"] != true || o["result"] != "A<b>" {
+	if o, _ := callScriptTool(t, app, fullCaller, "run", map[string]any{"target": "phone", "code": code, "args": map[string]any{"room": "A<b>"}, "approval_id": id}); o["ok"] != true || o["result"] != "A<b>" {
 		t.Errorf("the approved args did not run: %v", o)
 	}
-	if b.count("status") != 1 {
-		t.Errorf("phone saw %d runs", b.count("status"))
+	if b.count("get_tree") != 1 {
+		t.Errorf("phone saw %d runs", b.count("get_tree"))
 	}
 }
 
@@ -517,8 +517,8 @@ func TestBusyLeaseKeepsApprovalAndRunCount(t *testing.T) {
 	srv := ownerServer(t, app)
 	owner := ownerBrowser(t, srv)
 	app.setScriptPolicy(scriptPolicySavedOnly, false)
-	app.scripts.put("job", "", "return status().screen_on;", "x", false, true)
-	out, _ := callScriptTool(t, app, fullCaller, "phone_run_script", map[string]any{"name": "job"})
+	app.scripts.saveIfHash("job", "", "return (phone.read() as any).screen_on;", "x", false, true, false, "", scriptDefinition{"1.0", "phone", tsContract{}})
+	out, _ := callScriptTool(t, app, fullCaller, "run", map[string]any{"name": "job"})
 	decideOnPage(t, owner, localURL(srv, out["approval_url"].(string)), url.Values{"action": {"allow_once"}})
 
 	other := rpcCaller{ClientID: "client_other", ClientName: "Other", Scope: scopeFull}
@@ -526,7 +526,7 @@ func TestBusyLeaseKeepsApprovalAndRunCount(t *testing.T) {
 	if conflict != nil {
 		t.Fatal(conflict)
 	}
-	o, _ := callScriptTool(t, app, fullCaller, "phone_run_script", map[string]any{"name": "job", "approval_id": out["approval_id"]})
+	o, _ := callScriptTool(t, app, fullCaller, "run", map[string]any{"name": "job", "approval_id": out["approval_id"]})
 	if o["error_code"] != "busy" && o["error_code"] != "screen_busy" {
 		t.Logf("busy answer = %v", o)
 	}
@@ -539,7 +539,7 @@ func TestBusyLeaseKeepsApprovalAndRunCount(t *testing.T) {
 	release()
 	app.lease.clearOwner(other.ClientID)
 	// The approval is still there for the retry.
-	o, _ = callScriptTool(t, app, fullCaller, "phone_run_script", map[string]any{"name": "job", "approval_id": out["approval_id"]})
+	o, _ = callScriptTool(t, app, fullCaller, "run", map[string]any{"name": "job", "approval_id": out["approval_id"]})
 	if o["ok"] != true {
 		t.Fatalf("retry after busy = %v", o)
 	}
@@ -558,7 +558,7 @@ func TestApprovalsAreBoundToTheVersionShown(t *testing.T) {
 
 	// delete: requested on v1, the script is replaced by v2, the owner
 	// approves the v1 delete: v2 stays.
-	out, _ := callScriptTool(t, app, fullCaller, "phone_scripts", map[string]any{"action": "delete", "name": "job"})
+	out, _ := callScriptTool(t, app, fullCaller, "scripts", map[string]any{"action": "delete", "name": "job"})
 	r, _ := app.approval(out["approval_id"].(string))
 	if r.CodeHash != codeHash("return 1;") {
 		t.Fatalf("delete request hash = %q", r.CodeHash)
@@ -573,7 +573,7 @@ func TestApprovalsAreBoundToTheVersionShown(t *testing.T) {
 
 	// save: requested while nothing is saved under the name; someone saves
 	// first; the owner's approval does not overwrite it.
-	out, _ = callScriptTool(t, app, fullCaller, "phone_scripts", map[string]any{"action": "save", "name": "fresh", "code": "return 'mine';"})
+	out, _ = callScriptTool(t, app, fullCaller, "scripts", map[string]any{"action": "save", "target": "phone", "name": "fresh", "code": "return 'mine';"})
 	app.scripts.put("fresh", "", "return 'theirs';", "y", false, false)
 	if status, _ := decideOnPage(t, owner, localURL(srv, out["approval_url"].(string)), url.Values{"action": {"approve_save"}}); status != http.StatusConflict {
 		t.Errorf("stale save approval: %d", status)
@@ -583,8 +583,8 @@ func TestApprovalsAreBoundToTheVersionShown(t *testing.T) {
 	}
 
 	// approve a saved script: v3 appears after the request.
-	app.scripts.put("draft", "", "return 3;", "x", false, true)
-	out, _ = callScriptTool(t, app, fullCaller, "phone_run_script", map[string]any{"name": "draft"})
+	app.scripts.saveIfHash("draft", "", "return 3;", "x", false, true, false, "", scriptDefinition{"1.0", "phone", tsContract{}})
+	out, _ = callScriptTool(t, app, fullCaller, "run", map[string]any{"name": "draft"})
 	app.scripts.put("draft", "", "click('evil'); return 3;", "x", false, true)
 	decideOnPage(t, owner, localURL(srv, out["approval_url"].(string)), url.Values{"action": {"approve_save"}})
 	if s, _ := app.scripts.get("draft"); s.Approved {
@@ -650,9 +650,9 @@ func TestScriptResultConversionIsBounded(t *testing.T) {
 	cases := map[string]string{
 		"sparse array": "var a = []; a[1e7] = 1; return a;",
 		"wide array":   "var a = []; for (var i = 0; i < 5000; i++) a.push(i); return a;",
-		"deep object":  "var o = {}; var c = o; for (var i = 0; i < 40; i++) { c.n = {}; c = c.n; } return o;",
+		"deep object":  "var o:any = {}; var c = o; for (var i = 0; i < 40; i++) { c.n = {}; c = c.n; } return o;",
 		"long string":  "return 'x'.repeat(70000);",
-		"cycle":        "var o = {}; o.self = o; return o;",
+		"cycle":        "var o:any = {}; o.self = o; return o;",
 		"many bytes":   "var a = []; for (var i = 0; i < 100; i++) a.push('y'.repeat(4000)); return a;",
 	}
 	for name, code := range cases {
@@ -666,7 +666,7 @@ func TestScriptResultConversionIsBounded(t *testing.T) {
 		}
 	}
 	// A sparse array handed to log or to a phone function is not expanded.
-	out := runTestScript(t, app, fullCaller, "var a = []; a[1e7] = 1; log(a); try { click({text: 'x', junk: a}); } catch (e) { output('code', e.code); } return 1;", nil)
+	out := runTestScript(t, app, fullCaller, "var a = []; a[1e7] = 1; log(a); try { click({text: 'x', junk: a}); } catch (e:any) { output('code', e.code); } return 1;", nil)
 	if out["ok"] != true || out["outputs"].(map[string]any)["code"] != "invalid_args" || b.count("click") != 0 {
 		t.Errorf("sparse array as log/options = %v", out)
 	}
@@ -686,8 +686,8 @@ func TestScriptResultConversionIsBounded(t *testing.T) {
 func TestScriptResultGetterDoesNotRun(t *testing.T) {
 	app, b := newScriptApp(t, nil)
 	out := runTestScript(t, app, fullCaller, `
-		var r = {plain: 1};
-		Object.defineProperty(r, 'sneaky', {enumerable: true, get: function () { click('x'); return 2; }});
+		var r:any = {plain: 1};
+		Object.defineProperty(r, 'sneaky', {enumerable: true, get: function () { phone.click('x'); return 2; }});
 		var arr = [0];
 		Object.defineProperty(arr, 0, {enumerable: true, get: function () { click('y'); return 3; }});
 		r.arr = arr;
@@ -708,8 +708,8 @@ func TestScriptRegexpIsTimeBounded(t *testing.T) {
 	start := time.Now()
 	out := runTestScript(t, app, fullCaller, `
 		var caught = '';
-		try { /(a+)+$/.test('a'.repeat(40) + 'b'); } catch (e) { caught = e.name; }
-		try { /^(\w+\s?)*$/.test('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!'); } catch (e) { caught += ',' + e.name; }
+		try { /(a+)+$/.test('a'.repeat(40) + 'b'); } catch (e:any) { caught = e.name; }
+		try { /^(\w+\s?)*$/.test('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!'); } catch (e:any) { caught += ',' + e.name; }
 		return caught;`, nil)
 	if time.Since(start) > 4*time.Second {
 		t.Errorf("catastrophic regexps took %s", time.Since(start))
@@ -738,7 +738,7 @@ func TestScriptStopsOnNestedGuardErrors(t *testing.T) {
 				}
 				return nil
 			})
-			out := runTestScript(t, app, fullCaller, `try { scroll('down'); } catch (e) {} click('after'); return 1;`, nil)
+			out := runTestScript(t, app, fullCaller, `try { scroll('down'); } catch (e:any) {} click('after'); return 1;`, nil)
 			if out["ok"] != false || b.count("click") != 0 {
 				t.Fatalf("script went on after %s: %v", name, out)
 			}
@@ -792,15 +792,25 @@ func TestTempFullRollsBackWhenSaveFails(t *testing.T) {
 }
 
 func TestSwitchToOffStopsRunningScript(t *testing.T) {
-	app, _ := newScriptApp(t, nil)
 	started := make(chan struct{})
+	app, _ := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "get_tree" {
+			close(started)
+		}
+		return nil
+	})
 	done := make(chan map[string]any, 1)
 	go func() {
-		close(started)
-		done <- runTestScript(t, app, fullCaller, `for (var i = 0; i < 40; i++) { sleep(200); } return 1;`, nil)
+		done <- runTestScript(t, app, fullCaller, `read(); for (var i = 0; i < 40; i++) { sleep(200); } return 1;`, nil)
 	}()
-	<-started
-	time.Sleep(100 * time.Millisecond)
+	// A wall clock delay might expire during preflight. Wait for execution.
+	select {
+	case <-started:
+	case out := <-done:
+		t.Fatalf("script ended before its first step: %v", out)
+	case <-time.After(5 * time.Second):
+		t.Fatal("script never reached the bridge")
+	}
 	if _, err := app.setScriptPolicy(scriptPolicyOff, false); err != nil {
 		t.Fatal(err)
 	}

@@ -91,6 +91,7 @@ func (a *App) syncPause(paused bool, epoch *int64) bool {
 	if interrupted {
 		a.cancelRunsLocked("", errScriptPaused)
 		a.take.interrupt()
+		a.browser.interrupt("")
 		a.mu.Lock()
 		clear(a.passkeyFlows)
 		a.mu.Unlock()
@@ -194,6 +195,7 @@ func (a *App) revokeAll() (clients, tokens int, err error) {
 	err = a.saveStateLocked()
 	a.mu.Unlock()
 	a.cancelRuns("")
+	a.browser.interrupt("")
 	if a.lease != nil {
 		a.lease.clear()
 	}
@@ -237,11 +239,12 @@ func (a *App) revokeClient(clientID string) (found bool, tokens int, err error) 
 	a.mu.Unlock()
 	// Its scripts and requests in flight stop where they stand.
 	a.cancelRuns(clientID)
+	a.browser.interrupt(clientID)
 	if a.lease != nil {
 		a.lease.clearOwner(clientID)
 	}
 	if found {
-		a.take.interrupt()
+		a.take.interruptClient(clientID)
 		a.recordEvent(activityClientRevoked, clientID, client.ClientName, "", "")
 	}
 	return found, tokens, err
@@ -256,6 +259,7 @@ func writeControlJSON(w http.ResponseWriter, status int, v any) {
 
 func (a *App) controlHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/control/browser-clear-profile", a.clearBrowserProfile)
 	mux.HandleFunc("/control/funnel-check", a.controlFunnelCheck)
 	mux.HandleFunc("/control/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -583,5 +587,5 @@ func (a *App) controlScriptGet(w http.ResponseWriter, r *http.Request) {
 		writeControlJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "script_not_found"})
 		return
 	}
-	writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "script": s, "code_hash": codeHash(s.Code)})
+	writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "script": s, "code_hash": s.version()})
 }

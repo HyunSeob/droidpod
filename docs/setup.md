@@ -100,7 +100,7 @@ instructions. If Meta Muse or another agent says it cannot add an MCP server, as
 same direct HTTPS route. A Client ID comes from OAuth registration. Never enter the phone's pairing
 code in a Client ID or secret field.
 
-If Dots, Pickle or another agent shows a blocked localhost page, ask it to call `phone_status` first.
+If Dots, Pickle or another agent shows a blocked localhost page, ask it to call `status` first.
 If that works, keep the connection. Otherwise, an agent that can make authenticated HTTP requests
 and retain credentials can follow the [Device Flow instructions](agent-setup.md#device-flow-for-direct-http-clients-rfc-8628).
 A built-in connector must implement this grant to use it.
@@ -114,10 +114,12 @@ Clients requesting `phone:read phone:control` let you approve full access or nar
 on the consent page (older releases up to v0.7.1 do not show this selector; request `phone:read`
 directly or update DroidPod if you want read-only access).
 
+Managed browser access requires explicit `browser:read` or `browser:control` consent. This can expose signed-in sites. Phone access alone never grants it.
+
 ### 6. Verify the connection
 
 After pairing, tap **Copy first prompt** and paste it into the paired agent. It asks the agent
-to call `phone_status` and suggest three tasks. After a successful check, agents that support skills
+to call `status` and suggest three tasks. After a successful check, agents that support skills
 may offer to install the optional [DroidPod skill](../SKILL.md) for screen navigation, inline
 replies and recovery from interrupted actions. Installation requires your explicit consent.
 You can skip it and still use the phone.
@@ -222,7 +224,7 @@ in memory only.
   all permissions** once Tailscale is live), and any missing permissions stay listed on the **Home**
   tab and under **Settings → System checks**. In particular, **Notifications** and **Notification
   access** are different settings. After restoring the permissions you need, ask the paired client
-  to run `phone_status` again.
+  to run `status` again.
 
 ## Network mode: Public Funnel or Tailnet Only
 
@@ -265,7 +267,7 @@ manually and leaving it open. Check the connection before resuming screen contro
 
 If a client cannot reconnect after an update, open **Settings → Network → Connection diagnostics**
 on the phone before restarting anything. Leave the screen open, retry a read-only request such as
-`phone_status` from the affected client, and allow a few seconds for the next local status poll.
+`status` from the affected client, and allow a few seconds for the next local status poll.
 Compare the client's attempt time with the UTC times on the phone. A dash means no observation.
 
 - **Local control** shows the last sync with the embedded server. **RPC listening** and **Last RPC**
@@ -346,7 +348,7 @@ DroidPod looks for a new release on GitHub once a day. When there is one, a noti
    restarts.
 
 An agent with control access hears about the new version too and can install it with
-[`phone_update`](tools.md#updating-droidpod). Two switches under **Settings → Updates** turn off the daily
+[`update`](tools.md#updating-droidpod). Two switches under **Settings → Updates** turn off the daily
 check and updates by agents.
 
 **The first version that can do this has to be installed by hand**, over the version you have, like any
@@ -403,7 +405,7 @@ Things to expect elsewhere:
 - **CPU architectures.** Use the [matching APK](#1-install-the-apk) for the Android system image.
   There is no 32-bit x86 build.
 - **Older Android.** The minimum is Android 9. On Android 10 and older, screenshots work only after you tap
-  **Enable screenshots** in the app. `phone_key` and reading a field's IME action need Android 13.
+  **Enable screenshots** in the app. `phone.key` and reading a field's IME action need Android 13.
 
 Reports from other devices, good or bad, are very welcome, above all for Android 9, 11, 12 and 14.
 

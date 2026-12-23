@@ -52,6 +52,13 @@ async function status() {
     if (info.paused) throw new Error('server_paused');
     if (info.state === 'active') throw new Error('busy');
     const reconnect = info.state === 'disconnected';
+    const browser = info.target === 'browser';
+    const target = browser ? 'DroidPod Browser · ' + info.page : labels.take_screen;
+    $('privacy').textContent = browser ? labels.take_browser_privacy.replace('%s', () => target) : labels.take_privacy;
+    $('home').hidden = $('recents').hidden = browser;
+    $('screen').setAttribute('aria-label', target);
+    $('textPrompt').textContent = browser ? labels.take_browser_text : labels.take_text;
+    $('check').textContent = browser ? labels.take_browser_confirm : labels.take_confirm;
     $('request').hidden = !info.client;
     $('client').textContent = info.client || '';
     $('claim').textContent = reconnect ? labels.take_reconnect : labels.take_claim;
@@ -206,7 +213,6 @@ async function claim() {
     $('releaseLabel').textContent = client ? labels.take_return_short : labels.take_end_short;
     $('release').setAttribute('aria-label', action);
     $('release').title = $('return').textContent = action;
-    $('check').textContent = labels.take_confirm;
     $('status').textContent = labels.take_connecting;
     controls();
     stream(live);

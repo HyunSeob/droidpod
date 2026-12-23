@@ -1,0 +1,254 @@
+package main
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const scriptAPIVersion = "1.0"
+
+// Registry order is also the order used for help and declarations. Each
+// Android action references its closed RPC schema for options and validation.
+// key is a permitted first-argument shorthand (empty means an object).
+type operation struct {
+	receiver, name, action         string
+	control                        bool
+	key, signature, notes, example string
+}
+
+var operations = []operation{
+	{"phone", "read", "get_tree", false, "", "(options?: $): Screen", "JSON by default, up to 120 interactive nodes. Compact format returns a text tree. New trees invalidate node_id.", "return phone.read()"},
+	{"phone", "wait", "wait", false, "text", "(condition: string | $, options?: $): { matched: true, screen?: CompactScreen }", "Wait 5000 ms by default, 0 checks once. Throws wait_timeout. No tree by default.", `phone.wait({hint:"Note"})`},
+	{"phone", "readList", "read_list", true, "", "(options?: $): Action & {items: readonly ListRow[], count: number, scrolls: number, reached_end: boolean, truncated: boolean, stopped_by?: string}", "Scroll down up to 10 times by default. Check stopped_by and truncated.", "return phone.readList({max_scrolls:2})"},
+	{"phone", "find", "find", false, "text", "(selector: string | $, options?: $): {matches: readonly FoundNode[], count: number, truncated?: boolean, package: string}", "Up to 50 matching nodes by default. Use index to choose by reading order.", `return phone.find("Send")`},
+	{"phone", "readField", "", false, "", "(selector: string | FindOptions, options?: {take?: 'text'|'desc'|'hint'|'res_id'|'class', regex?:string, flags?:string, index?:number}): string | null", "First match, text then desc. Throws no_match for missing node. Regex returns first group or null on mismatch.", `return phone.readField("Total")`},
+	{"phone", "click", "click", true, "text", "(selector: string | number | $, options?: $): Action", "Choose one selector, node_id or x/y pair. Use screenshot_id with coord_space 'screenshot' for image pixels.", `return phone.click({text:"Send"})`},
+	{"phone", "type", "type", true, "text", "(text: string | $, options?: $): Action & {value_matches?: boolean | null}", "Replace the focused field by default. Nest selectors under target. Verify before repeating append or submit.", `return phone.type("Hello",{target:{hint:"Note"}})`},
+	{"phone", "scroll", "scroll", true, "direction", "(direction?: $['direction'] | $, options?: $): Action & {found?: boolean, match?: PhoneNode}", "Down by default. Use until_text or a coordinate swipe, separately.", `return phone.scroll("down",{until_text:"Network"})`},
+	{"phone", "drag", "drag", true, "", "(options: $): Action", "Supply from/to selectors, node IDs or coordinates. Default hold 500 ms.", `return phone.drag({from:"Item",to:"Folder"})`},
+	{"phone", "pinch", "pinch", true, "scale", "(scale: number | $, options?: Partial<$>): Action", "Scale above one zooms in. Defaults to screen center.", "return phone.pinch(2)"},
+	{"phone", "key", "key", true, "key", "(key: $['key'] | $, options?: Partial<$>): Action", "One key by default. Editor and OS restrictions apply.", `return phone.key("enter")`},
+	{"phone", "globalAction", "global_action", true, "action", "(action: $['action'] | $, options?: Partial<$>): Action", "System action. Wake never enters credentials.", `phone.globalAction("back")`},
+	{"phone", "openApp", "open_app", true, "app", "(app: string | $, options?: Partial<$>): Action & {launched: boolean}", "Name or package. Wait up to 8000 ms for foreground.", `return phone.openApp("Notes")`},
+	{"phone", "openUrl", "open_url", true, "url", "(url: string | $, options?: Partial<$>): Action", "Installed Android handler. HTTP(S) by default. Set wait_package to wait for an app. Own host refused.", `phone.openUrl("https://example.org")`},
+	{"phone", "apps", "list_apps", false, "query", "(query?: string | $): {count:number, apps: readonly {package:string, name:string}[]}", "List installed apps, optionally filter by name or package.", `return phone.apps("Notes")`},
+	{"phone", "notifications", "get_notifications", false, "", "(options?: $): {count:number, notifications: readonly {package:string, title?:string, text:string, room?:string, posted_at:number, active:boolean, replyable:boolean, reply_key?:string}[]}", "Up to 30 by default. Sensitive notifications are withheld.", "return phone.notifications({only_replyable:true})"},
+	{"phone", "replyNotification", "reply_notification", true, "", "(options: $): Action", "Reuse a unique operation_id only for the same reply. Refresh reply_key on notification_changed.", `return phone.replyNotification({reply_key:"key",message:"OK",operation_id:"reply-1"})`},
+	{"phone", "clipboard", "clipboard", true, "action", "(action: 'read' | 'write' | $, options?: Partial<$>): Action & {text?:string}", "Only on request. Read briefly takes focus and refuses sensitive clips. Write replaces clipboard text.", `return phone.clipboard("read")`},
+	{"phone", "sleep", "", false, "", "(ms: number): void", "0–5000 ms. Prefer wait.", "phone.sleep(100)"},
+	{"phone", "log", "", false, "", "(...values: unknown[]): void", "Up to 200 lines or 16 KiB in the result.", `phone.log("step")`},
+	{"phone", "output", "", false, "", "(key: string, value: unknown): void", "Up to 100 named outputs. Values survive ordinary failures.", `phone.output("count",1)`},
+	{"browser", "open", "browser_open", true, "url", "(url: string, options?: {mode?: 'desktop' | 'mobile'}): Page", "First operation for a new task. Desktop 1440×900 by default or mobile 390×844. Up to three tabs. Own host refused.", `return browser.open("https://example.org").snapshot()`},
+	{"browser", "tabs", "browser_tabs", false, "", "(): readonly Tab[]", "Refresh the bound task's labels and popup openers.", "return browser.tabs()"},
+	{"browser", "page", "browser_tabs", false, "page", "(label: PageLabel): Page", "Resolve a live task label. Never opens a tab.", `return browser.page("p1").snapshot()`},
+	{"page", "goto", "browser_goto", true, "url", "(url: string): void", "Navigate this tab only. HTTP(S), own host refused.", `page.goto("https://example.org")`},
+	{"page", "back", "browser_back", true, "", "(): void", "Navigate this tab back once.", "page.back()"},
+	{"page", "reload", "browser_reload", true, "", "(): void", "Reload this tab. Snapshot again.", "page.reload()"},
+	{"page", "close", "browser_close", true, "", "(): void", "Close one tab. Owner-opened tabs are protected.", "page.close()"},
+	{"page", "snapshot", "browser_snapshot", false, "", "(): Snapshot", "Read visible nodes. Check truncated. Replaces earlier refs.", "return page.snapshot()"},
+	{"page", "find", "browser_find", false, "target", "(target: WebTarget): Snapshot['nodes']", "All matches on this page.", `return page.find({css:"button"})`},
+	{"page", "readField", "browser_read_field", false, "target", "(target: WebTarget): string", "Read one unique field.", `return page.readField({css:"#total"})`},
+	{"page", "click", "browser_click", true, "target", "(target: WebTarget): ActionReceipt", "Click once. Receipt.popups lists new tabs. The original handle stays bound.", `return page.click("@21")`},
+	{"page", "type", "browser_type", true, "text", "(text: string, options: {target: WebTarget}): ActionReceipt", "Type into one field. Check popups in the receipt.", `return page.type("Hello",{target:{css:"#note"}})`},
+	{"page", "scroll", "browser_scroll", true, "direction", "(direction: 'up' | 'down'): void", "Scroll this viewport once.", `page.scroll("down")`},
+	{"page", "wait", "browser_wait", false, "target", "(target: WebTarget, options?: {state?: 'visible' | 'hidden', timeout_ms?: number}): void", "Visible, 5000 ms by default, 0–10000. Throws wait_timeout.", `page.wait({role:"button",name:"Send"})`},
+}
+
+const phoneTypes = `
+interface PhoneNode {
+ node_id:number; class:string; text?:string; desc?:string; hint?:string; res_id?:string; bounds:readonly number[]
+ editable?:boolean; clickable?:boolean; enabled:boolean; checked?:boolean; scrollable?:boolean
+ long_clickable?:boolean; focused?:boolean; selected?:boolean; password?:boolean
+}
+interface FoundNode extends Omit<PhoneNode, "node_id"> {
+ node_id?:number; text:string; desc:string; hint:string; res_id:string; editable:boolean; clickable:boolean
+}
+interface ListRow { text:string; desc?:string; res_id?:string; class:string; bounds:readonly number[]; group?:string }
+interface Screen {
+ nodes:readonly PhoneNode[]; package:string; tree_package?:string; screen_on:boolean; is_locked:boolean
+ ime_visible:boolean; truncated:boolean; node_count:number; omitted?:number; hidden_protected?:number
+ windows:readonly {type:string; package?:string; title?:string; bounds:readonly number[]; active?:boolean}[]
+}
+interface CompactScreen extends Omit<Screen,"nodes"> { format:"compact"; tree:string }
+interface Action { outcome:"sent"|"not_sent"|"unknown"; screen?: CompactScreen; window_changed?:boolean; app_changed?:boolean; [key:string]:unknown }
+`
+const browserTypes = `  type PageLabel = ` + "`" + `p${number}` + "`" + `
+  type WebRef = ` + "`" + `@${number}` + "`" + `
+  type WebTarget =
+    | WebRef
+    | { role: string, name: string, css?: never }
+    | { css: string, role?: never, name?: never }
+
+  interface Tab {
+    readonly label: PageLabel
+    readonly openedBy: "agent" | "owner" | "site"
+    readonly opener?: PageLabel
+  }
+
+  interface Snapshot {
+    readonly page: PageLabel
+    readonly nodes: readonly {
+      readonly role: string
+      readonly name: string
+      readonly ref?: WebRef
+    }[]
+    readonly truncated: boolean
+  }
+
+  interface ActionReceipt {
+    readonly popups: readonly Tab[]
+  }
+
+`
+
+func (o operation) allowed(g grants) bool {
+	if o.receiver == "phone" {
+		return g.permits("phone", o.control)
+	}
+	return g.permits("browser", o.control)
+}
+func typeTitle(s string) string         { return strings.ToUpper(s[:1]) + s[1:] }
+func (o operation) optionsName() string { return typeTitle(o.name) + "Options" }
+func (o operation) method() string {
+	return o.name + strings.ReplaceAll(o.signature, "$", o.optionsName())
+}
+
+// Type declarations and focused options come from the actual validator.
+func optionType(p map[string]any) string {
+	if v, ok := p["const"]; ok {
+		return fmt.Sprint(v)
+	}
+	if values, ok := p["enum"].([]string); ok {
+		return `"` + strings.Join(values, `" | "`) + `"`
+	}
+	if props, ok := p["properties"].(map[string]any); ok {
+		required, _ := p["required"].([]string)
+		var fields []string
+		for _, k := range slices.Sorted(maps.Keys(props)) {
+			if k == "return_screenshot" {
+				continue
+			}
+			sep := "?: "
+			if slices.Contains(required, k) {
+				sep = ": "
+			}
+			fields = append(fields, k+sep+optionType(props[k].(map[string]any)))
+		}
+		prefix := ""
+		if _, ok := p["type"].([]string); ok {
+			prefix = "string | "
+		}
+		return prefix + "{ " + strings.Join(fields, ", ") + " }"
+	}
+	if p["type"] == "integer" {
+		return "number"
+	}
+	return p["type"].(string)
+}
+func apiDeclarations(g grants) string {
+	var b strings.Builder
+	b.WriteString("declare namespace DroidPod {\n")
+	if g.phone {
+		b.WriteString(phoneTypes)
+		fmt.Fprintf(&b, "type PhoneTarget = %s\n", optionType(selectorProp("", true)))
+		for _, o := range operations {
+			if o.receiver == "phone" && o.allowed(g) && o.action != "" {
+				fmt.Fprintf(&b, "type %s = %s\n", o.optionsName(), optionType(inputContracts[o.action].schema))
+			}
+		}
+	}
+	if g.browser {
+		b.WriteString(browserTypes)
+	}
+	for _, ns := range []string{"phone", "browser", "page"} {
+		if (ns == "phone" && !g.phone) || (ns != "phone" && !g.browser) {
+			continue
+		}
+		fmt.Fprintf(&b, "interface %s {\n", typeTitle(ns))
+		if ns == "page" {
+			b.WriteString("readonly label: PageLabel\n")
+		}
+		for _, o := range operations {
+			if o.receiver == ns && o.allowed(g) {
+				if ns == "phone" && o.name == "read" {
+					b.WriteString("read(options: ReadOptions & {format:'compact'}): CompactScreen\n")
+				}
+				b.WriteString(o.method() + "\n")
+			}
+		}
+		b.WriteString("}\n")
+	}
+	return b.String() + "}\n"
+}
+
+const phoneGuide = "Phone selectors match all supplied keys. Use text, desc, hint, text_regex, res_id, class, editable, clickable, within or index where supported. Inputs normally return a settled tree. On stale_node or ambiguous_selector read again and choose one match. Stop on protected_ui or blocked_app."
+const pageGuide = "Use task_id on continuation. Resolve a Page with browser.page(label). Its readonly label stays bound across navigation and popups. WebTarget accepts a snapshot ref like @21, {role,name} or {css}. On stale_ref or ambiguous_selector take a fresh snapshot and choose one match. After unknown inspect tabs and snapshot before deciding what remains."
+
+func scriptGuide(g grants, topic string) string {
+	var b strings.Builder
+	if g.browser && (topic == "page.label" || topic == "page" || topic == "browser" || topic == "") {
+		b.WriteString("\n### page.label [read]\nreadonly label: PageLabel\nTask-local tab identity. A closed label gives page_closed.\nExample: return browser.page(\"p1\").label\n")
+	}
+	for _, o := range operations {
+		key := o.receiver + "." + o.name
+		if !o.allowed(g) || topic != "" && topic != key && topic != o.receiver && !(topic == "browser" && o.receiver == "page") {
+			continue
+		}
+		permission := "read"
+		if o.control {
+			permission = "control"
+		}
+		fmt.Fprintf(&b, "\n### %s.%s [%s]\n%s\n", o.receiver, o.method(), permission, o.notes)
+		if o.receiver == "phone" && o.name == "readField" && topic == key {
+			fmt.Fprintf(&b, "FindOptions = %s\n", optionType(inputContracts["find"].schema))
+		}
+		if o.receiver == "phone" && o.action != "" {
+			schema := inputContracts[o.action].schema
+			fmt.Fprintf(&b, "%s = %s\n", o.optionsName(), optionType(schema))
+			props := schema["properties"].(map[string]any)
+			for _, k := range slices.Sorted(maps.Keys(props)) {
+				p := props[k].(map[string]any)
+				if v, ok := p["default"]; ok && k != "return_screenshot" && !(o.name == "wait" && k == "return_tree") && !(o.name == "read" && k == "format") {
+					fmt.Fprintf(&b, "%s=%v ", k, v)
+				}
+				if lo, ok := p["minimum"]; ok {
+					fmt.Fprintf(&b, "%s %v–%v ", k, lo, p["maximum"])
+				}
+			}
+		}
+		example := o.example
+		if o.receiver == "page" {
+			example = `const page = browser.page("p1"); ` + example
+		}
+		fmt.Fprintf(&b, "\nExample: %s\n", example)
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	if g.phone && (topic == "" || topic == "phone" || strings.HasPrefix(topic, "phone.")) {
+		b.WriteString("\n" + phoneGuide + "\n")
+	}
+	if g.browser && (topic == "" || strings.HasPrefix(topic, "browser") || strings.HasPrefix(topic, "page")) {
+		b.WriteString("\n" + pageGuide + "\n")
+	}
+	if topic == "" {
+		b.WriteString("\n```ts\n" + apiDeclarations(g) + "```\n")
+	}
+	return b.String()
+}
+func helpResult(id any, g grants, topic string) map[string]any {
+	if topic == "" {
+		ns := g.targets()
+		if g.browser {
+			ns = append(ns, "page")
+		}
+		return scriptToolResult(id, map[string]any{"namespaces": ns, "api_version": scriptAPIVersion, "resource": "droidpod://script-api", "hint": "Ask for a namespace or namespace.method."})
+	}
+	if guide := scriptGuide(g, strings.ToLower(topic[:1])+topic[1:]); guide != "" {
+		return textResult(id, guide, false)
+	}
+	return scriptArgError(id, "Unavailable topic "+strconv.Quote(clipRunes(topic, 60))+". Call help with no arguments.")
+}

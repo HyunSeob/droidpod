@@ -39,7 +39,7 @@ func TestScreenLeaseControlBlocksOtherClientAndExpires(t *testing.T) {
 	ctxB := withCaller(context.Background(), rpcCaller{ClientID: "client_b", ClientName: "Bot B"})
 
 	// Bot A acquires the 30s control lease.
-	_, isErr := callTool(t, app, ctxA, "phone_click", map[string]any{"text": "OK"})
+	_, isErr := callTool(t, app, ctxA, "run", phoneRun(`phone.click("OK")`))
 	if isErr {
 		t.Fatal("Bot A phone_click unexpectedly failed")
 	}
@@ -49,7 +49,7 @@ func TestScreenLeaseControlBlocksOtherClientAndExpires(t *testing.T) {
 	clock.t = clock.t.Add(5 * time.Second)
 	beforeCalls := calls.Load()
 
-	text, isErr := callTool(t, app, ctxB, "phone_click", map[string]any{"text": "Cancel"})
+	text, isErr := callTool(t, app, ctxB, "run", phoneRun(`phone.click("Cancel")`))
 	if !isErr {
 		t.Fatalf("Bot B phone_click should be rejected as busy: %s", text)
 	}
@@ -71,9 +71,9 @@ func TestScreenLeaseControlBlocksOtherClientAndExpires(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{"phone_get_tree", nil},
-		{"phone_screenshot", nil},
-		{"phone_wait", map[string]any{"text": "Done"}},
+		{"run", phoneRun("phone.read()")},
+		{"screenshot", phoneTarget()},
+		{"run", phoneRun(`phone.wait("Done")`)},
 	}
 	for _, rc := range readCalls {
 		rText, rErr := callTool(t, app, ctxB, rc.tool, rc.args)
@@ -84,7 +84,7 @@ func TestScreenLeaseControlBlocksOtherClientAndExpires(t *testing.T) {
 		if rm["error_code"] != "busy" || rm["busy_by"] != "Bot A" {
 			t.Errorf("Bot B %s unexpected payload: %s", rc.tool, rText)
 		}
-		if _, hasOutcome := rm["outcome"]; hasOutcome {
+		if _, hasOutcome := rm["outcome"]; hasOutcome && rc.tool == "screenshot" {
 			t.Errorf("non-mutating tool %s should not carry outcome: %s", rc.tool, rText)
 		}
 	}
@@ -97,10 +97,7 @@ func TestScreenLeaseControlBlocksOtherClientAndExpires(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{"phone_list_apps", nil},
-		{"phone_notifications", nil},
-		{"phone_reply_notification", map[string]any{"reply_key": "k~1", "message": "hi"}},
-		{"phone_files", map[string]any{"action": "copy", "source": "file_example", "destination": "gallery"}},
+		{"help", nil}, {"files", map[string]any{"action": "copy", "source": "file_example", "destination": "gallery"}},
 	}
 	for _, nc := range nonScreenCalls {
 		if nText, nErr := callTool(t, app, ctxB, nc.tool, nc.args); nErr {
@@ -108,21 +105,21 @@ func TestScreenLeaseControlBlocksOtherClientAndExpires(t *testing.T) {
 		}
 	}
 
-	// phone_status reports screen_lease with mine=false for Bot B and mine=true for Bot A.
-	stBText, stBErr := callTool(t, app, ctxB, "phone_status", nil)
+	// status reports screen_lease with mine=false for Bot B and mine=true for Bot A.
+	stBText, stBErr := callTool(t, app, ctxB, "status", nil)
 	if stBErr {
-		t.Fatalf("phone_status failed for Bot B: %s", stBText)
+		t.Fatalf("status failed for Bot B: %s", stBText)
 	}
 	stB := decode(t, stBText)
 	leaseB, ok := stB["screen_lease"].(map[string]any)
 	if !ok {
-		t.Fatalf("phone_status missing screen_lease: %s", stBText)
+		t.Fatalf("status missing screen_lease: %s", stBText)
 	}
 	if leaseB["owner"] != "Bot A" || leaseB["mine"] != false || leaseB["in_flight"] != false || leaseB["expires_in_ms"] != float64(25000) {
 		t.Errorf("unexpected screen_lease for Bot B: %v", leaseB)
 	}
 
-	stAText, _ := callTool(t, app, ctxA, "phone_status", nil)
+	stAText, _ := callTool(t, app, ctxA, "status", nil)
 	leaseA := decode(t, stAText)["screen_lease"].(map[string]any)
 	if leaseA["mine"] != true {
 		t.Errorf("screen_lease.mine for Bot A = %v, want true", leaseA["mine"])
@@ -130,13 +127,13 @@ func TestScreenLeaseControlBlocksOtherClientAndExpires(t *testing.T) {
 
 	// Sliding TTL: Bot A acts again at t=25s, extending the lease to t=55s.
 	clock.t = clock.t.Add(20 * time.Second)
-	if _, isErr := callTool(t, app, ctxA, "phone_type", map[string]any{"text": "hi"}); isErr {
+	if _, isErr := callTool(t, app, ctxA, "run", phoneRun(`phone.type("hi")`)); isErr {
 		t.Fatal("Bot A phone_type failed while holding lease")
 	}
 
 	// At t=35s (past the original 30s expiry), Bot B is still blocked with 20s left.
 	clock.t = clock.t.Add(10 * time.Second)
-	text, isErr = callTool(t, app, ctxB, "phone_click", map[string]any{"text": "Go"})
+	text, isErr = callTool(t, app, ctxB, "run", phoneRun(`phone.click("Go")`))
 	if !isErr {
 		t.Fatalf("Bot B should still be blocked after sliding renewal: %s", text)
 	}
@@ -146,14 +143,14 @@ func TestScreenLeaseControlBlocksOtherClientAndExpires(t *testing.T) {
 
 	// At t=55s (30s after Bot A's last call), the lease expires and Bot B takes over.
 	clock.t = clock.t.Add(20 * time.Second)
-	stFreeText, _ := callTool(t, app, ctxB, "phone_status", nil)
+	stFreeText, _ := callTool(t, app, ctxB, "status", nil)
 	if _, hasLease := decode(t, stFreeText)["screen_lease"]; hasLease {
-		t.Errorf("expired lease should not appear in phone_status: %s", stFreeText)
+		t.Errorf("expired lease should not appear in status: %s", stFreeText)
 	}
-	if text, isErr := callTool(t, app, ctxB, "phone_click", map[string]any{"text": "Go"}); isErr {
+	if text, isErr := callTool(t, app, ctxB, "run", phoneRun(`phone.click("Go")`)); isErr {
 		t.Fatalf("Bot B should acquire lease after expiry: %s", text)
 	}
-	stAfterText, _ := callTool(t, app, ctxA, "phone_status", nil)
+	stAfterText, _ := callTool(t, app, ctxA, "status", nil)
 	leaseAfter := decode(t, stAfterText)["screen_lease"].(map[string]any)
 	if leaseAfter["owner"] != "Bot B" || leaseAfter["mine"] != false {
 		t.Errorf("Bot B should now own screen_lease: %v", leaseAfter)
@@ -168,11 +165,11 @@ func TestScreenLeaseReadShortHoldAndPromotion(t *testing.T) {
 	ctxB := withCaller(context.Background(), rpcCaller{ClientID: "client_b", ClientName: "Driver"})
 
 	// A read-only start holds the screen for 10s so node_ids stay intact for a follow-up.
-	if text, isErr := callTool(t, app, ctxA, "phone_get_tree", nil); isErr {
+	if text, isErr := callTool(t, app, ctxA, "screenshot", phoneTarget()); isErr {
 		t.Fatalf("Bot A get_tree failed: %s", text)
 	}
 	clock.t = clock.t.Add(3 * time.Second)
-	text, isErr := callTool(t, app, ctxB, "phone_click", map[string]any{"text": "Send"})
+	text, isErr := callTool(t, app, ctxB, "run", phoneRun(`phone.click("Send")`))
 	if !isErr {
 		t.Fatalf("Bot B should be blocked during 10s read hold: %s", text)
 	}
@@ -182,22 +179,22 @@ func TestScreenLeaseReadShortHoldAndPromotion(t *testing.T) {
 
 	// After 10s total, the read hold expires and Bot B can take over.
 	clock.t = clock.t.Add(7 * time.Second)
-	if text, isErr := callTool(t, app, ctxB, "phone_get_tree", nil); isErr {
+	if text, isErr := callTool(t, app, ctxB, "screenshot", phoneTarget()); isErr {
 		t.Fatalf("Bot B get_tree should succeed after 10s read hold: %s", text)
 	}
 	// Bot B promotes its read hold to a 30s control lease, then reads the screen again.
 	// The read must NOT shrink the 30s control lease back down to 10s.
 	clock.t = clock.t.Add(2 * time.Second)
-	if text, isErr := callTool(t, app, ctxB, "phone_click", map[string]any{"text": "Send"}); isErr {
+	if text, isErr := callTool(t, app, ctxB, "run", phoneRun(`phone.click("Send")`)); isErr {
 		t.Fatalf("Bot B click failed: %s", text)
 	}
 	clock.t = clock.t.Add(2 * time.Second)
-	if text, isErr := callTool(t, app, ctxB, "phone_get_tree", nil); isErr {
+	if text, isErr := callTool(t, app, ctxB, "screenshot", phoneTarget()); isErr {
 		t.Fatalf("Bot B follow-up get_tree failed: %s", text)
 	}
 
 	clock.t = clock.t.Add(15 * time.Second)
-	text, isErr = callTool(t, app, ctxA, "phone_get_tree", nil)
+	text, isErr = callTool(t, app, ctxA, "screenshot", phoneTarget())
 	if !isErr {
 		t.Fatalf("Bot A should still be blocked (control lease should remain 30s): %s", text)
 	}
@@ -236,14 +233,14 @@ func TestScreenLeaseInFlightDoesNotExpire(t *testing.T) {
 
 	done := make(chan bool, 1)
 	go func() {
-		_, isErr := callTool(t, app, ctxA, "phone_scroll", map[string]any{"direction": "down"})
+		_, isErr := callTool(t, app, ctxA, "run", phoneRun(`phone.scroll("down")`))
 		done <- isErr
 	}()
 	<-started
 
 	// Even if 45s pass while the tool is still in flight, the lease stays active.
 	advance(45 * time.Second)
-	text, isErr := callTool(t, app, ctxB, "phone_click", map[string]any{"text": "Next"})
+	text, isErr := callTool(t, app, ctxB, "run", phoneRun(`phone.click("Next")`))
 	if !isErr {
 		t.Fatalf("Bot B should be rejected while Bot A is in flight: %s", text)
 	}
@@ -252,9 +249,9 @@ func TestScreenLeaseInFlightDoesNotExpire(t *testing.T) {
 		t.Errorf("unexpected in-flight busy payload: %s", text)
 	}
 
-	stText, _ := callTool(t, app, ctxB, "phone_status", nil)
+	stText, _ := callTool(t, app, ctxB, "status", nil)
 	lease := decode(t, stText)["screen_lease"].(map[string]any)
-	if lease["in_flight"] != true || lease["active_tool"] != "phone_scroll" {
+	if lease["in_flight"] != true || lease["active_tool"] != "run" {
 		t.Errorf("unexpected in-flight screen_lease: %v", lease)
 	}
 	if _, hasExp := lease["expires_in_ms"]; hasExp {
@@ -268,11 +265,11 @@ func TestScreenLeaseInFlightDoesNotExpire(t *testing.T) {
 
 	// Idle TTL starts when the call finishes: 29s later still held, 30s later free.
 	advance(29 * time.Second)
-	if _, isErr := callTool(t, app, ctxB, "phone_click", map[string]any{"text": "Next"}); !isErr {
+	if _, isErr := callTool(t, app, ctxB, "run", phoneRun(`phone.click("Next")`)); !isErr {
 		t.Fatal("Bot B should still be blocked 29s after Bot A finished")
 	}
 	advance(1 * time.Second)
-	if text, isErr := callTool(t, app, ctxB, "phone_click", map[string]any{"text": "Next"}); isErr {
+	if text, isErr := callTool(t, app, ctxB, "run", phoneRun(`phone.click("Next")`)); isErr {
 		t.Fatalf("Bot B should succeed 30s after Bot A finished: %s", text)
 	}
 }
@@ -282,7 +279,7 @@ func TestRevokeAllClearsScreenLease(t *testing.T) {
 		return map[string]any{"outcome": "sent"}
 	})
 	ctxA := withCaller(context.Background(), rpcCaller{ClientID: "client_a", ClientName: "Bot A"})
-	if _, isErr := callTool(t, app, ctxA, "phone_open_app", map[string]any{"app": "Chrome"}); isErr {
+	if _, isErr := callTool(t, app, ctxA, "run", phoneRun(`phone.openApp("Chrome")`)); isErr {
 		t.Fatal("Bot A open_app failed")
 	}
 	if app.lease.snapshot("") == nil {
@@ -383,24 +380,24 @@ func TestHTTPMultiBotScreenLeaseEndToEnd(t *testing.T) {
 		return decode(t, rpc.Result.Content[0].Text), rpc.Result.IsError
 	}
 
-	if _, isErr := postTool(tokAlpha, "phone_open_app", map[string]any{"app": "Messages"}); isErr {
+	if _, isErr := postTool(tokAlpha, "run", phoneRun(`phone.openApp("Messages")`)); isErr {
 		t.Fatal("Alpha Bot open_app failed")
 	}
 
 	// Beta Bot cannot inspect or touch the screen while Alpha holds the lease.
-	m, isErr := postTool(tokBeta, "phone_get_tree", nil)
+	m, isErr := postTool(tokBeta, "screenshot", phoneTarget())
 	if !isErr || m["error_code"] != "busy" || m["busy_by"] != "Alpha Bot" {
 		t.Fatalf("Beta Bot get_tree = (%v, isErr=%v), want busy by Alpha Bot", m, isErr)
 	}
 
 	// Beta Bot can still read notifications.
-	if m, isErr := postTool(tokBeta, "phone_notifications", nil); isErr {
+	if m, isErr := postTool(tokBeta, "status", nil); isErr {
 		t.Fatalf("Beta Bot notifications failed: %v", m)
 	}
 
 	// After 30s idle, Beta Bot takes over cleanly.
 	clock.t = clock.t.Add(30 * time.Second)
-	if m, isErr := postTool(tokBeta, "phone_open_app", map[string]any{"app": "Calendar"}); isErr {
+	if m, isErr := postTool(tokBeta, "run", phoneRun(`phone.openApp("Calendar")`)); isErr {
 		t.Fatalf("Beta Bot open_app should succeed after expiry: %v", m)
 	}
 }
@@ -454,10 +451,10 @@ func TestScreenLeaseForwardsCallerMetaToBridge(t *testing.T) {
 		return map[string]any{"outcome": "sent"}
 	})
 	ctxA := withCaller(context.Background(), rpcCaller{ClientID: "client_a", ClientName: "Muse"})
-	callTool(t, app, ctxA, "phone_get_tree", nil)
-	callTool(t, app, ctxA, "phone_click", map[string]any{"text": "OK"})
-	callTool(t, app, ctxA, "phone_get_tree", nil)
-	callTool(t, app, ctxA, "phone_notifications", nil)
+	callTool(t, app, ctxA, "screenshot", phoneTarget())
+	callTool(t, app, ctxA, "run", phoneRun(`phone.click("OK")`))
+	callTool(t, app, ctxA, "screenshot", phoneTarget())
+	callTool(t, app, ctxA, "status", nil)
 
 	if len(seen) != 4 {
 		t.Fatalf("got %d bridge calls, want 4", len(seen))
@@ -496,20 +493,20 @@ func TestReleaseHandsTheScreenOverAtOnce(t *testing.T) {
 
 	release := func(ctx context.Context) map[string]any {
 		t.Helper()
-		text, isErr := callTool(t, app, ctx, "phone_release", nil)
+		text, isErr := callTool(t, app, ctx, "release", phoneTarget())
 		if isErr {
-			t.Fatalf("phone_release failed: %s", text)
+			t.Fatalf("release failed: %s", text)
 		}
 		return decode(t, text)
 	}
 	refused := func(ctx context.Context) {
 		t.Helper()
-		if text, isErr := callTool(t, app, ctx, "phone_get_tree", nil); !isErr || decode(t, text)["error_code"] != "busy" {
+		if text, isErr := callTool(t, app, ctx, "screenshot", phoneTarget()); !isErr || decode(t, text)["error_code"] != "busy" {
 			t.Fatalf("the screen should be taken: %s", text)
 		}
 	}
 
-	callTool(t, app, ctxA, "phone_click", map[string]any{"text": "OK"})
+	callTool(t, app, ctxA, "run", phoneRun(`phone.click("OK")`))
 
 	// Nobody else can give up A's screen, and the phone does not hear of it.
 	before := len(seen)
@@ -527,7 +524,7 @@ func TestReleaseHandsTheScreenOverAtOnce(t *testing.T) {
 	if last := seen[len(seen)-1]; last.Action != "release" || last.CallerID != "client_a" || last.LeaseTTLMs != 0 {
 		t.Errorf("the phone was told %+v", last)
 	}
-	if text, isErr := callTool(t, app, ctxB, "phone_click", map[string]any{"text": "OK"}); isErr {
+	if text, isErr := callTool(t, app, ctxB, "run", phoneRun(`phone.click("OK")`)); isErr {
 		t.Fatalf("Bot B after the release: %s", text)
 	}
 	// A second release by A must not take the screen from B.
@@ -537,7 +534,7 @@ func TestReleaseHandsTheScreenOverAtOnce(t *testing.T) {
 	refused(ctxA)
 
 	release(ctxB)
-	callTool(t, app, ctxR, "phone_get_tree", nil)
+	callTool(t, app, ctxR, "screenshot", phoneTarget())
 	refused(ctxA)
 	if m := release(ctxR); m["released"] != true {
 		t.Fatalf("release by a read-only client = %v", m)
@@ -556,23 +553,23 @@ func TestReleaseKeepsOthersOutUntilThePhoneKnows(t *testing.T) {
 	})
 	ctxA := withCaller(context.Background(), rpcCaller{ClientID: "client_a", ClientName: "Bot A"})
 	ctxB := withCaller(context.Background(), rpcCaller{ClientID: "client_b", ClientName: "Bot B"})
-	callTool(t, app, ctxA, "phone_click", map[string]any{"text": "OK"})
+	callTool(t, app, ctxA, "run", phoneRun(`phone.click("OK")`))
 
 	done := make(chan string)
 	go func() {
 		resp := app.handleRPC(ctxA, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-			"params": map[string]any{"name": "phone_release"}})
+			"params": map[string]any{"name": "release", "arguments": phoneTarget()}})
 		done <- resp["result"].(map[string]any)["content"].([]map[string]any)[0]["text"].(string)
 	}()
 	<-entered
-	if text, isErr := callTool(t, app, ctxB, "phone_click", map[string]any{"text": "OK"}); !isErr {
+	if text, isErr := callTool(t, app, ctxB, "run", phoneRun(`phone.click("OK")`)); !isErr {
 		t.Errorf("Bot B got in before the release was done: %s", text)
 	}
 	close(proceed)
 	if text := <-done; decode(t, text)["released"] != true {
 		t.Fatalf("release = %s", text)
 	}
-	if text, isErr := callTool(t, app, ctxB, "phone_click", map[string]any{"text": "OK"}); isErr {
+	if text, isErr := callTool(t, app, ctxB, "run", phoneRun(`phone.click("OK")`)); isErr {
 		t.Fatalf("Bot B after the release: %s", text)
 	}
 }
@@ -583,13 +580,13 @@ func TestReleaseLeavesACallInFlightAlone(t *testing.T) {
 	a := rpcCaller{ClientID: "client_a"}
 
 	end, _, _ := lease.acquire(a, "phone_wait", screenRead)
-	if finish, reason := lease.beginRelease("client_a", "phone_release"); finish != nil || reason != releaseInFlight {
+	if finish, reason := lease.beginRelease("client_a", "release"); finish != nil || reason != releaseInFlight {
 		t.Fatalf("release during a call = %v", reason)
 	}
 	end()
 
 	// A call that starts while the release is on its way keeps the screen.
-	finish, reason := lease.beginRelease("client_a", "phone_release")
+	finish, reason := lease.beginRelease("client_a", "release")
 	if finish == nil {
 		t.Fatalf("release = %v", reason)
 	}
@@ -603,7 +600,7 @@ func TestReleaseLeavesACallInFlightAlone(t *testing.T) {
 	end()
 
 	// So does one that has ended again by then: its 30 s have just begun.
-	finish, _ = lease.beginRelease("client_a", "phone_release")
+	finish, _ = lease.beginRelease("client_a", "release")
 	end, _, _ = lease.acquire(a, "phone_click", screenControl)
 	end()
 	if finish(true) {
@@ -614,7 +611,7 @@ func TestReleaseLeavesACallInFlightAlone(t *testing.T) {
 	}
 
 	// Revoked while the release was on its way, and the next client is in.
-	finish, _ = lease.beginRelease("client_a", "phone_release")
+	finish, _ = lease.beginRelease("client_a", "release")
 	lease.clearOwner("client_a")
 	end, _, _ = lease.acquire(rpcCaller{ClientID: "client_b"}, "phone_click", screenControl)
 	if !finish(true) {
@@ -626,7 +623,7 @@ func TestReleaseLeavesACallInFlightAlone(t *testing.T) {
 
 	end()
 	clock.t = clock.t.Add(screenLeaseControlTTL - time.Millisecond)
-	finish, reason = lease.beginRelease("client_b", "phone_release")
+	finish, reason = lease.beginRelease("client_b", "release")
 	if finish == nil {
 		t.Fatalf("release just before the end = %v", reason)
 	}
@@ -638,7 +635,7 @@ func TestReleaseLeavesACallInFlightAlone(t *testing.T) {
 		t.Fatalf("lease after a release that failed = %+v", snap)
 	}
 	clock.t = clock.t.Add(time.Millisecond)
-	if finish, reason := lease.beginRelease("client_b", "phone_release"); finish != nil || reason != releaseNotHeld {
+	if finish, reason := lease.beginRelease("client_b", "release"); finish != nil || reason != releaseNotHeld {
 		t.Fatalf("release of an expired lease = %v", reason)
 	}
 }
@@ -655,21 +652,21 @@ func TestReleaseNeedsThePhoneToAgree(t *testing.T) {
 	})
 	ctxA := withCaller(context.Background(), rpcCaller{ClientID: "client_a", ClientName: "Bot A"})
 	ctxB := withCaller(context.Background(), rpcCaller{ClientID: "client_b", ClientName: "Bot B"})
-	callTool(t, app, ctxA, "phone_click", map[string]any{"text": "OK"})
+	callTool(t, app, ctxA, "run", phoneRun(`phone.click("OK")`))
 
-	text, isErr := callTool(t, app, ctxA, "phone_release", nil)
+	text, isErr := callTool(t, app, ctxA, "release", phoneTarget())
 	if m := decode(t, text); isErr || m["released"] != false || m["reason"] != "in_flight" {
 		t.Fatalf("release while an input runs = %s", text)
 	}
 	answer = map[string]any{"error_code": "protected_ui", "error": "DroidPod is asking for something on the phone."}
-	if text, isErr = callTool(t, app, ctxA, "phone_release", nil); !isErr || decode(t, text)["error_code"] != "protected_ui" {
+	if text, isErr = callTool(t, app, ctxA, "release", phoneTarget()); !isErr || decode(t, text)["error_code"] != "protected_ui" {
 		t.Fatalf("release that the phone refuses = %s", text)
 	}
 	app.localRPCURL = "http://127.0.0.1:1/rpc"
-	if text, isErr = callTool(t, app, ctxA, "phone_release", nil); !isErr || decode(t, text)["error_code"] != "bridge_unreachable" {
+	if text, isErr = callTool(t, app, ctxA, "release", phoneTarget()); !isErr || decode(t, text)["error_code"] != "bridge_unreachable" {
 		t.Fatalf("release without the phone = %s", text)
 	}
-	if text, isErr = callTool(t, app, ctxB, "phone_click", map[string]any{"text": "OK"}); !isErr || decode(t, text)["error_code"] != "busy" {
+	if text, isErr = callTool(t, app, ctxB, "run", phoneRun(`phone.click("OK")`)); !isErr || decode(t, text)["error_code"] != "busy" {
 		t.Fatalf("Bot B got in: %s", text)
 	}
 	clock.t = clock.t.Add(screenLeaseControlTTL)

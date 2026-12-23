@@ -14,13 +14,13 @@ import (
 	"time"
 )
 
-// What scripted automation (phone_script, phone_run_script, phone_scripts)
+// What scripted automation (run and scripts)
 // may do. The owner picks one on the phone or from an approval page; the approval page
 // can also lift it to full for a while.
 const (
 	// scriptPolicyOff: no script runs and none is saved or deleted, not even
 	// on a one-time approval, and no temporary elevation applies; saved
-	// scripts can still be listed and read (phone_scripts list / get).
+	// scripts can still be listed and read (scripts list / get).
 	scriptPolicyOff = "off"
 	// scriptPolicySavedOnly: only approved, enabled saved scripts run; saving
 	// and deleting wait for the owner's approval.
@@ -235,13 +235,17 @@ const (
 // approvalRequest is one script action waiting for the owner. It lives in
 // memory only: a restart, Revoke All or five minutes end it.
 type approvalRequest struct {
-	ID          string
-	Kind        string
-	ClientID    string
-	ClientName  string
-	ScriptName  string
-	Description string
-	Code        string
+	APIVersion, Target, TaskID string
+	Contract                   tsContract
+	VersionHash                string
+	Caller                     rpcCaller
+	ID                         string
+	Kind                       string
+	ClientID                   string
+	ClientName                 string
+	ScriptName                 string
+	Description                string
+	Code                       string
 	// CodeHash binds the request to the code the owner reads: the code to
 	// run or save, or the saved code a run-saved or delete request is about.
 	CodeHash string
@@ -291,7 +295,7 @@ func argsDigest(args map[string]any) (hash, preview string) {
 // sameRequest reports whether r is a request for exactly what req asks.
 func (r *approvalRequest) sameRequest(req approvalRequest) bool {
 	return r.Kind == req.Kind && r.ClientID == req.ClientID && r.ScriptName == req.ScriptName &&
-		r.CodeHash == req.CodeHash && r.ArgsHash == req.ArgsHash
+		r.CodeHash == req.CodeHash && r.ArgsHash == req.ArgsHash && r.APIVersion == req.APIVersion && r.Target == req.Target && r.VersionHash == req.VersionHash && r.TaskID == req.TaskID
 }
 
 // pruneApprovalsLocked drops expired requests and keeps at most
@@ -320,6 +324,12 @@ func (a *App) pruneApprovalsLocked(now time.Time) {
 func (a *App) requestApproval(req approvalRequest) *approvalRequest {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if req.Caller.TokenHash != "" {
+		rec, ok := a.state.Tokens[req.Caller.TokenHash]
+		if !ok || rec.ClientID != req.ClientID || req.Caller.AuthGen != a.authGen.Load() {
+			return nil
+		}
+	}
 	now := a.now()
 	a.pruneApprovalsLocked(now)
 	for _, r := range a.approvals {

@@ -1,12 +1,11 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync/atomic"
+
 	"testing"
 )
 
@@ -37,86 +36,27 @@ func TestNormalizeScope(t *testing.T) {
 	}
 }
 
-// A token approved for phone:read alone lists and reaches only the reading
-// tools. Nothing that changes the phone gets as far as the bridge.
 func TestReadOnlyScopeCannotControl(t *testing.T) {
-	var sent atomic.Int32
-	app := newBridgeApp(t, func(req bridgeRequest) any {
-		sent.Add(1)
-		return map[string]any{"action": req.Action}
-	})
-	reader := withCaller(context.Background(), rpcCaller{ClientID: "client_r", ClientName: "Reader", Scope: scopeRead})
-	driver := withCaller(context.Background(), rpcCaller{ClientID: "client_d", ClientName: "Driver", Scope: scopeFull})
-
-	list := func(ctx context.Context) map[string]bool {
-		resp := app.handleRPC(ctx, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-		names := map[string]bool{}
-		for _, tool := range resp["result"].(map[string]any)["tools"].([]map[string]any) {
-			name := tool["name"].(string)
-			names[name] = true
-			if name == "phone_status" || name == "phone_update" {
-				checkConnectionHelp(t, name, tool["description"].(string))
-			}
+	app, b := newScriptApp(t, nil)
+	ctx := withCaller(t.Context(), readCaller)
+	if got := app.handleRPC(ctx, map[string]any{"id": 1, "method": "tools/list"})["result"].(map[string]any)["tools"].([]map[string]any); len(got) != 9 {
+		t.Fatal(len(got))
+	}
+	for _, name := range []string{"files", "request_control", "update"} {
+		args := map[string]any{}
+		if name == "files" {
+			args["action"] = "list"
 		}
-		return names
-	}
-	readerTools, driverTools := list(reader), list(driver)
-	if len(driverTools) != len(toolActions) {
-		t.Fatalf("a full token lists %d tools, want %d", len(driverTools), len(toolActions))
-	}
-	for name, spec := range toolActions {
-		if readerTools[name] == spec.mutating {
-			t.Errorf("read-only tools/list: %s listed=%v, mutating=%v", name, readerTools[name], spec.mutating)
+		if name == "request_control" {
+			args["target"] = "phone"
+		}
+		text, bad := callTool(t, app, ctx, name, args)
+		if !bad || decode(t, text)["error_code"] != "insufficient_scope" {
+			t.Fatal(text)
 		}
 	}
-
-	args := map[string]map[string]any{
-		"phone_click":              {"node_id": "n1"},
-		"phone_clipboard":          {"action": "read"},
-		"phone_files":              {"action": "copy", "source": "file_example", "destination": "gallery"},
-		"phone_type":               {"text": "hello"},
-		"phone_scroll":             {"direction": "down"},
-		"phone_drag":               {"x1": 10, "y1": 20, "x2": 100, "y2": 200},
-		"phone_pinch":              {"scale": 2.0},
-		"phone_key":                {"key": "enter"},
-		"phone_global_action":      {"action": "home"},
-		"phone_open_app":           {"package": "com.example"},
-		"phone_open_url":           {"url": "https://example.com"},
-		"phone_reply_notification": {"key": "k", "text": "ok"},
-		"phone_read_list":          {"direction": "down"},
-		"phone_update":             {},
-		"phone_request_control":    {},
-	}
-	for name, spec := range toolActions {
-		if !spec.mutating {
-			continue
-		}
-		if _, ok := args[name]; !ok {
-			t.Fatalf("no arguments for mutating tool %s; add them to this test", name)
-		}
-		before := sent.Load()
-		text, isError := callTool(t, app, reader, name, args[name])
-		out := decode(t, text)
-		if !isError || out["error_code"] != "insufficient_scope" || out["outcome"] != outcomeNotSent {
-			t.Errorf("%s with a read-only token: isError=%v %v, want not_sent insufficient_scope", name, isError, out)
-		}
-		if hint, _ := out["hint"].(string); !strings.Contains(hint, scopeControl) {
-			t.Errorf("%s: hint %q does not say which scope is missing", name, hint)
-		}
-		if sent.Load() != before {
-			t.Errorf("%s with a read-only token reached the phone", name)
-		}
-	}
-
-	before := sent.Load()
-	if text, isError := callTool(t, app, reader, "phone_status", map[string]any{}); isError {
-		t.Errorf("phone_status with a read-only token failed: %s", text)
-	}
-	if text, isError := callTool(t, app, driver, "phone_open_url", args["phone_open_url"]); isError {
-		t.Errorf("phone_open_url with a full token failed: %s", text)
-	}
-	if sent.Load() == before {
-		t.Error("allowed calls did not reach the phone")
+	if len(b.list()) != 0 {
+		t.Fatal(b.list())
 	}
 }
 
@@ -156,7 +96,7 @@ func TestScopeIsGrantedShownAndKept(t *testing.T) {
 	click := func(token string) (int, map[string]any) {
 		t.Helper()
 		req, _ := http.NewRequest("POST", srv.URL+"/mcp", strings.NewReader(
-			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"phone_global_action","arguments":{"action":"home"}}}`))
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"update","arguments":{}}}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := http.DefaultClient.Do(req)
@@ -176,7 +116,7 @@ func TestScopeIsGrantedShownAndKept(t *testing.T) {
 		return resp.StatusCode, payload
 	}
 
-	access, refresh, granted := issue("phone:read unknown:thing")
+	access, refresh, granted := issue("phone:read")
 	if granted != scopeRead {
 		t.Fatalf("granted scope = %q, want %q", granted, scopeRead)
 	}
@@ -235,7 +175,10 @@ func TestConsentPageSaysWhatTheScopeAllows(t *testing.T) {
 	if !strings.Contains(readOnly, "cannot tap") || strings.Contains(readOnly, "phone:control") || strings.Contains(readOnly, `name="grant_scope"`) || strings.Contains(readOnly, "autofocus") {
 		t.Errorf("read-only consent page does not describe a read-only grant, offers widening, or autofocuses on initial load:\n%s", readOnly)
 	}
-	full := page("phone:read phone:control <script>")
+	if !strings.Contains(page("phone:read phone:control <script>"), "invalid_scope") {
+		t.Fatal("unknown scope accepted")
+	}
+	full := page(scopeFull)
 	if !strings.Contains(full, "read and control the screen") || !strings.Contains(full, `name="grant_scope"`) || strings.Contains(full, "<script>") || strings.Contains(full, "&lt;script") || strings.Contains(full, "autofocus") {
 		t.Errorf("full consent page is wrong, shows an unknown scope, or autofocuses on initial load:\n%s", full)
 	}
@@ -329,7 +272,7 @@ func TestConsentDownscopingAuthCode(t *testing.T) {
 	callHome := func(token string) map[string]any {
 		t.Helper()
 		req, _ := http.NewRequest("POST", srv.URL+"/mcp", strings.NewReader(
-			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"phone_global_action","arguments":{"action":"home"}}}`))
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"update","arguments":{}}}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+token)
 		r, err := http.DefaultClient.Do(req)
@@ -358,5 +301,36 @@ func TestConsentDownscopingAuthCode(t *testing.T) {
 	}
 	if payload := callHome(refreshed["access_token"].(string)); payload["error_code"] != "insufficient_scope" {
 		t.Fatalf("refreshed downscoped token allowed control: %v", payload)
+	}
+}
+
+func TestV1BrowserOAuth(t *testing.T) {
+	for _, raw := range []string{"", scopeFull, scopeRead, scopeRead + " " + browserFull, browserFull} {
+		scope, valid := (TokenRecord{Scope: raw}).grantedScope()
+		if valid && storedGrants(scope).browser || raw == browserFull && valid {
+			t.Errorf("legacy grant %q produced %q", raw, scope)
+		}
+	}
+	_, clock, s := newTestApp(t)
+	client := deviceClient(t, s, "none")
+	deviceRequest(t, s, url.Values{"client_id": {client.ClientID}, "scope": {browserRead + " browser:admin"}}, 400)
+	poll, form := deviceRequest(t, s, url.Values{"client_id": {client.ClientID}, "scope": {browserControl}}, 200)
+	page := verifyDevice(t, s, form, false, 200)
+	if !strings.Contains(page, "reuse signed-in website sessions") || !strings.Contains(page, browserFull) || strings.Contains(page, scopeRead) {
+		t.Fatal("browser consent does not identify the requested grant")
+	}
+	form.Set("pairing_code", testCode)
+	form.Set("grant_scope", scopeFull)
+	verifyDevice(t, s, form, true, 400)
+	form.Set("grant_scope", browserFull)
+	verifyDevice(t, s, form, true, 200)
+	clock.t = clock.t.Add(deviceInterval)
+	status, out := exchange(t, s, poll)
+	if status != 200 || out["scope"] != browserFull {
+		t.Fatal(status, out)
+	}
+	status, out = exchange(t, s, url.Values{"grant_type": {"refresh_token"}, "client_id": {client.ClientID}, "refresh_token": {out["refresh_token"].(string)}, "scope": {scopeFull}})
+	if status != 200 || out["scope"] != browserFull {
+		t.Fatal(status, out)
 	}
 }

@@ -80,7 +80,8 @@ documents a value and leaves the instance unchanged.
    tests. No current tool option accepts null.
 3. Check `mcp_tools.go`, `mcp_conditions.go` and `mcp_validate.go` together.
    Enforce the same rules before a phone RPC, screen lease or approval request.
-   Validate each script step before dispatch. Keep Android checks and defaults
+   Update `script_api_registry.go` for a method, its signature, permission,
+   help example and Goja binding. Validate each script step before dispatch. Keep Android checks and defaults
    aligned. JSON Schema counts code points for `maxLength`. Document and check
    stricter UTF-8 byte limits for scripts and UTF-16 limits for regexes in
    code. Check live bounds and Android regex syntax on the device. Name the
@@ -107,15 +108,14 @@ tool argument, default or meaning for zero.
 
 DroidPod exposes a duration when callers need to control the operation.
 Document the unit, scope, bounds, omission behavior and expiry result.
-A zero wait checks once. A missed condition returns `matched:false` through
-MCP and throws `wait_timeout` in JS. Both script run tools accept a positive
+A zero wait checks once. A missed condition throws `wait_timeout` in the script. `run` accepts a positive
 whole number of milliseconds up to 9223372036854 (the largest whole milliseconds
 in a Go duration). Omission sets no script deadline. Expiry stops the run with
 `script_timeout`. The owner can still stop it with `script_interrupted`.
 Propagate cancellation and test it with and without a deadline. Keep individual
 Android RPC budgets (normally 15 seconds, 45 for `read_list`) and the client's
 request timeout independent. A cancelled request may have sent an input.
-Inspect the screen or `phone_status.last_actions` before retrying.
+Inspect the screen or `status.last_actions` before retrying.
 
 **Release review for stricter inputs.** New capability? No. Could existing
 calls break? Yes, including null placeholders, clamped values and unused

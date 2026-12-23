@@ -1,6 +1,6 @@
 # Remote Take Control
 
-**Product direction · 2026-12-23 · Phone available · Browser proposed for [DroidPod 1.0](droidpod-1.0.md)**
+**Product direction · 2026-12-23 · Phone available · Browser planned for [DroidPod 1.0](droidpod-1.0.md)**
 
 An owner away from home can step into a task on their Android device from a personal browser, finish a manual step, then choose whether the agent continues. Phone control is available today through [the owner page](../docs/setup.md#take-control). [DroidPod Browser](droidpod-browser.md) will use the same handoff for a managed tab and requires it at launch.
 
@@ -28,7 +28,7 @@ The [phone invitation](../docs/tools.md#owner-handoff) expires after ten minutes
 
 ## Browser integration
 
-Keep the stream and owner authentication shared. Bind the target on the server at invitation or confirmed direct selection. Use separate frame and input handlers. A browser task has no Android Home, Recents or wake action. Keep the target fixed until the session ends. Never fall back to the physical phone when a tab or renderer disappears.
+Keep the stream and owner authentication shared. Bind the target on the server at invitation or confirmed direct selection. Use separate frame and input handlers. Route managed tab frames and gestures through [`ManagedBrowserEngine`](droidpod-1.0.md#android-distribution). Keep the phone viewer available on devices without that engine. A browser task has no Android Home, Recents or wake action. Keep the target fixed until the session ends. Never fall back to the physical phone when a tab or renderer disappears.
 
 On explicit browser return, provide the authorized client with the [task ID and surviving page label](droidpod-browser.md#returning-and-finishing) only after the hold has lifted. Require a fresh snapshot. Never resume the interrupted script automatically.
 

@@ -1,6 +1,6 @@
 # DroidPod Browser
 
-**Product brief · 2026-12-23 · Proposed for [DroidPod 1.0](droidpod-1.0.md)**
+**Product brief · 2026-12-23 · Planned for [DroidPod 1.0](droidpod-1.0.md)**
 
 **Release decision.** The first release requires [Remote Take Control](take-control.md), a shared DroidPod feature. This brief specifies its behavior for a managed browser profile. A user away from home must be able to finish a manual step in the agent's existing tab from their personal phone. If that requires walking back to the Android device during a normal paired session, the feature is not ready to ship.
 
@@ -116,14 +116,14 @@ The server owns the state. One handoff covers every tab and popup sharing the ta
 
 **Protect sign-in.** Redact credentials and sensitive fields from agent output. Keep the agent paused on authentication pages and sensitive popups until the owner has left them and explicitly returned control. Preserve the phone-wide hold during owner control, including notification reads, files and webhook delivery. Withhold notifications received during control from later feeds. Tell the owner what may still be visible on the page or in an app after return.
 
-## Proposed implementation
+## Implementation
 
 Use the [1.0 agent contract](droidpod-1.0.md#the-mcp-surface) and the [shared handoff rules](take-control.md#handoff-rules).
 
 - **Agent.** Use `run` with the `browser` or `both` target and the approved `browser` and `Page` methods. Use `help` for discovery, `screenshot` for images and `status` for recovery. End the current script before calling `request_control`. Return an invitation immediately. On return, recheck authorization and fetch a fresh snapshot.
 - **Owner.** Extend the existing `/take` viewer. Resolve the task and target on the server. Bind the request to the client, profile, task, authorization generation and expiry. GET is inert. Recheck the owner session, origin and CSRF protection on state changes. Confirm the actual site and client before opening the stream.
 - **Transport.** Reuse the authenticated HTTPS stream and existing optional direct connection where supported. Measure frame latency and bandwidth on both Funnel and Tailnet Only. Drop superseded frames and bind input to the tab, document and viewport generation. Reject stale input after navigation, resize or reconnect.
-- **Android.** Use Cefrium off-screen rendering and native pointer, wheel and IME events. Keep the browser runtime independent of the Android activity. Use the existing sealed app link for internal communication. Measure frame throughput and contention with phone calls. Never expose a debug listener, raw loopback route, Android screenshot or general input endpoint to the viewer.
+- **Android.** Use [Gradle and Java 17](droidpod-1.0.md#android-distribution). Keep Cefrium 0.23.0 behind `ManagedBrowserEngine` and consume the upstream AAR without self-mirroring. Use off-screen rendering and native pointer, wheel and IME events. Retain the `minSdk 28` phone build where the engine is unsupported. Keep the browser runtime independent of the Android activity. Use the existing sealed app link for internal communication. Measure frame throughput and contention with phone calls. Never expose a debug listener, raw loopback route, Android screenshot or general input endpoint to the viewer.
 - **Privacy.** Keep owner UI and handoff routes inaccessible to the agent, including navigation from managed tabs. Protect DroidPod's own host, local services and sensitive destinations. Preserve screen and pixel guards. Keep frames in memory, disable caching, and exclude URLs, page content, keystrokes, credentials and request identifiers from logs. Retain only approved activity metadata.
 
 ## Evidence and release gates

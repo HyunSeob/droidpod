@@ -105,6 +105,10 @@ type scriptOptions struct {
 	Caller     rpcCaller
 	Control    bool
 	LeaseTTLMs int64
+	// Checked programs have already passed preflight. Browser bindings,
+	// like the phone methods, are installed afresh in this run's VM.
+	Checked *checkedScript
+	Browser func(*goja.Runtime) (*goja.Object, error)
 }
 
 // scriptAbort is the value a script is interrupted with.
@@ -176,16 +180,19 @@ func (a *App) runScript(parent context.Context, opts scriptOptions) map[string]a
 	}
 	defer s.cancel()
 
-	// Source maps are off for the script and for anything it evaluates:
-	// with them on, a "//# sourceMappingURL=" comment makes the parser read
-	// that path from the phone's storage.
-	ast, err := goja.Parse("script.js", "(function(){\n"+opts.Code+"\n})()", parser.WithDisableSourceMaps)
 	var prog *goja.Program
-	if err == nil {
-		prog, err = goja.CompileAST(ast, false)
-	}
-	if err != nil {
-		return s.finish(nil, &scriptAbort{Code: "script_syntax_error", Message: clipRunes(err.Error(), 1000)})
+	if opts.Checked != nil {
+		prog = opts.Checked.program
+		if prog == nil {
+			return s.finish(nil, &scriptAbort{Code: "script_error", Message: "Missing checked program."})
+		}
+	} else {
+		// 0.x MCP entry point. Remove with the old catalog.
+		var err error
+		prog, err = compileScript("(function(){\n" + opts.Code + "\n})()")
+		if err != nil {
+			return s.finish(nil, &scriptAbort{Code: "script_syntax_error", Message: clipRunes(err.Error(), 1000)})
+		}
 	}
 
 	s.vm = goja.New()
@@ -207,6 +214,16 @@ func (a *App) runScript(parent context.Context, opts scriptOptions) map[string]a
 	}
 	val, runErr := s.runProgram(prog)
 	return s.finish(val, s.classify(runErr))
+}
+
+// Source maps must be disabled even during preflight. Otherwise a
+// sourceMappingURL comment can make the parser read a file on the phone.
+func compileScript(js string) (*goja.Program, error) {
+	tree, err := goja.Parse("script.js", js, parser.WithDisableSourceMaps)
+	if err != nil {
+		return nil, err
+	}
+	return goja.CompileAST(tree, false)
 }
 
 func (s *scriptRun) runProgram(prog *goja.Program) (val goja.Value, err error) {
@@ -496,6 +513,10 @@ func (s *scriptRun) canExposeScreen() bool {
 // was switched off, no time is left, or the read itself was refused (a
 // protected app, DroidPod's own screen, a locked phone).
 func (s *scriptRun) failureScreen(ab *scriptAbort) string {
+	// No implicit physical-screen read on a managed browser failure.
+	if s.opts.Checked != nil && s.opts.Checked.target != "phone" {
+		return ""
+	}
 	// An invalid first step needs no diagnostic RPC either.
 	if ab.Code == "invalid_args" && s.calls == 0 {
 		return ""
@@ -1022,6 +1043,36 @@ func (s *scriptRun) install() error {
 		"log":    s.log,
 		"output": s.output,
 	}
+	if script := s.opts.Checked; script != nil {
+		if script.target == "phone" || script.target == "both" {
+			phone := vm.CreateObject(nil)
+			for _, name := range []string{"openApp", "wait", "click", "type"} {
+				if err := phone.Set(name, fns[name]); err != nil {
+					return err
+				}
+			}
+			if err := vm.Set("phone", phone); err != nil {
+				return err
+			}
+		}
+		if script.target == "browser" || script.target == "both" {
+			if s.opts.Browser == nil {
+				return errors.New("managed browser unavailable")
+			}
+			browser, err := s.opts.Browser(vm)
+			if err != nil {
+				return err
+			}
+			if err := vm.Set("browser", browser); err != nil {
+				return err
+			}
+		}
+		if err := vm.Set("__argsJSON", script.argsJSON); err != nil {
+			return err
+		}
+		_, err := vm.RunString(checkedPrelude)
+		return err
+	}
 	for name, fn := range fns {
 		if err := set(name, fn); err != nil {
 			return err
@@ -1039,8 +1090,19 @@ func (s *scriptRun) install() error {
 	return err
 }
 
-// scriptPrelude defines what is easier said in JavaScript.
-const scriptPrelude = `
+// Computed names, aliases and type assertions can evade static checks.
+// Close the constructors reachable through function prototypes as well as
+// the globals, before any untrusted code runs in this VM.
+const checkedPrelude = freezeScriptArgs + `(function(g) {
+  const disabled = { value: undefined, writable: false, configurable: false };
+  for (const fn of [function(){}, function*(){}, async function(){}]) {
+    Object.defineProperty(Object.getPrototypeOf(fn), "constructor", disabled);
+  }
+  Object.defineProperty(g, "Function", disabled);
+  Object.defineProperty(g, "eval", disabled);
+})(this);`
+
+const freezeScriptArgs = `
 (function (g) {
   function deepFreeze(o) {
     if (o && typeof o === 'object' && !Object.isFrozen(o)) {
@@ -1051,6 +1113,11 @@ const scriptPrelude = `
   }
   g.args = deepFreeze(JSON.parse(g.__argsJSON));
   delete g.__argsJSON;
+})(this);`
+
+// scriptPrelude defines what is easier said in JavaScript.
+const scriptPrelude = freezeScriptArgs + `
+(function (g) {
   var log = g.log;
   g.console = Object.freeze({ log: log, info: log, warn: log, error: log, debug: log });
   var readFieldOptions = g.__readFieldOptions;

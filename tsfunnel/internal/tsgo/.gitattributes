@@ -1,0 +1,3 @@
+# Keep upstream notices byte-for-byte, including CRLF and trailing spaces.
+LICENSE -text -whitespace
+NOTICE.txt -text -whitespace

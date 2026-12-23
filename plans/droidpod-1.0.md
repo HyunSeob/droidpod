@@ -4,19 +4,21 @@
 
 A Pickle user leaves an Android phone at home. From an iPhone they can ask for a result, handle a private step themselves in Safari and let Pickle finish the task. The agent learns one scripting API for Android and the web. The owner installs one APK. There is no companion app, PC, new relay service or Chromium build farm.
 
-The 1.0 goal is to make that experience reliable enough to keep the public contract stable. This document proposes the contract. The [current tool guide](../docs/tools.md) describes what works today.
+The 1.0 goal is to make that experience reliable enough to keep the public contract stable. This document records the 1.0 architecture and remaining release checks. The [current tool guide](../docs/tools.md) describes what works today.
 
 ## What changes
 
 | Area | Today | 1.0 direction |
 | --- | --- | --- |
-| Agent interface | 25 tools plus script functions | One way to perform ordinary actions, from a single tap to a saved workflow. Nine proposed tools including management. |
+| Agent interface | 25 tools plus script functions | One way to perform ordinary actions, from a single tap to a saved workflow. Nine tools including management. |
 | Runtime | Synchronous JavaScript in Goja | TypeScript is the single 1.0 script language. Check the entire script on the phone before running it. Type annotations are optional. |
 | Android | Accessibility, notifications, clipboard and files | Preserve those capabilities. Installed browsers follow the same rules as other apps. |
 | Web | Off-screen Chromium tested in a separate lab | Ship a managed [DroidPod Browser](droidpod-browser.md) with desktop and mobile layouts on supported devices. |
 | Human input | [Take Control](../docs/setup.md#take-control) operates the physical phone | Extend the [same owner experience](take-control.md) to a live browser tab without waking the Android display. |
 
-**Proposed choices to validate.** The nine names, target syntax, pairing UI and migration mechanism below are candidates. The requirements are fixed across implementations. Every 1.0 run must pass semantic type checking. The owner retains control, old grants never expand silently and the browser ships with same-tab handoff.
+**Decisions for 1.0.** One nine-tool catalog replaces 0.x for every client. Every run uses checked TypeScript. Existing tokens retain their authority and require explicit owner consent for browser access. Browser support includes same-tab handoff.
+
+**Implementation order.** Phase 1 embeds the compiler and tests preflight against the existing phone operations. The Gradle migration proceeds in parallel. Phase 2 replaces the MCP handlers, discovery and caller guides together. Until that cutover, 0.x handlers stay unchanged. The internal test path does not expose a second catalog.
 
 ## The first task
 
@@ -32,7 +34,7 @@ Pickle receives “Where is my latest order?” on a freshly paired device. It s
 
 Use the interaction pattern of ego-browser. Group known steps in a single call, wait for the expected result, and return just enough information to decide what to do next. Each run starts with fresh script variables. The server keeps the task, pages and site session across runs.
 
-These are proposed MCP arguments for a synthetic shop. The runtime wraps the submitted body in a function so top-level `return` works. The first call needs no type annotations.
+These examples use a synthetic shop. The runtime wraps the submitted body in a function so top-level `return` works. The first call needs no type annotations.
 
 ```json
 {
@@ -71,13 +73,13 @@ phone.wait({hint: "Note"})
 return phone.type(delivery, {target: {hint: "Note"}})
 ```
 
-See the [browser task and page rules](droidpod-browser.md#the-script-experience) for popups, reference lifetime and recovery. The [TypeScript design fixture](script-api.d.ts) describes the subset exercised here. These methods are proposals and do not run on 0.x.
+See the [browser task and page rules](droidpod-browser.md#the-script-experience) for popups, reference lifetime and recovery. The [TypeScript design fixture](script-api.d.ts) describes the subset exercised here. The 1.0 namespaces are unavailable on 0.x.
 
 ## The MCP surface
 
-Keep the existing authenticated Streamable HTTP endpoint. Give the agent one catalog per connection. A typical task needs only `run`, optional `help` and a visual fallback. Keep actions with different output formats, lifetimes or approval rules explicit.
+Keep the existing authenticated Streamable HTTP endpoint. Advertise the same nine tools on every connection. A typical task needs only `run`, optional `help` and a visual fallback. Keep actions with different output formats, lifetimes or approval rules explicit.
 
-| Tool | Proposed contract |
+| Tool | 1.0 contract |
 | --- | --- |
 | `run` | Exactly one of `code` or saved `name`. Inline code declares `target` as `phone`, `browser` or `both`. A saved script carries its approved target. Supply `task_id` to continue browser work. Accept `args`, optional `timeout_ms` and an approval reference where applicable. |
 | `help` | No arguments lists available namespaces. A topic returns signatures, selectors, defaults, errors and one short example. Works without an execution lease. |
@@ -162,13 +164,15 @@ phone.clik({text: "Done"})
   "calls": 0,
   "mutating_calls": 0,
   "error_code": "type_error",
-  "diagnostics": [{"line": 2, "column": 7, "message": "Unknown method 'clik'. Did you mean 'click'?"}]
+  "diagnostics": [{"line": 2, "column": 7, "message": "Property 'clik' does not exist on type 'Phone'. Did you mean 'click'?"}]
 }
 ```
 
 Use one-based positions in the submitted body, excluding the wrapper. Return bounded diagnostics directly to the caller. Keep source and argument values out of logs.
 
-**Implementation candidate.** Evaluate Microsoft's Go TypeScript checker on Android. The in-process esbuild transform can lower checked code for the existing [Goja runtime](../tsfunnel/script_engine.go). It only strips types. The checker integration and its resource budget remain unverified. Keep all compilation on device, with no external process or network lookup.
+**Compiler.** Embed Microsoft's [typescript-go](../tsfunnel/internal/tsgo/README.md) (tsgo, Apache-2.0) in `tsfunnel`. It checks the full program and emits ES2015 JavaScript directly from that program for [Goja](../tsfunnel/script_engine.go). There is no esbuild dependency. The [checker](../tsfunnel/ts_checker.go) uses an in-memory filesystem with the ES2020 declaration closure, strict mode, checked indexed access and skipped library checks. Resolution cannot reach the phone's files or the network.
+
+Share parsed library and host declarations. Reuse a program template per target set, argument type and API revision. Key successful compilations additionally by the full source hash. The cache is local to a server with fixed compiler options. Each request still validates saved arguments, checks policy and reserves targets independently. A fresh VM receives the current frozen arguments. Phase 1 limits source to 32 KiB, reports at most eight diagnostics and gives compilation including queueing a two-second budget. Poll cancellation inside recursive type instantiation and type comparisons. Deadline expiry, diagnostic suppression directives and dynamic code construction all fail closed.
 
 Keep synchronous calls, disabled source-map loading, bounded output conversion, regexp limits and owner stop. Accept a script body with no external modules, filesystem, arbitrary networking or page globals. Disable dynamic code construction so scripts cannot introduce unchecked code after preflight. Isolate the automation runtime from site code. Browser methods alone reach the engine through controlled operations. Raw CDP and arbitrary page evaluation stay internal.
 
@@ -188,22 +192,37 @@ Keep the sealed local link, screen and pixel guards, lock-screen rules, protecte
 
 ## Migration and release
 
-Bind the catalog version to the client grant at explicit enrollment and preserve it across refresh. Existing grants stay on the [0.x contract](../contract/tool-actions.txt). New clients can choose the 1.0 catalog. A client must reconnect and refresh discovery after opting in. Never advertise both catalogs together or let a call switch versions. Apply the same access and owner barriers to both.
+### One cutover
 
-Preserve existing saved JavaScript, names, arguments and approval state under the legacy API. Keep legacy globals available to those scripts. To migrate, type-check the proposed 1.0 body and report any incompatibilities, preview the new source and targets, save a separate revision and obtain the required approval. Never rewrite a user's code or carry an approval across changed code or capabilities. Decide the legacy support window before announcing 1.0.
+1. Replace the [0.x tool catalog](../contract/tool-actions.txt) in one release. There is no dual catalog, per-client version switch or legacy JavaScript runtime in 1.0. A call to an old name stops at preflight with `executed: false`, `outcome: "not_sent"` and zero host calls. Tell the agent to refresh discovery, consult `help` and use the [replacement operation](#one-vocabulary). For example, direct `phone_click` callers to `run` with `target: "phone"` and `phone.click(...)`. Never translate and replay a call.
+2. Preserve the limits on existing 0.x grants across upgrades and token refresh. An old phone token never gains browser scopes automatically. A browser request requires new explicit owner consent. Tool discovery conveys no authority.
+3. Keep unmigrated saved JavaScript available for inspection. Reject a run by name at preflight even if the old body happens to be valid TypeScript. Explain how to retrieve the source with `scripts`, use the new namespaces, declare targets and an argument contract, check the new revision and obtain approval. Never rewrite it silently, reuse a prior approval or acquire a lease during failed migration.
+
+### Android distribution
+
+Build the Android app with Gradle and Java 17. Keep `minSdk 28` for the phone. Isolate Cefrium 0.23.0 behind `ManagedBrowserEngine` and use the upstream distribution without self-mirroring its AAR. On Android 9 and any OS or ABI without a supported renderer, report the browser as unavailable and keep phone operations and phone Take Control working independently. See the [browser release checks](droidpod-browser.md#evidence-and-release-gates).
 
 ### Evidence behind the runtime choice
 
-Local experiments inform this proposal. The current full `tools/list` response measured 51,949 JSON bytes. Measure model token usage separately for each client. A temporary Mac ARM64 harness created a new VM per run, called a mock Go function and filtered 300 synthetic rows. Across 1,500 measured runs, median time was 0.133 ms for Goja and 0.417 ms for the TypeScript transform plus Goja. The stripped Android ARM64 test binaries were about 11.0 and 16.6 MiB respectively. These figures exclude semantic type checking, Android IPC, network and the shipping APK. Reproduce on devices before setting budgets.
+The POCO X3 Pro on-device compiler probe measured the ES2020 configuration with ES2015 output. The binary figures compare stripped Android ARM64 builds with and without the compiler.
 
-### Decisions to close before freezing the API
+| Measurement | Observed |
+| --- | --- |
+| Cold start and first check | ~57–61 ms |
+| Warm check and emit, p50 | 4.6 ms |
+| Emit alone, p50 | 0.65 ms |
+| Live heap after GC | 5.3 MiB |
+| ARM64 binary increase | +22.1 MiB raw, +4.1 MiB deflated |
+
+These are single-device observations. The live heap excludes transient peaks. The deflated delta does not predict the installed size of an uncompressed native library. Repeat on the supported ABI matrix, including peak memory, cancellation latency and signed APK size.
+
+### Remaining validation
 
 | Question | How to decide |
 | --- | --- |
-| Does the smaller tool set help Pickle? | Compare like-for-like tasks below. Reject a design that saves schema bytes but increases failed first attempts or unsafe retries. |
-| Which on-device checker can ship? | Measure cold and cached checks, peak memory, cancellation, diagnostic quality, APK cost and upstream maintenance across all supported ABIs. A checker failure must never enable unchecked execution. |
+| Does the smaller tool set help Pickle? | Compare like-for-like tasks below. Measure model tokens separately for each client. The baseline full `tools/list` response was 51,949 JSON bytes. |
 | Where can Chromium ship? | Produce signed builds and verify install, upgrade, renderer isolation and independent phone operation. Publish an OS and ABI matrix before promising support. |
-| How long should the old catalog remain available? | Test reconnection, script migration and explicit rollback to the original grant behavior without expanding access. Document the transition before removing anything. |
+| Can old clients recover safely? | Test stale discovery, agent guidance, saved-script migration and renewed grants without widening access. |
 
 ### Acceptance checks
 
@@ -215,4 +234,4 @@ Local experiments inform this proposal. The current full `tools/list` response m
 - [ ] **Distribution.** Test a signed in-place upgrade across the supported device matrix. Preserve phone functionality on Android 9 and the three shipped ABIs. Resolve the Chromium support matrix, APK size, notices and patch process. Check localization, Go race tests, JVM and Robolectric suites.
 - [ ] **Version decision.** Confirm stable names, compatibility policy and multi-device results against [Versions and releases](../docs/development.md#versions-and-releases). Keep incomplete work off the daily release branch. No version bump or release follows from this draft.
 
-**First implementation test.** Check one existing Android workflow and a variant with a typo on its final line through the proposed `help` and `run` interface. Prove the invalid variant makes zero host calls. Run the valid variant using the current host operations. Verify the result, side effects, failure recovery and owner interruption against the same 0.x task. This tests the main usability assumption before committing to the public schema or changing the APK build.
+**First implementation test.** [TestTSPhoneWorkflow](../tsfunnel/ts_checker_test.go) exercises the current phone host through a recording bridge. The valid body sends two clicks. The typo on line 2, column 7 must leave the bridge, lease counter and one-time approval untouched. At the Phase 2 cutover, repeat through public `help` and `run`, including failure recovery and owner interruption.

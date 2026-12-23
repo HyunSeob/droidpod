@@ -20,9 +20,11 @@
   and exact error text. Omit the consent URL, pairing code and tokens.
 - **“Could not pick an IPv6 address: no IP available.”** If the phone is missing
   from Tailscale’s admin console, retry sign-in first. If the error persists,
-  remove any existing node there to avoid a `-1` suffix. In DroidPod use **Settings →
-  Network → Reset** to clear local sign-in and certificates. This preserves
-  permissions, clients, scripts and activity. Android’s **Clear storage** revokes access.
+  remove only this phone’s DroidPod node if listed, to avoid a `-1` hostname suffix.
+  In DroidPod, use **Settings → Network → Tailscale node → Reset** and sign in again.
+  Reset clears local sign-in, the saved auth key and cached certificates. It keeps
+  permissions, clients, scripts and activity. Avoid Android’s **Clear storage**,
+  which also revokes Accessibility and notification access.
 - **Paired but missing access.** Pairing grants no Android permissions.
   **Continue without all permissions** skips checks once Tailscale is live.
   Review Home or **Settings → System checks**. Grant **Notifications** and

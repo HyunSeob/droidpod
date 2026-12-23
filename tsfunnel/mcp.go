@@ -287,7 +287,7 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 		}
 		if a.take.blocked() || ctx.Value(takeDeniedKey{}) != nil {
 			if name == "phone_status" {
-				return textResult(id, `{"owner_control":true,"message":"Wait for the owner to return control, then read the screen again."}`, false)
+				return textResult(id, marshalResult(map[string]any{"owner_control": true, "message": takeActive}), false)
 			}
 			return ownerBusy(id, spec.mutating)
 		}

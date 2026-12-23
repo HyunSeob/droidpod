@@ -85,8 +85,9 @@ or an expired deadline (`deadline_exceeded`) can prevent delivery.
 ## Owner handoff
 
 Call `phone_request_control` without arguments. Share the [Take Control](take-control.md)
-URL and stop working. The invitation replaces that client’s previous one. Opening
-the link alone leaves `take_control:"pending"` until takeover or expiry (10 minutes).
+URL and stop working. The invitation replaces that client’s previous one. Wait
+while `phone_status` shows `take_control:"pending"`. The invitation expires after
+10 minutes. Opening the link alone does not start takeover.
 
 During takeover only minimal `phone_status` with `owner_control:true` remains.
 Other tools return `owner_control`. Files and webhooks stop. Control can
@@ -159,12 +160,13 @@ or read `droidpod://guide` and `droidpod://script-api` via `resources/read`.
 
 ## The outcome contract
 
-Every tool that changes something on the phone returns one of three outcomes:
+`outcome` tracks input delivery. Check the result separately. A [read-only script](scripts.md#try-a-read-only-script)
+or a [list read](#reading-a-list) without scrolling can succeed with `not_sent`.
 
 | `outcome` | Meaning | What the agent should do |
 | --- | --- | --- |
 | `sent` | Delivered once | Check the result before repeating an action. Use the returned screen when available |
-| `not_sent` | Rejected before anything reached the phone; comes with `error_code` and `hint` | Fix the cause, then retry safely |
+| `not_sent` | This call sent no input | Keep successful results. On failure, check `error_code` and `hint` before retrying |
 | `unknown` | May have been delivered (cancelled gesture, slow app, lost connection) | Inspect the screen or `phone_status.last_actions` first. Never resend blindly |
 
 Only one input runs at a time; a concurrent one gets `not_sent` / `busy` at once instead of queueing behind it.

@@ -9,7 +9,7 @@ const connectionHelp = "If reconnection keeps failing, ask the user to open Sett
 
 // mcpInstructions is sent once at initialize; keep it within 150 words.
 const mcpInstructions = "DroidPod drives a real Android phone. " +
-	"Inputs return `outcome`: `sent` (once), `not_sent` (fix `error_code`/`hint`, retry) or `unknown` (check screen or `phone_status.last_actions`, never blindly resend). " +
+	"Inputs return `outcome`: `sent` (once), `not_sent` (no input, check `error_code`/`hint` on failure) or `unknown` (check screen or `phone_status.last_actions`, never blindly resend). " +
 	"Trees list `[node_id] Class \"text\" #res_id flags [l,t,r,b]`; inputs already return the settled tree (`return_tree:false` skips it; `settle:\"fast\"|\"none\"` speeds up rapid steps). " +
 	"`node_id` is valid only for the latest tree (`stale_node` otherwise). " +
 	"Selectors use `{text,desc,hint,text_regex,res_id,class,editable,clickable,within,index}` (nested under `target` in `phone_type`, optional `target` alias in `phone_click`); unknown/conflicting args fail with `invalid_args`. " +
@@ -190,7 +190,7 @@ func inputTargetProp() map[string]any {
 var mcpTools = []map[string]any{
 	{
 		"name":        "phone_request_control",
-		"description": "Ask the owner to take control of this phone for a manual step. Share the returned URL, stop operating, and wait for explicit return. The URL alone grants no access. Check phone_status and observe afresh before continuing.",
+		"description": "Ask the owner to take control for a manual step. The URL alone grants no access. " + takeInvitation,
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{

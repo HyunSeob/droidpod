@@ -144,13 +144,20 @@ func (t *takeControl) interrupt() {
 	t.request, t.client = "", rpcCaller{}
 }
 
+const (
+	takeWait = "Control may return automatically after five idle minutes. " +
+		"Check phone_status and wait while owner_control is true or take_control is pending."
+	takeInvitation = "Share the URL with the owner and stop operating. " + takeWait + " Then verify the manual step on a fresh screen."
+	takeActive     = "The owner has control. " + takeWait + " Read the screen again before continuing."
+)
+
 func ownerBusy(id any, mutating bool) map[string]any {
-	return errorResult(id, mutating, &phoneError{outcomeNotSent, "owner_control", "The owner has control. Wait for explicit return, then observe the phone again."})
+	return errorResult(id, mutating, &phoneError{outcomeNotSent, "owner_control", takeActive})
 }
 
 // The previous action might have reached Android. Never suggest resending it.
 func takeInterrupted(id any) map[string]any {
-	return errorResult(id, true, &phoneError{outcomeUnknown, "owner_control", "Interrupted by the owner. Wait for explicit return and inspect the phone before continuing."})
+	return errorResult(id, true, &phoneError{outcomeUnknown, "owner_control", "Interrupted by the owner. " + takeWait + " Inspect the screen before continuing. Never blindly replay the input."})
 }
 
 // A request is only an invitation. Without an authenticated confirmation it
@@ -176,7 +183,7 @@ func (a *App) requestTake(id any, caller rpcCaller) map[string]any {
 	}
 	key := randomB64(24)
 	t.pending[key] = takeRequest{rpcCaller{ClientID: caller.ClientID, ClientName: caller.displayName()}, now.Add(takeRequestTTL)}
-	return textResult(id, marshalResult(map[string]any{"outcome": outcomeSent, "state": "pending", "url": a.publicBase + "/take#" + key, "expires_in": int(takeRequestTTL.Seconds()), "message": "Share the link with the owner. Wait for explicit return and read the screen again."}), false)
+	return textResult(id, marshalResult(map[string]any{"outcome": outcomeSent, "state": "pending", "url": a.publicBase + "/take#" + key, "expires_in": int(takeRequestTTL.Seconds()), "message": takeInvitation}), false)
 }
 
 func (t *takeControl) waitingForOwner(id string, now time.Time) bool {

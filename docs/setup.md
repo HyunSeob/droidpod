@@ -45,8 +45,9 @@ The first-run setup flow walks through five checks one step at a time and moves 
 
 ### 4. Sign in to Tailscale and enable Funnel (once per tailnet)
 
-Tap **Open Tailscale Login** and add the phone to your tailnet. Then, in the
-[Tailscale admin console](https://login.tailscale.com/admin):
+If all clients run inside your tailnet, choose **Settings → Network → Tailnet Only**
+and skip step 3 below. Tap **Open Tailscale Login** to add the phone to your tailnet.
+In the [Tailscale admin console](https://login.tailscale.com/admin):
 
 1. **DNS → MagicDNS:** enable it.
 2. **DNS → HTTPS Certificates:** enable them.
@@ -62,12 +63,14 @@ Tap **Open Tailscale Login** and add the phone to your tailnet. Then, in the
    }
    ```
 
-While something is missing the app shows **FUNNEL SETUP** with a button that opens the right page.
-When everything is in place the badge turns **LIVE** and the MCP URL appears. The first certificate can
-take a minute.
+If setup stalls, tap **Configure** on the Home banner or use the setup checklist:
 
-If every client runs inside your tailnet, choose [Tailnet Only](#network-mode-public-funnel-or-tailnet-only)
-and skip the Funnel policy step.
+| [Network mode](#network-mode-public-funnel-or-tailnet-only) | Home banner | Checklist button |
+| --- | --- | --- |
+| Public Funnel | Funnel setup required | **Open Funnel Settings** |
+| Tailnet Only | HTTPS setup required | **Open DNS Settings** |
+
+Wait for **Live** and the MCP URL. The first certificate can take a minute.
 
 ### 5. Connect a client
 

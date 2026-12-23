@@ -233,6 +233,10 @@ refused with `owner_control`.
   whose address and title say nothing are not.
 - The check errs on the side of the owner. Four to ten boxes of one character
   each count as a code, for example, so a word puzzle has no screenshot.
+- Upstream Cefrium 0.23.0 logs `CanDownload: <url>` and `Download: <url> -> <path>`
+  at INFO in native code (`libcef.so`) before invoking the Java download callback
+  that cancels downloads. Those lines stay in local device logcat only and never
+  reach MCP clients.
 
 ## Error codes
 

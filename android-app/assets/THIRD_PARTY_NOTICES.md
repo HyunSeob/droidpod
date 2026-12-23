@@ -1,22 +1,26 @@
 # Third-party notices: the managed browser's engine
 
 DroidPod itself is licensed under the MIT License. Its managed browser runs on
-the following.
+the following. The texts named here are in the app too, under Settings,
+"Open-source licenses", and in the `assets` folder of the APK:
+
+- `LGPL-3.0.txt`: the GNU Lesser General Public License v3.0
+- `GPL-3.0.txt`: the GNU General Public License v3.0, which the LGPL adds to
+- `CEFRIUM_NOTICE.txt`: the NOTICE file of the Cefrium release, unchanged
 
 ## Cefrium 0.23.0
 
 This app uses Cefrium (https://cefrium.com), licensed under the GNU Lesser
-General Public License v3.0 or later
-(https://www.gnu.org/licenses/lgpl-3.0.html). Cefrium includes CEF and
+General Public License v3.0 or later (`LGPL-3.0.txt`,
+https://www.gnu.org/licenses/lgpl-3.0.html). Cefrium includes CEF and
 Chromium, licensed under the BSD 3-Clause license. Their third-party notices
-are in the NOTICE file published with each Cefrium release. Source:
+are in the NOTICE file published with each Cefrium release
+(`CEFRIUM_NOTICE.txt`). Source:
 https://codeberg.org/cefrium/cef-android/src/tag/v0.23.0
 
 - Copyright 2026 Juan Manuel Méndez Rey
 - SPDX-License-Identifier: LGPL-3.0-or-later
-- The GNU General Public License v3.0, which the LGPL adds to:
-  https://www.gnu.org/licenses/gpl-3.0.html
-- NOTICE file of this release:
+- Where the NOTICE file is from:
   https://codeberg.org/cefrium/cef-android/releases/download/v0.23.0/cefrium-sdk-0.23.0-NOTICE.txt
 
 DroidPod uses the unmodified SDK (`com.cefrium:cefrium-sdk-core`) and native
@@ -28,7 +32,7 @@ built again with a modified version of the library. Nothing in DroidPod's terms
 forbids reverse engineering for debugging such modifications.
 
 The library contains third-party code under further licenses, FFmpeg
-(LGPL-2.1-or-later) among them; the NOTICE file above has all of them.
+(LGPL-2.1-or-later) among them; `CEFRIUM_NOTICE.txt` has all of them.
 
 ## Chromium 158.0.8127.18 and the Chromium Embedded Framework (CEF)
 
@@ -69,7 +73,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 AndroidX, Material Components for Android, Kotlin and kotlinx.coroutines,
 Guava, Lottie, JSpecify, Error Prone annotations, AutoService, J2ObjC
 annotations, JSR 305 annotations and javax.inject: Apache License 2.0
-(https://www.apache.org/licenses/LICENSE-2.0).
+(https://www.apache.org/licenses/LICENSE-2.0; its text is in
+`CEFRIUM_NOTICE.txt` as well).
 
 Protocol Buffers: BSD 3-Clause License
-(https://github.com/protocolbuffers/protobuf/blob/main/LICENSE).
+(https://github.com/protocolbuffers/protobuf/blob/main/LICENSE; also in
+`CEFRIUM_NOTICE.txt`, under "Protocol Buffers").

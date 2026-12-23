@@ -44,7 +44,7 @@ Every moving part lives inside one Android APK (`me.hyunseob.droidpod`): an embe
 
 ## Capabilities and Constraints
 
-- **No Gradle build:** `android-app/build.sh` compiles directly with Android SDK `aapt2`, `javac` (Java 11), `d8`, `zipalign`, and `apksigner`. Zero AndroidX, Material Components library, or Kotlin dependencies. Standard Android framework views, XML resources (`res/drawable`, `res/mipmap`, `res/values`, `res/values-night`, vector drawables, adaptive icons) work natively through `aapt2`.
+- **Framework UI only:** `android-app/build.sh` runs Gradle, which packages the managed browser's engine (Cefrium). The engine brings AndroidX, Material Components and Kotlin into the APK, but DroidPod's own screens use none of them: they are Java 17 with standard Android framework views and XML resources (`res/drawable`, `res/mipmap`, `res/values`, `res/values-night`, vector drawables, adaptive icons).
 - **OAuth page size constraint:** `tsfunnel/authorize.go` assembles HTML directly with `strings.Builder` + `html.EscapeString` (no `html/template`, which adds ~7 MB to the Go Android binary) and serves self-contained inline CSS/SVG with no external network dependencies.
 - **English-only:** All app UI strings, OAuth web copy, error messages, and docs are English.
 - **Security invariants (non-negotiable):**

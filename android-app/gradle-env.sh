@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Finds what the Gradle build needs. Sourced by build.sh and
+# Finds what the Gradle build needs. Sourced by build.sh, sign.sh and
 # test-robolectric.sh, which describe the variables it reads; sets
 #   JAVA_HOME      a JDK 25 or newer
 #   ANDROID_HOME   the Android SDK
@@ -111,14 +111,17 @@ else
 fi
 
 # Runs Gradle in this folder. The engine's files come from its own server,
-# unless this is a development build and a copy is at hand. The release key's
-# passwords are not passed on: Gradle runs other people's plugins.
+# unless this is a development build and a copy is at hand; an APK that is left
+# unsigned (SIGN=no) may be signed with the release key later. That key and
+# its passwords are not passed on, under none of the names that sign.sh and the
+# repository's secrets have for them: Gradle runs other people's plugins.
 run_gradle() {
   local mirror=()
-  if [ -z "${KEYSTORE_PATH:-}" ] && [ -d "$LAB/repo/com/cefrium" ]; then
+  if [ -z "${KEYSTORE_PATH:-}" ] && [ "${SIGN:-yes}" != no ] && [ -d "$LAB/repo/com/cefrium" ]; then
     mirror=("-PcefriumMirror=$LAB/repo")
   fi
   env -u KEYSTORE_PATH -u KEYSTORE_PASS -u KEY_ALIAS -u KEY_PASS \
+    -u ANDROID_KEYSTORE_B64 -u ANDROID_KEYSTORE_PASSWORD -u ANDROID_KEY_ALIAS -u ANDROID_KEY_PASSWORD \
     "$GRADLE_BIN" --project-dir "$GRADLE_ENV_DIR" --no-daemon --console=plain --quiet \
     "-PcompileSdk=$COMPILE_SDK" "-PbuildTools=$BT_VERSION" \
     ${mirror[@]+"${mirror[@]}"} "$@"

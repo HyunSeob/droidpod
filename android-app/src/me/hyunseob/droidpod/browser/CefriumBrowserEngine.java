@@ -28,6 +28,7 @@ import com.cefrium.CefriumWebRtcIpPolicy;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.nio.ByteBuffer;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -68,10 +69,13 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
     private static final long NO_EFFECT_MS = 2_000;
     private static final long RESIZE_MS = 2_000;
     private static final long CAPTURE_MS = 5_000;
+    /** How long the owner waits for a page to stop. */
+    private static final long DRAIN_MS = 5_000;
     private static final long SLICE_MS = 100;
-    private static final long FRAME_MS = 66;
     private static final int FRAME_QUALITY = 60;
     private static final int SHOT_QUALITY = 80;
+    /** The engine's number for it, in the order of {@code cef_touch_event_type_t}. */
+    private static final int TOUCH_CANCEL = 3;
     private static final int ERR_ABORTED = -3;
     /** What the engine answers for a browser that is no longer there. */
     private static final String BROWSER_GONE = "the browser is closed";
@@ -285,6 +289,31 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         }
     }
 
+    /** An operation that also ends with {@code more}. */
+    private static Op with(Op op, long deadline, Check more) {
+        return new Op() {
+            @Override
+            public long deadline() {
+                return deadline;
+            }
+
+            @Override
+            public void check() throws BrowserException {
+                op.check();
+                more.run();
+            }
+
+            @Override
+            public void commit() throws BrowserException {
+                op.commit();
+            }
+        };
+    }
+
+    private interface Check {
+        void run() throws BrowserException;
+    }
+
     private static BrowserException pageClosed() {
         return BrowserException.notSent("page_closed", "The page was closed.");
     }
@@ -322,18 +351,22 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private long quietSince;
         private int error;
         private String refused = "";
+        /** Calls to the page that it has not answered yet. */
+        private final Set<Object> asked = new HashSet<>();
+        /** The page's process is gone, and with it everything it was doing. */
+        private boolean crashed;
 
-        // The owner's picture, on the main thread but for the listener.
-        private volatile FrameListener frames;
-        private boolean encoding;
-        private boolean missed;
-        private long lastFrame;
+        /** The owner's pictures. */
+        private final FramePump<Bitmap> pump;
+        // What the owner holds down, on the main thread.
         private boolean pressed;
+        private final Set<Integer> touching = new HashSet<>();
 
         PageTab(CefriumBrowser browser, Mode mode, TabListener listener) {
             this.browser = browser;
             this.mode = mode;
             this.listener = listener;
+            pump = new FramePump<>(new Pictures(), mode.width, mode.height);
         }
 
         /** Before the tab loads anything. Main thread. */
@@ -403,12 +436,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             navigate(op, browser::reload, true);
         }
 
-        private interface Step {
-            void run() throws BrowserException;
-        }
-
         /** {@code quiet} steps may end without a load, as within a page's own history. */
-        private void navigate(Op op, Step step, boolean quiet) throws BrowserException {
+        private void navigate(Op op, Check step, boolean quiet) throws BrowserException {
             use(op, () -> {
                 synchronized (load) {
                     began = false;
@@ -486,6 +515,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         public void onLoadStart(CefriumBrowser from, String now) {
             synchronized (load) {
                 moved = true;
+                crashed = false;
             }
             newDocument(true);
         }
@@ -493,7 +523,14 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private void newDocument(boolean isLoaded) {
             document++;
             if (isLoaded) loaded = document;
-            if (!closed) listener.onDocument(this, isLoaded);
+            if (closed) return;
+            long now = pump.changed(true);
+            listener.onDocument(this, isLoaded);
+            if (!pump.listening()) return;
+            browser.executeDevToolsMethod("Runtime.evaluate", PageDriver.SHOWN, (ok, json) -> {
+                // Asked too early it ends with the old document; then the pump waits for its own time.
+                if (ok) pump.shown(now);
+            });
         }
 
         @Override
@@ -517,8 +554,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         @Override
         public void onRenderProcessTerminated(CefriumBrowser from, CefriumRendererTerminationStatus status, int code) {
             loaded = ++document;
+            pump.changed(false);
             synchronized (load) {
                 loading = false;
+                crashed = true;
+                asked.clear();
                 load.notifyAll();
             }
             Log.w(TAG, "A browser page's process ended: " + status);
@@ -583,8 +623,12 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             private final long seen = document;
             final PageDriver page = new PageDriver(this, this);
 
+            boolean outdated() {
+                return document != seen;
+            }
+
             private void commit(Op op) throws BrowserException {
-                if (document != seen) {
+                if (outdated()) {
                     throw BrowserException.notSent("stale_ref", "The page has changed. Take a new snapshot.");
                 }
                 op.commit();
@@ -595,7 +639,14 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 CompletableFuture<String> answer = new CompletableFuture<>();
                 use(op, () -> {
                     if (commit) commit(op);
+                    synchronized (load) {
+                        asked.add(answer);
+                    }
                     browser.executeDevToolsMethod(method, params, (ok, json) -> {
+                        synchronized (load) {
+                            asked.remove(answer);
+                            load.notifyAll();
+                        }
                         if (!ok && json != null && json.contains(BROWSER_GONE)) lost();
                         answer.complete(ok ? json : null);
                     });
@@ -629,23 +680,9 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         /** Like {@link #await}, but ends with the tab. */
         private <T> T awaitPage(CompletableFuture<T> answer, Op op, long limitMs) throws BrowserException {
-            return await(answer, new Op() {
-                @Override
-                public long deadline() {
-                    return op.deadline();
-                }
-
-                @Override
-                public void check() throws BrowserException {
-                    op.check();
-                    if (closed) throw pageClosed();
-                }
-
-                @Override
-                public void commit() throws BrowserException {
-                    op.commit();
-                }
-            }, limitMs);
+            return await(answer, with(op, op.deadline(), () -> {
+                if (closed) throw pageClosed();
+            }), limitMs);
         }
 
         @Override
@@ -688,8 +725,12 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             use(op, () -> {
                 mode = next;
                 introduce(next);
-                browser.setSize(next.width, next.height);
+                // Told before the size changes: from here on, neither a picture nor
+                // a place on the page from before is good for anything.
+                pump.resized(next.width, next.height);
                 loaded = ++document;
+                listener.onDocument(this, true);
+                browser.setSize(next.width, next.height);
                 return null;
             });
             // The page lays itself out again on its own time.
@@ -699,6 +740,10 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override
         public Frame screenshot(boolean png, Op op) throws BrowserException {
+            Visit visit = new Visit();
+            // The picture could still be of the page before, which may have been a sign-in.
+            visit.page.shown(op);
+            if (visit.page.asksForSecret(op)) throw sensitive();
             CompletableFuture<Bitmap> next = new CompletableFuture<>();
             use(op, () -> {
                 browser.captureBitmap(next::complete);
@@ -707,9 +752,107 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             Bitmap shot = awaitPage(next, op, CAPTURE_MS);
             if (shot == null) throw BrowserException.failed("screenshot_failed", "The page could not be captured.");
             try {
+                // A form may have opened while the picture was taken.
+                if (visit.page.asksForSecret(op)) throw sensitive();
+                if (visit.outdated()) {
+                    throw BrowserException.failed("page_changed", "The page changed in the meantime. Try again.");
+                }
                 return encode(shot, png, SHOT_QUALITY);
             } finally {
                 shot.recycle();
+            }
+        }
+
+        private BrowserException sensitive() {
+            return BrowserException.notSent("sensitive_field", "The page asks for a password, a code or card details, "
+                    + "so it is not pictured. Call request_control and let the owner do this part.");
+        }
+
+        // ---- Changing hands ----
+
+        @Override
+        public void stop() {
+            if (Looper.myLooper() == main.getLooper()) halt();
+            else main.post(this::halt);
+        }
+
+        /** Main thread. A pause must not fail over a page. */
+        private void halt() {
+            if (closed || browser.isClosed()) return;
+            try {
+                lift();
+                browser.stopLoading();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "A browser page could not be stopped: " + e.getClass().getSimpleName());
+            }
+        }
+
+        /** Lets go of whatever the owner still holds down. Main thread. */
+        private void lift() {
+            if (pressed) browser.sendMouseLeave(0, 0);
+            pressed = false;
+            for (int pointer : touching) browser.sendTouchEvent(TOUCH_CANCEL, 0, 0, pointer);
+            touching.clear();
+        }
+
+        @Override
+        public void drain(Op op) throws BrowserException {
+            long limit = Math.min(SystemClock.uptimeMillis() + DRAIN_MS, op.deadline() - ANSWER_MS);
+            Op within = with(op, limit, () -> {
+                if (over()) throw pageClosed();
+                if (SystemClock.uptimeMillis() >= limit) {
+                    throw BrowserException.notSent("busy", "The page is still busy. Try again.");
+                }
+            });
+            try {
+                while (true) {
+                    awaitQuiet(within);
+                    Visit visit = new Visit();
+                    try {
+                        // What was sent to the page comes before this question, so its
+                        // answer means that the page is done with it.
+                        visit.page.settle(within);
+                    } catch (BrowserException e) {
+                        if (!e.code.equals("page_changed")) throw e;
+                    }
+                    // It may have made the page go elsewhere.
+                    if (onMain(within, () -> !visit.outdated() && quiet())) return;
+                }
+            } catch (BrowserException e) {
+                if (!over()) throw e;
+                op.check();
+            }
+        }
+
+        /** Whether the page is gone, along with all that was asked of it. */
+        private boolean over() {
+            synchronized (load) {
+                return closed || crashed;
+            }
+        }
+
+        private boolean quiet() {
+            synchronized (load) {
+                return !loading && asked.isEmpty();
+            }
+        }
+
+        private void awaitQuiet(Op op) throws BrowserException {
+            while (true) {
+                op.check();
+                boolean goes;
+                synchronized (load) {
+                    if (quiet()) return;
+                    goes = loading;
+                    try {
+                        load.wait(SLICE_MS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw BrowserException.failed("request_cancelled", "The browser call was interrupted.");
+                    }
+                }
+                // A click that was under way may have started another load since.
+                if (goes) stop();
             }
         }
 
@@ -717,54 +860,59 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override
         public void setFrameListener(FrameListener listener) {
-            frames = listener;
+            pump.listen(listener);
             main.post(() -> {
-                if (pressed && !closed && !browser.isClosed()) browser.sendMouseLeave(0, 0);
-                pressed = false;
-                if (listener != null) repaint();
+                if (closed || browser.isClosed()) return;
+                lift();
+                if (listener != null) browser.invalidate();
             });
-        }
-
-        private void repaint() {
-            if (!closed && !browser.isClosed() && frames != null) browser.invalidate();
         }
 
         /** The engine's picture is only there during this call. Main thread. */
         private void paint(int width, int height, ByteBuffer pixels) {
-            FrameListener to = frames;
-            if (to == null || closed || width <= 0 || height <= 0) return;
-            long now = SystemClock.uptimeMillis();
-            if (encoding || now - lastFrame < FRAME_MS) {
-                // Only the newest counts, and the last one always has to arrive.
-                if (!missed && !encoding) main.postDelayed(this::catchUp, FRAME_MS - (now - lastFrame));
-                missed = true;
-                return;
-            }
-            Bitmap picture = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-            pixels.rewind();
-            picture.copyPixelsFromBuffer(pixels);
-            encoding = true;
-            lastFrame = now;
-            encoder.execute(() -> {
-                try {
-                    Frame image = encode(picture, false, FRAME_QUALITY);
-                    if (frames == to) to.onFrame(image);
-                } catch (BrowserException ignored) {
-                    // The next one is on its way.
-                } finally {
-                    picture.recycle();
-                    main.post(() -> {
-                        encoding = false;
-                        catchUp();
-                    });
-                }
+            if (closed || width <= 0 || height <= 0) return;
+            pump.drawn(width, height, () -> {
+                Bitmap picture = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                pixels.rewind();
+                picture.copyPixelsFromBuffer(pixels);
+                return picture;
             });
         }
 
-        private void catchUp() {
-            if (!missed || encoding) return;
-            missed = false;
-            repaint();
+        private final class Pictures implements FramePump.Machine<Bitmap> {
+            @Override
+            public long now() {
+                return SystemClock.uptimeMillis();
+            }
+
+            @Override
+            public void later(long delayMs, Runnable work) {
+                main.postDelayed(work, delayMs);
+            }
+
+            @Override
+            public void inBackground(Runnable work) {
+                encoder.execute(work);
+            }
+
+            @Override
+            public void repaint() {
+                if (!closed && !browser.isClosed()) browser.invalidate();
+            }
+
+            @Override
+            public Frame encode(Bitmap picture) {
+                try {
+                    return CefriumBrowserEngine.encode(picture, false, FRAME_QUALITY);
+                } catch (BrowserException | RuntimeException e) {
+                    return null; // The next one is on its way.
+                }
+            }
+
+            @Override
+            public void recycle(Bitmap picture) {
+                picture.recycle();
+            }
         }
 
         @Override
@@ -785,12 +933,16 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             int x = Math.max(0, Math.min(mode.width - 1, Math.round(input.x())));
             int y = Math.max(0, Math.min(mode.height - 1, Math.round(input.y())));
             switch (input.kind()) {
-                case TOUCH -> browser.sendTouchEvent(switch (input.phase()) {
-                    case DOWN -> 0;
-                    case UP -> 1;
-                    case MOVE -> 2;
-                    case CANCEL -> 3;
-                }, x, y, input.pointer());
+                case TOUCH -> {
+                    if (input.phase() == OwnerInput.Phase.DOWN) touching.add(input.pointer());
+                    else if (input.phase() != OwnerInput.Phase.MOVE) touching.remove(input.pointer());
+                    browser.sendTouchEvent(switch (input.phase()) {
+                        case DOWN -> 0;
+                        case UP -> 1;
+                        case MOVE -> 2;
+                        case CANCEL -> TOUCH_CANCEL;
+                    }, x, y, input.pointer());
+                }
                 case MOUSE -> {
                     switch (input.phase()) {
                         case DOWN -> {
@@ -837,7 +989,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         private void ended() {
             closed = true;
-            frames = null;
+            pump.listen(null);
             synchronized (load) {
                 load.notifyAll();
             }

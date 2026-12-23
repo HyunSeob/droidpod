@@ -574,4 +574,36 @@
     <string name="diag_ts_online">Tailscale 온라인</string>
     <string name="diag_control_bound">로컬 제어 수신 대기 시작</string>
     <string name="diag_control_bind_failed">로컬 제어 포트 수신 대기 실패</string>
+
+    <!-- Managed Browser -->
+    <string name="settings_browser_title">전용 브라우저</string>
+    <string name="settings_browser_desc">폰 화면을 켜지 않고 에이전트가 쓰는 DroidPod 안의 브라우저입니다. 페이지가 비밀번호나 인증 코드를 물으면 내 브라우저에서 이어받아 직접 처리한 뒤 돌려줄 수 있습니다.</string>
+    <string name="browser_enabled_title">에이전트의 브라우저 사용 허용</string>
+    <string name="browser_enabled_desc">끄면 열린 탭이 바로 모두 닫힙니다. 다시 켜는 것은 이 화면에서만 할 수 있습니다.</string>
+    <string name="browser_requires_android_10">Android 10 이상이 필요합니다</string>
+    <string name="browser_status_label">상태</string>
+    <string name="browser_status_off">꺼짐. 에이전트가 페이지를 열 수 없습니다.</string>
+    <string name="browser_status_failed">브라우저 엔진이 시작되지 않았습니다. DroidPod을 다시 시작하세요.</string>
+    <string name="browser_status_idle">사용 중이 아님</string>
+    <string name="browser_status_kept">사용 중이 아님. 담당 에이전트의 로그인 정보가 남아 있습니다.</string>
+    <string name="browser_status_locked">잠김. 다시 허용하거나 데이터를 지우기 전에는 에이전트가 쓸 수 없습니다.</string>
+    <string name="browser_status_agent">에이전트가 사용 중</string>
+    <string name="browser_status_waiting">에이전트가 직접 조작을 기다리는 중</string>
+    <string name="browser_status_owner">직접 조작 중입니다. 그동안 에이전트는 폰도 쓸 수 없습니다.</string>
+    <string name="browser_status_disconnected">직접 조작 화면의 연결이 끊겼습니다. 다시 연결하거나 브라우저를 중단하기 전까지 에이전트는 폰을 쓸 수 없습니다.</string>
+    <string name="browser_status_owner_tabs">에이전트의 작업이 끝났습니다. 직접 연 탭은 아직 열려 있습니다.</string>
+    <string name="action_stop_browser">중단</string>
+    <string name="browser_data_title">쿠키와 사이트 데이터</string>
+    <string name="browser_data_desc">로그인 정보를 포함해 사이트가 저장한 데이터입니다. 지우면 브라우저가 먼저 중단됩니다.</string>
+    <string name="dialog_browser_stop_title">브라우저를 중단할까요?</string>
+    <string name="dialog_browser_stop_message">직접 연 탭을 포함해 모든 탭이 닫힙니다. 다시 허용하거나 데이터를 지우기 전에는 에이전트가 브라우저를 쓸 수 없습니다.</string>
+    <string name="dialog_browser_clear_title">브라우저 데이터를 지울까요?</string>
+    <string name="dialog_browser_clear_message">모든 탭이 닫히고 쿠키와 사이트 데이터가 삭제됩니다. 이후 에이전트는 사이트에 다시 로그인해야 합니다.</string>
+    <string name="toast_browser_stopped">브라우저를 중단했습니다.</string>
+    <string name="toast_browser_cleared">브라우저의 쿠키와 사이트 데이터를 삭제했습니다.</string>
+    <string name="toast_browser_failed">완료하지 못했습니다. 다시 시도하세요.</string>
+    <string name="licenses_title">오픈소스 라이선스</string>
+    <string name="licenses_desc">브라우저는 Cefrium(LGPL-3.0-or-later)으로 동작하며, 여기에는 CEF와 Chromium(BSD-3-Clause)이 포함됩니다.</string>
+    <string name="activity_tool_help">도구 사용법 확인</string>
+    <string name="activity_tool_request_control">직접 조작 요청</string>
 </resources>

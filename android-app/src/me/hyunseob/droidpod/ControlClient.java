@@ -182,17 +182,19 @@ final class ControlClient {
     public static boolean revokeClient(Context ctx, String clientId) throws Exception {
         TakeControl.freeze();
         JSONObject res;
+        IOException browser = null;
         try {
             res = controlCall("POST", "/control/revoke", new JSONObject().put("client_id", clientId), 4000);
         } finally {
             // Whatever the answer: tsfunnel also cuts a client off when it cannot write that down.
             Updater.cancelAgentUpdate(clientId);
-            if (ctx != null) BrowserRpc.revoked(ctx, clientId);
+            browser = revokeBrowser(ctx, clientId);
             FileTransferStore.shared().clearClient(clientId);
         }
         int status = res.optInt("http_status", 0);
         if (status == 404) {
             dropCachedClient(clientId);
+            if (browser != null) throw browser;
             return false;
         }
         if (status != 200 || !res.optBoolean("ok", false)) {
@@ -203,7 +205,23 @@ final class ControlClient {
         PhoneAccessibilityService.hideOverlayNow();
         if (ctx != null) LegacyScreenCapture.release(ctx);
         PhoneAccessibilityService.clearScreenshotsNow();
+        if (browser != null) throw browser;
         return true;
+    }
+
+    /**
+     * Keeps a client, or all of them (null), out of the managed browser. What
+     * this returns has to be thrown once everything else is revoked as well: the
+     * client is out, but a restart would let it back in, so the owner tries again.
+     */
+    private static IOException revokeBrowser(Context ctx, String clientId) {
+        if (ctx == null) return null;
+        try {
+            BrowserRpc.revoked(ctx, clientId);
+            return null;
+        } catch (BridgeException e) {
+            return new IOException("browser revoke failed: " + e.code);
+        }
     }
 
     private static void dropCachedClient(String clientId) {
@@ -255,11 +273,12 @@ final class ControlClient {
     public static int revokeAll(Context ctx) throws Exception {
         TakeControl.freeze();
         JSONObject res;
+        IOException browser = null;
         try {
             res = control("POST", "/control/revoke_all", new JSONObject());
         } finally {
             Updater.cancelAgentUpdate(null);
-            if (ctx != null) BrowserRpc.revoked(ctx, null);
+            browser = revokeBrowser(ctx, null);
             FileTransferStore.shared().clear();
         }
         if (!res.optBoolean("ok", false)) {
@@ -276,6 +295,7 @@ final class ControlClient {
         PhoneAccessibilityService.hideOverlayNow();
         if (ctx != null) LegacyScreenCapture.release(ctx);
         PhoneAccessibilityService.clearScreenshotsNow();
+        if (browser != null) throw browser;
         return res.optInt("revoked_clients", 0);
     }
 

@@ -29,7 +29,7 @@ import org.robolectric.RobolectricTestRunner;
 /**
  * What the driver makes of Chromium's answers, and when it refuses to act.
  * The answers here have the form of the real ones; what the helper functions
- * do inside a page needs a browser and is not tested here.
+ * do inside a page needs a browser: {@link PageDriverChromiumTest}.
  */
 @RunWith(RobolectricTestRunner.class)
 public class PageDriverTest {
@@ -146,6 +146,9 @@ public class PageDriverTest {
                     }
                     return "{\"result\":{\"type\":\"object\",\"value\":{}}}";
                 }
+                case "Runtime.evaluate":
+                    // The search for secret fields, which finds none.
+                    return "{\"result\":{\"type\":\"object\",\"subtype\":\"null\",\"value\":null}}";
                 case "Runtime.releaseObjectGroup":
                     return "{}";
                 default:
@@ -331,11 +334,11 @@ public class PageDriverTest {
     }
 
     @Test
-    public void secretsAreNotReadOut() throws Exception {
+    public void aRefusalOfTheHelperIsTheAnswer() throws Exception {
         Node field = node("Card number");
-        page.helpers.put("cc-", "{\"refused\":\"sensitive_field\"}");
-        fails("sensitive_field", () -> driver.readField(field, op));
-        page.helpers.put("cc-", "{\"value\":\"2 pairs\"}");
+        page.helpers.put("selectedOptions", "{\"refused\":\"sensitive_field\"}");
+        assertTrue(fails("sensitive_field", () -> driver.readField(field, op)).getMessage().contains("request_control"));
+        page.helpers.put("selectedOptions", "{\"value\":\"2 pairs\"}");
         assertEquals("2 pairs", driver.readField(field, op));
     }
 

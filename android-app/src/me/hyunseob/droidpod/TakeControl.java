@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import me.hyunseob.droidpod.browser.BrowserException;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -32,6 +33,22 @@ final class TakeControl {
     private static long lastSequence;
     private static final int TAP_FRAME_MS = 1200;
     private static final ArrayDeque<Frame> frames = new ArrayDeque<>();
+    // Changed by the writer only. Numbers are never used twice while the app
+    // runs; after a restart nobody has the browser, and its block is number 0's.
+    private static long lastBrowserTurn;
+    private static volatile long browserTurn;
+
+    /**
+     * The phone, kept for one of the owner's turns with the managed browser.
+     * {@code before} is the turn that had it, and {@code fresh} is true when
+     * nobody did.
+     */
+    record BrowserHold(long turn, long before, boolean fresh) {
+    }
+
+    interface BrowserStep<T> {
+        T run() throws BrowserException;
+    }
 
     private static final class Frame {
         final WeakReference<PhoneAccessibilityService> service;
@@ -73,44 +90,90 @@ final class TakeControl {
         return prefs(ctx).getBoolean(BROWSER, false);
     }
 
+    /** The turn that the browser's block belongs to now. Stable only for {@link BrowserRpc}'s transitions. */
+    static long browserTurn() {
+        return browserTurn;
+    }
+
     /**
      * Keeps every agent out while the owner has the managed browser. Unlike a
      * handoff of the phone it leaves the display alone, asleep or locked.
      *
-     * @return false when it was held already
+     * <p>Every call is a turn of its own, also when the phone was kept already.
+     * From here on, only this turn can let agents back in.
      */
-    static boolean holdForBrowser(Context ctx, long deadline) throws BridgeException {
+    static BrowserHold holdForBrowser(Context ctx, long deadline) throws BridgeException {
         long start = interruption.get();
         lock(deadline);
         try {
             check(ctx, start);
             SharedPreferences sp = prefs(ctx);
-            if (sp.getBoolean(BROWSER, false)) return false;
-            clearAgentView();
-            SharedPreferences.Editor edit = sp.edit().putBoolean(BROWSER, true);
-            if (!blocked(sp)) edit.putLong(PRIVATE_SINCE, System.currentTimeMillis());
-            if (!edit.commit()) throw BridgeException.failed("storage_error", "Could not save handoff.");
-            return true;
+            boolean fresh = !sp.getBoolean(BROWSER, false);
+            if (fresh) {
+                clearAgentView();
+                SharedPreferences.Editor edit = sp.edit().putBoolean(BROWSER, true);
+                if (!blocked(sp)) edit.putLong(PRIVATE_SINCE, System.currentTimeMillis());
+                if (!edit.commit()) {
+                    // It holds in memory all the same, for a turn that nobody has.
+                    sp.edit().putBoolean(BROWSER, false).apply();
+                    throw notSaved();
+                }
+            }
+            long before = browserTurn;
+            browserTurn = ++lastBrowserTurn;
+            return new BrowserHold(browserTurn, before, fresh);
         } finally {
             gate.writeLock().unlock();
         }
     }
 
-    static void releaseBrowser(Context ctx, long deadline) throws BridgeException {
+    /**
+     * Takes back a hold whose turn never began: agents return, or the turn that
+     * it interrupted has the phone again. Does nothing once a newer turn has it.
+     */
+    static void undoBrowserHold(Context ctx, BrowserHold hold, long deadline) throws BridgeException {
         lock(deadline);
         try {
-            SharedPreferences sp = prefs(ctx);
-            if (!sp.getBoolean(BROWSER, false)) return;
-            SharedPreferences.Editor edit = sp.edit().putBoolean(BROWSER, false);
-            try {
-                if (!sp.getBoolean(BLOCKED, false)) recordInterval(sp, edit);
-            } catch (JSONException e) {
-                throw BridgeException.failed("storage_error", "Could not save handoff.");
-            }
-            if (!edit.commit()) throw BridgeException.failed("storage_error", "Could not save handoff.");
+            if (hold.turn() != browserTurn) return;
+            if (hold.fresh()) liftBrowserBlock(ctx);
+            else browserTurn = hold.before();
         } finally {
             gate.writeLock().unlock();
         }
+    }
+
+    /**
+     * Ends a turn: the browser's own step first, then the phone's block, with no
+     * agent and no other turn in between. A turn that is no longer the current
+     * one fails with {@code owner_control} before either.
+     */
+    static <T> T endBrowserTurn(Context ctx, long turn, long deadline, BrowserStep<T> step)
+            throws BridgeException, BrowserException {
+        lock(deadline);
+        try {
+            if (turn != browserTurn) throw denied();
+            T done = step.run();
+            liftBrowserBlock(ctx);
+            return done;
+        } finally {
+            gate.writeLock().unlock();
+        }
+    }
+
+    private static void liftBrowserBlock(Context ctx) throws BridgeException {
+        SharedPreferences sp = prefs(ctx);
+        if (!sp.getBoolean(BROWSER, false)) return;
+        SharedPreferences.Editor edit = sp.edit().putBoolean(BROWSER, false);
+        try {
+            if (!sp.getBoolean(BLOCKED, false)) recordInterval(sp, edit);
+        } catch (JSONException e) {
+            throw notSaved();
+        }
+        if (!edit.commit()) throw notSaved();
+    }
+
+    private static BridgeException notSaved() {
+        return BridgeException.failed("storage_error", "Could not save handoff.");
     }
 
     private static void lock(long deadline) throws BridgeException {
@@ -230,6 +293,9 @@ final class TakeControl {
             if (!p.optString(RpcDispatcher.PARAM_CALLER_ID, "").isEmpty()) throw denied();
             String session = p.optString("session", "");
             if (!end && session.isEmpty()) throw denied();
+            // No viewer is named only when the owner ends it all on the phone. The
+            // browser's turn ends first, and takes the gate itself.
+            if (end && session.isEmpty()) BrowserRpc.endHold(ctx, deadline);
             // A page that is still loading would hold up the owner for as long as it likes.
             if (begin) BrowserRpc.interruptAgent();
             // Only transitions wait for outstanding calls. Never queue an input.
@@ -239,8 +305,6 @@ final class TakeControl {
                 if (end) {
                     boolean held = prefs(ctx).getBoolean(BLOCKED, false);
                     if (!session.isEmpty() && held && !session.equals(viewer)) throw denied();
-                    // No viewer is named only when the owner ends it all on the phone.
-                    if (session.isEmpty()) BrowserRpc.endHold(ctx, deadline);
                     return transition(ctx, "", start);
                 }
                 check(ctx, start);
@@ -371,7 +435,7 @@ final class TakeControl {
         SharedPreferences.Editor edit = sp.edit().putBoolean(BLOCKED, active);
         if (active && !blocked(sp)) edit.putLong(PRIVATE_SINCE, System.currentTimeMillis());
         if (!active && sp.getBoolean(BLOCKED, false) && !sp.getBoolean(BROWSER, false)) recordInterval(sp, edit);
-        if (!edit.commit()) throw BridgeException.failed("storage_error", "Could not save handoff.");
+        if (!edit.commit()) throw notSaved();
         if (active) {
             check(ctx, start);
             generation = start;

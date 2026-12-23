@@ -14,6 +14,8 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
     public UrlPolicy policy;
     /** Thrown once by the next load. */
     public BrowserException failLoad;
+    /** Runs once while the next tab is being opened. */
+    public Runnable duringOpen;
     /** Runs once inside the next load. */
     public Runnable duringLoad;
 
@@ -33,6 +35,9 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
     public Tab openTab(String profile, Mode mode, TabListener listener, Op op) throws BrowserException {
         op.check();
         FakeTab tab = new FakeTab(mode, listener);
+        Runnable hook = duringOpen;
+        duringOpen = null;
+        if (hook != null) hook.run();
         tabs.add(tab);
         profiles.add(profile);
         return tab;
@@ -58,6 +63,13 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         /** What is on the page. A node that was removed is gone. */
         public final List<Node> nodes = new ArrayList<>();
         public String value = "value";
+        /** The page asks for a password. */
+        public boolean sensitive;
+        public volatile int stops;
+        /** What was asked of the page does not come to an end. */
+        public volatile boolean stuck;
+        /** Runs once inside the next drain. */
+        public Runnable draining;
         /** Run once in the next operation, before or after its input went out. */
         public Runnable before;
         public Runnable after;
@@ -86,8 +98,17 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         }
 
         public void picture(String content) {
+            capture(content).run();
+        }
+
+        /** Takes the page's pixels now; running the result hands over the encoded picture. */
+        public Runnable capture(String content) {
             FrameListener to = frames;
-            if (to != null) to.onFrame(new Frame(content.getBytes(StandardCharsets.UTF_8), "image/jpeg", mode.width, mode.height));
+            Object capture = to == null ? null : to.onCapture();
+            Frame frame = new Frame(content.getBytes(StandardCharsets.UTF_8), "image/jpeg", mode.width, mode.height);
+            return () -> {
+                if (capture != null) to.onFrame(capture, frame);
+            };
         }
 
         private void enter(Op op) throws BrowserException {
@@ -144,6 +165,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public void resize(Mode mode, Op op) throws BrowserException {
             enter(op);
             this.mode = mode;
+            listener.onDocument(this, true);
         }
 
         @Override
@@ -206,6 +228,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         @Override
         public Frame screenshot(boolean png, Op op) throws BrowserException {
             enter(op);
+            if (sensitive) throw BrowserException.notSent("sensitive_field", "The page asks for a password.");
             return new Frame(new byte[] {1, 2, 3}, png ? "image/png" : "image/jpeg", mode.width, mode.height);
         }
 
@@ -218,6 +241,20 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public void input(OwnerInput input, Op op) throws BrowserException {
             enter(op);
             send("owner " + input.kind(), op);
+        }
+
+        @Override
+        public void stop() {
+            stops++;
+        }
+
+        @Override
+        public void drain(Op op) throws BrowserException {
+            Runnable hook = draining;
+            draining = null;
+            if (hook != null) hook.run();
+            op.check();
+            if (stuck) throw BrowserException.notSent("busy", "stuck");
         }
 
         @Override

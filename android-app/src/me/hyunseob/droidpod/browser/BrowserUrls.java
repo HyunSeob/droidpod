@@ -1,6 +1,5 @@
 package me.hyunseob.droidpod.browser;
 
-import java.net.IDN;
 import java.util.Locale;
 import java.util.function.Predicate;
 
@@ -69,6 +68,11 @@ final class BrowserUrls {
     /**
      * Why the engine may not go to or load an address on a page's behalf, or
      * null. {@code document} is true for a page or frame, false for what it loads.
+     *
+     * <p>A page or frame is http, https or empty (about:blank, about:srcdoc). A
+     * page made of data: or blob: has no host the owner could judge it by. What
+     * a page loads into itself may also be ws, wss, data: or blob:. BROWSER_RPC.md
+     * lists the same.
      */
     static String refusal(String url, boolean document, Predicate<String> ownHost) {
         if (url == null) return "invalid_url";
@@ -80,7 +84,6 @@ final class BrowserUrls {
                 return url.equals("about:blank") || url.startsWith("about:blank#")
                         || url.equals("about:srcdoc") ? null : "blocked_scheme";
             case "blob":
-                return null;
             case "data":
                 return document ? "blocked_scheme" : null;
             case "ws":
@@ -131,7 +134,7 @@ final class BrowserUrls {
         }
         int port = host.indexOf(':');
         if (port >= 0) host = host.substring(0, port);
-        host = canonical(host);
+        host = HostNames.canonical(host);
         if (host == null) return "invalid_url";
         if (ownHost.test(url) || ownHost.test("https://" + host)) return "protected_ui";
         if (host.equals("localhost") || host.endsWith(".localhost") || host.equals("localhost.localdomain")
@@ -147,44 +150,6 @@ final class BrowserUrls {
             if (local(address)) return "blocked_address";
         }
         return null;
-    }
-
-    /** The host the way a browser compares it, or null when it is none. */
-    private static String canonical(String host) {
-        try {
-            StringBuilder decoded = new StringBuilder();
-            if (host.indexOf('%') >= 0) {
-                byte[] bytes = new byte[host.length()];
-                int n = 0;
-                for (int i = 0; i < host.length(); i++) {
-                    char c = host.charAt(i);
-                    if (c > 0x7f) return null;
-                    if (c != '%') {
-                        bytes[n++] = (byte) c;
-                        continue;
-                    }
-                    int hi = i + 2 < host.length() ? Character.digit(host.charAt(i + 1), 16) : -1;
-                    int lo = hi < 0 ? -1 : Character.digit(host.charAt(i + 2), 16);
-                    if (lo < 0) return null;
-                    bytes[n++] = (byte) (hi * 16 + lo);
-                    i += 2;
-                }
-                decoded.append(new String(bytes, 0, n, java.nio.charset.StandardCharsets.UTF_8));
-            } else {
-                decoded.append(host);
-            }
-            // Full-width digits and dots become plain ones here, as they do in a browser.
-            String ascii = IDN.toASCII(decoded.toString(), IDN.ALLOW_UNASSIGNED).toLowerCase(Locale.ROOT);
-            while (ascii.endsWith(".")) ascii = ascii.substring(0, ascii.length() - 1);
-            if (ascii.isEmpty()) return null;
-            for (int i = 0; i < ascii.length(); i++) {
-                char c = ascii.charAt(i);
-                if (!(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_')) return null;
-            }
-            return ascii;
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
     }
 
     private static boolean isDigits(String s) {

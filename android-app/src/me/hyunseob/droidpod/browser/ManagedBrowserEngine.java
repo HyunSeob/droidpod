@@ -88,8 +88,15 @@ public interface ManagedBrowserEngine {
         void onCrashed(Tab tab);
     }
 
+    /** Takes the pictures of a tab. Called on the engine's thread; must not block. */
     interface FrameListener {
-        void onFrame(Frame frame);
+        /**
+         * The page's pixels are being taken right now, to be encoded later. What
+         * this returns comes back with the picture; null means that none is wanted.
+         */
+        Object onCapture();
+
+        void onFrame(Object capture, Frame frame);
     }
 
     /** Something on a page. {@code handle} is the engine's own, or null for what cannot be acted on. */
@@ -175,7 +182,10 @@ public interface ManagedBrowserEngine {
 
         void reload(Op op) throws BrowserException;
 
-        /** Changes the page's size. The page stays. */
+        /**
+         * Changes the page's size. The page stays, but {@link TabListener#onDocument}
+         * is told at the moment the size changes: no place on it is where it was.
+         */
         void resize(Mode mode, Op op) throws BrowserException;
 
         /** What the page shows, in reading order, without what was typed into fields. */
@@ -202,12 +212,27 @@ public interface ManagedBrowserEngine {
         /** Scrolls the page, or what scrolls around {@code node}. False when it was at the end. */
         boolean scroll(boolean down, Node node, Op op) throws BrowserException;
 
+        /** Fails with {@code sensitive_field} while the page shows a field for a password, a code or a card. */
         Frame screenshot(boolean png, Op op) throws BrowserException;
 
         /** Starts sending pictures of the page as it changes, or stops with null. Does not wait. */
         void setFrameListener(FrameListener listener);
 
         void input(OwnerInput input, Op op) throws BrowserException;
+
+        /**
+         * Stops what the page is loading and lifts what is pressed on it. For a
+         * pause and for the moment before the owner takes over. Any thread; does not wait.
+         */
+        void stop();
+
+        /**
+         * Returns once nothing that was asked of the page before is still under
+         * way in it: no load, no call, no input. Fails with {@code busy} when the
+         * page does not get there in time. A page that has crashed or was closed
+         * has nothing under way. After {@link #stop}.
+         */
+        void drain(Op op) throws BrowserException;
 
         /** Does not wait. Safe to call twice. */
         void close();

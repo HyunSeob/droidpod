@@ -41,6 +41,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -62,6 +63,10 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -76,8 +81,10 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine;
 
 public class MainActivity extends Activity {
+    private static final String TAG = "DroidPod";
     // Palette tokens shared with tsfunnel/authorize.go (Canon utility standard).
     private static final int BG = 0xFF141619;
     private static final int SURFACE = 0xFF1C2026;
@@ -225,6 +232,11 @@ public class MainActivity extends Activity {
     private LinearLayout scriptsListBox;
     private TextView scriptsEmpty;
     private String lastScriptsSignature = "";
+    private View browserStatusRow;
+    private TextView browserStatus;
+    private Button browserStop;
+    private View browserDataRow;
+    private Button browserClear;
     private TextView updateStatus;
     private Button updateStatusButton;
     private View updatePermissionRow;
@@ -910,6 +922,7 @@ public class MainActivity extends Activity {
         hookCard.addView(webhookStatus, topMargin(10));
         container.addView(hookCard, topMargin(14));
 
+        container.addView(buildBrowserCard(), topMargin(14));
         container.addView(buildScriptsCard(), topMargin(14));
         container.addView(buildUpdatesCard(), topMargin(14));
 
@@ -1066,6 +1079,12 @@ public class MainActivity extends Activity {
         in.appVersion = Updater.currentVersion(this);
         in.updateBlocker = Updater.blocker(this, false);
         in.updateCheckedTime = in.st.updateCheckedAt > 0L ? formatDateTime(in.st.updateCheckedAt) : "";
+        BrowserRpc.Glance browser = BrowserRpc.glance(this);
+        in.browserOn = Prefs.browserEnabled(this);
+        in.browserReason = browser.reason();
+        in.browserState = browser.state();
+        in.browserLocked = browser.locked();
+        in.browserUsed = browser.used();
         in.strings = AndroidStrings.of(this);
         return in;
     }
@@ -1199,6 +1218,12 @@ public class MainActivity extends Activity {
         setText(webhookStatus, ui.webhookLine);
         webhookStatus.setTextColor(textOf(ui.webhookLineTone));
         setEnabled(webhookTestButton, ui.webhookTestEnabled);
+
+        browserStatusRow.setVisibility(ui.browserSupported ? View.VISIBLE : View.GONE);
+        setText(browserStatus, ui.browserStatus);
+        browserStatus.setTextColor(textOf(ui.browserStatusTone));
+        browserStop.setVisibility(ui.browserCanStop ? View.VISIBLE : View.GONE);
+        browserDataRow.setVisibility(ui.browserCanClear ? View.VISIBLE : View.GONE);
 
         setText(updateStatus, ui.updateStatus);
         updateStatus.setTextColor(textOf(ui.updateStatusTone));
@@ -2065,6 +2090,153 @@ public class MainActivity extends Activity {
         }, "droidpod-activity-clear").start();
     }
 
+    // ---- The managed browser --------------------------------------------------
+
+    private LinearLayout buildBrowserCard() {
+        LinearLayout card = card();
+        card.addView(text(getString(R.string.settings_browser_title), 16, TEXT, true));
+        TextView desc = text(getString(R.string.settings_browser_desc), 12, TEXT_DIM, false);
+        desc.setLineSpacing(dp(2), 1f);
+        card.addView(desc, topMargin(4));
+
+        boolean supported = Build.VERSION.SDK_INT >= ManagedBrowserEngine.MIN_ANDROID_API;
+        LinearLayout enabled = (LinearLayout) switchRow(R.string.browser_enabled_title,
+                supported ? R.string.browser_enabled_desc : R.string.browser_requires_android_10,
+                supported && Prefs.browserEnabled(this), this::setBrowserEnabled);
+        if (!supported) setEnabled(enabled.getChildAt(enabled.getChildCount() - 1), false);
+        card.addView(enabled, topMargin(14));
+
+        browserStatus = text("", 12, TEXT_DIM, false);
+        browserStatus.setLineSpacing(dp(2), 1f);
+        browserStop = dangerButton(getString(R.string.action_stop_browser));
+        browserStop.setOnClickListener(v -> askDanger(new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_browser_stop_title)
+                .setMessage(R.string.dialog_browser_stop_message)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_stop_browser, (dialog, which) ->
+                        changeBrowser(until -> BrowserRpc.endAll(this, until), R.string.toast_browser_stopped))));
+        browserStatusRow = settingRow(getString(R.string.browser_status_label), browserStatus, browserStop);
+        card.addView(browserStatusRow, topMargin(14));
+
+        TextView dataDesc = text(getString(R.string.browser_data_desc), 12, TEXT_DIM, false);
+        dataDesc.setLineSpacing(dp(2), 1f);
+        browserClear = dangerButton(getString(R.string.action_clear));
+        browserClear.setOnClickListener(v -> askDanger(new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_browser_clear_title)
+                .setMessage(R.string.dialog_browser_clear_message)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_clear, (dialog, which) ->
+                        changeBrowser(until -> BrowserRpc.clearProfile(this, until), R.string.toast_browser_cleared))));
+        browserDataRow = settingRow(getString(R.string.browser_data_title), dataDesc, browserClear);
+        card.addView(browserDataRow, topMargin(14));
+
+        addDivider(card, 14);
+        TextView licensesDesc = text(getString(R.string.licenses_desc), 12, TEXT_DIM, false);
+        licensesDesc.setLineSpacing(dp(2), 1f);
+        TextView view = inlineAction(getString(R.string.action_view), GREEN_TEXT, true);
+        view.setOnClickListener(v -> chooseLicense());
+        card.addView(settingRow(getString(R.string.licenses_title), licensesDesc, view), topMargin(14));
+        return card;
+    }
+
+    private interface BrowserChange {
+        void run(long deadline) throws BridgeException;
+    }
+
+    private void setBrowserEnabled(boolean on) {
+        changeBrowser(until -> BrowserRpc.setEnabled(this, on, until), 0);
+    }
+
+    /** What ends the browser's work waits for a page to let go, so none of it runs here. */
+    private void changeBrowser(BrowserChange change, int done) {
+        setEnabled(browserStop, false);
+        setEnabled(browserClear, false);
+        new Thread(() -> {
+            int message = done;
+            try {
+                change.run(SystemClock.uptimeMillis() + 10_000);
+            } catch (BridgeException e) {
+                Log.w(TAG, "The browser could not be changed: " + e.code);
+                message = R.string.toast_browser_failed;
+            }
+            final int toast = message;
+            runOnUiThread(() -> {
+                if (toast != 0) Toast.makeText(getApplicationContext(), toast, Toast.LENGTH_LONG).show();
+                setEnabled(browserStop, true);
+                setEnabled(browserClear, true);
+                if (!isDestroyed()) updateUi();
+            });
+        }, "droidpod-browser").start();
+    }
+
+    /** What the browser's engine is shipped with, by name; the texts are in assets/. */
+    private static final String[][] LICENSES = {
+        {"Cefrium, CEF, Chromium", "THIRD_PARTY_NOTICES.md"},
+        {"GNU LGPL 3.0", "LGPL-3.0.txt"},
+        {"GNU GPL 3.0", "GPL-3.0.txt"},
+        {"Cefrium NOTICE", "CEFRIUM_NOTICE.txt"},
+    };
+
+    private void chooseLicense() {
+        String[] names = new String[LICENSES.length];
+        for (int i = 0; i < names.length; i++) names[i] = LICENSES[i][0];
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.licenses_title)
+                .setItems(names, (dialog, which) -> showLicense(LICENSES[which][0], LICENSES[which][1]))
+                .setNegativeButton(R.string.action_close, null)
+                .show();
+    }
+
+    /** One of them has two megabytes, so it is a list whose rows are made when they are scrolled to. */
+    private void showLicense(String name, String asset) {
+        List<String> parts = new ArrayList<>();
+        ArrayAdapter<String> rows = new ArrayAdapter<String>(this, 0, parts) {
+            @Override
+            public View getView(int position, View reuse, ViewGroup parent) {
+                TextView row = (TextView) reuse;
+                if (row == null) {
+                    row = text("", 11, TEXT, false);
+                    row.setTypeface(Typeface.MONOSPACE);
+                    row.setPadding(dp(16), 0, dp(16), 0);
+                }
+                row.setText(getItem(position));
+                return row;
+            }
+        };
+        ListView list = new ListView(this);
+        list.setDivider(null);
+        list.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        list.setFastScrollEnabled(true);
+        list.setAdapter(rows);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(name)
+                .setView(list)
+                .setPositiveButton(R.string.action_close, null)
+                .show();
+        new Thread(() -> {
+            List<String> read = new ArrayList<>();
+            try (BufferedReader in = new BufferedReader(
+                    new InputStreamReader(getAssets().open(asset), StandardCharsets.UTF_8))) {
+                StringBuilder part = new StringBuilder();
+                int lines = 0;
+                for (String line; (line = in.readLine()) != null; ) {
+                    if (part.length() > 0) part.append('\n');
+                    part.append(line);
+                    if (++lines % 40 == 0) {
+                        read.add(part.toString());
+                        part.setLength(0);
+                    }
+                }
+                read.add(part.toString());
+            } catch (IOException e) {
+                Log.w(TAG, "A license text could not be read: " + e.getClass().getSimpleName());
+            }
+            runOnUiThread(() -> {
+                if (dialog.isShowing()) rows.addAll(read);
+            });
+        }, "droidpod-license").start();
+    }
+
     // ---- Scripts ------------------------------------------------------------
 
     private static final String[] SCRIPT_POLICIES = {"off", "saved_only", "run_approve_save", "full"};
@@ -2415,9 +2587,13 @@ public class MainActivity extends Activity {
         setEnabled(endTakeControl, false);
         ControlClient.controlPool.execute(() -> {
             try {
-                ControlClient.endTakeControl();
-                // tsfunnel ends a handoff of the phone; one of the browser ends here.
-                BrowserRpc.endHold(this, SystemClock.uptimeMillis() + 5000);
+                // The browser's turn ends here, with or without a server; tsfunnel
+                // then ends a handoff of the phone and drops the viewer of either.
+                try {
+                    BrowserRpc.endHold(this, SystemClock.uptimeMillis() + 5000);
+                } finally {
+                    ControlClient.endTakeControl();
+                }
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, R.string.take_control_error, Toast.LENGTH_LONG).show());
             }

@@ -9,7 +9,14 @@ import static org.robolectric.Shadows.shadowOf;
 import android.content.Context;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import java.io.File;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import me.hyunseob.droidpod.browser.BrowserException;
 import me.hyunseob.droidpod.browser.FakeBrowserEngine;
 import me.hyunseob.droidpod.browser.FakeBrowserEngine.FakeTab;
@@ -354,6 +361,278 @@ public class BrowserRpcTest {
         refused(call("", "browser_owner_begin", "{'session':'viewer'}"), "task_not_found");
         assertFalse(TakeControl.blocked(ctx));
         refused(call("", "browser_owner_begin", "{}"), "owner_control");
+        FakeTab tab = open();
+        tab.stuck = true;
+        refused(call("", "browser_owner_begin", "{'session':'viewer'}"), "busy");
+        assertFalse(TakeControl.blocked(ctx));
+        assertEquals("the page was told to stop", 1, tab.stops);
+        tab.stuck = false;
+
+        // The phone is taken, and then the browser itself says no: a freeze came
+        // while the takeover waited for a phone tool of the agent's.
+        AtomicBoolean running = new AtomicBoolean();
+        AtomicBoolean drained = new AtomicBoolean();
+        Thread takeover = Thread.currentThread();
+        Thread tool = new Thread(() -> {
+            running.set(TakeControl.enterAgent(ctx));
+            while (!drained.get() || takeover.getState() != Thread.State.TIMED_WAITING) Thread.yield();
+            BrowserRpc.freeze();
+            TakeControl.exitAgent();
+        });
+        tool.start();
+        while (!running.get()) Thread.yield();
+        tab.draining = () -> drained.set(true);
+        refused(call("", "browser_owner_begin", "{'session':'viewer'}"), "stale_input");
+        tool.join();
+        assertFalse(TakeControl.blocked(ctx));
+        assertEquals("waiting_for_owner", owner("browser_owner_status", "{}").getString("state"));
+        owner("browser_owner_begin", "{'session':'viewer'}");
+        owner("browser_owner_return", "{'session':'viewer','page':'p1'}");
+        assertFalse(TakeControl.blocked(ctx));
+    }
+
+    /** What a page was opened for is what the owner confirms, not whatever is there by then. */
+    @Test
+    public void aTakeoverIsOfTheTaskThatWasShown() throws Exception {
+        FakeTab tab = open();
+        JSONObject shown = owner("browser_owner_status", "{}");
+        assertEquals(task, shown.getString("task_id"));
+        String token = shown.getString("prepare_token");
+        assertFalse(shown.has("takeover"));
+        assertFalse("an agent learns nothing of it", agent("browser_status", "{}").toString().contains(token));
+
+        refused(call("", "browser_owner_begin", "{'session':'viewer','task_id':'task-of-before'}"), "task_not_found");
+        refused(call("", "browser_owner_begin", "{'session':'viewer','prepare_token':'token-of-before'}"), "stale_input");
+        refused(call("", "browser_owner_begin", "{'session':'viewer','page':'p9'}"), "page_not_found");
+        assertEquals("and the agent was not disturbed", 0, tab.stops);
+        ok(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"));
+
+        JSONObject begun = owner("browser_owner_begin",
+                "{'session':'viewer','page':'p1','task_id':'$T','prepare_token':'" + token + "'}");
+        assertTrue(begun.getLong("takeover") > 0);
+        assertFalse("a token is for one takeover", begun.getString("prepare_token").equals(token));
+        refused(call("", "browser_owner_begin", "{'session':'other'}"), "owner_control");
+        owner("browser_owner_disconnect", "{'session':'viewer'}");
+        refused(call("", "browser_owner_begin", "{'session':'other','prepare_token':'" + token + "'}"), "stale_input");
+        assertTrue(TakeControl.blocked(ctx));
+        JSONObject back = owner("browser_owner_begin", "{'session':'other','task_id':'$T','prepare_token':'"
+                + owner("browser_owner_status", "{}").getString("prepare_token") + "'}");
+        assertTrue(back.getLong("takeover") > begun.getLong("takeover"));
+    }
+
+    /** A viewer from before cannot unlock the profile, nor let agents back to the phone, whatever it sends. */
+    @Test
+    public void onlyTheTurnThatHasThePhoneGivesItBack() throws Exception {
+        open();
+        long first = owner("browser_owner_begin", "{'session':'first'}").getLong("takeover");
+        owner("browser_owner_disconnect", "{'session':'first','takeover':" + first + "}");
+        String[] late = {"browser_owner_return {'session':'first','page':'p1'}",
+                "browser_owner_end {'session':'first','allow_reuse':true}", "browser_owner_disconnect {'session':'first'}"};
+        for (String each : late) refused(call("", each.split(" ", 2)[0], each.split(" ", 2)[1]), "owner_control");
+        assertTrue(TakeControl.blocked(ctx));
+        // The same connection comes back; what it had sent before does not count for its new turn.
+        long second = owner("browser_owner_begin", "{'session':'first'}").getLong("takeover");
+        for (String each : late) {
+            refused(call("", each.split(" ", 2)[0], each.split(" ", 2)[1].replace("}", ",'takeover':" + first + "}")),
+                    "owner_control");
+        }
+        assertTrue(TakeControl.blocked(ctx));
+        assertEquals("owner_active", owner("browser_owner_status", "{}").getString("state"));
+        JSONObject ended = owner("browser_owner_end", "{'session':'first','allow_reuse':true,'takeover':" + second + "}");
+        assertFalse(ended.getBoolean("locked"));
+        assertFalse(TakeControl.blocked(ctx));
+        assertFalse(ended.has("takeover") || ended.has("prepare_token"));
+
+        // Once it is over, or after a restart, no name opens the profile either.
+        open();
+        owner("browser_owner_begin", "{'session':'first'}");
+        assertTrue("no session, no reuse", owner("browser_owner_end", "{'allow_reuse':true}").getBoolean("locked"));
+        refused(call("", "browser_owner_end", "{'session':'first','allow_reuse':true}"), "owner_control");
+        newProcess();
+        refused(call("", "browser_owner_end", "{'session':'first','allow_reuse':true}"), "owner_control");
+        assertTrue(owner("browser_owner_status", "{}").getBoolean("locked"));
+    }
+
+    @Test
+    public void aTurnCannotLetGoOfTheNextOne() throws Exception {
+        long soon = SystemClock.uptimeMillis() + 5_000;
+        TakeControl.BrowserHold first = TakeControl.holdForBrowser(ctx, soon);
+        TakeControl.BrowserHold second = TakeControl.holdForBrowser(ctx, soon);
+        assertTrue(first.fresh() && !second.fresh() && second.turn() > first.turn());
+        TakeControl.undoBrowserHold(ctx, first, soon);
+        assertTrue("its start failed late", TakeControl.blocked(ctx));
+        AtomicBoolean ran = new AtomicBoolean();
+        try {
+            TakeControl.endBrowserTurn(ctx, first.turn(), soon, () -> {
+                ran.set(true);
+                return null;
+            });
+            throw new AssertionError("ended another turn");
+        } catch (BridgeException e) {
+            assertEquals("owner_control", e.code);
+        }
+        assertFalse("not even the browser was told", ran.get());
+        assertTrue(TakeControl.blocked(ctx));
+
+        // A reconnection that fails leaves the turn before it as it was.
+        TakeControl.undoBrowserHold(ctx, second, soon);
+        assertTrue(TakeControl.blocked(ctx));
+        assertEquals(first.turn(), TakeControl.browserTurn());
+        // A step that fails keeps the phone too.
+        try {
+            TakeControl.endBrowserTurn(ctx, first.turn(), soon, () -> {
+                throw BrowserException.failed("storage_error", "no");
+            });
+            throw new AssertionError("ended without the browser");
+        } catch (BrowserException e) {
+            assertTrue(TakeControl.blocked(ctx));
+        }
+        assertEquals("done", TakeControl.endBrowserTurn(ctx, first.turn(), soon, () -> "done"));
+        assertFalse(TakeControl.blocked(ctx));
+        assertTrue("numbers are not used again",
+                TakeControl.holdForBrowser(ctx, soon).turn() > second.turn());
+    }
+
+    /**
+     * Two connections and the phone's own button take over, return, disconnect
+     * and end as fast as they can. While the browser says that a turn is on, no
+     * agent may get at the phone, whatever another turn is doing at that moment.
+     */
+    @Test
+    public void whoeverHasTheBrowserHasThePhone() throws Exception {
+        open();
+        AtomicReference<String> wrong = new AtomicReference<>();
+        AtomicBoolean over = new AtomicBoolean();
+        AtomicInteger turns = new AtomicInteger();
+        AtomicInteger checks = new AtomicInteger();
+        List<Thread> threads = new ArrayList<>();
+        for (String name : new String[] {"a", "b", ""}) {
+            threads.add(new Thread(() -> {
+                Random random = new Random(name.hashCode());
+                String session = "{'session':'" + name + "'";
+                while (!over.get()) {
+                    try {
+                        if (name.isEmpty()) {
+                            // Ends it all now and then, and lets the agent start anew.
+                            Thread.sleep(random.nextInt(8));
+                            if (random.nextInt(4) == 0) call("", random.nextBoolean() ? "browser_owner_end" : "take_end", "{}");
+                            call("", "browser_authorize", "{'client_id':'agent'}");
+                            call("agent", "browser_open", "{'url':'https://a.example/'}");
+                            continue;
+                        }
+                        if (call("", "browser_owner_begin", session + "}").has("takeover")) turns.incrementAndGet();
+                        switch (random.nextInt(4)) {
+                            case 0 -> call("", "browser_owner_disconnect", session + "}");
+                            case 1 -> call("", "browser_owner_end", session + ",'allow_reuse':true}");
+                            default -> call("", "browser_owner_return", session + ",'page':'p1'}");
+                        }
+                    } catch (Exception | AssertionError e) {
+                        wrong.compareAndSet(null, String.valueOf(e));
+                    }
+                }
+            }, "connection-" + name));
+        }
+        threads.add(new Thread(() -> {
+            while (!over.get()) {
+                try {
+                    JSONObject before = call("", "browser_owner_status", "{}");
+                    boolean blocked = TakeControl.blocked(ctx);
+                    boolean entered = TakeControl.enterAgent(ctx);
+                    if (entered) TakeControl.exitAgent();
+                    JSONObject after = call("", "browser_owner_status", "{}");
+                    // The same turn on both sides of the look: it was on all the time.
+                    if (!before.optString("state").equals("owner_active") || !after.optString("state").equals("owner_active")
+                            || before.getLong("takeover") != after.getLong("takeover")) continue;
+                    checks.incrementAndGet();
+                    if (!blocked || entered) wrong.compareAndSet(null, "agents were let in during turn " + before);
+                } catch (Exception e) {
+                    wrong.compareAndSet(null, String.valueOf(e));
+                }
+            }
+        }, "agent"));
+        for (Thread thread : threads) thread.start();
+        long until = System.nanoTime() + 4_000_000_000L;
+        while (System.nanoTime() < until && wrong.get() == null) Thread.sleep(20);
+        over.set(true);
+        for (Thread thread : threads) thread.join();
+        assertNull(wrong.get(), wrong.get());
+        assertTrue(turns + " turns, " + checks + " checks", turns.get() > 50 && checks.get() > 50);
+        owner("browser_owner_end", "{}");
+        assertFalse(TakeControl.blocked(ctx));
+        owner("browser_authorize", "{'client_id':'agent'}");
+        open();
+    }
+
+    @Test
+    public void picturesOfASignInAreTheOwners() throws Exception {
+        open().sensitive = true;
+        refused(agent("browser_screenshot", "{'task_id':'$T','page':'p1'}"), "sensitive_field");
+    }
+
+    @Test
+    public void theOwnersSwitchClosesTheBrowser() throws Exception {
+        FakeTab tab = open();
+        owner("browser_owner_begin", "{'session':'viewer'}");
+        BrowserRpc.setEnabled(ctx, false, SystemClock.uptimeMillis() + 5_000);
+        assertTrue(tab.closed);
+        assertFalse("the phone is free again", TakeControl.blocked(ctx));
+        same("{'ok':true,'available':false,'authorized':false,'locked':true,'reason':'disabled_by_owner','state':'idle'}",
+                agent("browser_status", "{}"));
+        refused(agent("browser_open", "{'url':'https://a.example/'}"), "browser_unavailable");
+        refused(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"), "browser_unavailable");
+        refused(call("", "browser_owner_begin", "{'session':'viewer'}"), "browser_unavailable");
+        assertEquals("disabled_by_owner", owner("browser_owner_status", "{}").getString("reason"));
+        newProcess();
+        refused(agent("browser_open", "{'url':'https://a.example/'}"), "browser_unavailable");
+        // Nothing but the phone's own screen turns it on again.
+        for (String action : new String[] {"browser_enable", "browser_set_enabled"}) {
+            refused(call("", action, "{}"), "owner_control");
+        }
+        BrowserRpc.setEnabled(ctx, true, SystemClock.uptimeMillis() + 5_000);
+        refused(agent("browser_open", "{'url':'https://a.example/'}"), "profile_locked");
+        BrowserRpc.setEnabled(ctx, false, SystemClock.uptimeMillis() + 5_000);
+        owner("browser_clear_profile", "{}");
+        BrowserRpc.setEnabled(ctx, true, SystemClock.uptimeMillis() + 5_000);
+        open();
+    }
+
+    @Test
+    public void theOwnerEndsAndClearsItOnThePhone() throws Exception {
+        FakeTab tab = open();
+        assertEquals(new BrowserRpc.Glance("", me.hyunseob.droidpod.browser.BrowserSessionManager.State.READY, false, true),
+                BrowserRpc.glance(ctx));
+        BrowserRpc.endAll(ctx, SystemClock.uptimeMillis() + 5_000);
+        assertTrue(tab.closed);
+        assertTrue(BrowserRpc.glance(ctx).locked());
+        refused(agent("browser_open", "{'url':'https://a.example/'}"), "profile_locked");
+        BrowserRpc.clearProfile(ctx, SystemClock.uptimeMillis() + 5_000);
+        assertEquals("[managed-1]", engine.deleted.toString());
+        tab = open();
+        owner("browser_owner_begin", "{'session':'viewer'}");
+        BrowserRpc.clearProfile(ctx, SystemClock.uptimeMillis() + 5_000);
+        assertTrue(tab.closed);
+        assertFalse(TakeControl.blocked(ctx));
+        assertEquals(new BrowserRpc.Glance("", me.hyunseob.droidpod.browser.BrowserSessionManager.State.IDLE, false, false),
+                BrowserRpc.glance(ctx));
+        assertEquals("[managed-1, managed-2]", engine.deleted.toString());
+    }
+
+    /** A revocation that cannot be written counts until the process ends, and says so. */
+    @Test
+    public void aRevocationThatIsNotSavedIsReported() throws Exception {
+        open();
+        File folder = new File(ctx.getDataDir(), "shared_prefs");
+        assertTrue(folder.setWritable(false));
+        try {
+            refused(call("", "browser_revoke", "{'client_id':'agent'}"), "storage_error");
+            refused(agent("browser_open", "{'url':'https://a.example/'}"), "browser_not_authorized");
+            refused(call("", "browser_authorize", "{'client_id':'agent'}"), "profile_in_use");
+        } finally {
+            assertTrue(folder.setWritable(true));
+        }
+        owner("browser_revoke", "{'client_id':'agent'}");
+        newProcess();
+        refused(agent("browser_open", "{'url':'https://a.example/'}"), "browser_not_authorized");
     }
 
     @Test

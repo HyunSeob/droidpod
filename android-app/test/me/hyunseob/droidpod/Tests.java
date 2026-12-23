@@ -1,6 +1,7 @@
 package me.hyunseob.droidpod;
 
 import me.hyunseob.droidpod.browser.BrowserSessionManagerTest;
+import me.hyunseob.droidpod.browser.FramePumpTest;
 
 /** Runs the plain-JVM tests: android-app/test.sh. */
 public final class Tests {
@@ -20,6 +21,7 @@ public final class Tests {
         ListMergeTest.run();
         FileRulesTest.run();
         BrowserSessionManagerTest.run();
+        FramePumpTest.run();
         System.out.println(Check.checks + " checks, " + Check.failures + " failed");
         if (Check.failures > 0) System.exit(1);
     }

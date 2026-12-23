@@ -1,9 +1,16 @@
 package me.hyunseob.droidpod;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import me.hyunseob.droidpod.browser.FakeBrowserEngine;
+import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 /** The Settings tab: network mode, hostname, the notification webhook and the system checks. */
 @RunWith(RobolectricTestRunner.class)
@@ -116,6 +123,101 @@ public class SettingsScreenTest {
 
             Golden.check("screen-settings-webhook", log.text());
         }
+    }
+
+    /** The switch, Stop and Clear work on the browser itself, with no server to ask. */
+    @Test
+    public void managedBrowser() throws Exception {
+        FakeBrowserEngine engine = new FakeBrowserEngine();
+        BrowserRpc.replace(new BrowserRpc(TestApp.app(), engine));
+        Transcript log = new Transcript();
+        Screen s = Screen.launch(log);
+        s.tap("Settings").refresh().show("never used");
+        s.tap("Let agents use the browser").show("switched off");
+        browser("agent", "browser_open", "{\"url\":\"https://shop.example/\"}", "browser_unavailable");
+        s.tap("Let agents use the browser").show("and on again");
+
+        browser("", "browser_authorize", "{\"client_id\":\"agent\"}", "");
+        browser("agent", "browser_open", "{\"url\":\"https://shop.example/\"}", "");
+        s.note("an agent opens a page").refresh().show("an agent at work");
+        s.tap("Stop");
+        s.dismissDialog().show("Stop asks first");
+        s.tap("Stop");
+        s.confirmDialog().refresh().show("stopped and locked");
+        assertTrue(engine.last().closed);
+        browser("agent", "browser_open", "{\"url\":\"https://shop.example/\"}", "profile_locked");
+        s.tap("Clear");
+        s.confirmDialog().refresh().show("cleared");
+        assertEquals("[managed-1]", engine.deleted.toString());
+
+        browser("agent", "browser_open", "{\"url\":\"https://shop.example/\"}", "");
+        browser("agent", "browser_invite", "{\"task_id\":\"" + task + "\",\"page\":\"p1\"}", "");
+        s.note("the agent asks for the owner").refresh().show("waiting for the owner");
+        browser("", "browser_owner_begin", "{\"session\":\"viewer\"}", "");
+        s.note("the owner takes over").refresh().show("the owner has control");
+        browser("", "browser_owner_disconnect", "{\"session\":\"viewer\"}", "");
+        s.note("the owner's viewer is gone").refresh().show("nobody has control");
+        s.tap("Let agents use the browser").refresh().show("switched off, which ends it all");
+        assertTrue(engine.last().closed);
+        assertFalse(TakeControl.blocked(TestApp.app()));
+        Golden.check("screen-settings-browser", log.text());
+    }
+
+    private static String task;
+
+    /** One call as tsfunnel makes it; {@code code} is what it is refused with, or empty. */
+    private static void browser(String client, String action, String params, String code) throws Exception {
+        JSONObject p = new JSONObject(params);
+        if (!client.isEmpty()) p.put("_caller_id", client);
+        JSONObject answer = new RpcDispatcher(TestApp.service())
+                .dispatch(action, p, android.os.SystemClock.uptimeMillis() + 5_000, "", 0);
+        assertEquals(answer.toString(), code, answer.optString("error_code"));
+        JSONObject about = answer.optJSONObject("task");
+        if (about != null) task = about.getString("task_id");
+    }
+
+    @Test
+    @Config(sdk = 28)
+    public void android9HasNoManagedBrowser() {
+        BrowserRpc.replace(null);
+        Screen s = Screen.launch(new Transcript());
+        s.tap("Settings").refresh();
+        assertFalse(s.canTap("Let agents use the browser"));
+        String shown = ScreenDump.of(s.activity);
+        assertTrue(shown, shown.contains("Requires Android 10+"));
+        assertFalse(shown, shown.contains("Cookies and site data") || shown.contains("The browser engine did not start"));
+    }
+
+    /** The engine's licenses come with the app, whole, and can be read in it. */
+    @Test
+    public void licenses() throws Exception {
+        Transcript log = new Transcript();
+        Screen s = Screen.launch(log);
+        s.tap("Settings");
+        String[][] texts = {{"LGPL-3.0-or-later", "libcef.so"}, {"GNU LESSER GENERAL PUBLIC LICENSE", "Version 3, 29 June 2007"},
+                {"GNU GENERAL PUBLIC LICENSE", "END OF TERMS AND CONDITIONS"},
+                {"License notice for The Chromium Project", "License notice for ffmpeg"}};
+        for (int i = 0; i < texts.length; i++) {
+            s.tap("View");
+            pick(log, s, i, "a license");
+            s.then("it is read");
+            StringBuilder all = new StringBuilder();
+            android.widget.ListAdapter rows = findList(log.dialog().getWindow().getDecorView()).getAdapter();
+            for (int r = 0; r < rows.getCount(); r++) all.append(rows.getItem(r)).append('\n');
+            for (String text : texts[i]) assertTrue(text, all.toString().toLowerCase().contains(text.toLowerCase()));
+            log.dialog().dismiss();
+        }
+    }
+
+    private static android.widget.ListView findList(android.view.View v) {
+        if (v instanceof android.widget.ListView) return (android.widget.ListView) v;
+        if (!(v instanceof android.view.ViewGroup)) return null;
+        android.view.ViewGroup g = (android.view.ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            android.widget.ListView found = findList(g.getChildAt(i));
+            if (found != null) return found;
+        }
+        return null;
     }
 
     private static final String DAILY = "{\"name\":\"daily-total\",\"description\":\"Reads the card total\","

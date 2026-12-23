@@ -28,6 +28,10 @@ import org.json.JSONObject;
  * <p>An element is known by Chromium's id of its node and by the role and name
  * it had when it was seen. Both have to be the same when it is used: pages
  * reuse a node for something else.
+ *
+ * <p>What is typed into a page is not told, and what a field for a password, a
+ * code or a card holds is neither read nor shown, wherever the page repeats it.
+ * {@link #SECRET} is the one rule for which fields those are.
  */
 final class PageDriver {
     interface Cdp {
@@ -58,6 +62,8 @@ final class PageDriver {
     private static final int MAX_DEPTH = 3;
     private static final int MAX_NAME = 300;
     private static final int MAX_LINE = 1000;
+    /** A shorter text that a secret contains, or the other way round, is mere chance. */
+    private static final int MIN_SECRET = 4;
     /** What a page may take to describe, in characters. */
     private static final int MAX_JSON = 40_000_000;
     private static final long SETTLE_MS = 1000;
@@ -70,6 +76,9 @@ final class PageDriver {
             "menuitemradio", "option", "tab", "treeitem", "listbox", "date", "datetime", "time", "color");
     /** What says something about the page by its name alone. */
     private static final Set<String> NAMED = Set.of("heading", "image", "dialog", "alertdialog", "progressbar", "meter");
+    /** Fields that are never named after what they hold, unlike a heading somebody can edit. */
+    private static final Set<String> FIELDS = Set.of("textbox", "searchbox", "combobox", "spinbutton", "listbox",
+            "slider", "date", "datetime", "time", "color");
     /** Chromium's own role names that mean one of the above. */
     private static final Map<String, String> ROLES = Map.of("StaticText", "text", "img", "image",
             "DisclosureTriangle", "button", "DisclosureTriangleGrouped", "button", "PopUpButton", "combobox",
@@ -120,6 +129,30 @@ final class PageDriver {
         } finally {
             release(op);
         }
+    }
+
+    /**
+     * Whether the page asks for a password, a code or card details right now, in
+     * view or a scroll away. Pictures of such a page are for the owner only.
+     */
+    boolean asksForSecret(Op op) throws BrowserException {
+        for (String frame : frames(op)) {
+            JSONObject answer = call("Runtime.evaluate", params("expression", ASKS,
+                    "contextId", world(frame, op), "returnByValue", true), false, op);
+            if (value(answer).optBoolean("asks")) return true;
+        }
+        return false;
+    }
+
+    /** Returns once the document has drawn something, or a while after it should have. */
+    void shown(Op op) throws BrowserException {
+        cdp.call("Runtime.evaluate", SHOWN, false, op);
+    }
+
+    /** Returns once the page has worked off the input it got before. */
+    void settle(Op op) throws BrowserException {
+        call("Runtime.evaluate", params("expression", SETTLED, "contextId", world(mainFrame(op), op),
+                "awaitPromise", true), false, op);
     }
 
     /** Whether the page has been laid out for a viewport of this size. */
@@ -216,11 +249,19 @@ final class PageDriver {
         String rawName = "";
         boolean ignored;
         boolean editable;
+        /** What it holds, when somebody can type into it. */
+        String held = "";
+        /** A text that repeats what a secret field holds. */
+        boolean secret;
         int dom;
         List<String> childIds = new ArrayList<>(4);
         final List<Ax> children = new ArrayList<>(4);
         private int shown = -1;
         private int holdsField = -1;
+    }
+
+    /** One frame's nodes, and what its secret fields hold. */
+    private record Tree(Ax root, List<String> secrets) {
     }
 
     /** Puts together what the viewport shows, in reading order, frames included. */
@@ -252,14 +293,14 @@ final class PageDriver {
                 truncated = true;
                 return;
             }
-            Ax root = tree(layout.frame, op);
-            if (root == null) {
+            Tree tree = tree(layout.frame, op);
+            if (tree == null) {
                 if (depth == 0) throw changed();
                 return;
             }
-            Page page = new Page(layout, window, left, top);
+            Page page = new Page(layout, window, left, top, tree);
             endLine();
-            walk(root, null, "", false, page, layout.frame, depth);
+            walk(tree.root, null, "", false, page, layout.frame, depth);
             endLine();
         }
 
@@ -290,7 +331,7 @@ final class PageDriver {
                     if (page.shows(n)) {
                         // What was typed is never told, so nothing in a field is either.
                         String role = n.editable && !INTERACTIVE.contains(n.role) ? "textbox" : n.role;
-                        String name = clip(name(n), MAX_NAME);
+                        String name = clip(name(n, page.tree), MAX_NAME);
                         if (acts || !name.isEmpty() && !said.contains(name)) {
                             add(role, name, acts ? new Element(frame, n.dom, n.dom, n.rawRole, n.rawName) : null);
                         }
@@ -306,7 +347,7 @@ final class PageDriver {
 
         private void text(Ax n, Ax parent, String said, boolean inside, Page page, String frame) {
             String text = n.rawName;
-            if (text.isBlank() || !page.shows(n)) return;
+            if (n.secret || text.isBlank() || !page.shows(n) || tells(text, page.tree)) return;
             if (!said.isEmpty() && said.contains(clip(text, MAX_NAME))) return;
             double[] box = page.box(n.dom);
             if (!inside && page.pointer(n.dom) && page.parents.containsKey(n.dom)) {
@@ -499,13 +540,15 @@ final class PageDriver {
     /** What of one document is in view, and where, in the pixels of the whole page's viewport. */
     private static final class Page {
         final double[] window;
+        final Tree tree;
         final Map<Integer, Integer> parents = new HashMap<>();
         final Map<Integer, Integer> children = new HashMap<>();
         private final Map<Integer, double[]> boxes = new HashMap<>();
         private final Set<Integer> pointers = new HashSet<>();
 
-        Page(Layout layout, double[] window, double left, double top) throws BrowserException {
+        Page(Layout layout, double[] window, double left, double top, Tree tree) throws BrowserException {
             this.window = window;
+            this.tree = tree;
             int boxCount = layout.nodes.length;
             if (layout.above.length != layout.ids.length || layout.bounds.length != boxCount
                     || layout.cursors.length != boxCount || layout.owners.length != layout.shown.length) {
@@ -552,7 +595,7 @@ final class PageDriver {
     }
 
     /** The accessibility tree of one frame, or null when the frame is gone. */
-    private Ax tree(String frame, Op op) throws BrowserException {
+    private Tree tree(String frame, Op op) throws BrowserException {
         String json = cdp.call("Accessibility.getFullAXTree", params("frameId", frame).toString(), false, op);
         if (json == null) return null;
         if (json.length() > MAX_JSON) throw tooLarge();
@@ -576,7 +619,48 @@ final class PageDriver {
             }
             ax.childIds = List.of();
         }
-        return root;
+        return root == null ? null : new Tree(root, conceal(byId.values(), frame, op));
+    }
+
+    /** Marks what repeats a secret, and returns what the secret fields hold, for the names that contain it. */
+    private List<String> conceal(Iterable<Ax> nodes, String frame, Op op) throws BrowserException {
+        Set<Integer> fields = new HashSet<>();
+        Set<Integer> texts = new HashSet<>();
+        for (JSONObject node : describe(call("Runtime.evaluate", params("expression", SECRETS,
+                "contextId", world(frame, op), "objectGroup", GROUP), false, op), op)) {
+            (node.optInt("nodeType") == 3 ? texts : fields).add(node.optInt("backendNodeId"));
+        }
+        List<String> held = new ArrayList<>();
+        if (fields.isEmpty()) return held;
+        for (Ax ax : nodes) {
+            ax.secret = texts.contains(ax.dom);
+            String value = fields.contains(ax.dom) ? bare(ax.held) : "";
+            if (value.length() >= MIN_SECRET) held.add(value);
+        }
+        return held;
+    }
+
+    /** The nodes in a list that a helper function returned, as the protocol describes them. */
+    private List<JSONObject> describe(JSONObject answer, Op op) throws BrowserException {
+        List<JSONObject> out = new ArrayList<>();
+        String id = result(answer).optString("objectId");
+        if (id.isEmpty()) return out;
+        JSONArray entries = need(call("Runtime.getProperties",
+                params("objectId", id, "ownProperties", true), false, op)).optJSONArray("result");
+        for (int i = 0; entries != null && i < entries.length(); i++) {
+            JSONObject entry = entries.optJSONObject(i);
+            JSONObject value = entry == null ? null : entry.optJSONObject("value");
+            if (value == null || !"node".equals(value.optString("subtype"))) continue;
+            JSONObject about = call("DOM.describeNode", params("objectId", value.optString("objectId")), false, op);
+            JSONObject node = about == null ? null : about.optJSONObject("node");
+            if (node == null) throw changed();
+            try {
+                out.add(node.put("objectId", value.optString("objectId")));
+            } catch (JSONException e) {
+                throw changed();
+            }
+        }
+        return out;
     }
 
     private static Ax ax(JsonReader in) throws JSONException {
@@ -590,6 +674,7 @@ final class PageDriver {
                 case "backendDOMNodeId" -> ax.dom = in.nextInt();
                 case "role" -> ax.rawRole = value(in);
                 case "name" -> ax.rawName = value(in);
+                case "value" -> ax.held = value(in);
                 case "childIds" -> {
                     for (in.beginArray(); in.more(); ) ax.childIds.add(in.nextString());
                 }
@@ -628,16 +713,36 @@ final class PageDriver {
      * What an element is called. Chromium puts the value of a field into the
      * name of what surrounds it, so such a name is made again without it.
      */
-    private static String name(Ax n) {
-        if (n.editable || !holdsField(n)) return n.rawName;
-        StringBuilder text = new StringBuilder();
-        plainText(n, text);
-        return text.toString();
+    private static String name(Ax n, Tree tree) {
+        String name = n.rawName;
+        if (n.editable) {
+            if (!FIELDS.contains(n.role)) return "";
+        } else if (holdsField(n)) {
+            StringBuilder text = new StringBuilder();
+            plainText(n, text);
+            name = text.toString();
+        }
+        return tells(name, tree) ? "" : name;
+    }
+
+    /** Whether a text gives away what a secret field holds. A name may refer to the field from anywhere. */
+    private static boolean tells(String text, Tree tree) {
+        if (tree.secrets.isEmpty()) return false;
+        String bare = bare(text);
+        for (String secret : tree.secrets) if (bare.contains(secret)) return true;
+        return false;
+    }
+
+    /** Without the spaces and dashes that a page puts into a card number. */
+    private static String bare(String text) {
+        StringBuilder out = new StringBuilder(text.length());
+        text.codePoints().filter(Character::isLetterOrDigit).forEach(out::appendCodePoint);
+        return out.toString();
     }
 
     private static boolean holdsField(Ax n) {
         if (n.holdsField < 0) {
-            boolean holds = n.editable;
+            boolean holds = n.editable || n.secret;
             for (int i = 0; !holds && i < n.children.size(); i++) holds = holdsField(n.children.get(i));
             n.holdsField = holds ? 1 : 0;
         }
@@ -645,7 +750,7 @@ final class PageDriver {
     }
 
     private static void plainText(Ax n, StringBuilder text) {
-        if (n.editable || text.length() > MAX_LINE) return;
+        if (n.editable || n.secret || text.length() > MAX_LINE) return;
         if (n.role.equals("text")) text.append(n.rawName).append(' ');
         else for (Ax child : n.children) plainText(child, text);
     }
@@ -654,48 +759,47 @@ final class PageDriver {
 
     private void findNamed(String frame, String role, String name, int limit, List<Node> found, Op op)
             throws BrowserException {
-        Ax root = tree(frame, op);
-        if (root != null) collect(root, frame, role, tidy(name, MAX_NAME), limit, found, op);
+        Tree tree = tree(frame, op);
+        if (tree != null) collect(tree.root, tree, frame, role, tidy(name, MAX_NAME), limit, found, op);
     }
 
-    private void collect(Ax n, String frame, String role, String name, int limit, List<Node> found, Op op)
+    private void collect(Ax n, Tree tree, String frame, String role, String name, int limit, List<Node> found, Op op)
             throws BrowserException {
         if (found.size() >= limit) return;
         if (!n.ignored) {
             String is = n.editable && !INTERACTIVE.contains(n.role) ? "textbox" : n.role;
-            if (is.equals(role) && n.dom != 0 && tidy(name(n), MAX_NAME).equals(name)
+            if (is.equals(role) && n.dom != 0 && tidy(name(n, tree), MAX_NAME).equals(name)
                     && (is.equals("option") || !quads(params("backendNodeId", n.dom), op).isEmpty())) {
                 found.add(new Node(is, name, new Element(frame, n.dom, n.dom, n.rawRole, n.rawName)));
             }
             if (n.editable) return;
         }
-        for (Ax child : n.children) collect(child, frame, role, name, limit, found, op);
+        for (Ax child : n.children) collect(child, tree, frame, role, name, limit, found, op);
     }
 
     private void findCss(String frame, String css, int limit, List<Node> found, Op op) throws BrowserException {
         JSONObject answer = call("Runtime.evaluate", params(
                 "expression", "(" + FIND + ")(" + JSONObject.quote(css) + "," + (limit - found.size()) + ")",
                 "contextId", world(frame, op), "objectGroup", GROUP), false, op);
-        JSONObject list = result(need(answer));
-        String id = list.optString("objectId");
-        if (id.isEmpty()) throw BrowserException.notSent("invalid_args", "The CSS selector is not valid.");
-        JSONArray entries = need(call("Runtime.getProperties",
-                params("objectId", id, "ownProperties", true), false, op)).optJSONArray("result");
-        for (int i = 0; entries != null && i < entries.length(); i++) {
-            JSONObject entry = entries.optJSONObject(i);
-            JSONObject value = entry == null ? null : entry.optJSONObject("value");
-            if (value == null || !"node".equals(value.optString("subtype"))) continue;
-            JSONObject about = call("DOM.describeNode", params("objectId", value.optString("objectId")), false, op);
-            JSONObject dom = about == null ? null : about.optJSONObject("node");
-            Ax ax = dom == null ? null : partial(dom.optInt("backendNodeId"), op);
+        if (result(answer).optString("objectId").isEmpty()) {
+            throw BrowserException.notSent("invalid_args", "The CSS selector is not valid.");
+        }
+        for (JSONObject dom : describe(answer, op)) {
+            Ax ax = partial(dom.optInt("backendNodeId"), op);
             if (ax == null) throw changed();
             ax.dom = dom.optInt("backendNodeId");
             String role = ax.ignored || ax.role.isEmpty() || ax.role.equals("none") ? "generic"
                     : ax.editable && !INTERACTIVE.contains(ax.role) ? "textbox" : ax.role;
-            // A partial tree does not say whether a field is inside, so only what
-            // cannot hold one is named.
-            String name = INTERACTIVE.contains(role) || role.equals("image") ? tidy(ax.rawName, MAX_NAME) : "";
-            found.add(new Node(role, name, new Element(frame, ax.dom, ax.dom, ax.rawRole, ax.rawName)));
+            // A partial tree does not say what is around the element or inside it, so the page is asked.
+            JSONObject about = value(run(dom.optString("objectId"), ABOUT, false, op, ax.rawName));
+            String name = "";
+            boolean named = INTERACTIVE.contains(role) || NAMED.contains(role);
+            boolean typed = about.optBoolean("inside") || ax.editable && !FIELDS.contains(ax.role);
+            if (named && !typed) {
+                if (!ax.editable && about.optBoolean("holds")) name = about.optString("text");
+                else if (!about.optBoolean("tells")) name = ax.rawName;
+            }
+            found.add(new Node(role, tidy(name, MAX_NAME), new Element(frame, ax.dom, ax.dom, ax.rawRole, ax.rawName)));
         }
     }
 
@@ -997,7 +1101,8 @@ final class PageDriver {
                 message = "The field does not take this value. Dates look like 2026-12-31, times like 23:59.";
                 break;
             case "sensitive_field":
-                message = "Passwords, codes and card details are not read out.";
+                message = "Passwords, codes and card details are not read out. "
+                        + "Call request_control if the owner has to do this part.";
                 break;
             case "use_type":
                 return BrowserException.notSent("unsupported", "Pick an option of this list with type and its text.");
@@ -1014,6 +1119,178 @@ final class PageDriver {
             const e = this.nodeType === 1 ? this : this.parentElement;
             const off = e => e.matches(':disabled') || !!e.closest('[aria-disabled="true"]');
             """;
+
+    /**
+     * Which fields are for a password, a code or a card, and which text on the
+     * page repeats what one of them holds. By what a field is and by what the
+     * page calls it, in the languages DroidPod speaks and a few more: names are
+     * taken apart where the case changes and where digits begin.
+     */
+    private static final String SECRET = """
+            const native = n => /^(input|textarea|select)$/.test(n.localName);
+            const up = n => n.assignedSlot || n.parentElement || n.getRootNode().host || null;
+            const typed = n => native(n) || n.isContentEditable
+                || /^(textbox|searchbox|combobox|spinbutton)$/.test(n.getAttribute('role') || '');
+            const words = s => s.normalize('NFKC').replace(/([a-z\\d])([A-Z])/g, '$1 $2')
+                .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').replace(/([A-Za-z])(\\d)/g, '$1 $2')
+                .replace(/(\\d)([A-Za-z])/g, '$1 $2').replace(/[^\\p{L}\\p{N}]+/gu, ' ').toLowerCase();
+            const ASKED = new RegExp([
+                /pass ?(word|wd|code|phrase)|\\b(pwd|pswd|pin|cvn|csc|ssn|mfa|2 ?fa)\\b|\\bt?otp|otp\\b|cvv|cvc/,
+                /one ?time|social ?security|(seed|recovery|secret) ?(phrase|key)|private ?key/,
+                /(verif\\w*|security|auth\\w*|access|sms|log ?in|sign ?in|recovery|backup) ?(code|pin)\\b/,
+                /card ?(num|no\\b|nr\\b|exp|cv|sec|pin|verif)|\\bcc ?(n\\b|num|no\\b|nr\\b|exp|cv|sec)|(credit|debit) ?card/,
+                /\\bexp ?(date|month|year|mm|yy|m|y)\\b|expir\\w* ?(month|year|mm|yy)\\b|\\bmm ?yy\\b/,
+                /비밀 ?번호|패스워드|인증 ?(번호|코드)|보안 ?(번호|코드)|핀 ?번호|일회용|카드 ?번호|유효 ?기간|주민(등록)? ?번호/,
+                /密码|密碼|口令|(验证|驗證|校验|校驗|动态|動態|安全)(码|碼)|卡号|卡號|有效期|身份证|身分證/,
+                /contrase[ñn]a|c[óo]digo de (verificaci[óo]n|seguridad|acceso|un solo uso)|(n[úu]mero|vencimiento) de (la )?tarjeta/,
+                /passwort|mot de passe|\\bsenha\\b|пароль|パスワード|暗証番号|認証(コード|番号)|カード番号/
+            ].map(r => r.source).join('|'));
+            const plain = (n, skip) => {
+              let text = '';
+              const all = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+              for (let t; text.length < 1000 && (t = all.nextNode());) {
+                const p = t.parentElement;
+                if (p && !p.isContentEditable && !p.closest('select,textarea,script,style') && !(skip && skip(t))) {
+                  text += t.data + ' ';
+                }
+              }
+              return text;
+            };
+            const told = n => {
+              const root = n.getRootNode();
+              const by = (n.getAttribute('aria-labelledby') || '').split(/\\s+/)
+                  .map(id => id && root.getElementById && root.getElementById(id)).filter(Boolean);
+              const said = [...['aria-label', 'placeholder', 'aria-placeholder', 'data-placeholder', 'title']
+                  .map(a => n.getAttribute(a)), ...by.map(l => l.getAttribute('aria-label') || plain(l)),
+                  ...[...(n.labels || [])].map(l => plain(l))].filter(s => s && s.trim());
+              if (said.length || !native(n) && (!n.isContentEditable || n.parentElement?.isContentEditable)) return said;
+              // Nothing says what it is for but the text before it.
+              for (let p = n, i = 0; p && i < 3; p = p.parentElement, i++) {
+                const before = p.previousElementSibling ? plain(p.previousElementSibling).trim() : '';
+                if (before) return before.length <= 80 ? [before] : [];
+              }
+              return [];
+            };
+            // A code that has a box for each of its characters.
+            const boxed = n => {
+              for (let p = n.localName === 'input' && n.maxLength === 1 ? n : null, i = 0; p && i < 4; p = p.parentElement, i++) {
+                const boxes = p.querySelectorAll('input[maxlength="1"]').length;
+                if (boxes >= 4) return boxes <= 10;
+              }
+              return false;
+            };
+            const secret = n => {
+              if (!typed(n)) return false;
+              if (n.localName === 'input') {
+                if (/^(checkbox|radio|button|submit|reset|image|range|color|file)$/.test(n.type)) return false;
+                if (n.type === 'password') return true;
+              }
+              const auto = n.getAttribute('autocomplete') || '';
+              if (/(^|\\s)(current-password|new-password|one-time-code|cc-\\S+)(\\s|$)/i.test(auto)) return true;
+              const hides = getComputedStyle(n).webkitTextSecurity;
+              if (hides && hides !== 'none' || boxed(n)) return true;
+              const names = words([n.id, n.getAttribute('name') || ''].join(' '));
+              return ASKED.test(names) || /\\b(pw|pass)\\b/.test(names) || ASKED.test(words(told(n).join(' ')));
+            };
+            const all = css => {
+              const out = [];
+              const roots = [document];
+              for (let i = 0; i < roots.length && i < 500; i++) {
+                out.push(...roots[i].querySelectorAll(css));
+                for (const n of roots[i].querySelectorAll('*')) if (n.shadowRoot) roots.push(n.shadowRoot);
+              }
+              return out;
+            };
+            const secrets = () => all('input,textarea,select,[contenteditable],[role=textbox],[role=searchbox],'
+                + '[role=combobox],[role=spinbutton]').filter(secret);
+            const bare = s => s.replace(/[^\\p{L}\\p{N}]+/gu, '');
+            const inside = (a, b) => (a.left + a.right) / 2 >= b.left - 2 && (a.left + a.right) / 2 <= b.right + 2
+                && (a.top + a.bottom) / 2 >= b.top - 2 && (a.top + a.bottom) / 2 <= b.bottom + 2;
+            const range = document.createRange();
+            // A page may draw what is typed itself, on top of the field or elsewhere.
+            const teller = fields => {
+              const held = fields.map(n => ({box: n.getBoundingClientRect(),
+                  value: bare(native(n) ? String(n.value) : n.textContent)})).filter(h => h.value);
+              const tells = (text, node) => {
+                const t = held.length ? bare(text) : '';
+                if (!t) return false;
+                let box;
+                return held.some(h => h.value.length >= 4 && t.includes(h.value)
+                    || h.value.includes(t) && (t.length >= 4
+                        || node && inside(box ||= (range.selectNodeContents(node), range.getBoundingClientRect()), h.box)));
+              };
+              return tells;
+            };
+            const visible = (n, size) => n.checkVisibility({visibilityProperty: true})
+                && [...n.getClientRects()].some(r => r.width >= size && r.height >= size);
+            """;
+
+    /** Secret fields of the document and the texts that repeat what they hold, or null when there are no such fields. */
+    private static final String SECRETS = "(() => {" + SECRET + """
+            const fields = secrets();
+            if (!fields.length) return null;
+            const tells = teller(fields);
+            const out = fields.slice(0, 100);
+            for (const n of all('*')) {
+              if (n.isContentEditable || native(n) || out.length >= 400) continue;
+              for (const t of n.childNodes) if (t.nodeType === 3 && tells(t.data, t)) out.push(t);
+            }
+            return out;
+            })()""";
+
+    /**
+     * Whether a person is asked for a secret here. A frame of another site
+     * cannot be looked into, so it goes by what the page calls it.
+     */
+    private static final String ASKS = "(() => {" + SECRET + """
+            const about = f => {
+              let from = '';
+              try { from = new URL(f.src).hostname + ' ' + new URL(f.src).pathname; } catch (e) {}
+              const name = words([f.title, f.name, f.id, f.getAttribute('aria-label') || ''].join(' '));
+              return ASKED.test(name) || /\\b(card|payment|checkout)\\b/.test(name) || ASKED.test(words(from))
+                  || /\\b(stripe|braintree|adyen|payment|checkout|3 ?ds)\\b/.test(words(from));
+            };
+            return {asks: secrets().some(n => visible(n, 1))
+                || all('iframe,frame').some(f => !f.contentDocument && visible(f, 10) && about(f))};
+            })()""";
+
+    /**
+     * What a found element may be called: whether it is typed text itself,
+     * whether it holds some, so that only {@code text} may name it, and whether
+     * its name repeats a secret.
+     */
+    private static final String ABOUT = "function(name) {" + SELF + SECRET + """
+            if (!e || !e.isConnected) return {inside: true};
+            const tells = teller(secrets());
+            let within = false;
+            for (let n = up(e); n && !within; n = up(n)) within = n.isContentEditable || typed(n) && !native(n);
+            const fields = 'input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=image],'
+                + '[type=hidden]),textarea,select,[contenteditable],[role=textbox],[role=searchbox],[role=combobox],[role=spinbutton]';
+            let repeats = false;
+            const text = plain(e, t => tells(t.data, t) && (repeats = true));
+            return {inside: within, holds: repeats || !!e.querySelector(fields), tells: tells(name),
+                text: tells(text) ? '' : text};
+            }""";
+
+    /** Two turns of the page after its input was handed to it; a page that is not drawn has no frames to wait for. */
+    private static final String SETTLED = """
+            new Promise(done => {
+              requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)));
+              setTimeout(done, 300);
+            })""";
+
+    /**
+     * For {@code Runtime.evaluate}: answers once the document has drawn
+     * something, or after a while without. Until then the engine still shows the
+     * one before.
+     */
+    static final String SHOWN = params("awaitPromise", true, "expression", """
+            new Promise(done => {
+              const began = Date.now();
+              const look = () => performance.getEntriesByType('paint').length || Date.now() - began > 1000
+                  ? requestAnimationFrame(() => setTimeout(done)) : setTimeout(look, 30);
+              look();
+            })""").toString();
 
     private static final String CLICKABLE = "function() {" + SELF + """
             if (!e || !e.isConnected) return {refused: 'stale_ref'};
@@ -1128,30 +1405,22 @@ final class PageDriver {
             return {written: now === text || now !== e.droidpodHeld};
             }""";
 
-    private static final String READ = "function() {" + SELF + """
+    private static final String READ = "function() {" + SELF + SECRET + """
             if (!e || !e.isConnected) return {refused: 'stale_ref'};
-            const secret = f => {
-              if (f.type === 'password') return true;
-              const auto = (f.getAttribute('autocomplete') || '').toLowerCase();
-              if (/(^|\\s)(current-password|new-password|one-time-code|cc-\\S+)(\\s|$)/.test(auto)) return true;
-              const style = getComputedStyle(f).webkitTextSecurity;
-              if (style && style !== 'none') return true;
-              const labels = [...(f.labels || [])].map(l => l.textContent);
-              const about = [f.id, f.name, f.placeholder, f.getAttribute('aria-label'), f.title, ...labels]
-                  .filter(Boolean).join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
-              return new RegExp('pass ?(word|wd|code|phrase)|\\\\b(pwd|passwd|otp|pin|cvv2?|cvc2?|ssn)\\\\b'
-                  + '|one ?time|(verification|security|auth\\\\w*) ?code|card ?(number|no)\\\\b'
-                  + '|비밀 ?번호|패스워드|인증 ?(번호|코드)|보안 ?코드|카드 ?번호|주민(등록)? ?번호'
-                  + '|密码|密碼|验证码|驗證碼|卡号|contraseña|código de (verificación|seguridad)', 'i').test(about);
-            };
-            if (/^(input|textarea|select)$/.test(e.localName)) {
-              if (e.type === 'file') return {refused: 'file'};
-              if (secret(e)) return {refused: 'sensitive_field'};
-              if (e.localName === 'select') return {value: [...e.selectedOptions].map(o => o.label).join('\\n')};
-              if (e.type === 'checkbox' || e.type === 'radio') return {value: String(e.checked)};
-              return {value: e.value};
-            }
-            return {value: e.innerText ?? e.textContent ?? ''};
+            if (e.localName === 'input' && e.type === 'file') return {refused: 'file'};
+            const no = {refused: 'sensitive_field'};
+            for (let n = e; n; n = up(n)) if (secret(n)) return no;
+            if (e.localName === 'select') return {value: [...e.selectedOptions].map(o => o.label).join('\\n')};
+            if (e.localName === 'input' && /^(checkbox|radio)$/.test(e.type)) return {value: String(e.checked)};
+            if (native(e)) return {value: e.value};
+            const fields = secrets();
+            if (fields.some(f => f.isContentEditable && f.textContent.trim() && e.contains(f))) return no;
+            const text = e.innerText ?? e.textContent ?? '';
+            const tells = teller(fields);
+            let repeats = tells(text);
+            const inner = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+            for (let t; !repeats && fields.length && (t = inner.nextNode());) repeats = tells(t.data, t);
+            return repeats ? no : {value: text};
             }""";
 
     private static final String SCROLL = """

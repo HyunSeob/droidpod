@@ -598,4 +598,36 @@
     <string name="diag_ts_online">Tailscale online</string>
     <string name="diag_control_bound">Local control listening</string>
     <string name="diag_control_bind_failed">Could not listen on local control port</string>
+
+    <!-- Managed Browser -->
+    <string name="settings_browser_title">Managed Browser</string>
+    <string name="settings_browser_desc">A browser inside DroidPod that agents use while the phone\'s screen stays off. When a page asks for a password or a code, you can take over from your own browser and hand it back.</string>
+    <string name="browser_enabled_title">Let agents use the browser</string>
+    <string name="browser_enabled_desc">Switching it off closes every tab at once. It can only be switched on again here.</string>
+    <string name="browser_requires_android_10">Requires Android 10+</string>
+    <string name="browser_status_label">Status</string>
+    <string name="browser_status_off">Off. Agents cannot open pages.</string>
+    <string name="browser_status_failed">The browser engine did not start. Restart DroidPod.</string>
+    <string name="browser_status_idle">Not in use</string>
+    <string name="browser_status_kept">Not in use. It keeps the sign-ins of the agent it belongs to.</string>
+    <string name="browser_status_locked">Locked. Agents cannot use it until you allow it again or clear its data.</string>
+    <string name="browser_status_agent">An agent is using it</string>
+    <string name="browser_status_waiting">An agent waits for you to take over</string>
+    <string name="browser_status_owner">You have control. Agents are kept out of the phone too.</string>
+    <string name="browser_status_disconnected">Your viewer is disconnected. Agents are kept out of the phone until you come back or stop the browser.</string>
+    <string name="browser_status_owner_tabs">The agent is done. Tabs you opened are still open.</string>
+    <string name="action_stop_browser">Stop</string>
+    <string name="browser_data_title">Cookies and site data</string>
+    <string name="browser_data_desc">What sites have stored, sign-ins included. Clearing it stops the browser first.</string>
+    <string name="dialog_browser_stop_title">Stop the browser?</string>
+    <string name="dialog_browser_stop_message">All its tabs close, the ones you opened too. Agents cannot use the browser until you allow it again or clear its data.</string>
+    <string name="dialog_browser_clear_title">Clear the browser\'s data?</string>
+    <string name="dialog_browser_clear_message">All its tabs close, and its cookies and site data are deleted. Agents then have to sign in to sites again.</string>
+    <string name="toast_browser_stopped">The browser was stopped.</string>
+    <string name="toast_browser_cleared">The browser\'s cookies and site data were deleted.</string>
+    <string name="toast_browser_failed">Could not finish this. Try again.</string>
+    <string name="licenses_title">Open-source licenses</string>
+    <string name="licenses_desc">The browser runs on Cefrium (LGPL-3.0-or-later), which includes CEF and Chromium (BSD-3-Clause).</string>
+    <string name="activity_tool_help">Looked up how to use the tools</string>
+    <string name="activity_tool_request_control">Asked you to take control</string>
 </resources>

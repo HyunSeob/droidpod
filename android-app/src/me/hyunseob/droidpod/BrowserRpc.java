@@ -8,12 +8,15 @@ import android.util.Base64;
 import android.util.Log;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import me.hyunseob.droidpod.browser.BrowserException;
 import me.hyunseob.droidpod.browser.BrowserSessionManager;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.Call;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.OwnerFrame;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.OwnerStatus;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.PageView;
+import me.hyunseob.droidpod.browser.BrowserSessionManager.Prepared;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.Receipt;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.Saved;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.SeenNode;
@@ -47,8 +50,16 @@ final class BrowserRpc {
     private static final int WAIT_MS = 10_000;
     private static final int WAIT_MAX_MS = 30_000;
     private static final int FRAME_WAIT_MS = 10_000;
+    private static final int UNDO_MS = 1_000;
     /** The engine lives as long as the process, and what it has open with it. */
     private static BrowserRpc shared;
+    /**
+     * Held while the browser changes hands. Who has it is known in two places,
+     * the manager and the phone's block, and only one change at a time may touch
+     * them. Taken before {@link TakeControl}'s gate, never the other way round,
+     * and never by what must not wait: a pause and a revocation.
+     */
+    private static final ReentrantLock transitions = new ReentrantLock(true);
 
     private final Context ctx;
     private final BrowserSessionManager manager;
@@ -65,6 +76,11 @@ final class BrowserRpc {
             @Override
             public boolean paused() {
                 return Prefs.isPaused(app);
+            }
+
+            @Override
+            public boolean disabled() {
+                return !Prefs.browserEnabled(app);
             }
 
             @Override
@@ -134,9 +150,33 @@ final class BrowserRpc {
         if (rpc != null) rpc.manager.stopped();
     }
 
-    /** One client, or all of them (null), lost access. The profile stays closed to every other. */
-    static void revoked(Context ctx, String client) {
-        get(ctx).manager.revoked(client);
+    /**
+     * One client, or all of them (null), lost access. The profile stays closed
+     * to every other. Fails with {@code storage_error} when that could not be
+     * written; the client is out all the same, and calling again tries once more.
+     */
+    static void revoked(Context ctx, String client) throws BridgeException {
+        try {
+            get(ctx).manager.revoked(client);
+        } catch (BrowserException e) {
+            throw failed(e);
+        }
+    }
+
+    // ---- On the phone itself ---------------------------------------------------------------------
+    // The owner's switch and buttons, called by the app's own screens and never
+    // over the local link. All but glance() block, off the main thread.
+
+    /**
+     * What the phone's own screen shows of the browser: never an address, a page
+     * or a client. {@code reason} is empty where the browser can be used.
+     */
+    record Glance(String reason, State state, boolean locked, boolean used) {
+    }
+
+    static Glance glance(Context ctx) {
+        OwnerStatus now = get(ctx).manager.ownerStatus();
+        return new Glance(now.reason(), get(ctx).shown(now.state()), now.locked(), now.used());
     }
 
     /**
@@ -145,13 +185,78 @@ final class BrowserRpc {
      * browser's profile.
      */
     static void endHold(Context ctx, long deadline) throws BridgeException {
-        if (!TakeControl.browserHeld(ctx)) return;
+        if (TakeControl.browserHeld(ctx)) endAll(ctx, deadline);
+    }
+
+    /** Ends whatever the browser is doing, for an agent or the owner. Its profile stays closed to agents. */
+    static void endAll(Context ctx, long deadline) throws BridgeException {
+        BrowserRpc rpc = get(ctx);
+        rpc.manager.interruptAgent();
         try {
-            get(ctx).manager.ownerEnd("", false);
+            transition(deadline, () -> rpc.endHere(deadline));
         } catch (BrowserException e) {
-            throw BridgeException.failed(e.code, e.getMessage());
+            throw failed(e);
         }
-        TakeControl.releaseBrowser(ctx, deadline);
+    }
+
+    /** Ends what the browser is doing, then deletes its cookies and site data. */
+    static void clearProfile(Context ctx, long deadline) throws BridgeException {
+        BrowserRpc rpc = get(ctx);
+        rpc.manager.interruptAgent();
+        try {
+            transition(deadline, () -> {
+                rpc.endHere(deadline);
+                OwnerStatus cleared = rpc.manager.clearProfile();
+                Log.i(TAG, "The managed browser's data was cleared on the phone.");
+                return cleared;
+            });
+        } catch (BrowserException e) {
+            throw failed(e);
+        }
+    }
+
+    /** The owner's switch. Off means at once: what is open is closed. */
+    static void setEnabled(Context ctx, boolean on, long deadline) throws BridgeException {
+        boolean written = Prefs.setBrowserEnabled(ctx, on);
+        // It counts from here on, written or not.
+        if (!on && (get(ctx).manager.ownerStatus().state() != State.IDLE || TakeControl.browserHeld(ctx))) {
+            endAll(ctx, deadline);
+        }
+        if (!written) throw BridgeException.failed("storage_error", "The setting could not be saved.");
+    }
+
+    /** No connection is named, so nothing opens the profile again. During a transition. */
+    private OwnerStatus endHere(long deadline) throws BridgeException, BrowserException {
+        Log.i(TAG, "The managed browser is ended without a viewer (" + manager.ownerStatus().tabs().size() + " tabs).");
+        if (!TakeControl.browserHeld(ctx)) return manager.ownerEnd("", false, 0);
+        return TakeControl.endBrowserTurn(ctx, TakeControl.browserTurn(), deadline, () -> manager.ownerEnd("", false, 0));
+    }
+
+    private static BridgeException failed(BrowserException e) {
+        return BridgeException.failed(e.code, e.getMessage());
+    }
+
+    private interface Transition<T> {
+        T run() throws BridgeException, BrowserException;
+    }
+
+    private static <T> T transition(long deadline, Transition<T> change) throws BridgeException, BrowserException {
+        try {
+            long wait = Math.max(0, deadline - SystemClock.uptimeMillis() - 100);
+            if (!transitions.tryLock(wait, TimeUnit.MILLISECONDS)) throw changing();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw changing();
+        }
+        try {
+            return change.run();
+        } finally {
+            transitions.unlock();
+        }
+    }
+
+    private static BridgeException changing() {
+        return BridgeException.notSent("busy", "The browser is just changing hands.");
     }
 
     /** The actions that tell whether an input was delivered. */
@@ -330,27 +435,27 @@ final class BrowserRpc {
             case "browser_owner_status":
                 a.only();
                 return owner(manager.ownerStatus());
-            case "browser_owner_invite":
+            case "browser_owner_invite": {
                 a.only("page");
-                manager.ownerInvite(a.string("page", ""));
-                return owner(manager.ownerStatus());
+                String page = a.string("page", "");
+                return owner(transition(deadline, () -> {
+                    manager.ownerInvite(page);
+                    return manager.ownerStatus();
+                }));
+            }
             case "browser_invite_end":
                 a.only();
-                manager.inviteEnded();
-                return owner(manager.ownerStatus());
+                return owner(transition(deadline, () -> {
+                    manager.inviteEnded();
+                    return manager.ownerStatus();
+                }));
             case "browser_owner_begin": {
-                a.only("session", "page");
-                String page = a.string("page", "");
+                a.only("session", "page", "task_id", "prepare_token");
                 if (session.isEmpty()) throw denied();
-                // Whatever an agent is doing ends first, then nothing new starts, then the owner looks.
-                manager.ownerPrepare(deadline);
-                boolean fresh = TakeControl.holdForBrowser(ctx, deadline);
-                try {
-                    return owner(manager.ownerBegin(session, page, deadline));
-                } catch (BrowserException | RuntimeException e) {
-                    if (fresh) TakeControl.releaseBrowser(ctx, deadline + 1_000);
-                    throw e;
-                }
+                String page = a.string("page", "");
+                String task = a.string("task_id", "");
+                String token = a.string("prepare_token", "");
+                return owner(transition(deadline, () -> begin(session, page, task, token, deadline)));
             }
             case "browser_owner_frame": {
                 a.only("session", "after", "wait_ms");
@@ -372,21 +477,35 @@ final class BrowserRpc {
                 return ok();
             case "browser_owner_tab":
                 return owner(tab(session, a, deadline));
-            case "browser_owner_disconnect":
-                a.only("session");
-                manager.ownerDisconnect(session);
-                return owner(manager.ownerStatus());
+            case "browser_owner_disconnect": {
+                a.only("session", "takeover");
+                long claimed = a.number("takeover", 0);
+                return owner(transition(deadline, () -> {
+                    turn(session, claimed);
+                    manager.ownerDisconnect(session);
+                    return manager.ownerStatus();
+                }));
+            }
             case "browser_owner_return": {
-                a.only("session", "page");
-                OwnerStatus status = manager.ownerReturn(session, a.page(), deadline);
-                TakeControl.releaseBrowser(ctx, deadline);
-                return owner(status);
+                a.only("session", "page", "takeover");
+                String page = a.page();
+                long claimed = a.number("takeover", 0);
+                return owner(transition(deadline, () -> {
+                    long turn = turn(session, claimed);
+                    return TakeControl.endBrowserTurn(ctx, turn, deadline,
+                            () -> manager.ownerReturn(session, page, turn, deadline));
+                }));
             }
             case "browser_owner_end": {
-                a.only("session", "allow_reuse");
-                OwnerStatus status = manager.ownerEnd(session, a.flag("allow_reuse"));
-                TakeControl.releaseBrowser(ctx, deadline);
-                return owner(status);
+                a.only("session", "allow_reuse", "takeover");
+                boolean reuse = a.flag("allow_reuse");
+                long claimed = a.number("takeover", 0);
+                return owner(transition(deadline, () -> {
+                    if (session.isEmpty()) return endHere(deadline);
+                    long turn = turn(session, claimed);
+                    return TakeControl.endBrowserTurn(ctx, turn, deadline,
+                            () -> manager.ownerEnd(session, reuse, turn));
+                }));
             }
             case "browser_authorize":
                 a.only("client_id");
@@ -404,6 +523,31 @@ final class BrowserRpc {
             default:
                 throw denied();
         }
+    }
+
+    /** Whatever an agent is doing ends first, then nothing new starts, then the owner looks. */
+    private OwnerStatus begin(String session, String page, String task, String token, long deadline)
+            throws BridgeException, BrowserException {
+        Prepared ready = manager.ownerPrepare(session, page, task, token, deadline);
+        TakeControl.BrowserHold hold = TakeControl.holdForBrowser(ctx, deadline);
+        try {
+            return manager.ownerBegin(session, page, ready, hold.turn(), deadline);
+        } catch (BrowserException | RuntimeException e) {
+            try {
+                TakeControl.undoBrowserHold(ctx, hold, SystemClock.uptimeMillis() + UNDO_MS);
+            } catch (BridgeException kept) {
+                // Agents stay out, and the owner can still end it all.
+                e.addSuppressed(kept);
+            }
+            throw e;
+        }
+    }
+
+    /** The turn that a connection has, which has to be the one it names when it names one. */
+    private long turn(String session, long claimed) throws BridgeException, BrowserException {
+        long turn = manager.takeover(session);
+        if (claimed != 0 && claimed != turn) throw denied();
+        return turn;
     }
 
     private OwnerStatus tab(String session, Args a, long deadline) throws Exception {
@@ -452,12 +596,15 @@ final class BrowserRpc {
     private JSONObject status(Status s) throws JSONException {
         JSONObject o = ok().put("available", s.available()).put("authorized", s.authorized()).put("locked", s.locked());
         if (!s.available()) o.put("reason", s.reason());
-        // After a restart the tabs are gone, and the owner still has the phone until ending it.
-        boolean held = TakeControl.browserHeld(ctx);
-        o.put("state", (held && s.state() == State.IDLE ? State.DISCONNECTED : s.state()).id);
+        o.put("state", shown(s.state()).id);
         if (TakeControl.blocked(ctx)) return o.put("take_blocked", true);
         if (s.task() != null) o.put("task", summary(s.task()));
         return o;
+    }
+
+    /** After a restart the tabs are gone, and the owner still has the phone until ending it. */
+    private State shown(State state) {
+        return state == State.IDLE && TakeControl.browserHeld(ctx) ? State.DISCONNECTED : state;
     }
 
     private static JSONObject summary(Summary s) throws JSONException {
@@ -505,6 +652,8 @@ final class BrowserRpc {
         if (!s.available()) o.put("reason", s.reason());
         if (!s.task().isEmpty()) o.put("task_id", s.task());
         if (!s.page().isEmpty()) o.put("page", s.page()).put("origin", s.origin());
+        if (!s.prepare().isEmpty()) o.put("prepare_token", s.prepare());
+        if (s.takeover() != 0) o.put("takeover", s.takeover());
         return o;
     }
 

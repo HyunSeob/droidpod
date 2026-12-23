@@ -46,6 +46,8 @@ public final class BrowserSessionManager {
     /** How long an input waits for the windows it opens; later ones are found with tabs(). */
     private static final long POPUP_MS = 250;
     private static final String PROFILE = "managed-";
+    /** The reason of an unavailable browser that the phone's owner has switched off. */
+    public static final String DISABLED = "disabled_by_owner";
 
     public enum State {
         /** No task. */
@@ -93,6 +95,9 @@ public final class BrowserSessionManager {
         long now();
 
         boolean paused();
+
+        /** The phone's owner has switched the managed browser off. */
+        boolean disabled();
 
         /** Whether an address is on DroidPod's own host. */
         boolean isOwnHost(String url);
@@ -145,9 +150,19 @@ public final class BrowserSessionManager {
             Summary task) {
     }
 
-    /** What the owner sees of the task. {@code origin} belongs to the page in view. */
+    /**
+     * What the owner sees of the task. {@code origin} belongs to the page in
+     * view. {@code prepare} is what {@link #ownerPrepare} takes to act on exactly
+     * this task and turn, and {@code takeover} the number of the owner's turn, 0
+     * when the owner has none.
+     */
     public record OwnerStatus(boolean available, String reason, State state, String client, String task,
-            boolean locked, boolean used, String page, String origin, List<TabInfo> tabs) {
+            boolean locked, boolean used, String page, String origin, List<TabInfo> tabs, String prepare,
+            long takeover) {
+    }
+
+    /** That the agent was stopped for one owner connection, for {@link #ownerBegin} right after. */
+    public record Prepared(String session, long epoch) {
     }
 
     /** One picture for the owner. {@code document} ties input to the page it shows. */
@@ -185,6 +200,15 @@ public final class BrowserSessionManager {
     private record Ref(Page page, long document, long snapshot, Node node) {
     }
 
+    /** What a picture is of, noted when its pixels were taken and not when it is ready. */
+    private record Capture(Page page, long document, long turn, String origin) {
+    }
+
+    /** Asked with the monitor held, when an input is about to go out. */
+    private interface Guard {
+        void check() throws BrowserException;
+    }
+
     private interface Work<T> {
         T run(Ticket ticket) throws BrowserException;
     }
@@ -198,6 +222,8 @@ public final class BrowserSessionManager {
         private final long began;
         private final long deadline;
         private final BooleanSupplier stopped;
+        /** What the operation is about still has to be there. Set by the operation's own thread before it acts. */
+        private volatile Guard guard = () -> { };
         private volatile boolean committed;
 
         Ticket(long began, long deadline, BooleanSupplier stopped) {
@@ -226,10 +252,32 @@ public final class BrowserSessionManager {
             }
         }
 
+        /**
+         * On the engine's thread, where documents change as well: what holds
+         * here still holds when the input goes out right after.
+         */
         @Override
         public void commit() throws BrowserException {
             check();
+            synchronized (BrowserSessionManager.this) {
+                if (began != epoch) throw interrupted();
+                guard.check();
+            }
             committed = true;
+        }
+
+        /** From here on the operation is about one document, and fails once the page shows another. */
+        void bind(Page page, long document) {
+            guard = () -> {
+                if (page.document != document) throw staleRef("The page has changed. Take a new snapshot.");
+            };
+        }
+
+        /** For what was read rather than sent: whether it still is of the document it was asked for. */
+        void stillBound() throws BrowserException {
+            synchronized (BrowserSessionManager.this) {
+                guard.check();
+            }
         }
     }
 
@@ -240,6 +288,8 @@ public final class BrowserSessionManager {
 
     // Everything below is guarded by this object's monitor.
     private Saved saved;
+    /** A revocation could not be written. It holds here all the same, and every later write includes it. */
+    private boolean unsaved;
     private State state = State.IDLE;
     /** The agent's task, or null once the agent is done with it. */
     private String task;
@@ -256,6 +306,12 @@ public final class BrowserSessionManager {
     private long epoch;
     /** The one owner connection that may look and act, or empty. */
     private String viewer = "";
+    /** The number the app gave the owner's turn, or 0. */
+    private long takeover;
+    /** Counts the owner's turns, so that a picture of an earlier one is never shown in the next. */
+    private long turn;
+    /** Names the task and turn as they are now, or empty. Whoever begins with an older one is refused. */
+    private String prepare = "";
     private Page viewed;
     private OwnerFrame frame;
     private long lastFrame;
@@ -318,13 +374,19 @@ public final class BrowserSessionManager {
 
     // ---- The agent's side ------------------------------------------------------------
 
+    /** What the owner chose comes first: it is the one thing the owner can change. */
+    private ManagedBrowserEngine.Availability availability() {
+        ManagedBrowserEngine.Availability able = engine.availability();
+        return able.available() && host.disabled() ? new ManagedBrowserEngine.Availability(false, DISABLED) : able;
+    }
+
     public Status status(String client) {
-        ManagedBrowserEngine.Availability a = engine.availability();
+        ManagedBrowserEngine.Availability a = availability();
         synchronized (this) {
             boolean mine = !client.isEmpty() && client.equals(saved.client());
             // While the owner has control, or is about to, a client learns only that.
             Summary summary = mine && state == State.READY ? takeSummary() : null;
-            return new Status(a.available(), a.reason(), mine && !saved.locked(), mine && saved.locked(),
+            return new Status(a.available(), a.reason(), mine && !isLocked(), mine && isLocked(),
                     mine || state == State.IDLE ? state : State.READY, summary);
         }
     }
@@ -366,17 +428,20 @@ public final class BrowserSessionManager {
             String id;
             boolean starts = call.task().isEmpty();
             synchronized (this) {
+                // Again, now that nothing else can start: it may have been switched off while waiting.
+                if (host.disabled()) throw unavailable(DISABLED);
                 if (!call.client().equals(saved.client()) || call.client().isEmpty()) {
                     throw BrowserException.notSent("browser_not_authorized",
                             "The owner has not given this client the managed browser.");
                 }
-                if (saved.locked()) throw locked();
+                if (isLocked()) throw locked();
                 if (starts) {
                     if (state != State.IDLE) throw busy("Another browser task is still open.");
                     if (!saved.used()) {
                         store(new Saved(saved.client(), saved.generation(), true, false));
                     }
-                    task = newTaskId();
+                    task = "t" + token();
+                    prepare = token();
                     state = State.READY;
                     lastLabel = 0;
                     lastRef = 0;
@@ -506,6 +571,7 @@ public final class BrowserSessionManager {
             if (target.ref() != null) {
                 Node node = resolve(page, target, ticket);
                 nodes = page.tab.present(node, ticket) ? List.of(node) : List.of();
+                ticket.stillBound();
             } else {
                 nodes = page.tab.find(locator(target), MAX_MATCHES + 1, ticket);
             }
@@ -520,7 +586,12 @@ public final class BrowserSessionManager {
     }
 
     public String readField(Call call, String label, Target target) throws BrowserException {
-        return onPage(call, label, (page, ticket) -> page.tab.readField(resolve(page, target, ticket), ticket));
+        return onPage(call, label, (page, ticket) -> {
+            String value = page.tab.readField(resolve(page, target, ticket), ticket);
+            // Another document's elements may go by the numbers of this one's.
+            ticket.stillBound();
+            return value;
+        });
     }
 
     public Receipt click(Call call, String label, Target target) throws BrowserException {
@@ -542,8 +613,12 @@ public final class BrowserSessionManager {
 
     /** Scrolls the page, or what scrolls around {@code target} when it is not null. */
     public Receipt scroll(Call call, String label, boolean down, Target target) throws BrowserException {
-        return input(call, label, (page, ticket) ->
-                page.tab.scroll(down, target == null ? null : resolve(page, target, ticket), ticket), false);
+        return input(call, label, (page, ticket) -> {
+            Node inside = null;
+            if (target != null) inside = resolve(page, target, ticket);
+            else ticket.bind(page, document(page));
+            return page.tab.scroll(down, inside, ticket);
+        }, false);
     }
 
     /** Waits until something is, or is no longer, on the page. */
@@ -572,8 +647,19 @@ public final class BrowserSessionManager {
         });
     }
 
+    /** Refused with {@code sensitive_field} while the page asks for a password, a code or a card. */
     public Frame screenshot(Call call, String label, boolean png) throws BrowserException {
-        return onPage(call, label, (page, ticket) -> page.tab.screenshot(png, ticket));
+        return onPage(call, label, (page, ticket) -> {
+            ticket.bind(page, document(page));
+            Frame image = page.tab.screenshot(png, ticket);
+            // The engine looked for such fields in this document, not in one that came meanwhile.
+            try {
+                ticket.stillBound();
+            } catch (BrowserException e) {
+                throw pageChanged();
+            }
+            return image;
+        });
     }
 
     /**
@@ -610,10 +696,16 @@ public final class BrowserSessionManager {
     // The caller has made sure that this is the owner.
 
     public synchronized OwnerStatus ownerStatus() {
-        ManagedBrowserEngine.Availability a = engine.availability();
+        ManagedBrowserEngine.Availability a = availability();
         return new OwnerStatus(a.available(), a.reason(), state, saved.client(), task == null ? "" : task,
-                saved.locked(), saved.used(), viewed == null ? "" : viewed.label,
-                viewed == null ? "" : BrowserUrls.origin(viewed.tab.url()), tabInfos());
+                isLocked(), saved.used(), viewed == null ? "" : viewed.label,
+                viewed == null ? "" : BrowserUrls.origin(viewed.tab.url()), tabInfos(), prepare, takeover);
+    }
+
+    /** The number of the owner's turn, for the connection that has it. */
+    public synchronized long takeover(String session) throws BrowserException {
+        requireViewer(session);
+        return takeover;
     }
 
     /** Stops the agent's work before the owner has confirmed. */
@@ -635,38 +727,75 @@ public final class BrowserSessionManager {
 
     /**
      * Stops every operation of the agent's and keeps new ones out, before the
-     * owner's first look. Returns when nothing is in flight any more, or fails
-     * and leaves the agent stopped.
+     * owner's first look. Returns when nothing is in flight any more, neither a
+     * call nor what one set off in a page, or fails and leaves the agent stopped.
+     *
+     * <p>{@code expected} and {@code token} are what the owner was shown: the
+     * task and {@link OwnerStatus#prepare}, each empty when the caller has none.
+     * Neither one that is over, nor another viewer's turn, nor a page that is not
+     * there stops the agent: all of that is checked first.
      */
-    public void ownerPrepare(long deadline) throws BrowserException {
-        stopAgent();
+    public Prepared ownerPrepare(String session, String label, String expected, String token, long deadline)
+            throws BrowserException {
+        if (session.isEmpty()) throw notInControl();
+        List<Tab> stopping;
+        Prepared prepared;
+        synchronized (this) {
+            requireClaimable(session);
+            if (!expected.isEmpty() && !expected.equals(task)) throw noTask();
+            if (!token.isEmpty() && !token.equals(prepare)) {
+                throw BrowserException.notSent("stale_input", "The browser task has changed since. Look at it again.");
+            }
+            if (!label.isEmpty()) page(label);
+            if (state == State.READY) suspend(null);
+            else epoch++;
+            notifyAll();
+            stopping = allTabs();
+            prepared = new Prepared(session, epoch);
+        }
+        stop(stopping);
         lockOps(Math.max(0, deadline - host.now()));
-        ops.unlock();
+        try {
+            Ticket ticket = new Ticket(prepared.epoch(), deadline, () -> false);
+            for (Tab tab : stopping) {
+                ticket.check();
+                tab.drain(ticket);
+            }
+        } finally {
+            ops.unlock();
+        }
+        return prepared;
     }
 
-    private synchronized void stopAgent() throws BrowserException {
-        if (state == State.IDLE) throw noTask();
+    private void requireClaimable(String session) throws BrowserException {
         if (host.paused()) throw paused();
-        if (state == State.READY) suspend(null);
-        else epoch++;
-        notifyAll();
+        if (host.disabled()) throw unavailable(DISABLED);
+        if (state == State.IDLE) throw noTask();
+        if (state == State.OWNER && !session.equals(viewer)) {
+            throw BrowserException.notSent("owner_control",
+                    "Another viewer has control. It has to be disconnected or ended first.");
+        }
     }
 
     /**
      * Gives one owner connection control, or gives it back after a lost
      * connection. The profile is locked from here on until the owner returns
      * the task: neither a crash nor a restart brings the agent back.
+     *
+     * <p>{@code number} names the turn from now on. Nothing may have happened
+     * since {@code prepared}, so the task is the one that was checked there.
      */
-    public OwnerStatus ownerBegin(String session, String label, long deadline) throws BrowserException {
-        if (session.isEmpty()) throw notInControl();
-        stopAgent();
+    public OwnerStatus ownerBegin(String session, String label, Prepared prepared, long number, long deadline)
+            throws BrowserException {
         lockOps(Math.max(0, deadline - host.now()));
         try {
             Page before;
             Page next;
             synchronized (this) {
-                if (state == State.IDLE) throw noTask();
-                if (host.paused()) throw paused();
+                requireClaimable(session);
+                if (!session.equals(prepared.session()) || prepared.epoch() != epoch) {
+                    throw BrowserException.notSent("stale_input", "The browser task has changed. Try again.");
+                }
                 if (label.isEmpty()) next = viewed != null ? viewed : firstPage();
                 else next = page(label);
                 if (!saved.locked()) {
@@ -674,10 +803,13 @@ public final class BrowserSessionManager {
                 }
                 before = viewed;
                 epoch++;
+                turn++;
                 refs.clear();
                 for (Page page : pages.values()) changed(page, true);
                 state = State.OWNER;
                 viewer = session;
+                takeover = number;
+                prepare = token();
                 lastInput = 0;
                 viewed = next;
                 frame = null;
@@ -713,19 +845,24 @@ public final class BrowserSessionManager {
             throw BrowserException.notSent("invalid_args", "The text is too long.");
         }
         owner(session, deadline, ticket -> {
-            Page page;
+            final Page page;
             synchronized (this) {
                 requireViewer(session);
                 if (number <= lastInput) throw BrowserException.notSent("stale_input", "Already used.");
                 lastInput = number;
                 page = page(label);
-                // What is typed goes to the field that has the focus, which a page
-                // keeps while it changes its own address. A new page is another matter.
-                boolean stale = input.pointed() ? document != page.document
-                        : document < page.loaded || document > page.document;
-                if (page != viewed || stale) {
-                    throw BrowserException.notSent("stale_input", "The page has changed; look at it again.");
-                }
+                Guard current = () -> {
+                    requireViewer(session);
+                    // What is typed goes to the field that has the focus, which a page
+                    // keeps while it changes its own address. A new page is another matter.
+                    boolean stale = input.pointed() ? document != page.document
+                            : document < page.loaded || document > page.document;
+                    if (page != viewed || stale) {
+                        throw BrowserException.notSent("stale_input", "The page has changed; look at it again.");
+                    }
+                };
+                current.check();
+                ticket.guard = current;
             }
             page.tab.input(input, ticket);
             return null;
@@ -761,24 +898,25 @@ public final class BrowserSessionManager {
                 profile = saved.profile();
             }
             Page before;
-            Page page;
+            Page page = null;
             Tab tab = null;
             try {
                 tab = engine.openTab(profile, mode, tabListener, ticket);
-            } finally {
                 synchronized (this) {
+                    if (ticket.began != epoch) throw interrupted();
+                    // In one step: a window a site opens in between would take the place that was kept.
                     opening--;
+                    page = add(tab, OpenedBy.OWNER, null);
+                    before = viewed;
+                    viewed = page;
+                    frame = null;
                 }
-            }
-            synchronized (this) {
-                if (ticket.began != epoch) {
-                    tab.close();
-                    throw interrupted();
+            } catch (BrowserException | RuntimeException e) {
+                synchronized (this) {
+                    if (page == null) opening--;
                 }
-                page = add(tab, OpenedBy.OWNER, null);
-                before = viewed;
-                viewed = page;
-                frame = null;
+                if (tab != null) tab.close();
+                throw e;
             }
             show(before, page);
             tab.load(url, ticket);
@@ -858,13 +996,17 @@ public final class BrowserSessionManager {
         }
     }
 
-    /** Gives the task back to the client it was taken from, which has to look before it acts. */
-    public OwnerStatus ownerReturn(String session, String label, long deadline) throws BrowserException {
+    /**
+     * Gives the task back to the client it was taken from, which has to look
+     * before it acts. {@code number} is the turn's, or 0 for whatever turn the
+     * connection has.
+     */
+    public OwnerStatus ownerReturn(String session, String label, long number, long deadline) throws BrowserException {
         lockOps(Math.max(0, deadline - host.now()));
         try {
             Page shown;
             synchronized (this) {
-                requireViewer(session);
+                requireTurn(session, number);
                 if (task == null || saved.client().isEmpty()) {
                     throw BrowserException.notSent("no_agent", "The client's task has ended; it cannot be returned.");
                 }
@@ -878,8 +1020,7 @@ public final class BrowserSessionManager {
                 }
                 shown = viewed;
                 viewed = null;
-                viewer = "";
-                frame = null;
+                leaveOwner();
                 state = State.READY;
                 returnedPage = page.label;
                 notifyAll();
@@ -894,14 +1035,19 @@ public final class BrowserSessionManager {
     /**
      * Closes every tab, whoever opened it, and keeps clients out of the
      * profile, unless the owner allows its reuse in the same step.
-     * {@code session} is the one in control, or empty for the owner's way out
-     * when no connection is left.
+     *
+     * <p>{@code session} is the connection in control, and only its own turn can
+     * be ended by it: what arrives after that changes nothing, least of all who
+     * may use the profile. An empty one is the owner's way out when no
+     * connection is left. It ends whatever there is and always keeps the
+     * profile locked, whatever {@code allowReuse} says.
      */
-    public OwnerStatus ownerEnd(String session, boolean allowReuse) throws BrowserException {
+    public OwnerStatus ownerEnd(String session, boolean allowReuse, long number) throws BrowserException {
         List<Page> closed;
         synchronized (this) {
-            if (!session.isEmpty() && state == State.OWNER && !session.equals(viewer)) throw notInControl();
-            boolean lock = !allowReuse && !saved.client().isEmpty() && (saved.locked() || state != State.IDLE);
+            if (!session.isEmpty()) requireTurn(session, number);
+            boolean reuse = allowReuse && !session.isEmpty();
+            boolean lock = !reuse && !saved.client().isEmpty() && (saved.locked() || state != State.IDLE);
             store(new Saved(saved.client(), saved.generation(), saved.used(), lock));
             epoch++;
             closed = new ArrayList<>(pages.values());
@@ -919,7 +1065,7 @@ public final class BrowserSessionManager {
     public synchronized OwnerStatus authorize(String client) throws BrowserException {
         if (client.isEmpty()) throw BrowserException.notSent("invalid_args", "client_id is required.");
         boolean same = client.equals(saved.client());
-        if (same && !saved.locked()) return ownerStatus();
+        if (same && !isLocked()) return ownerStatus();
         if (state != State.IDLE) throw busy("End the browser task first.");
         if (!same && saved.used()) {
             throw BrowserException.notSent("profile_in_use",
@@ -947,19 +1093,30 @@ public final class BrowserSessionManager {
 
     /**
      * Pause, a revocation or the end of the service: whatever is in flight is
-     * over, and an owner's connection has to be made again. Does not block.
+     * over, in the pages too, and an owner's connection has to be made again.
+     * Does not block.
      */
-    public synchronized void freeze() {
-        epoch++;
-        if (state == State.OWNER) freezeOwner();
-        notifyAll();
+    public void freeze() {
+        List<Tab> stopping;
+        synchronized (this) {
+            epoch++;
+            if (state == State.OWNER) freezeOwner();
+            notifyAll();
+            stopping = allTabs();
+        }
+        stop(stopping);
     }
 
-    /** Ends what the agent is just doing, not its task. An owner's connection is left alone. */
-    public synchronized void interruptAgent() {
-        if (state != State.READY) return;
-        epoch++;
-        notifyAll();
+    /** Ends what the agent is just doing, not its task. An owner's connection is left alone. Does not block. */
+    public void interruptAgent() {
+        List<Tab> stopping;
+        synchronized (this) {
+            if (state != State.READY) return;
+            epoch++;
+            notifyAll();
+            stopping = allTabs();
+        }
+        stop(stopping);
     }
 
     /** DroidPod stops, and with it what an agent was doing. What the owner has open stays as long as the app runs. */
@@ -973,22 +1130,32 @@ public final class BrowserSessionManager {
         close(closed);
     }
 
-    /** A client was revoked, or all of them (null). Its task ends; what the owner has open stays. */
-    public void revoked(String client) {
+    /**
+     * A client was revoked, or all of them (null). Its task ends; what the owner
+     * has open stays. It is out from here on even when that cannot be written:
+     * then this fails with {@code storage_error}, the profile counts as locked,
+     * and asking again tries to write it again.
+     */
+    public void revoked(String client) throws BrowserException {
         List<Page> closed = Collections.emptyList();
+        boolean written;
         synchronized (this) {
-            if (saved.client().isEmpty() || client != null && !client.equals(saved.client())) return;
-            epoch++;
-            if (state == State.READY || state == State.WAITING) closed = endAgentWork();
-            task = null;
-            Saved next = new Saved("", saved.generation(), saved.used(), saved.locked());
-            // Kept in memory even if it cannot be written: the client's tokens
-            // are gone, and no other client gets a used profile.
-            host.save(next);
-            saved = next;
-            notifyAll();
+            if (saved.client().isEmpty()) {
+                if (!unsaved) return;
+            } else {
+                if (client != null && !client.equals(saved.client())) return;
+                epoch++;
+                if (state == State.READY || state == State.WAITING) closed = endAgentWork();
+                task = null;
+                saved = new Saved("", saved.generation(), saved.used(), saved.locked());
+                unsaved = true;
+                notifyAll();
+            }
+            written = host.save(saved);
+            if (written) unsaved = false;
         }
         close(closed);
+        if (!written) throw notSaved();
     }
 
     // ---- Shared by both sides ----------------------------------------------------------------
@@ -1087,20 +1254,25 @@ public final class BrowserSessionManager {
         });
     }
 
-    /** The one element a target names, as it was seen. The engine checks that it still is. */
+    /**
+     * The one element a target names, as it was seen. The engine checks that it
+     * still is; the operation is bound to the document it is in.
+     */
     private Node resolve(Page page, Target target, Ticket ticket) throws BrowserException {
         if (target.ref() != null) {
             synchronized (this) {
                 Ref ref = refs.get(refNumber(target.ref()));
                 if (ref == null || ref.page != page || ref.document != page.document
                         || ref.snapshot != page.snapshot) {
-                    throw BrowserException.notSent("stale_ref",
-                            "This reference is not from the page's newest snapshot. Take a new one.");
+                    throw staleRef("This reference is not from the page's newest snapshot. Take a new one.");
                 }
+                // The page may show another document before the input goes out.
+                ticket.bind(page, ref.document);
                 return ref.node;
             }
         }
         long document = document(page);
+        ticket.bind(page, document);
         List<Node> found = page.tab.find(locator(target), MAX_RIVALS, ticket);
         if (found.isEmpty()) throw BrowserException.notSent("no_match", "No visible element matches.");
         if (found.size() > 1) {
@@ -1226,6 +1398,24 @@ public final class BrowserSessionManager {
         if (page == viewed) frame = null;
     }
 
+    private List<Tab> allTabs() {
+        List<Tab> out = new ArrayList<>(pages.size());
+        for (Page page : pages.values()) out.add(page.tab);
+        return out;
+    }
+
+    private boolean isLocked() {
+        return saved.locked() || unsaved;
+    }
+
+    /** The owner's connection has no control from here on. */
+    private void leaveOwner() {
+        viewer = "";
+        takeover = 0;
+        frame = null;
+        prepare = token();
+    }
+
     private void forget(Page page) {
         pages.remove(page.label);
         newPages.remove(page.label);
@@ -1260,6 +1450,7 @@ public final class BrowserSessionManager {
         } else {
             state = State.OWNER_TABS;
             task = null;
+            prepare = token();
             refs.clear();
         }
         notifyAll();
@@ -1274,37 +1465,36 @@ public final class BrowserSessionManager {
         newPages.clear();
         blockedPopups = 0;
         returnedPage = null;
-        viewer = "";
+        leaveOwner();
+        prepare = "";
         viewed = null;
-        frame = null;
         notifyAll();
     }
 
     private void freezeOwner() {
         epoch++;
         state = State.DISCONNECTED;
-        viewer = "";
-        frame = null;
+        leaveOwner();
         if (viewed != null) viewed.tab.setFrameListener(null);
         notifyAll();
     }
 
     private void store(Saved next) throws BrowserException {
-        if (!host.save(next)) {
-            throw BrowserException.failed("storage_error", "The browser's state could not be saved.");
-        }
+        if (!host.save(next)) throw notSaved();
         saved = next;
+        unsaved = false;
     }
 
     private void requireTask(Call call) throws BrowserException {
         if (call.stopped().getAsBoolean() || host.paused()) throw paused();
+        if (host.disabled()) throw unavailable(DISABLED);
         // Whose turn it is comes first, but only for the client whose task it is.
         boolean mine = !call.client().isEmpty() && call.client().equals(saved.client());
         if (mine && (state == State.WAITING || state == State.OWNER || state == State.DISCONNECTED)) {
             throw interrupted();
         }
         if (!mine || task == null || call.task().isEmpty() || !call.task().equals(task)) throw noTask();
-        if (saved.locked()) throw locked();
+        if (isLocked()) throw locked();
     }
 
     private void requireViewer(String session) throws BrowserException {
@@ -1312,24 +1502,46 @@ public final class BrowserSessionManager {
         if (state != State.OWNER || session.isEmpty() || !session.equals(viewer)) throw notInControl();
     }
 
+    /** The connection in control, in the turn it means. */
+    private void requireTurn(String session, long number) throws BrowserException {
+        requireViewer(session);
+        if (number != 0 && number != takeover) throw notInControl();
+    }
+
     private void requireAvailable() throws BrowserException {
-        ManagedBrowserEngine.Availability a = engine.availability();
-        if (!a.available()) {
-            throw BrowserException.notSent("browser_unavailable", "android_version".equals(a.reason())
-                    ? "The managed browser needs Android 10 or newer. The phone's own browsers still work."
-                    : "The managed browser cannot run on this phone. The phone's own browsers still work.");
-        }
+        ManagedBrowserEngine.Availability a = availability();
+        if (!a.available()) throw unavailable(a.reason());
     }
 
     /** Moves the owner's picture from one tab to another. Not with the monitor held: the engine may answer at once. */
     private void show(Page before, Page next) {
         if (before != null && before != next) before.tab.setFrameListener(null);
-        if (next != null) next.tab.setFrameListener(image -> picture(next, image));
+        if (next == null) return;
+        next.tab.setFrameListener(new ManagedBrowserEngine.FrameListener() {
+            @Override
+            public Object onCapture() {
+                return capture(next);
+            }
+
+            @Override
+            public void onFrame(Object capture, Frame image) {
+                picture((Capture) capture, image);
+            }
+        });
     }
 
-    private synchronized void picture(Page page, Frame image) {
-        if (state != State.OWNER || page != viewed) return;
-        frame = new OwnerFrame(++lastFrame, page.label, page.document, BrowserUrls.origin(page.tab.url()), image);
+    private synchronized Capture capture(Page page) {
+        if (state != State.OWNER || page != viewed) return null;
+        return new Capture(page, page.document, turn, BrowserUrls.origin(page.tab.url()));
+    }
+
+    /** Encoding takes a while. A picture of what was there before says nothing about what is there now. */
+    private synchronized void picture(Capture of, Frame image) {
+        if (state != State.OWNER || of.page() != viewed || of.document() != of.page().document || of.turn() != turn
+                || !of.origin().equals(BrowserUrls.origin(of.page().tab.url()))) {
+            return;
+        }
+        frame = new OwnerFrame(++lastFrame, of.page().label, of.document(), of.origin(), image);
         notifyAll();
     }
 
@@ -1337,10 +1549,16 @@ public final class BrowserSessionManager {
         for (Page page : closed) page.tab.close();
     }
 
-    private String newTaskId() {
-        byte[] bytes = new byte[9];
+    /** Not with the monitor held, like every other call to the engine. */
+    private static void stop(List<Tab> tabs) {
+        for (Tab tab : tabs) tab.stop();
+    }
+
+    /** Cannot be guessed. */
+    private String token() {
+        byte[] bytes = new byte[12];
         random.nextBytes(bytes);
-        return "t" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     // ---- Refusals ---------------------------------------------------------------------------
@@ -1372,6 +1590,23 @@ public final class BrowserSessionManager {
     private static BrowserException locked() {
         return BrowserException.notSent("profile_locked",
                 "The owner ended the last browser task. The owner has to allow the browser again.");
+    }
+
+    private static BrowserException unavailable(String reason) {
+        return BrowserException.notSent("browser_unavailable", switch (reason) {
+            case DISABLED -> "The owner has switched the managed browser off on the phone. The phone's own browsers still work.";
+            case "android_version" ->
+                    "The managed browser needs Android 10 or newer. The phone's own browsers still work.";
+            default -> "The managed browser cannot run on this phone. The phone's own browsers still work.";
+        });
+    }
+
+    private static BrowserException staleRef(String message) {
+        return BrowserException.notSent("stale_ref", message);
+    }
+
+    private static BrowserException notSaved() {
+        return BrowserException.failed("storage_error", "The browser's state could not be saved.");
     }
 
     private static BrowserException busy(String message) {

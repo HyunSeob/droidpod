@@ -64,6 +64,8 @@ final class Prefs {
     private static final String KEY_BROWSER_PROFILE = "browser_profile";
     private static final String KEY_BROWSER_USED = "browser_used";
     private static final String KEY_BROWSER_LOCKED = "browser_locked";
+    /** The owner's switch for the managed browser, changed on the phone only. */
+    private static final String KEY_BROWSER_ENABLED = "browser_enabled";
     private static volatile Pattern pairingCodePattern;
     /** The saved webhook URL and signing secret, blanked out of DroidPod's own screen like the code. */
     private static volatile String[] webhookRedactions = new String[0];
@@ -155,6 +157,15 @@ final class Prefs {
                 .putBoolean(KEY_BROWSER_USED, saved.used())
                 .putBoolean(KEY_BROWSER_LOCKED, saved.locked())
                 .commit();
+    }
+
+    static boolean browserEnabled(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_BROWSER_ENABLED, true);
+    }
+
+    /** For {@link BrowserRpc#setEnabled}, which also ends what the browser is doing. False when it could not be written. */
+    static boolean setBrowserEnabled(Context ctx, boolean enabled) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_BROWSER_ENABLED, enabled).commit();
     }
 
     public static boolean isPaused(Context ctx) {

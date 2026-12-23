@@ -44,10 +44,11 @@ function gateError(err) {
     case 'unauthorized': return gate('login', '');
     case 'server_paused': return gate('retry', labels.err_paused, true);
     case 'request_expired': return gate('direct', labels.take_expired, true);
-    case 'browser_unavailable': case 'task_not_found': case 'page_closed':
+    case 'browser_unavailable': case 'task_not_found': case 'page_closed': case 'page_not_found':
       return gate('retry', labels.take_browser_missing, true);
     case 'confirm_origin': return status();
-    case 'stale_input': case 'page_changed': return gate('retry', labels.take_browser_stale, true);
+    case 'stale_input': return gate('retry', labels.take_browser_stale_input, true);
+    case 'page_changed': return gate('retry', labels.take_browser_stale, true);
     case 'busy': return gate('retry', labels.take_busy, true);
     default: return gate('retry', labels.take_offline, true);
   }
@@ -958,6 +959,7 @@ async function tab(op, value) {
       v.version++;
       if (v.next?.version === v.version) receive(v, v.next);
       v.tabWarning = navigation ? labels.take_browser_navigation_failed :
+        ['page_closed','page_not_found'].includes(err.message) ? labels.take_browser_missing :
         err.message === 'no_history' ? labels.take_browser_no_history :
         err.message === 'tab_limit' ? labels.take_browser_limit :
         ['blocked_address','protected_ui','blocked_scheme','invalid_url'].includes(err.message) ?
@@ -1001,8 +1003,7 @@ function webInput(kind, data = {}, repeat = false) {
   const last = v.queue.at(-1);
   if (v.tabWarning) { v.tabWarning = ''; warn(''); }
   if (last?.kind === kind && last.page === message.page && last.document === message.document) {
-    if ((repeat || kind === 'key' && v.queue.length >= 3) &&
-        data.key === last.key && data.text === last.text) return;
+    if (repeat && data.key === last.key && data.text === last.text) return;
     if (kind === 'wheel') {
       last.dx += message.dx;
       last.dy += message.dy;
@@ -1044,7 +1045,7 @@ async function drainInputs(v) {
       clearDraft();
       setEditor(false);
       discardGestures();
-      warn(labels.take_browser_stale);
+      warn(labels.take_browser_stale_input);
     } else disconnect(v, labels.take_unknown);
   } finally {
     v.sending = 0;

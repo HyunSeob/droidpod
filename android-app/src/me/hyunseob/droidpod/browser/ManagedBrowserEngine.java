@@ -234,7 +234,7 @@ public interface ManagedBrowserEngine {
         void click(Node node, Op op) throws BrowserException;
 
         /** Replaces what a field holds, or picks the option of a list with this text. */
-        void type(Node node, String text, Op op) throws BrowserException;
+        void type(Node node, String text, boolean submit, Op op) throws BrowserException;
 
         void press(OwnerInput.Key key, Op op) throws BrowserException;
 

@@ -113,7 +113,12 @@ func (t browserTask) summary() map[string]any {
 	if !t.pending.IsZero() {
 		state = "pending"
 	}
-	m := map[string]any{"task_id": t.id, "state": state, "tabs": t.tabs}
+	// Owner receipts include titles, even for a pending direct takeover.
+	tabs := slices.Clone(t.tabs)
+	for i := range tabs {
+		tabs[i].Title = ""
+	}
+	m := map[string]any{"task_id": t.id, "state": state, "tabs": tabs}
 	if t.page != "" {
 		m["page"] = t.page
 	}
@@ -147,6 +152,31 @@ func (t browserTask) params(page string) map[string]any {
 		p["page"] = page
 	}
 	return p
+}
+
+// While phone work or local JS runs, Android sees no browser operations.
+// Bind the timer to this run and this immutable task id. Passive status
+// queries must neither extend idle expiry nor consume popup receipts here.
+func (s *scriptRun) keepBrowserAlive(id string) {
+	go func() {
+		tick := time.NewTicker(3 * time.Minute)
+		defer tick.Stop()
+		for {
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-tick.C:
+				if !s.preflight("browser") {
+					return
+				}
+				_, pe := s.a.browserCall(s.ctx, s.opts.Caller, "browser_touch", map[string]any{"task_id": id})
+				if pe != nil && lostTask(pe.Code) {
+					s.stop(pe.Code, pe.Msg, "browser")
+					return
+				}
+			}
+		}
+	}()
 }
 
 func (s *scriptRun) browserObject(label string) (*goja.Object, error) {
@@ -381,6 +411,9 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 				return bad()
 			}
 			r.page = page
+			if r.opening {
+				s.keepBrowserAlive(r.id)
+			}
 		}
 		if _, ok := r.tab(page); !ok {
 			fail("page_closed", "Use browser.tabs() to find surviving labels.")

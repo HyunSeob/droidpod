@@ -54,6 +54,7 @@ javac -encoding UTF-8 --release 17 -Xlint:-options -d "$OUT" \
   "$PKG/browser/DevToolsRules.java" \
   "$PKG/browser/FramePump.java" \
   "$PKG/browser/HostNames.java" \
+  "$PKG/browser/PageExpression.java" \
   "$PKG/browser/ManagedBrowserEngine.java" \
   "$PKG/browser/UnavailableBrowserEngine.java" \
   $(find "$DIR/test" "$DIR/test-shared" -name "*.java")

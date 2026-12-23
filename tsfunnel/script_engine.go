@@ -205,6 +205,16 @@ func (a *App) runScript(parent context.Context, opts scriptOptions) map[string]a
 	if a.isPaused() {
 		s.stop("paused", pausedMessage, "")
 	}
+	if task := opts.Task; task != nil && task.started && s.preflight("browser") {
+		// A continued task may already be near its idle limit.
+		if _, pe := a.browserCall(s.ctx, opts.Caller, "browser_touch", task.params("")); pe != nil {
+			if lostTask(pe.Code) {
+				task.forget()
+			}
+			return s.finish(nil, &scriptAbort{Code: pe.Code, Message: pe.Msg})
+		}
+		s.keepBrowserAlive(task.id)
+	}
 	val, runErr := s.runProgram(prog)
 	return s.finish(val, s.classify(runErr))
 }
@@ -518,6 +528,10 @@ func (s *scriptRun) canExposeScreen() bool {
 // was switched off, no time is left, or the read itself was refused (a
 // protected app, DroidPod's own screen, a locked phone).
 func (s *scriptRun) failureScreen(ab *scriptAbort) string {
+	// The lazy acquisition hook is cleared only after we hold the lease.
+	if s.opts.AcquirePhone != nil {
+		return ""
+	}
 	// No implicit physical-screen read on a managed browser failure.
 	if s.opts.Checked != nil && s.opts.Checked.target != "phone" {
 		return ""

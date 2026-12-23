@@ -37,7 +37,7 @@ Success is `{"ok": true, ...}`. Failure is `{"error_code", "error", "outcome"?}`
 - `outcome: "unknown"`: it may have reached the page. Look first, never repeat.
 - No `outcome`: a page did not load, or something could not be read.
 
-Every agent action but `browser_status`, `browser_release` and `browser_invite`
+Every agent action but `browser_status`, `browser_touch`, `browser_release` and `browser_invite`
 also answers with the task as it is by now:
 
 ```json
@@ -55,6 +55,9 @@ page. An input that was sent and interrupted right after has no `task`.
 `owner_disconnected` or `owner_tabs` (the agent released, and tabs of the
 owner's are still open). Unclaimed retained tabs close when the next task starts.
 A ready task expires after ten idle minutes. Invitations and owner turns suspend expiry.
+During a run, Go renews the task every three minutes, including while the script
+works on the phone. A continuation renews it at the start as well. Passive
+status checks do not renew it.
 Every sealed browser envelope includes `auth_gen`. Android checks this generation and
 single-client revocations under the task lock before an initial open. Local Stop and Clear
 send the ended `task_id` to `/control/browser-ended`. A late completion cannot cancel a new reservation.
@@ -68,6 +71,7 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
 | --- | --- | --- |
 | `browser_status` | | `available`, `reason?`, `busy`, `state`, `take_blocked?`, `task?` |
 | `browser_open` | `url`, `mode?="desktop"`, `task_id?` | `page` |
+| `browser_touch` | `task_id` | Renews idle time for this run without consuming popup receipts. Returns only `ok`. |
 | `browser_tabs` | `task_id` | `tabs` |
 | `browser_goto` | `task_id`, `page`, `url` | final `url`, `title` |
 | `browser_back`, `browser_reload`, `browser_close` | `task_id`, `page` | |
@@ -94,9 +98,7 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
 - A reference is good for one page, one document and that page's newest
   snapshot. A navigation, a resize, another snapshot or a turn of the owner's
   ends it. No reference is given twice in a task.
-- A reference is also good for one document only: when the page has navigated
-  by the time the input would go out, the answer is `stale_ref` and nothing is
-  sent.
+  If the page navigates before dispatch, the input fails with `stale_ref`.
 - A snapshot holds up to 400 visible nodes. Short ordinary field values may appear.
   Fields recognized as sensitive never include a value.
 - Fields for passwords, one-time codes, card details and identity numbers are
@@ -107,8 +109,9 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   hold, and `browser_screenshot` refuses the whole page while one is on it, all
   with `sensitive_field`. The way on is `browser_invite`: the owner signs in and
   gives the page back.
-- `browser_type` replaces what a field holds; in a list it picks the option
-  with that text.
+- `browser_type` replaces a field's contents or selects an option by text.
+  With `submit:true`, a sensitive target is refused with `sensitive_field`
+  before typing. Enter also checks the focused field before dispatch.
 - At most three tabs, windows opened by sites included. Labels are not reused
   within a task.
 - An agent cannot close a tab the owner opened, and leaves it open on release.
@@ -135,20 +138,33 @@ port. The engine is asked inside the app.
   64 KiB for a script or 256 KiB for a method is `output_too_large`.
 - `error` of `evaluate_failed` and `cdp_failed` is the page's or Chromium's own
   message, up to a limit. It is for the client and in no log.
-- Both calls have a four-second deadline including Promise waits. A stalled renderer
+- V8 gets up to 3.5 seconds for synchronous JavaScript in `browser_evaluate`.
+  Both calls have a four-second deadline including Promise waits. A stalled renderer
   can cost the tab. Success requires `outcome: "sent"`. CDP also requires `json`.
   Nested JSON arrays are allowed inside the params object. Debugger, profilers,
   screenshot and viewport overrides are refused. Use screenshot or resize instead.
 - `url` of `Page.navigate` and `Target.createTarget` is checked like the `url` of
   `browser_goto`. Everything the page then loads is checked as always.
-- `unsupported`, because they reach past the page (`DevToolsRules.java`): the
-  domains `Browser`, `Cast`, `Extensions`, `Fetch`, `PWA`, `Security`,
-  `SystemInfo`, `Target`, `Tethering` and `Tracing`, and the methods
-  `DOM.setFileInputFiles`, `Input.dispatchDragEvent`, `Page.close`,
-  `Page.handleFileChooser`, `Page.setDownloadBehavior`,
-  `Network.setRequestInterception`, `Network.continueInterceptedRequest` and
-  `Network.loadNetworkResource`. A tab made by `Target.createTarget` would be
-  outside the task and its limit, so that method is refused with a good `url` too.
+- `DevToolsRules.java` refuses the following domains and methods with
+  `unsupported`. A valid URL still cannot authorize `Target.createTarget`.
+  - Domains include `Browser`, `Cast`, `Debugger`, `DeviceAccess`, `DOMDebugger`,
+    `EventBreakpoints`, `Extensions`, `Fetch`, `HeadlessExperimental`,
+    `HeapProfiler`, `Memory`, `Preload`, `Profiler`, `PWA`, `Security`, `SystemInfo`,
+    `Target`, `Tethering` and `Tracing`.
+  - File and input methods include `DOM.setFileInputFiles`, `Input.dispatchDragEvent`,
+    `Input.setIgnoreInputEvents`, `Page.handleFileChooser` and `Page.setDownloadBehavior`.
+  - Network methods include `Network.setRequestInterception`,
+    `Network.continueInterceptedRequest`, `Network.loadNetworkResource` and
+    `Network.emulateNetworkConditions`.
+  - Page and runtime methods include `Page.close`, `Page.crash`, `Page.setWebLifecycleState`,
+    `Page.stopLoading`, `Page.waitForDebugger`, `Page.startScreencast`, `Page.printToPDF`,
+    `Page.captureSnapshot`, `Page.captureScreenshot`, `Runtime.terminateExecution` and
+    `Runtime.setMaxCallStackSizeToCapture`.
+  - Emulation methods include `Emulation.setCPUThrottlingRate`,
+    `Emulation.setVirtualTimePolicy`, `Emulation.setScriptExecutionDisabled`,
+    `Emulation.setVisibleSize`, `Emulation.setPageScaleFactor` and
+    `Emulation.setDisplayFeaturesOverride`. `setDeviceMetricsOverride` and
+    `clearDeviceMetricsOverride` are blocked in every domain.
 
 ## Owner actions
 
@@ -184,8 +200,10 @@ All but `browser_owner_frame` and `browser_owner_input` answer with
    nothing is compared.
 2. `browser_owner_begin` first cancels what the agent does, its page loads and
    pressed buttons included, and waits up to 5 seconds until the pages have let
-   go. A hung tab is closed. A failed first claim is ended before the
-   server lifts its hold. An existing disconnected turn stays protected.
+   go. A hung tab is closed. If only the origin changed, Go disconnects
+   the new viewer and asks for confirmation again without closing the tabs.
+   Other failed first claims are reconciled before the server lifts its hold.
+   A failed reconnect disconnects only its own session and preserves the hold.
 3. A viewer in control is never replaced: another `session` gets
    `owner_control` until the first one is disconnected or has ended. After a
    disconnect any new `session` may begin again.
@@ -252,7 +270,8 @@ next attempt to start a task checks the actual state on Android.
   owner hold before discarding its cached task and browser invitations.
 - A pause refuses every agent action and `browser_owner_begin`, and
   disconnects the owner. Page loads and pressed buttons are cancelled in the
-  engine. What was running does not go on after a resume.
+  engine. A stopped agent run cannot resume. JavaScript already sent to
+  Chromium may finish even after its caller has been interrupted.
 - Nothing here uses the screen lease or the input lock, or wakes, shows
   anything on or unlocks the phone's display.
 - Addresses, by where they are used (`blocked_scheme` otherwise):

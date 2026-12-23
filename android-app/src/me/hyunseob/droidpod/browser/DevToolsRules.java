@@ -29,7 +29,7 @@ final class DevToolsRules {
             // Whether a site's certificate counts, also while the owner signs in there.
             "Security",
             // Programs and files from the phone, and devices around it.
-            "Extensions", "PWA", "Cast");
+            "Extensions", "PWA", "Cast", "DeviceAccess");
 
     private static final Set<String> METHODS = Set.of(
             // Files of the app's, such as its keys, handed to a page.
@@ -37,6 +37,8 @@ final class DevToolsRules {
             "Page.setDownloadBehavior",
             // As Fetch, and a request that is not the page's own.
             "Network.setRequestInterception", "Network.continueInterceptedRequest", "Network.loadNetworkResource",
+            // Keep a page responsive when the owner takes over.
+            "Page.waitForDebugger", "Network.emulateNetworkConditions", "Emulation.setCPUThrottlingRate",
             // The owner's tabs are the owner's to close.
             "Page.close", "Page.crash", "Page.setWebLifecycleState", "Page.stopLoading",
             "Page.startScreencast", "Page.printToPDF", "Page.captureSnapshot",

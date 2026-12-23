@@ -47,6 +47,7 @@ public class PageDriverTest {
         final Map<String, String> helpers = new HashMap<>();
         /** What comes of the agent's own scripts and methods. */
         PageDriver.Answer said;
+        boolean secretBefore, secretAfter, treeRead;
         int scrollY;
         /** What is on top everywhere, or 0. */
         int cover;
@@ -112,6 +113,7 @@ public class PageDriverTest {
                 case "Page.getLayoutMetrics":
                     return "{\"cssLayoutViewport\":{\"pageX\":0,\"pageY\":" + scrollY + ",\"clientWidth\":1425}}";
                 case "Accessibility.getFullAXTree":
+                    treeRead = true;
                     return new JSONObject().put("nodes", ax).toString();
                 case "Accessibility.getPartialAXTree": {
                     JSONObject node = find(p.getInt("backendNodeId"));
@@ -158,8 +160,12 @@ public class PageDriverTest {
                     return "{\"result\":{\"type\":\"object\",\"value\":{}}}";
                 }
                 case "Runtime.evaluate":
-                    // The search for secret fields, which finds none.
+                    if (treeRead ? secretAfter : secretBefore) return "{\"result\":{\"objectId\":\"fields\"}}";
                     return "{\"result\":{\"type\":\"object\",\"subtype\":\"null\",\"value\":null}}";
+                case "Runtime.getProperties":
+                    return "{\"result\":[{\"value\":{\"subtype\":\"node\",\"objectId\":\"field\"}}]}";
+                case "DOM.describeNode":
+                    return "{\"node\":{\"nodeType\":1,\"backendNodeId\":4}}";
                 case "Runtime.releaseObjectGroup":
                     return "{}";
                 default:
@@ -207,6 +213,7 @@ public class PageDriverTest {
 
     private static final class Free implements Op {
         boolean stopped;
+        boolean takeover;
 
         @Override
         public long deadline() {
@@ -216,6 +223,7 @@ public class PageDriverTest {
         @Override
         public void check() throws BrowserException {
             if (stopped) throw BrowserException.failed("paused", "Paused.");
+            if (takeover) throw BrowserException.notSent("waiting_for_owner", "Taking over.");
         }
 
         @Override
@@ -233,6 +241,23 @@ public class PageDriverTest {
             assertEquals(method, "deadline_exceeded", assertThrows(BrowserException.class, bounded::check).code);
             CefriumBrowserEngine.scriptDeadline(op).check();
         }
+    }
+
+    @Test
+    public void onlyTheDeadlineRetiresAnUnansweredScript() throws Exception {
+        java.util.concurrent.CompletableFuture<PageDriver.Answer> pending = new java.util.concurrent.CompletableFuture<>();
+        List<String> closed = new ArrayList<>();
+        Op bounded = CefriumBrowserEngine.scriptDeadline(op);
+        op.stopped = true;
+        fails("paused", () -> CefriumBrowserEngine.awaitScript(pending, bounded, () -> closed.add("paused")));
+        op.stopped = false;
+        op.takeover = true;
+        fails("waiting_for_owner", () -> CefriumBrowserEngine.awaitScript(pending, bounded, () -> closed.add("owner")));
+        assertTrue(closed.isEmpty());
+        op.takeover = false;
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(4000));
+        fails("deadline_exceeded", () -> CefriumBrowserEngine.awaitScript(pending, bounded, () -> closed.add("hung")));
+        assertEquals(List.of("hung"), closed);
     }
 
     @Test
@@ -275,6 +300,19 @@ public class PageDriverTest {
         BrowserException e = assertThrows(BrowserException.class, step);
         assertEquals(code, e.code);
         return e;
+    }
+
+    @Test
+    public void aSensitiveFieldOnEitherSideOfTheAxReadLosesItsValue() throws Exception {
+        page.find(4).put("value", new JSONObject().put("value", "123456"));
+        assertEquals("123456", node("Card number").value());
+        page.treeRead = false;
+        page.secretBefore = true;
+        assertNull(node("Card number").value());
+        page.treeRead = false;
+        page.secretBefore = false;
+        page.secretAfter = true;
+        assertNull(node("Card number").value());
     }
 
     @Test
@@ -353,13 +391,13 @@ public class PageDriverTest {
         page.helpers.put("probe", "{\"kind\":\"text\"}");
         page.helpers.put("droidpodHeld = ", "{\"focused\":true,\"filled\":true}");
         page.helpers.put("written:", "{\"written\":true}");
-        driver.type(field, "한글", op);
+        driver.type(field, "한글", false, op);
         assertEquals("[probe, droidpodHeld = , write 한글, written:]", page.done.toString());
         page.done.clear();
         page.helpers.put("droidpodHeld = ", "{\"focused\":false,\"filled\":false}");
-        fails("not_editable", () -> driver.type(field, "x", op));
+        fails("not_editable", () -> driver.type(field, "x", false, op));
         page.helpers.put("probe", "{\"refused\":\"not_editable\"}");
-        assertEquals(Outcome.NOT_SENT, fails("not_editable", () -> driver.type(field, "x", op)).outcome);
+        assertEquals(Outcome.NOT_SENT, fails("not_editable", () -> driver.type(field, "x", false, op)).outcome);
         assertFalse(page.done.toString().contains("write"));
     }
 

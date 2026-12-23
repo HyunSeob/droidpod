@@ -340,6 +340,11 @@ final class BrowserRpc {
                         "DroidPod is installing an update and is about to restart.");
             }
             Call call = new Call(client, a.string("task_id", ""), deadline, () -> request.stale(ctx), a.number("_auth_gen", 1));
+            if (action.equals("browser_touch")) {
+                a.only("task_id");
+                manager.touch(call);
+                return ok();
+            }
             JSONObject answer = act(action, a, call);
             // After a script that failed, the next answer tells of the task.
             if (answer.has("task") || answer.has("error_code")) return answer;

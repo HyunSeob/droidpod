@@ -214,15 +214,20 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 			a.scripts.recordRun(name)
 		}
 		if task != nil && task.valid() {
-			// A lost first receipt does not mean Android failed to create a task.
-			// Recover its id without repeating the navigation. If this read also
-			// fails the next status call will reconcile against Android again.
-			if task.opening && !task.started && result["outcome"] == outcomeUnknown && !a.take.blocked() && a.checkAccess(ctx, id, c) == nil {
+			// A lost first receipt may hide a new task. A renderer deadline
+			// may have closed a tab. Refresh without replaying the input.
+			lostOpen := task.opening && !task.started && result["outcome"] == outcomeUnknown
+			timedOut := result["error_code"] == "deadline_exceeded" &&
+				(result["failed_call"] == "page.evaluate" || result["failed_call"] == "page.cdp")
+			if (lostOpen || timedOut) && a.checkAccess(ctx, id, c) == nil {
 				probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 				st, pe := a.browserCall(probe, c, "browser_status", nil)
 				cancel()
-				if pe == nil && browserIssue(st) == nil && task.valid() {
-					task.observe(st["task"])
+				if pe != nil || browserIssue(st) != nil || !task.valid() || !task.observe(st["task"]) {
+					// If the status read also failed, do not advertise stale tabs.
+					if timedOut {
+						task.forget()
+					}
 				}
 			}
 			task.addSummary(result)

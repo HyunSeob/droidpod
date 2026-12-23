@@ -120,6 +120,7 @@ func init() {
 
 var knownRPCActions = map[string]bool{
 	"browser_status":           true,
+	"browser_touch":            true,
 	"browser_release":          true,
 	"browser_screenshot":       true,
 	"browser_invite":           true,

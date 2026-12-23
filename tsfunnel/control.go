@@ -164,10 +164,12 @@ func (a *App) controlStatus() controlStatus {
 	return st
 }
 
+var errTakeEnd = errors.New("could not end owner turn")
+
 // revokeAll drops every client registration, access and refresh token,
 // pending authorization code, and owner browser session in one step, so nothing issued before the call
 // works after it. It reports how many connected clients and tokens were cut
-// off; err is set when the empty state could not be written to disk (the
+// off. Errors report failure to end the owner turn or persist the reset (the
 // in-memory state is cleared either way). Every in-flight MCP request and
 // script is cancelled, and an owner-page change still on its way is refused
 // (ownerGate).
@@ -209,7 +211,7 @@ func (a *App) revokeAll() (clients, tokens int, err error) {
 			}
 			a.take.mu.Unlock()
 		} else if err == nil {
-			err = errors.New("could not end owner turn")
+			err = errTakeEnd
 		}
 	}
 	a.recordEvent(activityAllRevoked, "", "", "", "")
@@ -316,9 +318,13 @@ func (a *App) controlHandler() http.Handler {
 		clients, tokens, err := a.revokeAll()
 		log.Printf("[Control] revoke_all: %d clients, %d tokens", clients, tokens)
 		if err != nil {
-			log.Printf("[Control] revoke_all could not persist state: %v", err)
+			code := "persist_failed"
+			if errors.Is(err, errTakeEnd) {
+				code = "take_end_failed"
+			}
+			log.Printf("[Control] revoke_all: %s", code)
 			writeControlJSON(w, http.StatusInternalServerError, map[string]any{
-				"ok": false, "error": "persist_failed", "auth_gen": a.authGen.Load(), "revoked_clients": clients, "revoked_tokens": tokens,
+				"ok": false, "error": code, "auth_gen": a.authGen.Load(), "revoked_clients": clients, "revoked_tokens": tokens,
 			})
 			return
 		}

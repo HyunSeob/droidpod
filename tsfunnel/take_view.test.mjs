@@ -970,7 +970,7 @@ test('browser drops superseded frames and stops queued input on stale_input', as
   tap();
   await flush();
   assert.equal(calls.filter(c => c.op === 'input').length,1);
-  assert.match(el.warning.textContent,/page changed/);
+  assert.equal(el.warning.textContent, JSON.parse(strings).take_browser_stale_input);
   assert.equal(el.viewer.hidden,false);
 });
 
@@ -1199,8 +1199,16 @@ test('a document change keeps queued wheels separate and a held pointer bound to
 test('a stale browser confirmation asks the owner to check the site again', async () => {
   const {claim, el, calls} = await browserViewer({claim: {error: 'stale_input'}});
   await claim();
-  assert.equal(el.notice.textContent, JSON.parse(strings).take_browser_stale);
+  assert.equal(el.notice.textContent, JSON.parse(strings).take_browser_stale_input);
   assert.deepEqual(calls.map(c => c.op), ['status', 'claim']);
+});
+
+test('missing tabs and a changed origin have specific recovery messages', async () => {
+  for (const [error, label] of [['page_not_found','take_browser_missing'], ['page_changed','take_browser_stale']]) {
+    const {claim, el} = await browserViewer({claim:{error}});
+    await claim();
+    assert.equal(el.notice.textContent, JSON.parse(strings)[label]);
+  }
 });
 
 test('a held key with a delayed ack leaves the viewer usable and sequences contiguous', async () => {
@@ -1210,13 +1218,44 @@ test('a held key with a delayed ack leaves the viewer usable and sequences conti
   for (let i = 0; i < 450; i++) {
     events.keydown({key:'ArrowDown', repeat:i > 0, preventDefault(){}});
   }
-  for (let i = 0; i < 200; i++) events.keydown({key:'Backspace', preventDefault(){}});
+  events.keydown({key:'Backspace', repeat:false, preventDefault(){}});
+  for (let i = 0; i < 200; i++) events.keydown({key:'Backspace', repeat:true, preventDefault(){}});
   events.keydown({key:'Enter', preventDefault(){}});
   ack({ok:true});
   await flush();
   const inputs = calls.filter(c => c.op === 'input');
   assert.ok(inputs.length < 10);
+  assert.equal(inputs.filter(c => c.key === 'backspace').length, 1);
   assert.equal(inputs.at(-1).key,'enter');
+  assert.deepEqual(inputs.map(c => c.seq), inputs.map((_,i) => i+1));
+  assert.equal(el.viewer.hidden,false);
+  assert.ok(!calls.some(c => c.op === 'disconnect'));
+});
+
+test('eight separate arrow presses survive a slow acknowledgement', async () => {
+  let ack;
+  const {claim, el, calls, events} = await browserViewer({input:new Promise(r => { ack = r; })});
+  await claim();
+  for (let i = 0; i < 8; i++) events.keydown({key:'ArrowLeft', repeat:false, preventDefault(){}});
+  ack({ok:true});
+  await flush();
+  const inputs = calls.filter(c => c.op === 'input');
+  assert.deepEqual(inputs.map(c => c.key), Array(8).fill('left'));
+  assert.deepEqual(inputs.map(c => c.seq), [1,2,3,4,5,6,7,8]);
+  assert.equal(el.viewer.hidden,false);
+  assert.ok(!calls.some(c => c.op === 'disconnect'));
+});
+
+test('a full key queue warns without disconnecting and still drains in order', async () => {
+  let ack;
+  const {claim, el, calls, events} = await browserViewer({input:new Promise(r => { ack = r; })});
+  await claim();
+  for (let i = 0; i < 122; i++) events.keydown({key:'ArrowLeft', repeat:false, preventDefault(){}});
+  assert.equal(el.warning.textContent, JSON.parse(strings).take_input_failed);
+  ack({ok:true});
+  await flush();
+  const inputs = calls.filter(c => c.op === 'input');
+  assert.equal(inputs.length, 121); // One in flight and 120 waiting.
   assert.deepEqual(inputs.map(c => c.seq), inputs.map((_,i) => i+1));
   assert.equal(el.viewer.hidden,false);
   assert.ok(!calls.some(c => c.op === 'disconnect'));

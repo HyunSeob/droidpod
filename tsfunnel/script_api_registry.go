@@ -45,7 +45,7 @@ var operations = []operation{
 	{"browser", "open", "browser_open", true, "url", "(url: string, options?: {mode?: 'desktop' | 'mobile'}): Page", "First operation for a new task. Desktop 1440×900 by default or mobile 390×844. Up to three tabs. Own host refused.", `return browser.open("https://example.org").snapshot()`},
 	{"browser", "tabs", "browser_tabs", false, "", "(): readonly Tab[]", "Refresh the bound task's labels and popup openers.", "return browser.tabs()"},
 	{"browser", "page", "browser_tabs", false, "page", "(label: PageLabel): Page", "Resolve a live task label. Never opens a tab.", `return browser.page("p1").snapshot()`},
-	{"page", "goto", "browser_goto", true, "url", "(url: string): {url:string, title:string}", "Return the final URL and title after redirects. Catch navigation_failed. HTTP(S), own host refused.", `page.goto("https://example.org")`},
+	{"page", "goto", "browser_goto", true, "url", "(url: string): {url:string, title:string}", "Return the final URL and title after redirects. Catch navigation_failed. HTTP(S), own host refused.", `try { return page.goto("https://example.org") } catch (e: any) { if (e?.code === "navigation_failed") return e.message; throw e }`},
 	{"page", "back", "browser_back", true, "", "(): void", "Navigate this tab back once.", "page.back()"},
 	{"page", "reload", "browser_reload", true, "", "(): void", "Reload this tab. Snapshot again.", "page.reload()"},
 	{"page", "resize", "browser_resize", true, "mode", "(mode: 'desktop' | 'mobile'): void", "Switch viewport and invalidate refs.", `page.resize("mobile")`},
@@ -55,10 +55,10 @@ var operations = []operation{
 	{"page", "readField", "browser_read_field", false, "target", "(target: WebTarget): string", "Read one unique field.", `return page.readField({css:"#total"})`},
 	{"page", "click", "browser_click", true, "target", "(target: WebTarget): ActionReceipt", "Click once. Receipt.popups lists new tabs. The original handle stays bound.", `return page.click("@21")`},
 	{"page", "press", "browser_press", true, "key", "(key: WebKey): ActionReceipt", "Press a key in the focused page. WebKey: Enter, Tab, Escape, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, Space.", `page.press("Enter")`},
-	{"page", "type", "browser_type", true, "text", "(text: string, options: {target: WebTarget, submit?: boolean}): ActionReceipt", "Type into one field. submit defaults to false. Set true to press Enter afterwards. Check popups in the receipt.", `return page.type("Hello",{target:{css:"#note"}})`},
+	{"page", "type", "browser_type", true, "text", "(text: string, options: {target: WebTarget, submit?: boolean}): ActionReceipt", "Type into one field. submit defaults to false. Set true to press Enter afterwards. Sensitive fields reject submit before typing. Check popups in the receipt.", `return page.type("Hello",{target:{css:"#note"}})`},
 	{"page", "scroll", "browser_scroll", true, "direction", "(direction: 'up' | 'down', options?: {target?: WebTarget}): void", "Scroll this viewport once.", `page.scroll("down")`},
 	{"page", "wait", "browser_wait", false, "target", "(target: WebTarget, options?: {state?: 'visible' | 'hidden', timeout_ms?: number}): void", "Visible, 10000 ms by default, 0–30000. Throws wait_timeout.", `page.wait({role:"button",name:"Send"})`},
-	{"page", "evaluate", "browser_evaluate", true, "script", "<T = unknown>(script: string, arg?: unknown): T", "Run JavaScript in this page: an expression, or a function called with arg. Awaits a Promise. Returns JSON data or undefined. Script, arg and result are up to 64 KiB each. 4 s including Promise resolution. A hung tab may close. Throws evaluate_failed with the page's error. Counts as an input.", `return page.evaluate<string | null>("sel => document.querySelector(sel)?.textContent", "h1")`},
+	{"page", "evaluate", "browser_evaluate", true, "script", "<T = unknown>(script: string, arg?: unknown): T", "Run JavaScript in this page: an expression, or a function called with arg. Awaits a Promise. Returns JSON data or undefined. Script, arg and result are up to 64 KiB each. 3.5 s for synchronous execution, 4 s including Promise resolution. A hung tab may close. Throws evaluate_failed with the page's error. Counts as an input.", `return page.evaluate<string | null>("sel => document.querySelector(sel)?.textContent", "h1")`},
 	{"page", "cdp", "browser_cdp", true, "method", "(method: string, params?: Record<string, unknown>): unknown", "Call one Chromium DevTools method on this page (4 s). Nested JSON arrays allowed in params. Use screenshot and page.resize for captures and viewport changes. Debugger and profilers are blocked. No events. Params are up to 64 KiB, the result up to 256 KiB. Throws cdp_failed with Chromium's error. Page.navigate takes the URLs of goto. Methods that reach past the page are unsupported: Browser, Target, Fetch, Security, Tracing, local files and downloads. Counts as an input.", `return page.cdp("Page.getLayoutMetrics")`},
 }
 
@@ -237,6 +237,7 @@ func scriptGuide(topic string) string {
 	if topic == "" || strings.HasPrefix(topic, "browser") || strings.HasPrefix(topic, "page") {
 		b.WriteString("\n" + pageGuide + "\n")
 	}
+	b.WriteString("\nA catch variable is unknown. Use catch (e) { if (e instanceof Error) return e.message; throw e } or catch (e: any) to inspect e?.code.\n")
 	if topic == "" {
 		b.WriteString("\n```ts\n" + apiDeclarations("both") + "```\n")
 	}

@@ -56,6 +56,7 @@
   "take_browser_finish": "작업을 끝내고 모든 탭을 닫을까요? 연결된 에이전트는 새 작업을 시작하고 로그인된 사이트를 이용할 수 있습니다.",
   "take_browser_ended": "작업을 종료하고 모든 탭을 닫았습니다. 이 페이지를 닫아도 됩니다.",
   "take_browser_missing": "사용 가능한 브라우저 탭이 없습니다. 제어가 중단된 상태라면 작업을 종료하세요.",
+  "take_browser_stale_input": "이 동작은 더 이상 유효하지 않습니다. 현재 화면을 확인한 뒤 다시 시도하세요.",
   "take_browser_stale": "페이지가 바뀌었습니다. 계속 입력하기 전에 사이트를 확인하세요.",
   "take_browser_no_origin": "사이트 확인 불가",
   "take_browser_navigation_failed": "페이지를 불러오지 못했습니다. 다시 시도하기 전에 현재 탭을 확인하세요.",

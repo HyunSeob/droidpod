@@ -556,6 +556,11 @@ public final class BrowserSessionManager {
         }
     }
 
+    /** A live run is using another target. Do not consume the next popup receipt. */
+    public synchronized void touch(Call call) throws BrowserException {
+        requireTask(call);
+    }
+
     public List<TabInfo> tabs(Call call) throws BrowserException {
         synchronized (this) {
             requireTask(call);
@@ -688,7 +693,7 @@ public final class BrowserSessionManager {
             throw BrowserException.notSent("invalid_args", "text is required, up to " + MAX_TEXT + " characters.");
         }
         return input(call, label, (page, ticket) -> {
-            page.tab.type(resolve(page, target, ticket), text, ticket);
+            page.tab.type(resolve(page, target, ticket), text, submit, ticket);
             if (submit) page.tab.press(OwnerInput.Key.ENTER, ticket);
             return true;
         }, true);

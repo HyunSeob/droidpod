@@ -267,6 +267,21 @@ func TestTSRuntimeIsolation(t *testing.T) {
 	}
 }
 
+func TestTSBrowserRefsShareProgram(t *testing.T) {
+	c := newTSChecker()
+	req := tsRequest{Target: "browser", Code: `if (args.page === "p2" || args.ref === "@22") return false
+		return browser.page(args.page).click(args.ref)`, Args: map[string]any{"page": "p1", "ref": "@21"}}
+	first, fail := c.check(t.Context(), req)
+	if fail != nil {
+		t.Fatal(fail)
+	}
+	req.Args = map[string]any{"page": "p2", "ref": "@22"}
+	second, fail := c.check(t.Context(), req)
+	if fail != nil || first.program != second.program || first.argsJSON == second.argsJSON {
+		t.Fatal("expected one program with separate arguments", fail)
+	}
+}
+
 func TestTSContractsAndCache(t *testing.T) {
 	c := newTSChecker()
 	mustCheck := func(req tsRequest) checkedScript {

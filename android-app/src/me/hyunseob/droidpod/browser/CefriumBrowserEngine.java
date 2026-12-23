@@ -75,6 +75,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
     private static final long DRAIN_MS = 5_000;
     /** How long a script of the agent's may hold a page: the owner must not have to wait for it. */
     private static final long SCRIPT_MS = 4_000;
+    /** Leave time for Chromium to return the synchronous timeout before Java gives up. */
+    private static final long V8_MS = SCRIPT_MS - 500;
     private static final long SLICE_MS = 100;
     private static final int FRAME_QUALITY = 60;
     private static final int SHOT_QUALITY = 80;
@@ -323,6 +325,21 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 throw BrowserException.failed("deadline_exceeded", "The page did not answer in time.");
             }
         });
+    }
+
+    static PageDriver.Answer awaitScript(CompletableFuture<PageDriver.Answer> sent, Op bounded, Runnable retire)
+            throws BrowserException {
+        try {
+            PageDriver.Answer answer = await(sent, bounded, Long.MAX_VALUE);
+            bounded.check();
+            return answer;
+        } catch (BrowserException failure) {
+            if (failure.code.equals("output_too_large")) return new PageDriver.Answer(true, null, true);
+            // Pause and takeover interrupt the waiter. The renderer may still
+            // answer normally, and drain will wait for it before handoff.
+            if (failure.code.equals("deadline_exceeded")) retire.run();
+            throw failure;
+        }
     }
 
     private interface Check {
@@ -725,19 +742,10 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     bounded.check();
                     op.commit();
                 }, bounded, true);
-                try {
-                    PageDriver.Answer answer = awaitPage(sent, bounded, Long.MAX_VALUE);
-                    bounded.check();
-                    if (!answer.ok() && closed) throw pageClosed();
-                    return answer;
-                } catch (BrowserException failure) {
-                    // A pending promise or a blocked renderer can keep running after cancellation.
-                    if (failure.code.equals("output_too_large")) return new PageDriver.Answer(true, null, true);
-                    if (!sent.isDone() || failure.code.equals("deadline_exceeded")) retire();
-                    throw failure;
-                } finally {
-                    answered(sent);
-                }
+                // Only the renderer callback removes a pending call from asked.
+                return awaitScript(sent, with(bounded, bounded.deadline(), () -> {
+                    if (closed) throw pageClosed();
+                }), PageTab.this::retire);
             }
 
             private CompletableFuture<PageDriver.Answer> send(String method, String params, Check before, Op op, boolean agent)
@@ -839,8 +847,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         }
 
         @Override
-        public void type(Node node, String text, Op op) throws BrowserException {
-            new Visit().page.type(node, text, op);
+        public void type(Node node, String text, boolean submit, Op op) throws BrowserException {
+            new Visit().page.type(node, text, submit, op);
         }
 
         @Override
@@ -894,7 +902,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         @Override
         public Reply evaluate(String script, String arg, int maxResult, Op op) throws BrowserException {
             long left = op.deadline() - SystemClock.uptimeMillis() - ANSWER_MS;
-            return new Visit().page.evaluate(script, arg, maxResult, Math.min(left, SCRIPT_MS), op);
+            return new Visit().page.evaluate(script, arg, maxResult, Math.min(left, V8_MS), op);
         }
 
         @Override

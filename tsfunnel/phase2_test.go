@@ -128,7 +128,15 @@ func TestV1BrowserPages(t *testing.T) {
 	if o["task_id"] != task || testJSONV1(o["result"]) != `["p1","p2","test"]` {
 		t.Fatal(o)
 	}
-	if b.count("browser_open") != 1 || b.params[2]["mode"] != "desktop" || b.params[5]["page"] != "p1" || b.params[8]["page"] != "p2" {
+	param := func(action, key string) any {
+		i := slices.Index(b.list(), action)
+		if i < 0 {
+			t.Fatalf("missing %s in %v", action, b.list())
+		}
+		return b.params[i][key]
+	}
+	if b.count("browser_open") != 1 || param("browser_open", "mode") != "desktop" ||
+		param("browser_snapshot", "page") != "p1" || param("browser_read_field", "page") != "p2" {
 		t.Fatal(b.list(), b.params)
 	}
 	o = run(`const p=browser.page("p1"); p.goto("https://example.org"); p.back(); p.reload(); p.find({css:"button"}); p.scroll("down"); p.wait({role:"button",name:"View"}); p.type("demo",{target:"@1"}); return browser.tabs().length`)

@@ -8,7 +8,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Locator;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Mode;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Node;
@@ -84,7 +83,6 @@ final class PageDriver {
     private static final int MAX_JSON = 40_000_000;
     /** What an exception may take to describe, in characters. */
     private static final int MAX_THROWN = 200_000;
-    private static final Pattern AWAIT = Pattern.compile("(?<![\\w$.])await(?![\\w$])");
     private static final String EVALUATE_FAILED = "evaluate_failed";
     private static final String CDP_FAILED = "cdp_failed";
     private static final long SETTLE_MS = 1000;
@@ -116,9 +114,13 @@ final class PageDriver {
     // ---- Looking ------------------------------------------------------------------------
 
     Snapshot snapshot(Mode mode, int maxNodes, Op op) throws BrowserException {
-        Reader reader = new Reader(layout(op), maxNodes, op);
-        reader.read(0, new double[] {0, 0, mode.width, mode.height}, 0, 0, 0);
-        return new Snapshot(reader.out, reader.truncated);
+        try {
+            Reader reader = new Reader(layout(op), maxNodes, op);
+            reader.read(0, new double[] {0, 0, mode.width, mode.height}, 0, 0, 0);
+            return new Snapshot(reader.out, reader.truncated);
+        } finally {
+            release(op);
+        }
     }
 
     List<Node> find(Locator locator, int limit, Op op) throws BrowserException {
@@ -220,11 +222,11 @@ final class PageDriver {
         }
     }
 
-    void type(Node node, String text, Op op) throws BrowserException {
+    void type(Node node, String text, boolean submit, Op op) throws BrowserException {
         Element e = (Element) node.handle();
         try {
             String target = target(e, op);
-            JSONObject field = value(run(target, FIELD, false, op, text));
+            JSONObject field = value(run(target, FIELD, false, op, text, submit));
             String refused = field.optString("refused");
             if (!refused.isEmpty()) throw refused(refused);
             if (!field.optString("kind").equals("text")) {
@@ -344,44 +346,11 @@ final class PageDriver {
     static String expression(String script, String arg) {
         String call = arg == null ? "f()" : "f(JSON.parse(" + JSONObject.quote(arg) + "))";
         String other = arg == null ? "f" : "(() => { throw new TypeError('The script is not a function, so it takes no arg.') })()";
-        String tokens = codeOnly(script);
-        boolean waits = AWAIT.matcher(tokens).find();
+        PageExpression parsed = PageExpression.parse(script);
+        boolean waits = parsed.waits();
         String async = waits ? "async " : "";
         return "(" + async + "s => { const f = " + (waits ? "await " : "") + "s(); return typeof f === 'function' ? "
-                + call + " : " + other + "; })(" + async + "() => (" + withoutEnd(script, tokens) + "\n))";
-    }
-
-    /** Keep offsets for slicing. A quoted literal counts as one token, a comment as whitespace. */
-    private static String codeOnly(String source) {
-        char[] text = source.toCharArray();
-        for (int i = 0; i < text.length; ) {
-            int start = i;
-            char c = text[i++];
-            if (c == '\'' || c == '"' || c == 96) {
-                while (i < text.length) {
-                    char ch = text[i++];
-                    if (ch == '\\' && i < text.length) i++;
-                    else if (ch == c) break;
-                }
-                Arrays.fill(text, start, i, '#');
-            } else if (c == '/' && i < text.length && text[i] == '/') {
-                while (i < text.length && "\r\n\u2028\u2029".indexOf(text[i]) < 0) i++;
-                Arrays.fill(text, start, i, ' ');
-            } else if (c == '/' && i < text.length && text[i] == '*') {
-                int end = source.indexOf("*/", i + 1);
-                if (end < 0) break;
-                i = end + 2;
-                Arrays.fill(text, start, i, ' ');
-            }
-        }
-        return new String(text);
-    }
-
-    /** An expression is often written with the semicolon of a statement. */
-    private static String withoutEnd(String script, String tokens) {
-        int end = tokens.length();
-        while (end > 0 && (tokens.charAt(end - 1) == ';' || Character.isWhitespace(tokens.charAt(end - 1)))) end--;
-        return script.substring(0, end);
+                + call + " : " + other + "; })(" + async + "() => (" + parsed.source() + "\n))";
     }
 
     private static Reply bounded(String json, int max) {
@@ -789,9 +758,14 @@ final class PageDriver {
 
     /** The accessibility tree of one frame, or null when the frame is gone. */
     private Tree tree(String frame, Op op) throws BrowserException {
+        // A SPA can replace a sensitive field while Chromium is taking the tree.
+        Set<Integer> fields = new HashSet<>();
+        Set<Integer> texts = new HashSet<>();
+        collectSecrets(frame, fields, texts, op);
         String json = cdp.call("Accessibility.getFullAXTree", params("frameId", frame).toString(), false, op);
         if (json == null) return null;
         if (json.length() > MAX_JSON) throw tooLarge();
+        collectSecrets(frame, fields, texts, op);
         Map<String, Ax> byId = new HashMap<>();
         Ax root = null;
         try {
@@ -812,17 +786,18 @@ final class PageDriver {
             }
             ax.childIds = List.of();
         }
-        return root == null ? null : new Tree(root, conceal(byId.values(), frame, op));
+        return root == null ? null : new Tree(root, conceal(byId.values(), fields, texts));
     }
 
-    /** Marks what repeats a secret, and returns what the secret fields hold, for the names that contain it. */
-    private List<String> conceal(Iterable<Ax> nodes, String frame, Op op) throws BrowserException {
-        Set<Integer> fields = new HashSet<>();
-        Set<Integer> texts = new HashSet<>();
+    private void collectSecrets(String frame, Set<Integer> fields, Set<Integer> texts, Op op) throws BrowserException {
         for (JSONObject node : describe(call("Runtime.evaluate", params("expression", SECRETS,
                 "contextId", world(frame, op), "objectGroup", GROUP), false, op), op)) {
             (node.optInt("nodeType") == 3 ? texts : fields).add(node.optInt("backendNodeId"));
         }
+    }
+
+    /** Marks what repeats a secret, and returns what the secret fields hold, for the names that contain it. */
+    private List<String> conceal(Iterable<Ax> nodes, Set<Integer> fields, Set<Integer> texts) {
         List<String> held = new ArrayList<>();
         if (fields.isEmpty()) return held;
         for (Ax ax : nodes) {
@@ -1553,8 +1528,11 @@ final class PageDriver {
             };
             """;
 
-    private static final String FIELD = "function(text) {" + SELF + OPTIONS + """
+    private static final String FIELD = "function(text, submit) {" + SELF + OPTIONS + SECRET + """
             if (!e || !e.isConnected) return {refused: 'stale_ref'};
+            if (submit) {
+              for (let n = e; n; n = up(n)) if (secret(n)) return {refused: 'sensitive_field'};
+            }
             if (off(e)) return {refused: 'node_disabled'};
             if (e.localName === 'select') {
               const n = options(e, text).length;

@@ -195,6 +195,8 @@ public class BrowserRpcTest {
         tab.reply = Reply.failed("evaluate_failed", "Error: no");
         same("{'error_code':'evaluate_failed','error':'Error: no','outcome':'sent'}",
                 agent("browser_evaluate", "{'task_id':'$T','page':'p1','script':'x'}"));
+        same("{'ok':true}", agent("browser_touch", "{'task_id':'$T'}"));
+        refused(call("other", "browser_touch", "{'task_id':'$T'}"), "task_not_found");
         assertEquals("the popup is told with the next answer", "[\"p2\"]",
                 ok(agent("browser_tabs", "{'task_id':'$T'}")).getJSONObject("task").getJSONArray("newPages").toString());
         tab.reply = Reply.failed("cdp_failed", "Not found");

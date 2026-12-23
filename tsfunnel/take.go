@@ -660,11 +660,16 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	}
 
 	if op == "claim" {
-		if req.browser {
+		if browser {
 			defer func() {
-				// A failed first claim never implicitly returns a held turn.
-				// Reconcile it with an explicit end before lifting the barrier.
-				if answer == nil {
+				if answer != nil {
+					return
+				}
+				// Only a new invitation can be aborted. A reconnect (even
+				// after restarting Go) must leave the existing hold intact.
+				if !req.browser || code == "confirm_origin" {
+					a.disconnectBrowser(m.Session, 0)
+				} else {
 					a.abortBrowserClaim(generation, m.Session)
 				}
 			}()
@@ -689,6 +694,9 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		}
 	} else {
 		data, code = a.takeRPC(ctx, op, m)
+		if op == "claim" && !req.browser && code == "confirm_origin" {
+			code = "page_changed"
+		}
 	}
 	err = a.asOwner(owner, func() error {
 		t.mu.Lock()

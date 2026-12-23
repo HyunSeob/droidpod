@@ -83,6 +83,19 @@ func runTestScript(t *testing.T, app *App, caller rpcCaller, code string, args m
 	return decode(t, text)
 }
 
+func TestFailureBeforePhoneLeaseDoesNotReadScreen(t *testing.T) {
+	a, b := newScriptApp(t, nil)
+	release, _, busy := a.lease.acquire(readCaller, "run", screenControl)
+	if busy != nil {
+		t.Fatal(busy)
+	}
+	defer release()
+	out := runTestScript(t, a, fullCaller, `throw new Error("before phone")`, nil)
+	if out["error_code"] != "script_error" || out["screen_summary"] != nil || len(b.list()) != 0 {
+		t.Fatal(out, b.list())
+	}
+}
+
 func TestScriptRunsStepsAndReturns(t *testing.T) {
 	app, b := newScriptApp(t, nil)
 	out := runTestScript(t, app, fullCaller, `
@@ -526,8 +539,8 @@ func TestScriptFailureKeepsOutputsAndScreen(t *testing.T) {
 	}
 }
 
-// With no screen in the failing step (a wait, a script error), one read is
-// taken after the failure. A stop (pause, timeout) gets none.
+// With the phone lease held and no screen in the failing step, one read
+// is taken after the failure. A stop (pause, timeout) gets none.
 func TestScriptFailureReadsTheScreenOnce(t *testing.T) {
 	var paused bool
 	var app *App
@@ -557,7 +570,7 @@ func TestScriptFailureReadsTheScreenOnce(t *testing.T) {
 		t.Errorf("wait(\"Done\", opts) sent %v", waitParams)
 	}
 
-	out = runTestScript(t, app, fullCaller, `(null as any).x; return 1;`, nil)
+	out = runTestScript(t, app, fullCaller, `find("Total"); (null as any).x; return 1;`, nil)
 	if out["error_code"] != "script_error" || !strings.Contains(out["screen_summary"].(string), `"Loading"`) {
 		t.Errorf("script error = %v", out)
 	}
@@ -579,7 +592,7 @@ func TestScriptFailureReadsTheScreenOnce(t *testing.T) {
 
 // A guard refusing the read after a failure leaves the summary out.
 func TestScriptFailureScreenRespectsGuards(t *testing.T) {
-	app, _ := newScriptApp(t, func(req bridgeRequest) any {
+	app, b := newScriptApp(t, func(req bridgeRequest) any {
 		if req.Action == "get_tree" {
 			sc := compactScreen("")
 			sc["error"] = "blocked_app"
@@ -587,8 +600,8 @@ func TestScriptFailureScreenRespectsGuards(t *testing.T) {
 		}
 		return nil
 	})
-	out := runTestScript(t, app, fullCaller, `throw new Error("stop here");`, nil)
-	if out["error_code"] != "script_error" || out["screen_summary"] != nil {
+	out := runTestScript(t, app, fullCaller, `find("Total"); throw new Error("stop here");`, nil)
+	if out["error_code"] != "script_error" || b.count("get_tree") != 1 || out["screen_summary"] != nil {
 		t.Errorf("script = %v", out)
 	}
 	// The hint for a failure without a screen does not point at one.
@@ -751,8 +764,8 @@ func TestScriptFailureReadPausedMidFlightIsHidden(t *testing.T) {
 		}
 		return nil
 	})
-	out := runTestScript(t, app, fullCaller, `throw new Error("boom");`, nil)
-	if out["screen_summary"] != nil {
+	out := runTestScript(t, app, fullCaller, `find("Total"); throw new Error("boom");`, nil)
+	if !app.isPaused() || out["screen_summary"] != nil {
 		t.Errorf("screen_summary leaked after mid-flight pause: %v", out["screen_summary"])
 	}
 }

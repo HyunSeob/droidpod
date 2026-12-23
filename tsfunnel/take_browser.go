@@ -453,19 +453,17 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 		frame.ScreenshotID = strconv.FormatUint(frame.ID, 10)
 	}
 	if op == "claim" && (result.State != "owner_active" || result.Locked == nil || !*result.Locked) {
-		// For a first claim abortBrowserClaim must still be able to end
-		// this exact session. Only a reconnect preserves a prior hold.
-		if bound.takeover != 0 {
-			a.disconnectBrowser(m.Session, result.Takeover)
-		}
 		return nil, "bridge_bad_response"
 	}
 	if op == "claim" {
 		frame.takeover = result.Takeover
 		mismatch := bound.task != "" && bound.task != result.Task || bound.taskClient != "" && bound.taskClient != result.Client ||
 			bound.page != "" && bound.page != frame.Page
-		if mismatch || frame.Origin != m.Origin {
+		if mismatch {
 			return nil, "page_changed"
+		}
+		if frame.Origin != m.Origin {
+			return nil, "confirm_origin"
 		}
 	}
 	if op == "release" {
@@ -493,21 +491,24 @@ func (a *App) abortBrowserClaim(generation uint64, session string) {
 	if pe != nil {
 		return
 	}
-	switch st["state"] {
-	case "owner_active":
-		ended, failure := a.browserCall(ctx, rpcCaller{}, "browser_owner_end", map[string]any{"session": session})
-		if failure != nil || ended["state"] != "idle" || ended["locked"] != false {
+	if st["state"] == "waiting_for_owner" {
+		st, pe = a.browserCall(ctx, rpcCaller{}, "browser_invite_end", nil)
+		if pe != nil && lostTask(pe.Code) {
+			// A timed-out begin may have won the transition lock after
+			// the status read. The invitation is gone in that case too.
+			st, pe = a.browserCall(ctx, rpcCaller{}, "browser_owner_status", nil)
+		}
+		if pe != nil {
 			return
 		}
-	case "waiting_for_owner":
-		if _, pe = a.browserCall(ctx, rpcCaller{}, "browser_invite_end", nil); pe != nil && !lostTask(pe.Code) {
+	}
+	if st["state"] == "owner_active" {
+		st, pe = a.browserCall(ctx, rpcCaller{}, "browser_owner_end", map[string]any{"session": session})
+		if pe != nil || st["state"] != "idle" {
 			return
 		}
-	case "idle", "owner_tabs", "ready":
-		if st["locked"] == true {
-			return
-		}
-	default:
+	}
+	if st["locked"] != false || (st["state"] != "idle" && st["state"] != "owner_tabs" && st["state"] != "ready") {
 		return
 	}
 	t.mu.Lock()

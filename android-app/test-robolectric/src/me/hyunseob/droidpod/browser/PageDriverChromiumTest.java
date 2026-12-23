@@ -320,9 +320,14 @@ public class PageDriverChromiumTest {
     public void actingStillWorks() throws Exception {
         page.show("<input id=pw type=password aria-label=Password><button id=b onclick='this.textContent=pw.value'>Go</button>"
                 + "<input id=q aria-label=Search>");
-        driver.type(driver.find(new Locator("textbox", "Search", null), 2, op).get(0), "한글 a", op);
+        driver.type(driver.find(new Locator("textbox", "Search", null), 2, op).get(0), "한글 a", false, op);
         assertEquals("한글 a", read("#q"));
-        driver.type(one("#pw"), "hunter22", op);
+        BrowserException blocked = org.junit.Assert.assertThrows(BrowserException.class,
+                () -> driver.type(one("#pw"), "never written", true, op));
+        assertEquals("sensitive_field", blocked.code);
+        assertEquals(BrowserException.Outcome.NOT_SENT, blocked.outcome);
+        assertEquals("", page.eval("pw.value"));
+        driver.type(one("#pw"), "hunter22", false, op);
         assertEquals("hunter22", page.eval("pw.value"));
         driver.click(Mode.DESKTOP, one("#b"), op);
         driver.settle(op);
@@ -387,6 +392,20 @@ public class PageDriverChromiumTest {
         gives("7", "() => { window.kept = 7; return kept }", null);
         gives("7", "kept", null);
         assertEquals(7, page.eval("kept"));
+    }
+
+    @Test
+    public void regularExpressionsAndTemplateSubstitutionsStayIntact() throws Exception {
+        page.show("<script>let url='https://test', path='a/b', s=\"it'\", f=async()=>3;</script>");
+        gives("\"test\"", "url.replace(/^https?:\\/\\//, '')", null);
+        gives("[\"a\",\"b\"]", "path.split(/\\//)", null);
+        gives("\"v=3\"", "`v=${await f()}`", null);
+        gives("\"it3\"", "s.replace(/'/g,'') + (await f())", null);
+        gives("2", "x => x; // trailing", "2");
+        gives("3", "function f(x){return x}; /* comment */", "3");
+        gives("2", "12 / (await f()) / 2", null);
+        gives("[3]", "[...await Promise.resolve([3])]", null);
+        gives("\"v=3\"", "`v=${({a:`${await f()}`}).a}`", null);
     }
 
     @Test

@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -33,7 +35,7 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 	action := strings.TrimPrefix(req.Action, "browser_")
 	p := req.Params
 	allowed, ok := map[string]string{
-		"status": "", "open": "url mode task_id", "tabs": "task_id", "goto": "task_id page url",
+		"status": "", "touch": "task_id", "open": "url mode task_id", "tabs": "task_id", "goto": "task_id page url",
 		"back": "task_id page", "reload": "task_id page", "close": "task_id page", "resize": "task_id page mode",
 		"snapshot": "task_id page", "find": "task_id page target", "read_field": "task_id page target",
 		"click": "task_id page target", "press": "task_id page key", "type": "task_id page target text submit", "scroll": "task_id page direction target",
@@ -565,11 +567,10 @@ func TestBrowserOriginAndTargetAreBound(t *testing.T) {
 	a, b, _ := browserApp(t)
 	key := browserLink(t, a, startWeb(t, a, webCaller))
 	takeDo(t, a, "claim", takeMessage{Request: key, Target: "phone"}, "request_expired")
-	takeDo(t, a, "claim", takeMessage{Request: key, Target: "browser", Origin: "https://other.example.org"}, "page_changed")
-	if b.count("browser_owner_frame") != 0 || a.take.blocked() || b.count("browser_owner_end") != 1 {
+	takeDo(t, a, "claim", takeMessage{Request: key, Target: "browser", Origin: "https://other.example.org"}, "confirm_origin")
+	if b.count("browser_owner_frame") != 0 || !a.take.blocked() || b.count("browser_owner_end") != 0 || b.count("browser_owner_disconnect") != 1 {
 		t.Fatal(b.list())
 	}
-	key = browserLink(t, a, startWeb(t, a, webCaller))
 	view := browserClaim(t, a, key)
 	takeDo(t, a, "end", takeMessage{}, "disconnected")
 	takeDo(t, a, "tab", takeMessage{Session: view.Session, Op: "open", URL: "http://127.1/"}, "blocked_address")
@@ -1145,6 +1146,169 @@ func TestBrowserConfirmationAndTurn(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBrowserReconnectFailureDisconnectsNewViewer(t *testing.T) {
+	for _, tc := range []struct {
+		code    string
+		restart bool
+	}{
+		{"page_changed", false}, {"bridge_bad_response", true}, {"unknown", false},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			a, b, f := browserApp(t)
+			key := browserLink(t, a, startWeb(t, a, webCaller))
+			takeDo(t, a, "disconnect", browserClaim(t, a, key), "")
+			if tc.restart {
+				a = newApp(filepath.Dir(a.statePath), a.localRPCURL, "secret")
+				key = ""
+			}
+			var session string
+			f.hook = func(req bridgeRequest) any {
+				switch req.Action {
+				case "browser_owner_begin":
+					if f.state == "owner_active" {
+						return map[string]any{"error_code": "owner_control"}
+					}
+					if session == "" {
+						session = optString(req.Params, "session")
+						f.state, f.locked = "owner_active", true
+						switch tc.code {
+						case "bridge_bad_response":
+							return map[string]any{"ok": true, "tabs": f.tabs}
+						case "unknown":
+							return map[string]any{"outcome": "unknown"}
+						}
+					}
+				case "browser_owner_disconnect":
+					if req.Params["session"] != session || req.Params["takeover"] != nil {
+						t.Error("disconnect must name only the failed session")
+					}
+				}
+				return nil
+			}
+			takeDo(t, a, "claim", takeMessage{Request: key, Origin: "https://old.example.org"}, tc.code)
+			if !a.take.blocked() || b.count("browser_owner_disconnect") != 2 || b.count("browser_owner_end") != 0 {
+				t.Fatal(b.list())
+			}
+			takeDo(t, a, "end", browserClaim(t, a, key), "")
+		})
+	}
+}
+
+func TestBrowserClaimFinishesDuringAbort(t *testing.T) {
+	a, b, f := browserApp(t)
+	key := browserLink(t, a, startWeb(t, a, webCaller))
+	var session string
+	f.hook = func(req bridgeRequest) any {
+		switch req.Action {
+		case "browser_owner_begin":
+			session = optString(req.Params, "session")
+			return map[string]any{"outcome": "unknown"}
+		case "browser_invite_end":
+			f.state, f.locked = "owner_active", true
+			return map[string]any{"error_code": "task_not_found"}
+		case "browser_owner_end":
+			if req.Params["session"] != session || !a.take.blocked() {
+				t.Error("must end this session before releasing the hold")
+			}
+		}
+		return nil
+	}
+	takeDo(t, a, "claim", takeMessage{Request: key, Origin: testOrigin}, "unknown")
+	if b.count("browser_owner_status") != 2 || b.count("browser_owner_end") != 1 || a.take.blocked() {
+		t.Fatal(b.list())
+	}
+}
+
+// Virtual time cannot advance across real sockets. Keep the sealed RPC
+// exchange in the test clock so ten minutes of phone work take no wall time.
+type browserTestTransport struct{ http.Handler }
+
+func (tr browserTestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	tr.ServeHTTP(w, r)
+	return w.Result(), nil
+}
+
+func TestMixedRunKeepsBrowserTaskAlive(t *testing.T) {
+	checked, fail := newTSChecker().check(t.Context(), tsRequest{Target: "both", Code: `for (let i=0; i<125; i++) phone.sleep(5000); return true`})
+	if fail != nil {
+		t.Fatal(fail)
+	}
+	a := newApp(t.TempDir(), "http://phone.invalid/rpc", "secret")
+	synctest.Test(t, func(t *testing.T) {
+		touches := 0
+		a.httpClient = &http.Client{Transport: browserTestTransport{newLocalLink("secret").handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req bridgeRequest
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Action != "browser_touch" || req.Params["task_id"] != "live" || req.CallerID != bothCaller.ClientID || req.LeaseTTLMs != 0 {
+				t.Errorf("unexpected request %+v", req)
+			}
+			touches++
+			w.Write([]byte(`{"ok":true,"result":{"ok":true}}`))
+		}))}}
+		a.browser.task = browserTask{id: "live", client: bothCaller.ClientID, started: true}
+		run, pe := a.reserveBrowser(bothCaller, "live")
+		if pe != nil {
+			t.Fatal(pe)
+		}
+		defer run.finish()
+		out := a.runScript(t.Context(), scriptOptions{Checked: &checked, Task: run, Caller: bothCaller})
+		synctest.Wait()
+		if out["result"] != true || touches != 4 {
+			t.Fatal(out, touches)
+		}
+		time.Sleep(4 * time.Minute)
+		synctest.Wait()
+		if touches != 4 {
+			t.Fatal("kept touching after the run")
+		}
+	})
+}
+
+func TestBrowserTimeoutShowsOnlySurvivingTabs(t *testing.T) {
+	for _, method := range []string{`evaluate("new Promise(() => {})")`, `cdp("DOM.enable")`} {
+		a, b, f := browserApp(t)
+		task := startWeb(t, a, webCaller)
+		f.hook = func(req bridgeRequest) any {
+			if req.Action == "browser_evaluate" || req.Action == "browser_cdp" {
+				f.tabs = f.tabs[1:]
+				return map[string]any{"error_code": "deadline_exceeded", "outcome": "unknown"}
+			}
+			return nil
+		}
+		out := checkedRun(t, a, webCaller, "browser", task, `browser.page("p1").`+method)
+		if out["error_code"] != "deadline_exceeded" || out["outcome"] != "unknown" || out["task_id"] != task {
+			t.Fatal(out)
+		}
+		summary := out["task"].(map[string]any)
+		if tabs := testJSONV1(summary["tabs"]); strings.Contains(tabs, `"label":"p1"`) || !strings.Contains(tabs, `"label":"p2"`) || summary["page"] == "p1" {
+			t.Fatal(summary, b.list())
+		}
+	}
+}
+
+func TestAgentStatusOmitsOwnerTabTitles(t *testing.T) {
+	a, _, f := browserApp(t)
+	startWeb(t, a, webCaller)
+	f.mu.Lock()
+	f.tabs[0].Title = "Private title"
+	f.mu.Unlock()
+	check := func() {
+		st := testJSONV1(a.browserStatus(t.Context(), webCaller))
+		if !strings.Contains(st, "p1") || strings.Contains(st, "title") {
+			t.Fatal(st)
+		}
+	}
+	check()
+	key := takeDo(t, a, "browser", takeMessage{}, "").(map[string]string)["request"]
+	check()
+	view := browserClaim(t, a, key)
+	frame := takeDo(t, a, "frame", view, "").(*takeFrame)
+	if (*frame.Tabs)[0].Title != "Private title" {
+		t.Fatal("owner lost the title")
+	}
+	takeDo(t, a, "end", view, "")
 }
 
 func TestBrowserStaleConfirmation(t *testing.T) {

@@ -215,7 +215,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         }
 
         @Override
-        public void type(Node node, String text, Op op) throws BrowserException {
+        public void type(Node node, String text, boolean submit, Op op) throws BrowserException {
             enter(op);
             requirePresent(node);
             send("type " + node.name(), op);

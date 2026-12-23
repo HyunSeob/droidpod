@@ -31,7 +31,7 @@ final class Diagnostics {
             "drag", "pinch", "key", "global_action", "open_app", "open_url", "list_apps",
             "get_notifications", "reply_notification", "read_list", "files", "release", "update",
             "pairing_code", "take_begin", "take_frame", "take_input", "take_end",
-            "browser_status", "browser_open", "browser_tabs", "browser_goto", "browser_back", "browser_reload",
+            "browser_status", "browser_touch", "browser_open", "browser_tabs", "browser_goto", "browser_back", "browser_reload",
             "browser_resize", "browser_close", "browser_snapshot", "browser_find", "browser_read_field",
             "browser_click", "browser_type", "browser_scroll", "browser_wait", "browser_screenshot",
             "browser_evaluate", "browser_cdp",

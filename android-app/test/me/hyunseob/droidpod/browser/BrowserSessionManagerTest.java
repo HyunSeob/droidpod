@@ -156,6 +156,7 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().expiry();
         new BrowserSessionManagerTest().takeover();
         new BrowserSessionManagerTest().takeoverDuringAnInput();
+        new BrowserSessionManagerTest().takeoverDuringEvaluation();
         new BrowserSessionManagerTest().invitation();
         new BrowserSessionManagerTest().ownerInput();
         new BrowserSessionManagerTest().ownerPages();
@@ -185,6 +186,7 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().tabsNeverExceedTheLimit();
         new BrowserSessionManagerTest().sensitiveScreenshot();
         new BrowserSessionManagerTest().switchedOff();
+        pageExpressions();
         new BrowserSessionManagerTest().scripts();
         new BrowserSessionManagerTest().scriptsAndTheOwner();
         new BrowserSessionManagerTest().devTools();
@@ -421,6 +423,11 @@ public final class BrowserSessionManagerTest {
         world.offset += 590_000;
         m.expireIdle();
         eq(State.READY, state(), "still held");
+        m.touch(call());
+        world.offset += 590_000;
+        m.expireIdle();
+        eq(State.READY, state(), "active mixed run still owns the task after ten minutes");
+        refused("task_not_found", () -> m.touch(call("other", task)), "another client cannot extend the task");
         m.invite(call(), "p1");
         world.offset += 700_000;
         m.expireIdle();
@@ -519,6 +526,26 @@ public final class BrowserSessionManagerTest {
     private void stale(PageView fresh, PageView old) {
         stale(old, "references from before the owner's turn");
         that(!ref(fresh, "Buy").equals(ref(old, "Buy")), "new ones are new");
+    }
+
+    private void takeoverDuringEvaluation() throws Exception {
+        FakeTab tab = open();
+        CountDownLatch sent = new CountDownLatch(1);
+        AtomicReference<BrowserException> interrupted = new AtomicReference<>();
+        tab.after = () -> {
+            sent.countDown();
+            while (state() == State.READY) Thread.onSpinWait();
+        };
+        Thread agent = new Thread(() -> interrupted.set(failure(() ->
+                evaluate("new Promise(resolve => setTimeout(resolve, 2500))"))));
+        agent.start();
+        that(sent.await(5, TimeUnit.SECONDS), "evaluate has been dispatched");
+        BrowserSessionManager.OwnerStatus claimed = begin("viewer", "p1");
+        agent.join(5_000);
+        eq(BrowserException.Outcome.UNKNOWN, interrupted.get().outcome, "evaluation interrupted after dispatch");
+        eq(State.OWNER, claimed.state(), "takeover succeeds");
+        eq("p1", claimed.page(), "the original page remains selected");
+        that(!tab.closed && tab.frames != null, "the interrupted tab still supplies owner frames");
     }
 
     private void takeoverDuringAnInput() throws Exception {
@@ -1259,6 +1286,18 @@ public final class BrowserSessionManagerTest {
         return m.cdp(call(), "p1", method, null, "{}");
     }
 
+    private static void pageExpressions() {
+        for (String source : List.of("url.replace(/^https?:\\/\\//, '')", "path.split(/\\//)", "a / b / c",
+                "x => x", "function f(x){return x}", "/['/]/.test(s)", "`escaped \\${await f()}`")) {
+            eq(new PageExpression(source, false), PageExpression.parse(source + "; // trailing await"), source);
+            eq(new PageExpression(source, false), PageExpression.parse(source + "; /* comment */"), source);
+        }
+        for (String source : List.of("`v=${await f()}`", "s.replace(/'/g,'') + (await f())",
+                "`v=${({a:`${await f()}`}).a}`", "x / (await f())", "s.split(/\\//) / (await f())")) {
+            eq(new PageExpression(source, true), PageExpression.parse(source), source);
+        }
+    }
+
     private void scripts() throws Exception {
         refused("task_not_found", () -> evaluate("1"), "a script needs a task");
         FakeTab tab = open();
@@ -1353,7 +1392,8 @@ public final class BrowserSessionManagerTest {
             }
         }
         for (String beyond : new String[] {"Browser.close", "Browser.crash", "Browser.grantPermissions", "Browser.setDownloadBehavior",
-                "Page.captureScreenshot", "Emulation.setDeviceMetricsOverride", "Debugger.pause",
+                "DeviceAccess.enable", "Page.waitForDebugger", "Network.emulateNetworkConditions",
+                "Emulation.setCPUThrottlingRate", "Page.captureScreenshot", "Emulation.setDeviceMetricsOverride", "Debugger.pause",
                 "HeapProfiler.enable", "Profiler.start", "Page.crash", "Emulation.setVirtualTimePolicy",
                 "Page.setDownloadBehavior", "Page.close", "DOM.setFileInputFiles", "Input.dispatchDragEvent", "Target.getTargets",
                 "Target.attachToTarget", "Target.sendMessageToTarget", "Fetch.enable", "Fetch.continueRequest",

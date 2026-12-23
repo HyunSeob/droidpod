@@ -45,6 +45,7 @@ final class ControlClient {
         BridgeState before = BridgeState.get();
         long started = before.childStartedAt;
         try {
+            BrowserRpc.retryLocalChange();
             JSONObject st = control("GET", "/control/status", null);
             InputPauseGuard state = InputPauseGuard.capture(ctx);
             // A pause and resume between polls still invalidates existing scripts.

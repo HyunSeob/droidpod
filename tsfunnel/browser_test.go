@@ -1404,3 +1404,112 @@ func TestBrowserLocalEnd(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserPhoneViewer(t *testing.T) {
+	for _, mode := range []string{"watch", "waiting", "end"} {
+		t.Run(mode, func(t *testing.T) {
+			a, bridge, f := browserApp(t)
+			ctl := newControlServer(t, a)
+			task := startWeb(t, a, webCaller)
+			request := ""
+			if mode == "waiting" {
+				request = browserLink(t, a, task)
+			}
+			f.mu.Lock()
+			f.state, f.locked = "owner_active", true
+			f.hook = func(req bridgeRequest) any {
+				if req.Action == "browser_owner_status" {
+					return map[string]any{"ok": true, "state": f.state, "locked": f.locked, "local": f.locked,
+						"client_id": f.taskClient, "task_id": f.id, "prepare_token": "proof-" + f.state,
+						"tabs": f.tabs}
+				}
+				return nil
+			}
+			f.mu.Unlock()
+			change := func(op, token string, want int) {
+				t.Helper()
+				body := map[string]string{"op": op, "task_id": task, "prepare_token": token, "page": "p1"}
+				if status, _ := control(t, ctl, "secret", "POST", "/control/browser-local", testJSONV1(body)); status != want {
+					t.Fatalf("%s: status %d, want %d", op, status, want)
+				}
+			}
+			change("claim", "old", 409)
+			change("claim", "proof-owner_active", 200)
+			if !a.take.blocked() || !a.take.localBrowser || len(a.take.pending) > 0 || a.browser.active != nil {
+				t.Fatal("local hold was not exclusive")
+			}
+			m := takeMessage{Request: request}
+			if info := takeDo(t, a, "status", m, "").(map[string]any); info["state"] != "active" || info["target"] != "browser" {
+				t.Fatal(info)
+			}
+			takeDo(t, a, "claim", m, "busy")
+			takeDo(t, a, "end", m, "disconnected")
+			if bridge.count("browser_owner_begin")+bridge.count("browser_owner_end") != 0 {
+				t.Fatal("remote took over")
+			}
+			change("return", "proof-ready", 409)
+			if mode == "end" {
+				f.mu.Lock()
+				f.id, f.taskClient, f.state, f.locked, f.tabs = "", "", "idle", false, []browserTab{}
+				f.mu.Unlock()
+				if status, _ := control(t, ctl, "secret", "POST", "/control/browser-ended", testJSONV1(map[string]string{"task_id": task})); status != 200 || a.take.blocked() || a.browser.task.id != "" {
+					t.Fatal("owner end did not release the hold")
+				}
+				return
+			}
+			f.mu.Lock()
+			f.state, f.locked = "ready", false
+			f.tabs[0].Title = "Private"
+			f.mu.Unlock()
+			change("return", "proof-ready", 200)
+			change("claim", "proof-owner_active", 409)
+			if a.take.blocked() || !a.browser.task.fresh || a.browser.task.id != task || a.browser.task.page != "p1" ||
+				a.browser.task.tabs[0].Title != "" || !a.browser.task.pending.IsZero() {
+				t.Fatal(a.browser.task)
+			}
+			r, pe := a.reserveBrowser(webCaller, task)
+			if pe != nil {
+				t.Fatal(pe)
+			}
+			change("return", "proof-ready", 200)
+			if !r.valid() {
+				t.Fatal("a delayed receipt evicted a later run")
+			}
+			r.finish()
+		})
+	}
+}
+
+func TestBrowserDisplayLease(t *testing.T) {
+	a, _, _ := browserApp(t)
+	ctl := newControlServer(t, a)
+	check := func(free bool) {
+		t.Helper()
+		status, out := control(t, ctl, "secret", "POST", "/control/browser-display", "{}")
+		if status != 200 || out["free"] != free {
+			t.Fatal(status, out)
+		}
+	}
+	check(true)
+	release, _, _ := a.lease.acquire(bothCaller, "run", screenControl)
+	check(false)
+	release()
+	check(false)
+	a.lease.clear()
+	check(true)
+}
+
+func TestMixedBrowserFirstStaysOffScreen(t *testing.T) {
+	for _, target := range []string{"both", "browser"} {
+		a, _, _ := browserApp(t)
+		ctl := newControlServer(t, a)
+		out := checkedRun(t, a, bothCaller, target, "", `return browser.open("https://example.org").label`)
+		if out["ok"] != true || a.lease.snapshot("") != nil {
+			t.Fatal(out)
+		}
+		status, display := control(t, ctl, "secret", "POST", "/control/browser-display", "{}")
+		if status != 200 || display["free"] != (target == "browser") {
+			t.Fatal(target, display)
+		}
+	}
+}

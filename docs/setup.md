@@ -134,7 +134,23 @@ Once everything works, consider starring [DroidPod on GitHub](https://github.com
 
 ### Take Control
 
-Use a personal browser on a separate device. Public Funnel works from Safari
+**On the phone.** In **Settings → Managed Browser**, **Show browser on phone screen**
+is on by default. DroidPod tries to show new tasks only when the display is on,
+unlocked and free of phone control. Android may decline to open the viewer.
+Choose **Open browser** to watch manually, resume a private turn or start
+browsing from idle. Entering an address or opening a tab from idle starts an
+owner session and keeps agents out of the phone too.
+
+Pinch and pan with two fingers to inspect the page. **1×** restores the original
+fit. Choose **Take control** to interact, including when the agent is waiting
+for you. Use one finger to tap, hold or scroll. Tap **⌨** to toggle the keyboard.
+If another viewer has control, the phone can only watch. Closing the viewer,
+pressing Home or locking the phone keeps your turn. Only **Return** gives the
+agent its task back. **End task** closes all tabs and keeps saved sign-ins.
+Scripts in an existing tab can still observe your input. Use **+** and open
+the site yourself for passwords or codes.
+
+**From another device.** Use a personal browser. Public Funnel works from Safari
 without installing an app on the iPhone. Tailnet Only requires a route to
 the tailnet.
 

@@ -229,6 +229,8 @@ public class MainActivity extends Activity {
     private View browserStatusRow;
     private TextView browserStatus;
     private Button browserStop;
+    private Button browserOpen;
+    private Switch browserShow;
     private View browserDataRow;
     private Button browserClear;
     private TextView updateStatus;
@@ -1075,6 +1077,7 @@ public class MainActivity extends Activity {
         in.updateCheckedTime = in.st.updateCheckedAt > 0L ? formatDateTime(in.st.updateCheckedAt) : "";
         BrowserRpc.Glance browser = BrowserRpc.glance(this);
         in.browserOn = Prefs.browserEnabled(this);
+        in.browserShowOnPhone = Prefs.browserShowOnPhone(this);
         in.browserReason = browser.reason();
         in.browserState = browser.state();
         in.browserLocked = browser.locked();
@@ -1213,8 +1216,12 @@ public class MainActivity extends Activity {
         webhookStatus.setTextColor(textOf(ui.webhookLineTone));
         setEnabled(webhookTestButton, ui.webhookTestEnabled);
 
+        setEnabled(browserShow, ui.browserOn);
+        browserShow.setChecked(ui.browserShowOnPhone);
+        setEnabled(browserOpen, ui.browserCanOpen);
         browserStatusRow.setVisibility(ui.browserSupported ? View.VISIBLE : View.GONE);
-        setText(browserStatus, ui.browserStatus);
+        setText(browserStatus, BrowserRpc.get(this).localOwner()
+                ? getString(R.string.browser_resume) : ui.browserStatus);
         browserStatus.setTextColor(textOf(ui.browserStatusTone));
         browserStop.setVisibility(ui.browserCanStop ? View.VISIBLE : View.GONE);
         browserDataRow.setVisibility(ui.browserCanClear ? View.VISIBLE : View.GONE);
@@ -2099,6 +2106,14 @@ public class MainActivity extends Activity {
                 supported && Prefs.browserEnabled(this), this::setBrowserEnabled);
         if (!supported) setEnabled(enabled.getChildAt(enabled.getChildCount() - 1), false);
         card.addView(enabled, topMargin(14));
+
+        LinearLayout show = (LinearLayout) switchRow(R.string.browser_show, R.string.browser_show_desc,
+                Prefs.browserShowOnPhone(this), on -> Prefs.setBrowserShowOnPhone(this, on));
+        browserShow = (Switch) show.getChildAt(show.getChildCount() - 1);
+        card.addView(show, topMargin(10));
+        browserOpen = button(getString(R.string.browser_open), false);
+        browserOpen.setOnClickListener(v -> BrowserActivity.open(this));
+        card.addView(browserOpen, topMargin(10));
 
         browserStatus = text("", 12, TEXT_DIM, false);
         browserStatus.setLineSpacing(dp(2), 1f);

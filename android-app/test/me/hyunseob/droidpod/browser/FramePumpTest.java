@@ -99,12 +99,51 @@ public final class FramePumpTest {
     }
 
     public static void run() {
+        new FramePumpTest().localAndRemote();
         new FramePumpTest().pace();
         new FramePumpTest().resizeWhileEncoding();
         new FramePumpTest().navigationWhileEncoding();
         new FramePumpTest().oldPageStillDrawn();
         new FramePumpTest().viewers();
         new FramePumpTest().failures();
+    }
+
+    private void localAndRemote() {
+        List<Integer> frames = new ArrayList<>();
+        java.nio.ByteBuffer raw = java.nio.ByteBuffer.wrap(new byte[]{1, 2, 3});
+        pump.display((w,h,pixels) -> {
+            that(pixels.isReadOnly(), "pixels are borrowed");
+            frames.add((int) pixels.get());
+        });
+        machine.pass(0);
+        eq(1, machine.repaints, "a static page is drawn on attach");
+        pump.displayDrawn(1440, 900, raw);
+        draw("local only");
+        eq(0, machine.copies, "no encoded copy while watching");
+        pump.listen(viewer);
+        draw("one");
+        pump.displayDrawn(1440, 900, raw);
+        eq(List.of(1), frames, "the phone is paced");
+        machine.pass(FramePump.FRAME_MS);
+        pump.displayDrawn(1440, 900, raw);
+        eq(List.of(1, 1), frames, "the phone does not wait for a JPEG");
+        eq(0, raw.position(), "the remote encoder gets the complete buffer");
+        pump.display(null);
+        machine.encodeAll();
+        eq(List.of("one"), viewer.seen, "detach leaves the in-flight remote picture alone");
+        pump.displayDrawn(1440, 900, raw);
+        draw("two");
+        machine.encodeAll();
+        eq(2, frames.size(), "no frames after detach");
+        eq(List.of("one", "two"), viewer.seen, "the remote stream continues");
+        pump.listen(null);
+        pump.display((w,h,pixels) -> frames.add(3));
+        long token = pump.changed(true);
+        pump.displayDrawn(1440, 900, raw);
+        eq(2, frames.size(), "a previous document never passes for a new one");
+        pump.shown(token);
+        pump.displayDrawn(390, 844, raw);
+        eq(2, frames.size(), "another viewport is rejected");
     }
 
     private void pace() {

@@ -64,6 +64,7 @@ final class Prefs {
     private static final String KEY_BROWSER_USED = "browser_used";
     private static final String KEY_BROWSER_LOCKED = "browser_owner_hold";
     /** The owner's switch for the managed browser, changed on the phone only. */
+    static final String KEY_BROWSER_SHOW_ON_PHONE = "browser_show_on_phone";
     private static final String KEY_BROWSER_ENABLED = "browser_enabled";
     private static volatile Pattern pairingCodePattern;
     /** The saved webhook URL and signing secret, blanked out of DroidPod's own screen like the code. */
@@ -156,6 +157,14 @@ final class Prefs {
                 .putBoolean(KEY_BROWSER_USED, saved.used())
                 .putBoolean(KEY_BROWSER_LOCKED, saved.locked())
                 .commit();
+    }
+
+    static boolean browserShowOnPhone(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_BROWSER_SHOW_ON_PHONE, true);
+    }
+
+    static void setBrowserShowOnPhone(Context ctx, boolean show) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_BROWSER_SHOW_ON_PHONE, show).apply();
     }
 
     static boolean browserEnabled(Context ctx) {

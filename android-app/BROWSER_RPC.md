@@ -8,7 +8,7 @@ answers them, `browser/BrowserSessionManager.java` holds the rules, and
 
 The `run` tool uses these actions for browser scripts. The browser targets of
 `status`, `screenshot`, `request_control` and `release` use the same bridge.
-The owner takes control on `/take`.
+The owner takes control on `/take` or in the private Android viewer.
 
 ## Who calls
 
@@ -189,6 +189,9 @@ All but `browser_owner_frame` and `browser_owner_input` answer with
 `takeover?`.
 
 `session` is chosen by `tsfunnel`, one for each connection of a viewer.
+The local identity `local-phone` and its turn-specific suffix are reserved and
+refused on the wire. Only `browser_owner_status` can report `local: true`.
+An empty-session browser end cannot terminate an active local turn.
 
 ### Taking over, and who may end it
 
@@ -246,6 +249,24 @@ None of this can be changed over this link or MCP.
   a turn of the owner's included. `available` is then `false` with the `reason`
   `disabled_by_owner`, and `browser_open`, `browser_owner_begin` and opening a tab
   fail with `browser_unavailable`.
+- **Show browser on phone screen** defaults to on. The first successful open
+  checks the sealed `POST /control/browser-display` for a free screen lease.
+  A mixed run stays off screen even if it opens a tab before its first phone action.
+  The app checks the screen, keyguard, pause state and concurrent UI calls again
+  before opening. Only an automatically opened watch yields to a phone action
+  or closes on idle.
+- **Open browser** attaches a local display listener to the current document.
+  It borrows raw pixels on the UI thread at up to 15 fps. It never registers for
+  the JPEG stream. Watching consumes no agent observations. Starting from idle
+  creates a private turn with no client and no return destination.
+- **Take control** and **Return** use the same persisted Android hold and
+  transition lock as a remote viewer. The app sends `claim` or `return` with
+  the resulting prepare token, task ID and return page to the sealed
+  `POST /control/browser-local`. Go checks Android's current status under
+  the viewer operation lock, retires invitations and reservations on claim,
+  and requires a fresh snapshot on return. A local turn has no remote session
+  or heartbeat. Leaving the activity detaches pixels only. Failed receipts
+  are retried at control sync. **End task** uses `/control/browser-ended`.
 - **Stop** ends what is open like `browser_owner_end` without a `session`.
 - **Clear** does the same, then deletes cookies and site data.
 
@@ -273,8 +294,8 @@ next attempt to start a task checks the actual state on Android.
   disconnects the owner. Page loads and pressed buttons are cancelled in the
   engine. A stopped agent run cannot resume. JavaScript already sent to
   Chromium may finish even after its caller has been interrupted.
-- Nothing here uses the screen lease or the input lock, or wakes, shows
-  anything on or unlocks the phone's display.
+- The engine never acquires a screen lease or input lock. Neither the engine
+  nor the optional viewer wakes or unlocks the display.
 - Addresses, by where they are used (`blocked_scheme` otherwise):
 
   | Where | Schemes |

@@ -567,3 +567,98 @@ func (a *App) controlBrowserEnded(w http.ResponseWriter, r *http.Request) {
 	}
 	writeControlJSON(w, 200, map[string]bool{"ok": true})
 }
+
+// Only the private activity can initiate these transitions. Android has already
+// committed its barrier. Verify the receipt against the live turn under the
+// same operation lock as /take, including after a lost acknowledgement.
+func (a *App) controlBrowserLocal(w http.ResponseWriter, r *http.Request) {
+	var change struct {
+		Op    string `json:"op"`
+		Task  string `json:"task_id"`
+		Token string `json:"prepare_token"`
+		Page  string `json:"page"`
+	}
+	if !readControlBody(w, r, &change) {
+		return
+	}
+	conflict := func() { writeControlJSON(w, 409, map[string]bool{"ok": false}) }
+	t, b := &a.take, &a.browser
+	t.op.Lock()
+	defer t.op.Unlock()
+	t.mu.Lock()
+	generation := t.generation
+	t.mu.Unlock()
+	st, pe := a.browserCall(r.Context(), rpcCaller{}, "browser_owner_status", nil)
+	if pe != nil || change.Token == "" || change.Token != optString(st, "prepare_token") ||
+		change.Task != optString(st, "task_id") {
+		conflict()
+		return
+	}
+	client := optString(st, "client_id")
+	current := browserRun{browserTask: browserTask{id: change.Task, client: client, started: change.Task != ""}}
+	if !current.updateTabs(st["tabs"], true) || (change.Task == "") != (client == "") {
+		conflict()
+		return
+	}
+	for i := range current.tabs {
+		current.tabs[i].Title = ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.generation != generation || t.viewer != "" || t.blocked() && !t.browser || a.isPaused() {
+		conflict()
+		return
+	}
+	switch change.Op {
+	case "claim":
+		if st["state"] != "owner_active" || st["locked"] != true || st["local"] != true {
+			conflict()
+			return
+		}
+		previous := t.browser
+		t.browser = true
+		if a.setTakeBlockedLocked(true) != nil {
+			t.browser = previous
+			conflict()
+			return
+		}
+		// Keep the invitation key for status, never its authority to claim.
+		for k, p := range t.pending {
+			if p.browser && p.task == change.Task {
+				t.request = k
+			}
+		}
+		clear(t.pending)
+		t.freezeLocked()
+		t.localBrowser = true
+		t.client = rpcCaller{ClientID: client}
+		t.bound = takeRequest{browser: true, task: change.Task, taskClient: client, client: t.client}
+		b.mu.Lock()
+		b.revision++
+		b.active, b.task = nil, current.browserTask
+		b.mu.Unlock()
+		a.cancelRuns("")
+		a.lease.clear()
+	case "return":
+		if change.Task == "" || st["state"] != "ready" || st["locked"] != false || !pageLabel.MatchString(change.Page) ||
+			t.blocked() && t.bound.task != "" && (t.bound.task != change.Task || t.bound.taskClient != client) {
+			conflict()
+			return
+		}
+		// A repeated receipt after the barrier opened must not reset a later run.
+		if t.blocked() {
+			t.bound.task, t.bound.taskClient, t.client = change.Task, client, rpcCaller{ClientID: client}
+			b.mu.Lock()
+			b.active, b.task = nil, current.browserTask
+			b.mu.Unlock()
+			if a.finishTakeLocked(&takeFrame{Page: change.Page, Tabs: &current.tabs}) != "" {
+				conflict()
+				return
+			}
+		}
+	default:
+		conflict()
+		return
+	}
+	writeControlJSON(w, 200, map[string]bool{"ok": true})
+}

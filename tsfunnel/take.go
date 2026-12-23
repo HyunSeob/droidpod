@@ -19,6 +19,7 @@ type takeControl struct {
 	drained               chan struct{}
 	pending               map[string]takeRequest
 	browser               bool
+	localBrowser          bool // Held on the phone, with no remote session or heartbeat.
 	disconnect            func()
 	document              uint64
 	version               uint64
@@ -105,6 +106,7 @@ func (t *takeControl) freezeLocked() {
 		t.disconnect = nil
 	}
 	t.document = 0
+	t.localBrowser = false
 	t.viewer, t.owner = "", ""
 	t.lastFrame, t.lastDigest = "", ""
 	if t.stream != nil {
@@ -267,7 +269,7 @@ func (t *takeControl) inspectLocked(request string, now time.Time) (string, rpcC
 		if request != "" && request != t.request {
 			return "request_expired", rpcCaller{}
 		}
-		if t.viewer != "" {
+		if t.viewer != "" || t.localBrowser {
 			return "active", t.client
 		}
 		return "disconnected", t.client
@@ -539,7 +541,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			answer = map[string]bool{"ok": true}
 			return nil
 		case "end":
-			if !t.blocked() || !browser || state == "request_expired" || t.viewer != m.Session || t.viewer != "" && owner != t.owner {
+			if t.localBrowser || !t.blocked() || !browser || state == "request_expired" || t.viewer != m.Session || t.viewer != "" && owner != t.owner {
 				code = "disconnected"
 				return nil
 			}

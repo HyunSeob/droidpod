@@ -38,6 +38,8 @@ import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Tab;
  */
 public final class BrowserSessionManager {
     public static final int MAX_TABS = 3;
+    /** Reserved for the non-exported activity. Never accepted from an RPC. */
+    public static final String LOCAL = "local-phone";
     static final int MAX_NODES = 400;
     static final int MAX_MATCHES = 50;
     /** Enough to say that a target is not the only one. */
@@ -377,6 +379,10 @@ public final class BrowserSessionManager {
     /** Names the task and turn as they are now, or empty. Whoever begins with an older one is refused. */
     private String prepare = "";
     private Page viewed;
+    private Page watched;
+    private Page displayed;
+    private long displayedDocument;
+    private ManagedBrowserEngine.LocalFrameListener display;
     private OwnerFrame frame;
     private long lastFrame;
     /** The owner's last input. One that arrives late or twice is dropped, never delivered. */
@@ -534,6 +540,7 @@ public final class BrowserSessionManager {
                 synchronized (this) {
                     if (ticket.began != epoch) throw interrupted();
                     page = add(tab, OpenedBy.AGENT, null);
+                    watched = page;
                     opening--;
                 }
                 tab.load(url, ticket);
@@ -834,6 +841,68 @@ public final class BrowserSessionManager {
                 selected == null ? "" : BrowserUrls.origin(selected.tab.url()), ownerTabs, prepare, takeover);
     }
 
+    /** Phone-only metadata. Unlike an agent observation, this consumes nothing and renews no lease. */
+    public record LocalView(OwnerStatus status, boolean controlling, String page, long document,
+                            long loaded, String url) {
+        @Override public String toString() { return "LocalView[" + status.state() + "]"; }
+    }
+
+    public synchronized boolean localOwner() {
+        return viewer.startsWith(LOCAL + ":");
+    }
+
+    public static String localSession(long number) {
+        return LOCAL + ":" + number;
+    }
+
+    private Page localPage() {
+        if (viewed != null) return viewed;
+        if (watched != null) return watched;
+        return firstPage();
+    }
+
+    public synchronized LocalView localView() {
+        Page p = localPage();
+        return new LocalView(ownerStatus(), localOwner(), p == null ? "" : p.label,
+                p == null ? 0 : p.document, p == null ? 0 : p.loaded, p == null ? "" : p.tab.url());
+    }
+
+    /** Called on the UI thread. A listener is valid for exactly one page and document. */
+    public synchronized LocalView watch(ManagedBrowserEngine.LocalFrameListener next) {
+        display(next);
+        return localView();
+    }
+
+    private void display(ManagedBrowserEngine.LocalFrameListener next) {
+        Page p = next == null ? null : localPage();
+        if (display == next && displayed == p && (p == null || displayedDocument == p.document)) return;
+        if (displayed != null) displayed.tab.setLocalListener(null);
+        display = next;
+        displayed = p;
+        if (p == null) return;
+        long document = displayedDocument = p.document;
+        p.tab.setLocalListener(new ManagedBrowserEngine.LocalFrameListener() {
+            private boolean current() {
+                synchronized (BrowserSessionManager.this) {
+                    return display == next && p == localPage() && p.document == document
+                            && !host.paused() && !host.disabled();
+                }
+            }
+
+            @Override public void pixels(int w, int h, java.nio.ByteBuffer pixels) {
+                if (current()) next.pixels(w, h, pixels);
+            }
+
+            @Override public void editable() {
+                if (current()) next.editable();
+            }
+        });
+    }
+
+    public synchronized void detach(ManagedBrowserEngine.LocalFrameListener previous) {
+        if (display == previous) display(null);
+    }
+
     /** The number of the owner's turn, for the connection that has it. */
     public synchronized long takeover(String session) throws BrowserException {
         requireViewer(session);
@@ -919,19 +988,34 @@ public final class BrowserSessionManager {
      */
     public OwnerStatus ownerBegin(String session, String label, Prepared prepared, long number, long deadline)
             throws BrowserException {
+        return beginOwner(session, label, prepared, number, deadline, false);
+    }
+
+    /** A local owner can start from idle without inventing an agent, client or return address. */
+    public OwnerStatus startLocal(long number, long deadline) throws BrowserException {
+        return beginOwner(LOCAL, "", null, number, deadline, true);
+    }
+
+    private OwnerStatus beginOwner(String session, String label, Prepared prepared, long number, long deadline,
+                                   boolean idle) throws BrowserException {
         lockOps(Math.max(0, deadline - host.now()));
         try {
             Page before;
             Page next;
             synchronized (this) {
-                requireClaimable(session);
-                if (!session.equals(prepared.session()) || prepared.epoch() != epoch) {
+                if (idle) {
+                    requireAvailable();
+                    if (host.paused()) throw paused();
+                    if (state != State.IDLE || saved.locked()) throw notInControl();
+                    lastLabel = 0;
+                } else requireClaimable(session);
+                if (!idle && (!session.equals(prepared.session()) || prepared.epoch() != epoch)) {
                     throw BrowserException.notSent("stale_input", "The browser task has changed. Try again.");
                 }
                 if (label.isEmpty()) next = viewed != null ? viewed : firstPage();
                 else next = page(label);
                 if (!saved.locked()) {
-                    store(new Saved(saved.generation(), saved.used(), true));
+                    store(new Saved(saved.generation(), true, true));
                 }
                 before = viewed;
                 epoch++;
@@ -939,7 +1023,8 @@ public final class BrowserSessionManager {
                 refs.clear();
                 for (Page page : pages.values()) changed(page, true);
                 state = State.OWNER;
-                viewer = session;
+                // Even a navigation queued in an earlier Activity must fail on a later turn.
+                viewer = LOCAL.equals(session) ? localSession(number) : session;
                 takeover = number;
                 prepare = token();
                 lastInput = 0;
@@ -1018,9 +1103,22 @@ public final class BrowserSessionManager {
         });
     }
 
+    /** Validate the address before an idle browser takes an exclusive turn. */
+    public void checkAddress(String url) throws BrowserException {
+        BrowserUrls.requireOpenable(url, host::isOwnHost);
+    }
+
     /** Opens a tab that is the owner's: no agent can close it. */
     public OwnerStatus ownerOpen(String session, String url, Mode mode, long deadline) throws BrowserException {
-        BrowserUrls.requireOpenable(url, host::isOwnHost);
+        checkAddress(url);
+        return openOwnerTab(session, url, mode, deadline);
+    }
+
+    public OwnerStatus localBlank(long number, long deadline) throws BrowserException {
+        return openOwnerTab(localSession(number), null, Mode.MOBILE, deadline);
+    }
+
+    private OwnerStatus openOwnerTab(String session, String url, Mode mode, long deadline) throws BrowserException {
         return owner(session, deadline, ticket -> {
             String profile;
             synchronized (this) {
@@ -1033,6 +1131,7 @@ public final class BrowserSessionManager {
             Page page = null;
             Tab tab = null;
             try {
+                if (session.startsWith(LOCAL + ":")) engine.start(profile, this::refusal, ticket);
                 tab = engine.openTab(profile, mode, tabListener, ticket);
                 synchronized (this) {
                     if (ticket.began != epoch) throw interrupted();
@@ -1051,7 +1150,7 @@ public final class BrowserSessionManager {
                 throw e;
             }
             show(before, page);
-            tab.load(url, ticket);
+            if (url != null) tab.load(url, ticket);
             return ownerStatus();
         });
     }
@@ -1067,6 +1166,13 @@ public final class BrowserSessionManager {
     public OwnerStatus ownerBack(String session, String label, long deadline) throws BrowserException {
         return ownerNavigate(session, label, deadline, (page, ticket) -> {
             page.tab.back(ticket);
+            return null;
+        });
+    }
+
+    public OwnerStatus localForward(long number, String label, long deadline) throws BrowserException {
+        return ownerNavigate(localSession(number), label, deadline, (page, ticket) -> {
+            page.tab.forward(ticket);
             return null;
         });
     }
@@ -1156,6 +1262,7 @@ public final class BrowserSessionManager {
                 state = State.READY;
                 active();
                 returnedPage = page.label;
+                watched = page;
                 notifyAll();
             }
             show(shown, null);
@@ -1309,6 +1416,7 @@ public final class BrowserSessionManager {
             synchronized (this) {
                 page = page(label);
                 if (page.crashed) throw crashed();
+                watched = page;
             }
             return work.run(page, ticket);
         });
@@ -1321,6 +1429,7 @@ public final class BrowserSessionManager {
             synchronized (this) {
                 page = page(label);
                 if (page.unseen && !page.crashed) throw snapshotRequired();
+                watched = page;
             }
             return work.run(page, ticket);
         });
@@ -1516,6 +1625,7 @@ public final class BrowserSessionManager {
 
     private void forget(Page page) {
         pages.remove(page.label);
+        if (watched == page) watched = null;
         newPages.remove(page.label);
         refs.values().removeIf(ref -> ref.page == page);
         if (page == viewed) {
@@ -1561,6 +1671,7 @@ public final class BrowserSessionManager {
         task = null;
         taskClient = "";
         pages.clear();
+        watched = null;
         refs.clear();
         newPages.clear();
         blockedPopups = 0;
@@ -1617,6 +1728,9 @@ public final class BrowserSessionManager {
     private void show(Page before, Page next) {
         if (before != null && before != next) before.tab.setFrameListener(null);
         if (next == null) return;
+        synchronized (this) {
+            if (localOwner()) return; // No JPEG stream for an on-device turn.
+        }
         next.tab.setFrameListener(new ManagedBrowserEngine.FrameListener() {
             @Override
             public Object onCapture() {

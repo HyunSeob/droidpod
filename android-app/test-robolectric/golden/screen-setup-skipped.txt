@@ -203,6 +203,12 @@ ScrollView
               Text "Let agents use the browser" color=#FFF1F3F5 size=14
               Text "Switching it off closes every tab at once. It can only be switched on again here." color=#FF9AA4B0 size=12 top=2
             Switch "" color=#FFFFFFFF size=14 on desc="Let agents use the browser"
+          LinearLayout top=10
+            LinearLayout
+              Text "Show browser on phone screen" color=#FFF1F3F5 size=14
+              Text "Watch new tasks automatically when the phone is awake, unlocked and free." color=#FF9AA4B0 size=12 top=2
+            Switch "" color=#FFFFFFFF size=14 on desc="Show browser on phone screen"
+          Button "Open browser" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
           LinearLayout top=14
             LinearLayout
               Text "Status" color=#FFF1F3F5 size=14
@@ -399,6 +405,12 @@ ScrollView
 -               Text "Let agents use the browser" color=#FFF1F3F5 size=14
 -               Text "Switching it off closes every tab at once. It can only be switched on again here." color=#FF9AA4B0 size=12 top=2
 -             Switch "" color=#FFFFFFFF size=14 on desc="Let agents use the browser"
+-           LinearLayout top=10
+-             LinearLayout
+-               Text "Show browser on phone screen" color=#FFF1F3F5 size=14
+-               Text "Watch new tasks automatically when the phone is awake, unlocked and free." color=#FF9AA4B0 size=12 top=2
+-             Switch "" color=#FFFFFFFF size=14 on desc="Show browser on phone screen"
+-           Button "Open browser" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
 +           Text "Access & Protection" color=#FFF1F3F5 size=16
   ...
               LinearLayout

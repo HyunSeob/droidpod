@@ -9,10 +9,13 @@ import android.util.Log;
 import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import me.hyunseob.droidpod.browser.BrowserException;
 import me.hyunseob.droidpod.browser.BrowserSessionManager;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.Call;
+import me.hyunseob.droidpod.browser.BrowserSessionManager.LocalView;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.OwnerFrame;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.OwnerStatus;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.PageView;
@@ -41,11 +44,12 @@ import org.json.JSONObject;
  *
  * <p>tsfunnel names the client of every call an agent makes. An action of the
  * owner's comes without one, and is refused with one. The browser takes no part
- * in the screen lease: it never touches, wakes or unlocks the phone's display.
+ * in the screen lease. A separate, optional viewer never wakes or unlocks the phone.
  *
  * <p>Only an action's name and an exception's class are ever logged.
  */
 final class BrowserRpc {
+    private static final String LOCAL = BrowserSessionManager.LOCAL;
     private static final String TAG = "DroidPod";
     private static final int MAX_VALUE = 20_000;
     private static final int WAIT_MS = 10_000;
@@ -144,6 +148,7 @@ final class BrowserRpc {
     static void freeze() {
         BrowserRpc rpc = existing();
         if (rpc != null) rpc.manager.freeze();
+        BrowserDisplay.close();
     }
 
     static void interruptAgent() {
@@ -157,7 +162,13 @@ final class BrowserRpc {
     }
 
     static long nextGeneration(Context ctx) {
-        return get(ctx).manager.nextGeneration();
+        BrowserRpc rpc = get(ctx);
+        LocalView view = rpc.localView();
+        if (view.controlling()) {
+            OwnerStatus s = view.status();
+            rpc.pending.compareAndSet(null, new LocalChange("claim", s.task(), s.prepare(), ""));
+        }
+        return rpc.manager.nextGeneration();
     }
 
     static String taskId(Context ctx) {
@@ -166,6 +177,7 @@ final class BrowserRpc {
 
     static void revokedAll(Context ctx, long generation) {
         get(ctx).manager.revoked(null, generation);
+        BrowserDisplay.close();
     }
 
     static void revoked(Context ctx, String client) {
@@ -226,6 +238,7 @@ final class BrowserRpc {
     /** The owner's switch. Off means at once: what is open is closed. */
     static void setEnabled(Context ctx, boolean on, long deadline) throws BridgeException {
         boolean written = Prefs.setBrowserEnabled(ctx, on);
+        if (!on) BrowserDisplay.close();
         // It counts from here on, written or not.
         if (!on && (get(ctx).manager.ownerStatus().state() != State.IDLE || TakeControl.browserHeld(ctx))) {
             endAll(ctx, deadline);
@@ -238,6 +251,120 @@ final class BrowserRpc {
         Log.i(TAG, "The managed browser is ended without a viewer (" + manager.ownerStatus().tabs().size() + " tabs).");
         if (!TakeControl.browserHeld(ctx)) return manager.ownerEnd("", 0);
         return TakeControl.endBrowserTurn(ctx, TakeControl.browserTurn(), deadline, () -> manager.ownerEnd("", 0));
+    }
+
+    LocalView localView() {
+        return manager.localView();
+    }
+
+    boolean localOwner() {
+        return manager.localOwner();
+    }
+
+    LocalView attach(ManagedBrowserEngine.LocalFrameListener listener) {
+        return manager.watch(listener);
+    }
+
+    void detach(ManagedBrowserEngine.LocalFrameListener listener) {
+        manager.detach(listener);
+    }
+
+    private final AtomicLong localSequence = new AtomicLong();
+    private final AtomicReference<LocalChange> pending = new AtomicReference<>();
+
+    // No page data or credentials travel with a change. Go verifies it with a fresh sealed status read.
+    private record LocalChange(String op, String task, String token, String page) { }
+
+    static void retryLocalChange() {
+        BrowserRpc rpc = existing();
+        if (rpc != null) rpc.syncChange();
+    }
+
+    private synchronized void syncChange() {
+        LocalChange change = pending.get();
+        if (change == null) return;
+        OwnerStatus state = manager.ownerStatus();
+        if (!state.prepare().equals(change.token) || change.op.equals("claim") && !manager.localOwner()) {
+            pending.compareAndSet(change, null);
+            return;
+        }
+        try {
+            String path = change.op.equals("end") ? "/control/browser-ended" : "/control/browser-local";
+            JSONObject body = new JSONObject().put("task_id", change.task);
+            if (!change.op.equals("end")) {
+                body.put("op", change.op).put("prepare_token", change.token).put("page", change.page);
+            }
+            JSONObject result = ControlClient.controlCall("POST", path, body, 5000);
+            if (result.optInt("http_status") == 200 && result.optBoolean("ok")) {
+                pending.compareAndSet(change, null);
+                BridgeState.update(bs -> bs.takeBlocked = change.op.equals("claim"));
+            }
+        } catch (Exception ignored) {
+            // Offline use is allowed. The Android hold survives and control polls retry the receipt.
+        }
+    }
+
+    /** Only the phone UI calls these methods. Never accept a local identity over RPC. */
+    void localTake(LocalView seen, long deadline) throws BridgeException, BrowserException {
+        transition(deadline, () -> {
+            if (TakeControl.blocked(ctx) && !TakeControl.browserHeld(ctx)) throw denied();
+            OwnerStatus s = seen.status();
+            OwnerStatus now = manager.ownerStatus();
+            if (now.state() != s.state() || !now.prepare().equals(s.prepare()) || s.state() == State.OWNER
+                    || (s.state() == State.IDLE && s.locked())) throw denied();
+            OwnerStatus result = begin(LOCAL, seen.page(), s.task(), s.prepare(), deadline);
+            pending.set(new LocalChange("claim", result.task(), result.prepare(), ""));
+            return result;
+        });
+        syncChange();
+    }
+
+    void localFinish(LocalView seen, boolean giveBack, long deadline) throws BridgeException, BrowserException {
+        if (giveBack && pending.get() != null) syncChange();
+        transition(deadline, () -> {
+            long turn = localTurn(seen);
+            String session = BrowserSessionManager.localSession(turn);
+            OwnerStatus result = TakeControl.endBrowserTurn(ctx, turn, deadline, () -> giveBack
+                    ? manager.ownerReturn(session, seen.page(), turn, deadline) : manager.ownerEnd(session, turn));
+            pending.set(new LocalChange(giveBack ? "return" : "end", seen.status().task(), result.prepare(), seen.page()));
+            return result;
+        });
+        syncChange();
+    }
+
+    private long localTurn(LocalView seen) throws BridgeException, BrowserException {
+        if (!seen.controlling() || seen.status().takeover() == 0 || Updater.installing()) throw denied();
+        return turn(BrowserSessionManager.localSession(seen.status().takeover()), seen.status().takeover());
+    }
+
+    void localInput(LocalView seen, OwnerInput input, long deadline) throws BrowserException, BridgeException {
+        String session = BrowserSessionManager.localSession(localTurn(seen));
+        manager.ownerInput(session, seen.page(), seen.document(), localSequence.incrementAndGet(), input, deadline);
+    }
+
+    void checkAddress(String url) throws BrowserException {
+        manager.checkAddress(url);
+    }
+
+    enum Navigation { OPEN, SELECT, CLOSE, BACK, FORWARD, RELOAD, GO }
+
+    void localNavigate(LocalView seen, Navigation action, String value, long deadline)
+            throws BrowserException, BridgeException {
+        long number = localTurn(seen);
+        String session = BrowserSessionManager.localSession(number);
+        String page = seen.page();
+        switch (action) {
+            case OPEN -> {
+                if (value.isEmpty()) manager.localBlank(number, deadline);
+                else manager.ownerOpen(session, value, Mode.MOBILE, deadline);
+            }
+            case SELECT -> manager.ownerSelect(session, value, deadline);
+            case CLOSE -> manager.ownerClose(session, value, deadline);
+            case BACK -> manager.ownerBack(session, page, deadline);
+            case FORWARD -> manager.localForward(number, page, deadline);
+            case RELOAD -> manager.ownerReload(session, page, deadline);
+            case GO -> manager.ownerGoTo(session, page, value, deadline);
+        }
     }
 
     private static BridgeException failed(BrowserException e) {
@@ -346,6 +473,9 @@ final class BrowserRpc {
                 return ok();
             }
             JSONObject answer = act(action, a, call);
+            if (action.equals("browser_open") && call.task().isEmpty()) {
+                BrowserDisplay.taskOpened(ctx, manager.ownerStatus().task());
+            }
             // After a script that failed, the next answer tells of the task.
             if (answer.has("task") || answer.has("error_code")) return answer;
             if (action.equals("browser_release") || action.equals("browser_invite")) return answer;
@@ -460,10 +590,14 @@ final class BrowserRpc {
 
     private JSONObject owner(String action, Args a, long deadline) throws Exception {
         String session = a.string("session", "");
+        if (LOCAL.equals(session) || session.startsWith(LOCAL + ":")) throw denied();
         switch (action) {
             case "browser_owner_status":
                 a.only();
-                return owner(manager.ownerStatus());
+                LocalView view = manager.localView();
+                JSONObject status = owner(view.status());
+                if (view.controlling()) status.put("local", true);
+                return status;
             case "browser_owner_invite": {
                 a.only("page");
                 String page = a.string("page", "");
@@ -529,7 +663,10 @@ final class BrowserRpc {
                 a.only("session", "takeover");
                 long claimed = a.number("takeover", 0);
                 return owner(transition(deadline, () -> {
-                    if (session.isEmpty()) return endHere(deadline);
+                    if (session.isEmpty()) {
+                        if (manager.localView().controlling()) throw denied();
+                        return endHere(deadline);
+                    }
                     long turn = turn(session, claimed);
                     return TakeControl.endBrowserTurn(ctx, turn, deadline,
                             () -> manager.ownerEnd(session, turn));
@@ -549,9 +686,12 @@ final class BrowserRpc {
     /** Whatever an agent is doing ends first, then nothing new starts, then the owner looks. */
     private OwnerStatus begin(String session, String page, String task, String token, long deadline)
             throws BridgeException, BrowserException {
-        Prepared ready = manager.ownerPrepare(session, page, task, token, deadline);
-        TakeControl.BrowserHold hold = TakeControl.holdForBrowser(ctx, deadline);
+        boolean idle = LOCAL.equals(session) && token.isEmpty() && task.isEmpty()
+                && manager.ownerStatus().state() == State.IDLE;
+        Prepared ready = idle ? null : manager.ownerPrepare(session, page, task, token, deadline);
+        TakeControl.BrowserHold hold = TakeControl.holdForBrowser(ctx, deadline, LOCAL.equals(session));
         try {
+            if (idle) return manager.startLocal(hold.turn(), deadline);
             return manager.ownerBegin(session, page, ready, hold.turn(), deadline);
         } catch (BrowserException | RuntimeException e) {
             try {

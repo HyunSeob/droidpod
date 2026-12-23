@@ -67,6 +67,12 @@ ScrollView
               Text "Let agents use the browser" color=#FFF1F3F5 size=14
               Text "Switching it off closes every tab at once. It can only be switched on again here." color=#FF9AA4B0 size=12 top=2
             Switch "" color=#FFFFFFFF size=14 on desc="Let agents use the browser"
+          LinearLayout top=10
+            LinearLayout
+              Text "Show browser on phone screen" color=#FFF1F3F5 size=14
+              Text "Watch new tasks automatically when the phone is awake, unlocked and free." color=#FF9AA4B0 size=12 top=2
+            Switch "" color=#FFFFFFFF size=14 on desc="Show browser on phone screen"
+          Button "Open browser" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
           LinearLayout top=14
             LinearLayout
               Text "Status" color=#FFF1F3F5 size=14
@@ -170,6 +176,10 @@ ScrollView
               Button "Send Test" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 -           Text "Last notification failed: 503 Service Unavailable · 08:16" color=#FFF0B072 size=12 top=10
 +           Text "Paused · Last notification failed: 503 Service Unavailable · 08:16" color=#FFF0B072 size=12 top=10
+  ...
+              Switch "" color=#FFFFFFFF size=14 on desc="Show browser on phone screen"
+-           Button "Open browser" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
++           Button "Open browser" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 disabled alpha=0.4 tappable
 > state: no delivery yet
   state webhookLast: "Last notification failed: 503 Service Unavailable · 08:16" -> ""
   state webhookLastOk: false -> true
@@ -187,6 +197,10 @@ ScrollView
               Button "Send Test" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 -           Text "Paused. Notifications are not pushed until you resume." color=#FF9AA4B0 size=12 top=10
 +           Text "Active. No notifications sent yet." color=#FF9AA4B0 size=12 top=10
+  ...
+              Switch "" color=#FFFFFFFF size=14 on desc="Show browser on phone screen"
+-           Button "Open browser" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 disabled alpha=0.4 tappable
++           Button "Open browser" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
 > tap "Send Test"
   sent to tsfunnel: POST /control/webhook {"url":"https:\/\/hooks.example.com\/droidpod?token=abc123","secret":"s3cret-value","event":"test","wait":true}
 == while the test is on its way (changes)

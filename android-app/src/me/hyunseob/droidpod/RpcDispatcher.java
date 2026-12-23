@@ -132,9 +132,12 @@ final class RpcDispatcher {
             }
             return BridgeException.guarded("owner_control", "The owner has control.").toJson(true);
         }
+        boolean screen = OVERLAY_ACTIONS.contains(action) && !InputPauseGuard.blocked(ctx);
         try {
+            if (screen) BrowserDisplay.phoneStarted();
             return dispatchAgent(action, p, deadline, callerName, leaseTtlMs);
         } finally {
+            if (screen) BrowserDisplay.phoneFinished();
             TakeControl.exitAgent();
         }
     }

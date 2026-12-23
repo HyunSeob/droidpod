@@ -274,7 +274,7 @@ func newApp(stateDir, localRPCURL, localSecret string) *App {
 	a.loadState()
 	if a.state.BrowserHold || a.state.TakeBlocked || os.Getenv("DROIDPOD_TAKE_BLOCKED") == "1" {
 		a.take.epoch.Store(1)
-		a.take.browser = a.state.BrowserHold
+		a.take.browser = a.state.BrowserHold || os.Getenv("DROIDPOD_BROWSER_HELD") == "1"
 		a.state.TakeBlocked = true
 	}
 	return a

@@ -1,5 +1,6 @@
 package me.hyunseob.droidpod.browser;
 
+import java.nio.ByteBuffer;
 import java.util.List;
 
 /**
@@ -97,6 +98,13 @@ public interface ManagedBrowserEngine {
         Object onCapture();
 
         void onFrame(Object capture, Frame frame);
+    }
+
+    /** Borrowed on the engine's UI thread only. Never retain the buffer past this call. */
+    interface LocalFrameListener {
+        void pixels(int width, int height, ByteBuffer bgra);
+
+        default void editable() { }
     }
 
     /** Something on a page. {@code handle} is the engine's own, or null for what cannot be acted on. */
@@ -207,6 +215,8 @@ public interface ManagedBrowserEngine {
         /** Fails with {@code no_history} when there is no page to go back to. */
         void back(Op op) throws BrowserException;
 
+        void forward(Op op) throws BrowserException;
+
         void reload(Op op) throws BrowserException;
 
         /**
@@ -257,6 +267,9 @@ public interface ManagedBrowserEngine {
 
         /** Starts sending pictures of the page as it changes, or stops with null. Does not wait. */
         void setFrameListener(FrameListener listener);
+
+        /** Independent of the encoded stream. Attaching requests a fresh repaint, never changes focus. */
+        void setLocalListener(LocalFrameListener listener);
 
         void input(OwnerInput input, Op op) throws BrowserException;
 

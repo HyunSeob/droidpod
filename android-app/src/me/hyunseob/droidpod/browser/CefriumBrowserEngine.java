@@ -20,6 +20,7 @@ import com.cefrium.CefriumLoadError;
 import com.cefrium.CefriumNavigationClient;
 import com.cefrium.CefriumNavigationRequest;
 import com.cefrium.CefriumProfile;
+import com.cefrium.CefriumRenderHandler;
 import com.cefrium.CefriumRendererTerminationStatus;
 import com.cefrium.CefriumResourceInterceptor;
 import com.cefrium.CefriumResourceType;
@@ -427,7 +428,15 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             });
             browser.setResourceInterceptor(new Requests());
             // Without one the engine draws nothing, and a page waits for its next frame forever.
-            browser.setRenderHandler(this::paint);
+            browser.setRenderHandler(new CefriumRenderHandler() {
+                @Override public void onPaint(int width, int height, ByteBuffer pixels) {
+                    paint(width, height, pixels);
+                }
+
+                @Override public void onFocusedNodeChanged(boolean editable, String tag, String type, String mode) {
+                    if (editable) pump.editable();
+                }
+            });
             browser.setAudioMuted(true);
             browser.setMediaPlaybackRequiresUserGesture(true);
             browser.addDocumentStartJavaScript(HARDEN, Set.of("*"));
@@ -511,6 +520,14 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     throw BrowserException.notSent("no_history", "There is no page to go back to.");
                 }
                 browser.goBack();
+            }, true);
+        }
+
+        @Override
+        public void forward(Op op) throws BrowserException {
+            navigate(op, () -> {
+                if (!browser.canGoForward()) throw BrowserException.notSent("no_history", "No next page.");
+                browser.goForward();
             }, true);
         }
 
@@ -1013,6 +1030,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         // ---- The owner ----
 
         @Override
+        public void setLocalListener(LocalFrameListener listener) {
+            pump.display(listener);
+        }
+
+        @Override
         public void setFrameListener(FrameListener listener) {
             pump.listen(listener);
             main.post(() -> {
@@ -1025,6 +1047,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         /** The engine's picture is only there during this call. Main thread. */
         private void paint(int width, int height, ByteBuffer pixels) {
             if (closed || width <= 0 || height <= 0) return;
+            pump.displayDrawn(width, height, pixels);
             pump.drawn(width, height, () -> {
                 Bitmap picture = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                 pixels.rewind();
@@ -1144,6 +1167,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private void ended() {
             closed = true;
             pump.listen(null);
+            pump.display(null);
             synchronized (load) {
                 load.notifyAll();
             }

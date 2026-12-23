@@ -64,6 +64,15 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".BrowserActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density" />
+
         <!-- Puts away a lock screen that asks for no PIN (see LockScreen). In a
              task of its own, so that opening it never brings MainActivity up. -->
         <activity

@@ -72,6 +72,12 @@ public class BridgeService extends Service {
     private BroadcastReceiver powerReceiver;
     private final AccessibilityMonitor accessibility = new AccessibilityMonitor(this);
 
+    static Context activityContext(Context fallback) {
+        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+        BridgeService service = instance;
+        return ax != null ? ax : service != null ? service : fallback;
+    }
+
     static void accessibilityChanged() {
         BridgeService service = instance;
         if (service != null) service.accessibility.refresh();

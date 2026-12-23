@@ -133,7 +133,11 @@ public class SettingsScreenTest {
         Transcript log = new Transcript();
         Screen s = Screen.launch(log);
         s.tap("Settings").refresh().show("never used");
+        assertTrue(s.canTap("Show browser on phone screen"));
+        assertTrue(s.canTap("Open browser"));
         s.tap("Let agents use the browser").show("switched off");
+        assertFalse(s.canTap("Show browser on phone screen"));
+        assertFalse(s.canTap("Open browser"));
         browser("agent", "browser_open", "{\"url\":\"https://shop.example/\"}", "browser_unavailable");
         s.tap("Let agents use the browser").show("and on again");
 
@@ -182,6 +186,8 @@ public class SettingsScreenTest {
         Screen s = Screen.launch(new Transcript());
         s.tap("Settings").refresh();
         assertFalse(s.canTap("Let agents use the browser"));
+        assertFalse(s.canTap("Show browser on phone screen"));
+        assertFalse(s.canTap("Open browser"));
         String shown = ScreenDump.of(s.activity);
         assertTrue(shown, shown.contains("Requires Android 10+"));
         assertFalse(shown, shown.contains("Cookies and site data") || shown.contains("The browser engine did not start"));

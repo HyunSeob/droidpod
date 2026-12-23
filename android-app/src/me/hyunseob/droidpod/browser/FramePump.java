@@ -1,6 +1,8 @@
 package me.hyunseob.droidpod.browser;
 
+import java.nio.ByteBuffer;
 import java.util.function.Supplier;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine.LocalFrameListener;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Frame;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.FrameListener;
 
@@ -42,6 +44,9 @@ final class FramePump<P> {
 
     private final Machine<P> machine;
     private volatile FrameListener listener;
+    private volatile LocalFrameListener local;
+    private long lastLocal = -FRAME_MS;
+    private boolean localWaiting;
     private int width;
     private int height;
     /** Grows with every document and size. */
@@ -64,13 +69,47 @@ final class FramePump<P> {
     }
 
     boolean listening() {
-        return listener != null;
+        return listener != null || local != null;
+    }
+
+    void display(LocalFrameListener next) {
+        local = next;
+        if (next != null) machine.later(0, () -> {
+            if (local == next) machine.repaint();
+        });
+    }
+
+    void editable() {
+        LocalFrameListener to = local;
+        if (to != null) to.editable();
+    }
+
+    /** The phone consumes the borrowed buffer synchronously. A slow JPEG never stalls it. */
+    void displayDrawn(int w, int h, ByteBuffer pixels) {
+        LocalFrameListener to = local;
+        if (to == null || held || Math.abs(w - width) > 1 || Math.abs(h - height) > 1) return;
+        long wait = lastLocal + FRAME_MS - machine.now();
+        if (wait > 0) {
+            if (!localWaiting) {
+                localWaiting = true;
+                machine.later(wait, () -> {
+                    localWaiting = false;
+                    if (local != null && machine.now() - lastLocal >= FRAME_MS) machine.repaint();
+                });
+            }
+            return;
+        }
+        lastLocal = machine.now();
+        ByteBuffer copy = pixels.asReadOnlyBuffer();
+        copy.rewind();
+        to.pixels(w, h, copy);
     }
 
     /** The page has another size now. What was drawn before is of no use, and neither is what still comes in the old size. */
     void resized(int width, int height) {
         this.width = width;
         this.height = height;
+        held = false;
         version++;
     }
 
@@ -84,8 +123,8 @@ final class FramePump<P> {
      */
     long changed(boolean hold) {
         long now = ++version;
-        if (hold && listener != null) {
-            held = true;
+        held = hold && listening();
+        if (held) {
             machine.later(HOLD_MS, () -> shown(now));
         }
         return now;

@@ -1545,6 +1545,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /** What protected apps' notifications say, as of the last {@link #sensitiveOnScreen}; empty while the guard is off. */
     private static volatile Set<String> hiddenTexts = Collections.emptySet();
 
+    private static final String BROWSER_PRIVATE_ID = BridgeService.PACKAGE + ":id/browser_private";
     private static final String ACTIVITY_LOG_ID = BridgeService.PACKAGE + ":id/activity_log";
 
     private static final String DIAGNOSTICS_ID = BridgeService.PACKAGE + ":id/connection_diagnostics";
@@ -1553,7 +1554,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     static boolean isOwnerOnlyNode(AccessibilityNodeInfo n) {
         CharSequence pkg = n.getPackageName();
         return pkg != null && BridgeService.PACKAGE.contentEquals(pkg)
-                && (ACTIVITY_LOG_ID.equals(n.getViewIdResourceName())
+                && (BROWSER_PRIVATE_ID.equals(n.getViewIdResourceName())
+                        || ACTIVITY_LOG_ID.equals(n.getViewIdResourceName())
                         || DIAGNOSTICS_ID.equals(n.getViewIdResourceName()));
     }
 

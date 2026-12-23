@@ -58,6 +58,17 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public String url = "";
         public volatile boolean closed;
         public volatile FrameListener frames;
+        public volatile LocalFrameListener local;
+
+        @Override public void setLocalListener(LocalFrameListener listener) {
+            local = listener;
+        }
+
+        @Override public void forward(Op op) throws BrowserException {
+            enter(op);
+            done.add("forward");
+            listener.onDocument(this, true);
+        }
         /** Everything that reached the page, in order. */
         public final List<String> done = new ArrayList<>();
         /** What is on the page. A node that was removed is gone. */

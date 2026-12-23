@@ -103,11 +103,16 @@ final class TakeControl {
      * From here on, only this turn can let agents back in.
      */
     static BrowserHold holdForBrowser(Context ctx, long deadline) throws BridgeException {
+        return holdForBrowser(ctx, deadline, false);
+    }
+
+    static BrowserHold holdForBrowser(Context ctx, long deadline, boolean local) throws BridgeException {
         long start = interruption.get();
         lock(deadline);
         try {
             check(ctx, start);
             SharedPreferences sp = prefs(ctx);
+            if (local && sp.getBoolean(BLOCKED, false)) throw denied();
             boolean fresh = !sp.getBoolean(BROWSER, false);
             if (fresh) {
                 clearAgentView();
@@ -309,6 +314,7 @@ final class TakeControl {
                 }
                 check(ctx, start);
                 if (SystemClock.uptimeMillis() >= deadline) throw busy();
+                if (begin && browserHeld(ctx)) throw denied();
                 if (begin) return transition(ctx, session, start);
                 if (!blocked(ctx) || !viewer.equals(session) || generation != start) throw denied();
                 PhoneAccessibilityService ax = PhoneAccessibilityService.instance;

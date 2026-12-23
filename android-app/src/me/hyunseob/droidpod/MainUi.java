@@ -123,6 +123,7 @@ final class MainUi {
         String updateCheckedTime;
         /** The owner's switch for the managed browser. */
         boolean browserOn = true;
+        boolean browserShowOnPhone = true;
         /** Why the browser cannot be used, or empty: a code of {@link ManagedBrowserEngine.Availability}. */
         String browserReason = "";
         BrowserSessionManager.State browserState = BrowserSessionManager.State.IDLE;
@@ -231,6 +232,8 @@ final class MainUi {
     /** False on an Android version that has none; then only the switch is there, and off. */
     boolean browserSupported;
     boolean browserOn;
+    boolean browserShowOnPhone;
+    boolean browserCanOpen;
     String browserStatus;
     Tone browserStatusTone;
     boolean browserCanStop;
@@ -558,6 +561,8 @@ final class MainUi {
     private void browser(Inputs in, UiStrings s) {
         browserSupported = in.sdk >= ManagedBrowserEngine.MIN_ANDROID_API;
         browserOn = browserSupported && in.browserOn;
+        browserShowOnPhone = in.browserShowOnPhone;
+        browserCanOpen = browserOn && !in.paused && in.browserReason.isEmpty();
         boolean active = in.browserState != BrowserSessionManager.State.IDLE;
         browserCanStop = browserSupported && (active || in.browserLocked);
         browserCanClear = browserSupported && (active || in.browserLocked || in.browserUsed);

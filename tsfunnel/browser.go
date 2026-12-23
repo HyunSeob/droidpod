@@ -36,6 +36,7 @@ type browserCoordinator struct {
 	cleanup   bool
 	revision  uint64
 	active    *browserRun
+	mixedOpen bool // A mixed script may open the browser before acquiring its lazy phone lease.
 	task      browserTask
 }
 type browserTask struct {
@@ -325,6 +326,15 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		}
 	}
 	r.opening = o.name == "open" && !r.started
+	if r.opening {
+		// Android may ask after the run has finished. Keep this choice until
+		// the next task starts, independently of the reservation lifetime.
+		r.b.mu.Lock()
+		if r.b.active == r {
+			r.b.mixedOpen = s.opts.Checked != nil && s.opts.Checked.target == "both"
+		}
+		r.b.mu.Unlock()
+	}
 	selected := optString(p, "page")
 	if o.action == "browser_tabs" {
 		delete(p, "page")

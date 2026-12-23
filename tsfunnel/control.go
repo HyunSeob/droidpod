@@ -365,6 +365,17 @@ func (a *App) controlHandler() http.Handler {
 		writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "cleared_failures": failures})
 	})
 	mux.HandleFunc("/control/take-end", a.controlTakeEnd)
+	mux.HandleFunc("/control/browser-local", a.controlBrowserLocal)
+	mux.HandleFunc("/control/browser-display", func(w http.ResponseWriter, r *http.Request) {
+		if !readControlBody(w, r, &struct{}{}) {
+			return
+		}
+		a.browser.mu.Lock()
+		mixed := a.browser.mixedOpen
+		a.browser.mu.Unlock()
+		free := !mixed && !a.take.blocked() && !a.isPaused() && a.lease.snapshot("") == nil
+		writeControlJSON(w, 200, map[string]bool{"free": free})
+	})
 	mux.HandleFunc("/control/browser-ended", a.controlBrowserEnded)
 	mux.HandleFunc("/control/webhook", a.handleControlWebhook)
 	mux.HandleFunc("/control/script-stop", func(w http.ResponseWriter, r *http.Request) {

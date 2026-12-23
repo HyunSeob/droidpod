@@ -56,8 +56,7 @@ async function status() {
     $('client').textContent = info.client || '';
     $('claim').textContent = reconnect ? labels.take_reconnect : labels.take_claim;
     $('setup').open = setupOnly;
-    if (reconnect) $('autoReturn').checked = info.auto_selected ?? !!info.auto_return;
-    gate('ready', reconnect ? (info.auto_return ? labels.take_auto_check : labels.take_check) : '');
+    gate('ready', reconnect ? labels.take_check : '');
     if (setupOnly) {
       $('direct').hidden = false;
       $('start').hidden = true;
@@ -177,8 +176,6 @@ function stop(v) {
   live = null;
   v.controller.abort();
   closePeer(v);
-  clearTimeout(v.idleWarning);
-  if ($('idle').open) $('idle').close();
   clearTimeout(v.timer);
   if ($('confirm').open) $('confirm').close();
   clearScreen(v);
@@ -188,62 +185,17 @@ function stop(v) {
 function disconnect(v, message) {
   if (live !== v) return;
   stop(v);
-  const auto = v.auto && message === labels.take_check;
-  gate('retry', auto ? labels.take_auto_check : message, true);
-  if (auto && !document.hidden && v.warned) {
-    // A closed stream alone does not tell us whether Android reached Home.
-    const epoch = visibilityEpoch;
-    post('api/status', {request:''}).then(info => {
-      if (live || epoch !== visibilityEpoch || $('retry').hidden) return;
-      if (info.state === 'idle') {
-        history.replaceState(null, '', '/take');
-        gate('direct', labels.take_ended);
-      } else if (info.state === 'disconnected' && !info.auto_return && !info.paused) {
-        notice(labels.take_auto_failed, true);
-      }
-    }).catch(() => {});
-  }
+  gate('retry', message, true);
   // Losing this request is safe: the server freezes on heartbeat timeout.
   post('api/disconnect', {session: v.session}, true).catch(() => {});
 }
-
-// The phone owns the deadline. The browser only warns, using the send
-// time so a slow response cannot push the reminder past the deadline.
-function scheduleWarning(v, sent) {
-  if (!v.auto || live !== v || v.ending) return;
-  clearTimeout(v.idleWarning);
-  v.warned = false;
-  if ($('idle').open) $('idle').close();
-  v.idleWarning = setTimeout(() => {
-    if (live !== v || v.ending) return;
-    v.warned = true;
-    if ($('confirm').open) $('confirm').close();
-    $('extend').disabled = false;
-    $('idle').showModal();
-  }, Math.max(0, 270000 - (performance.now() - sent)));
-}
-
-$('extend').onclick = async () => {
-  const v = live;
-  if (!v?.auto || v.ending) return;
-  $('extend').disabled = true;
-  const sent = performance.now();
-  try {
-    await post('api/extend', {session:v.session});
-    scheduleWarning(v, sent);
-  } catch {
-    disconnect(v, labels.take_check);
-  }
-};
 
 async function claim() {
   const epoch = visibilityEpoch;
   gate('', labels.take_connecting);
   try {
-    const auto = !!$('autoReturn').checked;
-    const sent = performance.now();
-    const {session, client, stun} = await post('api/claim', {request, auto_return:auto});
-    live = {auto, session, stun, seq: 0, controller: new AbortController(), sending: 0, frame: null, path: 0};
+    const {session, client, stun} = await post('api/claim', {request});
+    live = {session, stun, seq: 0, controller: new AbortController(), sending: 0, frame: null, path: 0};
     resetFrames(live);
     if (document.hidden || epoch !== visibilityEpoch) return disconnect(live, labels.take_check);
     $('gate').hidden = true;
@@ -257,7 +209,6 @@ async function claim() {
     $('check').textContent = labels.take_confirm;
     $('status').textContent = labels.take_connecting;
     controls();
-    scheduleWarning(live, sent);
     stream(live);
   } catch (err) {
     gateError(err);
@@ -507,7 +458,7 @@ function peerInput(p, message) {
 
 function watchdog(v) {
   clearTimeout(v.timer);
-  v.timer = setTimeout(() => disconnect(v, v.sending ? labels.take_unknown : labels.take_offline), v.warned ? 15000 : 10000);
+  v.timer = setTimeout(() => disconnect(v, v.sending ? labels.take_unknown : labels.take_offline), 10000);
 }
 
 // Only a browser receiving current frames can renew the viewer. Acks
@@ -675,8 +626,7 @@ async function input(action, screenshot_id = live?.frame) {
   // Each dependent tap names the exact successful tap it must follow.
   const after = v.sending ? v.seq : undefined;
   const seq = ++v.seq;
-  const sent = performance.now();
-  v.sentAt = sent;
+  v.sentAt = performance.now();
   v.sending++;
   v.tapping = v.tapOnly = tap;
   if (!tap) v.frame = null;
@@ -686,7 +636,6 @@ async function input(action, screenshot_id = live?.frame) {
     const message = {seq, after, screenshot_id, ...action};
     if (v.peer?.ready) await peerInput(v.peer, message);
     else await post('api/input', {session:v.session, ...message});
-    scheduleWarning(v, sent);
   } catch (err) {
     if (live !== v) return;
     if (seq === v.seq) v.sentAt = null;

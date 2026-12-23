@@ -115,7 +115,7 @@ public class TakeControlTest {
     }
 
     private JSONObject idleViewer() throws Exception {
-        return viewer().put("valid_until_elapsed_ms", SystemClock.elapsedRealtime() + 10000);
+        return viewer().put("valid_until_ms", System.currentTimeMillis() + 30000);
     }
 
     private void installHome() throws Exception {
@@ -134,19 +134,24 @@ public class TakeControlTest {
         refusal(call("take_idle_end", new JSONObject()), "owner_control");
         refusal(call("take_idle_end", idleViewer().put("session", "old")), "owner_control");
         refusal(call("take_idle_end", idleViewer().put("_caller_id", "agent")), "owner_control");
-        refusal(call("take_idle_end", idleViewer()), "owner_control"); // Home action accepted, app still visible
+        refusal(call("take_idle_end", idleViewer().put("valid_until_ms", 0)), "owner_control");
+        assertEquals(0, service.homePresses);
+        long start = SystemClock.uptimeMillis();
+        refusal(rpc.dispatch("take_idle_end", idleViewer(), start + 15000, "", 0), "owner_control");
+        assertEquals(1, service.homePresses);
+        assertEquals(10000, SystemClock.uptimeMillis() - start);
         assertTrue(TakeControl.blocked(service));
-        service.afterAction = () -> show("test.home");
-        JSONObject returned = call("take_idle_end", idleViewer());
-        assertTrue(returned.toString(), returned.optBoolean("ok"));
-        assertFalse(TakeControl.blocked(service));
     }
 
     @Test public void idleReturnKeepsPrivateNotificationsUntilCommitted() throws Exception {
         installHome();
         begin();
         service.afterAction = () -> show("test.home");
-        assertTrue(call("take_idle_end", idleViewer()).getBoolean("ok"));
+        long start = SystemClock.uptimeMillis();
+        service.homeReadyAt = start + 9000;
+        assertTrue(rpc.dispatch("take_idle_end", idleViewer(), start + 15000, "", 0).getBoolean("ok"));
+        assertEquals(1, service.homePresses);
+        assertFalse(TakeControl.blocked(service));
         long during = System.currentTimeMillis();
         Object old = TakeControl.pendingNotificationReturn(service);
         assertNotNull(old);
@@ -163,30 +168,6 @@ public class TakeControlTest {
             assertTrue(TakeControl.hideNotification(service, during));
             assertFalse(TakeControl.hideNotification(service, during + 60000));
         }
-    }
-
-    @Test public void idleReturnWaitsForHomeWithoutPressingTwice() throws Exception {
-        installHome();
-        begin();
-        service.afterAction = () -> show("test.home");
-        long start = SystemClock.uptimeMillis();
-        service.homeReadyAt = start + 9000;
-        JSONObject result = rpc.dispatch("take_idle_end", idleViewer(), start + 15000, "", 0);
-        assertTrue(result.toString(), result.optBoolean("ok"));
-        assertEquals(1, service.homePresses);
-        assertFalse(TakeControl.blocked(service));
-    }
-
-    @Test public void idleReturnStopsWaitingAtTenSeconds() throws Exception {
-        installHome();
-        begin();
-        refusal(call("take_idle_end", idleViewer().put("valid_until_elapsed_ms", 0)), "owner_control");
-        long start = SystemClock.uptimeMillis();
-        JSONObject params = idleViewer().put("valid_until_elapsed_ms", start + 30000);
-        refusal(rpc.dispatch("take_idle_end", params, start + 15000, "", 0), "owner_control");
-        assertEquals(1, service.homePresses);
-        assertEquals(10000, SystemClock.uptimeMillis() - start);
-        assertTrue(TakeControl.blocked(service));
     }
 
     private boolean homeWith(int type, String pkg, Rect bounds) {

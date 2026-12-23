@@ -115,16 +115,12 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   settings in DroidPod, and use apps and notifications protected from agents.
   Android still enforces the lock screen, capture consent and secure windows.
   Only the active viewer receives private frames. Agent reads, inputs, scripts
-  and notification webhooks stay blocked across disconnects. The owner can
-  return control manually or authorize automatic return when claiming the
-  phone (selected by default). After five idle minutes, even with the tab
-  closed, automatic return requires a valid owner session and verification
-  of the Home screen on the unlocked phone. It does not clear apps, recent
-  tasks, widgets or notifications. Choose manual return for sensitive tasks.
-  Pause, revocation and restart cancel the timer without restoring access.
-  Android keeps notifications private until a fresh authenticated status
-  check confirms that the server saved the automatic return.
-  An invitation or an MCP token cannot grant
+  and notification webhooks stay blocked until manual return or a verified
+  automatic return. After five minutes without input, even with the tab
+  closed, DroidPod requires a valid owner session and an unlocked Home
+  screen to return automatically. Going Home leaves recent tasks, widgets
+  and notifications intact. Notifications stay private until the server
+  confirms the return. An invitation or an MCP token cannot grant
   viewer access. Revoke All also removes registered passkeys on the phone.
 
 **What protects your data on the phone**

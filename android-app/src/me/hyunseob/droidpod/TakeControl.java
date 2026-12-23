@@ -189,11 +189,11 @@ final class TakeControl {
             try {
                 if (end) {
                     if (!session.isEmpty() && blocked(ctx) && !session.equals(viewer)) throw denied();
-                    return transition(ctx, "", start);
+                    return transition(ctx, "", start, false);
                 }
                 check(ctx, start);
                 if (SystemClock.uptimeMillis() >= deadline) throw busy();
-                if (begin) return transition(ctx, session, start);
+                if (begin) return transition(ctx, session, start, false);
                 if (!blocked(ctx) || !viewer.equals(session) || generation != start) throw denied();
                 PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
                 if (ax == null) {
@@ -203,7 +203,7 @@ final class TakeControl {
                     if (!inputLock.tryLock()) throw busy();
                     try {
                         if (Updater.installing()) throw busy();
-                        return returnFromHome(ax, start, deadline, p.optLong("valid_until_elapsed_ms", 0));
+                        return returnFromHome(ax, start, deadline, p.optLong("valid_until_ms", 0));
                     } finally {
                         inputLock.unlock();
                     }
@@ -324,11 +324,12 @@ final class TakeControl {
             throws Exception {
         String home = GuardAppList.homePackage(ax);
         if (home == null || "android".equals(home)) throw denied();
+        // A suspended phone may deliver the timer late. Never wake it for an old request.
+        if (System.currentTimeMillis() >= validUntil || SystemClock.uptimeMillis() >= deadline) throw denied();
         if (!ax.isScreenOn()) {
             if (ax.isLocked() || LockScreen.needsCredential(ax)) throw LockScreen.refusal(ax);
+            if (ax != PhoneAccessibilityService.instance || LegacyScreenCapture.consentPending()) throw denied();
             check(ax, start);
-            if (ax != PhoneAccessibilityService.instance || LegacyScreenCapture.consentPending()
-                    || SystemClock.elapsedRealtime() >= validUntil || SystemClock.uptimeMillis() >= deadline) throw denied();
             PhoneAccessibilityService.wakeScreen(ax);
         }
         InputPauseGuard.beforeInput(ax);
@@ -342,14 +343,8 @@ final class TakeControl {
             SystemClock.sleep(Math.min(250, remaining));
             checkIdleViewer(ax, end, validUntil);
             if (!ax.onlyHomeVisible(home, end)) continue;
-            try {
-                ax.guardScreen(true, end);
-                ax.guardPixels();
-            } catch (BridgeException e) {
-                if ("blocked_notification".equals(e.code) || "no_active_window".equals(e.code)
-                        || "screenshot_failed".equals(e.code)) continue;
-                throw e;
-            }
+            ax.guardScreen(true, end);
+            ax.guardPixels();
             if (!ax.onlyHomeVisible(home, end)) continue;
             checkIdleViewer(ax, end, validUntil);
             return transition(ax, "", start, true);
@@ -361,11 +356,7 @@ final class TakeControl {
             throws BridgeException {
         requireViewer(ax);
         if (LockScreen.needsCredential(ax)) throw LockScreen.refusal(ax);
-        if (SystemClock.uptimeMillis() >= deadline || SystemClock.elapsedRealtime() >= validUntil) throw denied();
-    }
-
-    private static JSONObject transition(Context ctx, String session, long start) throws Exception {
-        return transition(ctx, session, start, false);
+        if (SystemClock.uptimeMillis() >= deadline || System.currentTimeMillis() >= validUntil) throw denied();
     }
 
     private static JSONObject transition(Context ctx, String session, long start, boolean idle) throws Exception {

@@ -104,7 +104,7 @@ public interface ManagedBrowserEngine {
     interface LocalFrameListener {
         void pixels(int width, int height, ByteBuffer bgra);
 
-        default void editable() { }
+        default void editable(String type, String mode) { }
     }
 
     /** Something on a page. {@code handle} is the engine's own, or null for what cannot be acted on. */

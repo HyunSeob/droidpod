@@ -116,7 +116,13 @@ final class RpcDispatcher {
 
     private JSONObject dispatchOnce(String action, JSONObject p, long deadline, String callerName, long leaseTtlMs) {
         if (action.startsWith("take_")) {
-            return TakeControl.dispatch(ctx, action, p, deadline, inputLock);
+            boolean begin = "take_begin".equals(action);
+            try {
+                if (begin) BrowserDisplay.phoneStarted();
+                return TakeControl.dispatch(ctx, action, p, deadline, inputLock);
+            } finally {
+                if (begin) BrowserDisplay.phoneFinished();
+            }
         }
         // The managed browser has no part in the screen: no lease, no input lock,
         // no indicator, no journal. It keeps pause and owner control itself.

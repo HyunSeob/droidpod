@@ -41,8 +41,8 @@ final class BrowserDisplay {
     }
 
     static void taskOpened(Context ctx, String task) {
-        if (task.isEmpty() || !allowed(ctx, true) || current.get() != null) return;
         int ticket = generation.get();
+        if (task.isEmpty() || !allowed(ctx, true) || current.get() != null) return;
         ControlClient.controlPool.execute(() -> {
             try {
                 // Ask after navigation. A mixed run can hold the lease without having sent any input yet.

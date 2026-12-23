@@ -151,6 +151,7 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().references();
         new BrowserSessionManagerTest().targets();
         new BrowserSessionManagerTest().ownerTabs();
+        new BrowserSessionManagerTest().agentUseFollowsTabs();
         new BrowserSessionManagerTest().retainedTabsYield();
         new BrowserSessionManagerTest().lateOpen();
         new BrowserSessionManagerTest().expiry();
@@ -204,7 +205,7 @@ public final class BrowserSessionManagerTest {
         that(task.length() >= 10 && !task.equals("t1"), "the task id cannot be guessed");
         eq(Mode.MOBILE, engine.last().mode, "mode");
         eq("managed-1", engine.profiles.get(0), "profile");
-        eq(new Summary(task, State.READY, List.of(new TabInfo("p1", OpenedBy.AGENT, null)), List.of(), 0, null),
+        eq(new Summary(task, State.READY, List.of(new TabInfo("p1", OpenedBy.AGENT, null, "", true)), List.of(), 0, null),
                 m.summary(call()), "summary");
         refused("busy", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "one task at a time");
         eq(task, m.status("agent").task().task(), "a client that lost its task id can ask for it");
@@ -275,16 +276,16 @@ public final class BrowserSessionManagerTest {
         FakeTab first = open();
         first.after = () -> first.popup("https://login.example/");
         Receipt receipt = m.click(call(), "p1", BUY);
-        TabInfo popup = new TabInfo("p2", OpenedBy.SITE, "p1");
+        TabInfo popup = new TabInfo("p2", OpenedBy.SITE, "p1", "", true);
         eq(List.of(popup), receipt.popups(), "the window an input opened");
         eq(List.of("p2"), m.summary(call()).newPages(), "new");
         eq(List.of(), m.summary(call()).newPages(), "only once");
-        eq(List.of(new TabInfo("p1", OpenedBy.AGENT, null), popup), m.tabs(call()), "both");
+        eq(List.of(new TabInfo("p1", OpenedBy.AGENT, null, "", true), popup), m.tabs(call()), "both");
         m.click(call(), "p1", BUY);
         eq(2L, count(first, "click Buy"), "a window does not take over calls to the page");
 
         engine.last().popup("https://help.example/");
-        eq(new TabInfo("p3", OpenedBy.SITE, "p2"), m.tabs(call()).get(2), "a window's window");
+        eq(new TabInfo("p3", OpenedBy.SITE, "p2", "", true), m.tabs(call()).get(2), "a window's window");
         that(m.click(call(), "p1", BUY).popups().isEmpty(), "is not the first page's");
         FakeTab p2 = engine.tabs.get(1);
         p2.listener.onClosed(p2);
@@ -443,13 +444,32 @@ public final class BrowserSessionManagerTest {
         m.open(call("other", ""), URL, Mode.DESKTOP);
     }
 
+    private void agentUseFollowsTabs() throws Exception {
+        open();
+        begin("viewer", "p1");
+        m.ownerOpen("viewer", URL, Mode.MOBILE, soon());
+        FakeTab clean = engine.last();
+        clean.popup(URL);
+        that(!m.ownerStatus().tabs().get(2).agentUsed(), "a clean tab's popup starts clean");
+        m.ownerClose("viewer", "p3", soon());
+        m.ownerReturn("viewer", "p2", 0, soon());
+        that(!m.ownerStatus().tabs().get(1).agentUsed(), "return alone is not agent use");
+        m.snapshot(call(), "p2");
+        that(m.ownerStatus().tabs().get(1).agentUsed(), "the agent observed the owner's tab");
+        m.evaluate(call(), "p2", "1", null);
+        clean.popup(URL);
+        that(m.ownerStatus().tabs().get(2).agentUsed(), "a popup inherits use of its owner-opened tab");
+        m.release(call());
+        that(m.ownerStatus().tabs().get(0).agentUsed(), "release preserves use on a retained tab");
+    }
+
     private void ownerTabs() throws Exception {
         FakeTab mine = open();
         begin("viewer", "");
         m.ownerOpen("viewer", "https://bank.example/", Mode.MOBILE, soon());
         eq("p2", m.ownerStatus().page(), "the owner's tab is in view");
         m.ownerReturn("viewer", "p1", 0, soon());
-        TabInfo owners = new TabInfo("p2", OpenedBy.OWNER, null);
+        TabInfo owners = new TabInfo("p2", OpenedBy.OWNER, null, "", false);
         eq(owners, m.tabs(call()).get(1), "the agent sees whose it is");
         m.snapshot(call(), "p2");
         refused("owner_tab", () -> m.close(call(), "p2"), "an agent cannot close it");

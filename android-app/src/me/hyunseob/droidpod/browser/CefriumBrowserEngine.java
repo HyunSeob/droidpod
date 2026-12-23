@@ -434,7 +434,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 }
 
                 @Override public void onFocusedNodeChanged(boolean editable, String tag, String type, String mode) {
-                    if (editable) pump.editable();
+                    if (editable) pump.editable(type, mode);
                 }
             });
             browser.setAudioMuted(true);

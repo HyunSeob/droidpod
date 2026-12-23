@@ -135,10 +135,7 @@ public final class BrowserSessionManager {
         }
     }
 
-    public record TabInfo(String label, OpenedBy openedBy, String opener, String title) {
-        public TabInfo(String label, OpenedBy openedBy, String opener) {
-            this(label, openedBy, opener, "");
-        }
+    public record TabInfo(String label, OpenedBy openedBy, String opener, String title, boolean agentUsed) {
     }
 
     /** What an agent is told about its task beside every result. */
@@ -198,11 +195,14 @@ public final class BrowserSessionManager {
         long snapshot;
         /** After the owner's turn, the agent has to look before it acts. */
         boolean unseen;
+        /** Stays with the tab across owner turns and release, regardless of who opened it. */
+        boolean agentUsed;
         boolean crashed;
 
         Page(String label, OpenedBy openedBy, String opener, Tab tab, long document) {
             this.label = label;
             this.openedBy = openedBy;
+            agentUsed = openedBy == OpenedBy.AGENT;
             this.opener = opener;
             this.tab = tab;
             this.document = document;
@@ -210,7 +210,7 @@ public final class BrowserSessionManager {
         }
 
         TabInfo info() {
-            return new TabInfo(label, openedBy, opener);
+            return new TabInfo(label, openedBy, opener, "", agentUsed);
         }
 
         Location location() throws BrowserException {
@@ -355,6 +355,7 @@ public final class BrowserSessionManager {
 
     private String taskClient = "";
     private State state = State.IDLE;
+    private boolean localWait;
     /** The agent's task, or null once the agent is done with it. */
     private String task;
     private final Map<String, Page> pages = new LinkedHashMap<>();
@@ -822,7 +823,7 @@ public final class BrowserSessionManager {
         synchronized (this) {
             requireTask(call);
             page(label);
-            suspend(label);
+            suspend(label, false);
         }
     }
 
@@ -834,7 +835,7 @@ public final class BrowserSessionManager {
         Page selected = state == State.OWNER_TABS && viewed == null ? firstPage() : viewed;
         List<TabInfo> ownerTabs = new ArrayList<>();
         for (Page page : pages.values()) {
-            ownerTabs.add(new TabInfo(page.label, page.openedBy, page.opener, page.tab.title()));
+            ownerTabs.add(new TabInfo(page.label, page.openedBy, page.opener, page.tab.title(), page.agentUsed));
         }
         return new OwnerStatus(a.available(), a.reason(), state, taskClient, task == null ? "" : task,
                 saved.locked(), saved.used(), selected == null ? "" : selected.label,
@@ -893,8 +894,8 @@ public final class BrowserSessionManager {
                 if (current()) next.pixels(w, h, pixels);
             }
 
-            @Override public void editable() {
-                if (current()) next.editable();
+            @Override public void editable(String type, String mode) {
+                if (current()) next.editable(type, mode);
             }
         });
     }
@@ -913,7 +914,7 @@ public final class BrowserSessionManager {
     public synchronized void ownerInvite(String label) throws BrowserException {
         if (state != State.READY && state != State.OWNER_TABS) throw noTask();
         if (!label.isEmpty()) page(label);
-        suspend(label.isEmpty() ? null : label);
+        suspend(label.isEmpty() ? null : label, false);
     }
 
     /** The invitation was declined or has expired: the agent's work is over, nobody gained anything. */
@@ -948,7 +949,7 @@ public final class BrowserSessionManager {
                 throw BrowserException.notSent("stale_input", "The browser task has changed since. Look at it again.");
             }
             if (!label.isEmpty()) page(label);
-            if (state == State.READY) suspend(null);
+            if (state == State.READY) suspend(null, LOCAL.equals(session));
             else epoch++;
             notifyAll();
             stopping = allTabs();
@@ -966,6 +967,18 @@ public final class BrowserSessionManager {
             ops.unlock();
         }
         return prepared;
+    }
+
+    /** Only unwind the pause we started. An existing invitation still belongs to its sender. */
+    public synchronized void cancelLocalPrepare(OwnerStatus seen) {
+        if (!localWait || state != State.WAITING || seen.state() != State.READY || !prepare.equals(seen.prepare())
+                || !viewer.isEmpty() || saved.locked()) return;
+        localWait = false;
+        epoch++;
+        for (Page page : pages.values()) page.unseen = true;
+        state = State.READY;
+        active();
+        notifyAll();
     }
 
     private void requireClaimable(String session) throws BrowserException {
@@ -1416,6 +1429,7 @@ public final class BrowserSessionManager {
             synchronized (this) {
                 page = page(label);
                 if (page.crashed) throw crashed();
+                page.agentUsed = true;
                 watched = page;
             }
             return work.run(page, ticket);
@@ -1429,6 +1443,7 @@ public final class BrowserSessionManager {
             synchronized (this) {
                 page = page(label);
                 if (page.unseen && !page.crashed) throw snapshotRequired();
+                page.agentUsed = true;
                 watched = page;
             }
             return work.run(page, ticket);
@@ -1567,7 +1582,9 @@ public final class BrowserSessionManager {
             notifyAll();
             return false;
         }
-        newPages.add(add(popup, OpenedBy.SITE, from.label).label);
+        Page child = add(popup, OpenedBy.SITE, from.label);
+        child.agentUsed = from.agentUsed;
+        newPages.add(child.label);
         notifyAll();
         return true;
     }
@@ -1637,10 +1654,11 @@ public final class BrowserSessionManager {
         notifyAll();
     }
 
-    private void suspend(String label) {
+    private void suspend(String label, boolean local) {
         epoch++;
         refs.clear();
         state = State.WAITING;
+        localWait = local;
         if (label != null) viewed = pages.get(label);
         notifyAll();
     }

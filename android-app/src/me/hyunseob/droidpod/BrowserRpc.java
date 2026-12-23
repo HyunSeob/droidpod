@@ -280,28 +280,47 @@ final class BrowserRpc {
         if (rpc != null) rpc.syncChange();
     }
 
-    private synchronized void syncChange() {
-        LocalChange change = pending.get();
-        if (change == null) return;
+    private LocalChange retryQueued;
+
+    private void syncChange() {
+        syncChange(pending.get(), 1000);
+    }
+
+    private synchronized void syncChange(LocalChange change, int delayMs) {
+        if (change == null || pending.get() != change) return;
         OwnerStatus state = manager.ownerStatus();
-        if (!state.prepare().equals(change.token) || change.op.equals("claim") && !manager.localOwner()) {
+        boolean claim = change.op.equals("claim");
+        // A returned task can expire before Go acknowledges it. Only an unlocked, idle browser
+        // can confirm the old task ended. Go checks the task ID and live state again.
+        boolean ended = !claim && state.state() == State.IDLE && !state.locked();
+        if (!ended && (!state.prepare().equals(change.token) || claim && !manager.localOwner())) {
             pending.compareAndSet(change, null);
             return;
         }
         try {
-            String path = change.op.equals("end") ? "/control/browser-ended" : "/control/browser-local";
+            String path = ended ? "/control/browser-ended" : "/control/browser-local";
             JSONObject body = new JSONObject().put("task_id", change.task);
-            if (!change.op.equals("end")) {
+            if (!ended) {
                 body.put("op", change.op).put("prepare_token", change.token).put("page", change.page);
             }
             JSONObject result = ControlClient.controlCall("POST", path, body, 5000);
             if (result.optInt("http_status") == 200 && result.optBoolean("ok")) {
-                pending.compareAndSet(change, null);
-                BridgeState.update(bs -> bs.takeBlocked = change.op.equals("claim"));
+                if (pending.compareAndSet(change, null)) BridgeState.update(bs -> bs.takeBlocked = claim);
+                return;
             }
         } catch (Exception ignored) {
-            // Offline use is allowed. The Android hold survives and control polls retry the receipt.
+            // Offline use is allowed. The Android hold survives and control polls retry claims.
         }
+        if (claim || pending.get() != change || retryQueued == change) return;
+        retryQueued = change;
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() ->
+                ControlClient.controlPool.execute(() -> retry(change, Math.min(30_000, delayMs * 2))), delayMs);
+    }
+
+    private synchronized void retry(LocalChange change, int delayMs) {
+        if (retryQueued != change) return;
+        retryQueued = null;
+        syncChange(change, delayMs);
     }
 
     /** Only the phone UI calls these methods. Never accept a local identity over RPC. */
@@ -312,7 +331,13 @@ final class BrowserRpc {
             OwnerStatus now = manager.ownerStatus();
             if (now.state() != s.state() || !now.prepare().equals(s.prepare()) || s.state() == State.OWNER
                     || (s.state() == State.IDLE && s.locked())) throw denied();
-            OwnerStatus result = begin(LOCAL, seen.page(), s.task(), s.prepare(), deadline);
+            OwnerStatus result;
+            try {
+                result = begin(LOCAL, seen.page(), s.task(), s.prepare(), deadline);
+            } catch (BridgeException | BrowserException | RuntimeException e) {
+                manager.cancelLocalPrepare(s);
+                throw e;
+            }
             pending.set(new LocalChange("claim", result.task(), result.prepare(), ""));
             return result;
         });

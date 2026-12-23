@@ -70,28 +70,31 @@ public final class BrowserActivity extends Activity {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         rpc = BrowserRpc.get(this);
-        auto = getIntent().hasExtra(BrowserDisplay.AUTO);
-        if (auto && !BrowserDisplay.valid(this, getIntent().getIntExtra(BrowserDisplay.AUTO, -1))) {
-            finish();
-            return;
-        }
-        build();
+        if (acceptLaunch(getIntent())) build();
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (!intent.hasExtra(BrowserDisplay.AUTO)) {
-            auto = false;
-            setIntent(intent);
+        if (intent.hasExtra(BrowserDisplay.AUTO) && rpc.localOwner()) return;
+        if (acceptLaunch(intent)) setIntent(intent);
+    }
+
+    private boolean acceptLaunch(Intent intent) {
+        auto = intent.hasExtra(BrowserDisplay.AUTO);
+        if (!auto || rpc.localOwner() || BrowserDisplay.valid(this, intent.getIntExtra(BrowserDisplay.AUTO, -1))) {
+            return true;
         }
+        finish();
+        return false;
     }
 
     @Override protected void onResume() {
         super.onResume();
         if (isFinishing()) return;
         resumed = true;
+        // Register first so a concurrent phone call either sees us or invalidates the ticket below.
         BrowserDisplay.resumed(this);
-        poll.run();
+        if (acceptLaunch(getIntent())) poll.run();
     }
 
     @Override protected void onPause() {
@@ -100,7 +103,7 @@ public final class BrowserActivity extends Activity {
         BrowserDisplay.paused(this);
         if (canvas != null) {
             rpc.detach(canvas);
-            canvas.clearFrame(false, true);
+            canvas.clearFrame(false);
             view = null;
         }
         super.onPause();
@@ -118,7 +121,7 @@ public final class BrowserActivity extends Activity {
     }
 
     void dismissWatch(CountDownLatch gone) {
-        if (auto && resumed && !rpc.localView().controlling()) {
+        if (auto && resumed && !rpc.localOwner()) {
             if (gone != null) closing.add(gone);
             finish();
         } else if (gone != null) gone.countDown();
@@ -238,13 +241,12 @@ public final class BrowserActivity extends Activity {
         boolean idle = s.state() == State.IDLE && !s.locked();
         boolean editing = idle || owner;
         boolean tab = !next.page().isEmpty();
-        boolean change = view == null || !next.page().equals(view.page()) || next.document() != view.document()
+        boolean change = view == null || !next.page().equals(view.page()) || next.loaded() != view.loaded()
                 || s.takeover() != view.status().takeover();
         boolean rebuild = view == null || owner != view.controlling() || !s.tabs().equals(view.status().tabs())
                 || !next.page().equals(view.page());
-        if (change) {
-            canvas.clearFrame(owner, view == null || view.loaded() != next.loaded() || !view.page().equals(next.page()));
-        }
+        if (change) canvas.clearFrame(owner);
+        else if (next.document() != view.document()) canvas.cancelGesture();
         if (view != null && view.controlling() && !owner) {
             address.clearFocus();
             address.setText("");
@@ -270,9 +272,7 @@ public final class BrowserActivity extends Activity {
         visible(end, owner);
         end.setEnabled(!busy);
         visible(keyboard, owner && tab);
-        notice = (owner || s.state() == State.WAITING || s.state() == State.DISCONNECTED)
-                && (!s.task().isEmpty() || s.tabs().stream().anyMatch(t ->
-                        t.label().equals(next.page()) && t.openedBy() == BrowserSessionManager.OpenedBy.AGENT));
+        notice = s.tabs().stream().anyMatch(t -> t.label().equals(next.page()) && t.agentUsed());
         fitControls();
         visible(add, editing);
         visible(empty, !tab);
@@ -336,7 +336,7 @@ public final class BrowserActivity extends Activity {
 
     static String address(String typed) {
         String url = typed.trim();
-        return url.matches("(?i)^[a-z][a-z0-9+.\\-]*:.*") && !url.matches("^[^:/]+\\.[^:/]+:[0-9]+(/.*)?$")
+        return url.matches("(?i)^[a-z][a-z0-9+.\\-]*:.*") && !url.matches("^[^:/]+\\.[^:/]+:[0-9]+([/?#].*)?$")
                 ? url : "https://" + url;
     }
 

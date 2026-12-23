@@ -253,20 +253,29 @@ None of this can be changed over this link or MCP.
   checks the sealed `POST /control/browser-display` for a free screen lease.
   A mixed run stays off screen even if it opens a tab before its first phone action.
   The app checks the screen, keyguard, pause state and concurrent UI calls again
-  before opening. Only an automatically opened watch yields to a phone action
-  or closes on idle.
+  before opening and on resume. An automatic launch, even of a previously
+  manual viewer, yields to phone actions and remote phone Take Control and
+  closes on idle. A local owner turn survives these launches.
 - **Open browser** attaches a local display listener to the current document.
   It borrows raw pixels on the UI thread at up to 15 fps. It never registers for
   the JPEG stream. Watching consumes no agent observations. Starting from idle
-  creates a private turn with no client and no return destination.
+  creates a private turn with no client and no return destination. The local
+  warning follows each tab the agent opened or used, even after release.
+  Popups inherit the opener's history. A new tab opened with **+** starts
+  without a warning. This history stays on the phone.
 - **Take control** and **Return** use the same persisted Android hold and
   transition lock as a remote viewer. The app sends `claim` or `return` with
   the resulting prepare token, task ID and return page to the sealed
   `POST /control/browser-local`. Go checks Android's current status under
   the viewer operation lock, retires invitations and reservations on claim,
   and requires a fresh snapshot on return. A local turn has no remote session
-  or heartbeat. Leaving the activity detaches pixels only. Failed receipts
-  are retried at control sync. **End task** uses `/control/browser-ended`.
+  or heartbeat. Leaving the activity detaches pixels only. If a local claim
+  fails before control changes hands, a previously ready task resumes and
+  requires a fresh snapshot. An existing invitation stays pending.
+  Failed receipts are retried at control sync. **Return** and **End task**
+  also retry after one second, doubling the delay up to 30 seconds.
+  **End task** and a return whose task has since expired use
+  `/control/browser-ended` with the original task ID.
 - **Stop** ends what is open like `browser_owner_end` without a `session`.
 - **Clear** does the same, then deletes cookies and site data.
 

@@ -7,7 +7,6 @@ import android.graphics.Paint;
 import android.graphics.PointF;
 import android.graphics.RectF;
 import android.os.SystemClock;
-import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -77,7 +76,8 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
     private Bitmap image;
     private BrowserInputConnection connection;
     private boolean owner, scrolling, multi, pressed;
-    private float startX, startY, lastX, lastY, span;
+    private float startX, startY, lastX, lastY, span, wheelX, wheelY;
+    private int inputType = BrowserInputConnection.inputType("", "");
     private PointF down;
     private long keyboardUntil;
 
@@ -123,18 +123,22 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
         invalidate();
     }
 
-    void clearFrame(boolean control, boolean resetEditor) {
+    void cancelGesture() {
         cancelPointer();
         down = null;
+        multi = false;
+    }
+
+    void clearFrame(boolean control) {
+        cancelGesture();
         image = null;
-        if (resetEditor || owner != control) {
-            keyboardUntil = 0;
-            if (connection != null) connection.retire();
-            connection = null;
-            if (isFocused()) {
-                keyboard(false);
-                clearFocus();
-            }
+        keyboardUntil = 0;
+        inputType = BrowserInputConnection.inputType("", "");
+        if (connection != null) connection.retire();
+        connection = null;
+        if (isFocused()) {
+            keyboard(false);
+            clearFocus();
         }
         owner = control;
         invalidate();
@@ -163,6 +167,7 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN -> {
                 multi = scrolling = false;
+                wheelX = wheelY = 0;
                 startX = lastX = x;
                 startY = lastY = y;
                 down = viewport.map(x, y);
@@ -188,8 +193,13 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
                         cancelPointer();
                     }
                     if (scrolling) {
-                        send.accept(OwnerInput.wheel(down.x, down.y, (lastX - x) / viewport.scale(),
-                                (lastY - y) / viewport.scale()));
+                        // Chromium accepts whole pixels. Carry the fraction to the next move in this gesture.
+                        wheelX += (lastX - x) / viewport.scale();
+                        wheelY += (lastY - y) / viewport.scale();
+                        int dx = Math.round(wheelX), dy = Math.round(wheelY);
+                        wheelX -= dx;
+                        wheelY -= dy;
+                        if (dx != 0 || dy != 0) send.accept(OwnerInput.wheel(down.x, down.y, dx, dy));
                         lastX = x;
                         lastY = y;
                     }
@@ -206,15 +216,17 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
         return true;
     }
 
-    @Override public void editable() {
-        if (owner && isFocused() && SystemClock.uptimeMillis() <= keyboardUntil) {
+    @Override public void editable(String type, String mode) {
+        if (!owner) return;
+        inputType = BrowserInputConnection.inputType(type, mode);
+        // Focus can move without a tap, e.g. to the next field on Tab.
+        if (connection != null) {
+            connection.retire();
+            connection = null;
+            getContext().getSystemService(InputMethodManager.class).restartInput(this);
+        }
+        if (isFocused() && SystemClock.uptimeMillis() <= keyboardUntil) {
             keyboardUntil = 0;
-            // Do not offer the next field the previous field's IME history.
-            if (connection != null) {
-                connection.retire();
-                connection = null;
-                getContext().getSystemService(InputMethodManager.class).restartInput(this);
-            }
             keyboard(true);
         }
     }
@@ -233,7 +245,7 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
 
     @Override public InputConnection onCreateInputConnection(EditorInfo info) {
         if (!owner) return null;
-        info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        info.inputType = inputType;
         info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
                 | EditorInfo.IME_ACTION_NONE;
         info.initialSelStart = info.initialSelEnd = 0;

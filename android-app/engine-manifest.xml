@@ -29,8 +29,8 @@
              that has to be early; the engine itself starts with the first task. -->
         <provider android:name="com.cefrium.CefriumInitProvider"
             android:authorities="${applicationId}.cefriuminit" tools:node="remove" />
-        <!-- Web push, media controls and picture-in-picture: none of them has a
-             place in a browser that never draws on the phone's own screen. -->
+        <!-- The private viewer draws Chromium frames itself. It uses no web
+             push, system media controls or picture-in-picture. -->
         <service android:name="com.cefrium.CefriumPushService" tools:node="remove" />
         <service android:name="com.cefrium.CefriumMediaService" tools:node="remove" />
         <activity android:name="com.cefrium.internal.CefVideoPipActivity" tools:node="remove" />

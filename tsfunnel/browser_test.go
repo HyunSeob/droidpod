@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -33,6 +35,7 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 		"snapshot": "task_id page", "find": "task_id page target", "read_field": "task_id page target",
 		"click": "task_id page target", "type": "task_id page target text", "scroll": "task_id page direction target",
 		"wait": "task_id page target state timeout_ms", "screenshot": "task_id page format", "release": "task_id",
+		"evaluate": "task_id page script arg", "cdp": "task_id page method params",
 		"invite": "task_id page", "owner_status": "", "owner_invite": "page", "invite_end": "", "owner_begin": "session page task_id prepare_token",
 		"owner_frame": "session after wait_ms", "owner_input": "session page document seq kind phase pointer x y dx dy key text",
 		"owner_tab": "session page op mode url", "owner_disconnect": "session takeover", "owner_return": "session page takeover",
@@ -123,6 +126,10 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 		if p["page"] == "p1" {
 			m["popups"] = []browserTab{p2}
 		}
+	case "evaluate":
+		m["outcome"], m["json"] = "sent", `"done"`
+	case "cdp":
+		m["outcome"], m["json"] = "sent", `{"nodeId":7}`
 	case "screenshot":
 		m["base64"], m["image_width"], m["image_height"], m["file_id"] = "jpeg", 1440, 900, "private"
 	case "release":
@@ -568,7 +575,7 @@ func TestBrowserOriginAndTargetAreBound(t *testing.T) {
 func TestBrowserActivityCodes(t *testing.T) {
 	for _, code := range strings.Fields(`invalid_args invalid_url blocked_scheme blocked_address protected_ui paused browser_unavailable busy tab_limit task_not_found task_lost page_not_found owner_tab stale_ref ambiguous_selector no_match snapshot_required
  page_crashed page_closed waiting_for_owner owner_control stale_input no_agent node_disabled not_editable not_visible obscured sensitive_field no_history
- unsupported update_running navigation_failed navigation_timeout page_changed page_too_large wait_timeout screenshot_failed browser_failed deadline_exceeded
+ unsupported update_running navigation_failed navigation_timeout page_changed page_too_large evaluate_failed cdp_failed output_too_large wait_timeout screenshot_failed browser_failed deadline_exceeded
  request_cancelled storage_error internal_error disabled_by_owner android_version engine_failed`) {
 		if !activityCodes[code] {
 			t.Error(code)
@@ -732,6 +739,298 @@ func TestBrowserDisconnectedStatusOnlyLosesMissingTask(t *testing.T) {
 	f.state = "idle"
 	if info := takeDo(t, a, "status", takeMessage{Request: key}, "").(map[string]any); info["lost"] != true {
 		t.Fatal(info)
+	}
+}
+
+func TestPageEvaluate(t *testing.T) {
+	a, b, f := browserApp(t)
+	task := startWeb(t, a, webCaller)
+	var sent map[string]any
+	var answer any
+	f.hook = func(req bridgeRequest) any {
+		if req.Action != "browser_evaluate" && req.Action != "browser_cdp" {
+			return nil
+		}
+		if req.DeadlineMs <= 0 || req.DeadlineMs > phoneBudgetMs {
+			t.Errorf("budget %d", req.DeadlineMs)
+		}
+		sent = req.Params
+		m := map[string]any{"ok": true, "outcome": "sent", "task": map[string]any{"task_id": f.id, "state": "ready", "tabs": f.tabs}}
+		if answer != nil {
+			m["json"] = answer
+		}
+		return m
+	}
+	for _, tc := range []struct {
+		src    string
+		answer any
+		want   any
+		sent   string
+	}{
+		{`return page.evaluate("document.title")`, `"Shop"`, "Shop", `{"script":"document.title"}`},
+		{`const title = page.evaluate<string>("document.title"); return title.toUpperCase()`, `"Shop"`, "SHOP", `{"script":"document.title"}`},
+		{`return page.evaluate("(sel) => document.querySelector(sel)?.textContent", "#total")`, `"3"`, "3",
+			`{"arg":"#total","script":"(sel) => document.querySelector(sel)?.textContent"}`},
+		{`return page.evaluate("function(x) { return x + 1 }", {a:[1,null,true], b:undefined, c:new Date(0)})`, `2`, float64(2),
+			`{"arg":{"a":[1,null,true],"c":"1970-01-01T00:00:00.000Z"},"script":"function(x) { return x + 1 }"}`},
+		{`return page.evaluate("async () => { await new Promise(r => setTimeout(r, 9)); return 1 }", undefined)`, `1`, float64(1),
+			`{"script":"async () => { await new Promise(r => setTimeout(r, 9)); return 1 }"}`},
+		{`return page.evaluate("x => x", null) === null`, `null`, true, `{"arg":null,"script":"x => x"}`},
+		{`return page.evaluate("x => x", 0) === undefined`, nil, true, `{"arg":0,"script":"x => x"}`},
+		{`return page.evaluate("x => x", "")`, `false`, false, `{"arg":"","script":"x => x"}`},
+		// What comes back is plain data of the script's own, in the page's order.
+		{`const rows = page.evaluate<{z: number, a: number}[]>("rows"); rows.push({z: 0, a: 0})
+			return Array.isArray(rows) + Object.keys(rows[0]!).join() + rows.map(r => r.z).join() + JSON.stringify(rows[1])`,
+			`[{"z":1,"a":2},{"z":3,"a":4}]`, `truez,a1,3,0{"z":3,"a":4}`, `{"script":"rows"}`},
+		{`return Object.keys(page.evaluate<object>("x")).join()`, `{"__proto__":1,"error_code":"paused"}`, "__proto__,error_code", `{"script":"x"}`},
+		{`return page.cdp("DOM.enable")`, `{}`, map[string]any{}, `{"method":"DOM.enable"}`},
+		{`const {root} = page.cdp("DOM.getDocument", {depth: 1}) as {root: {nodeId: number}}; return root.nodeId`,
+			`{"root":{"nodeId":7}}`, float64(7), `{"method":"DOM.getDocument","params":{"depth":1}}`},
+		{`return page.cdp("Page.navigate", {url: "https://example.org/a"})`, `{"frameId":"F"}`, map[string]any{"frameId": "F"},
+			`{"method":"Page.navigate","params":{"url":"https://example.org/a"}}`},
+	} {
+		answer = tc.answer
+		out := checkedRun(t, a, webCaller, "browser", task, `const page = browser.page("p1"); `+tc.src)
+		if out["ok"] != true || testJSONV1(out["result"]) != testJSONV1(tc.want) || out["outcome"] != "sent" || out["mutating_calls"] != float64(1) {
+			t.Errorf("%s: %v", tc.src, out)
+		}
+		if sent["task_id"] != task || sent["page"] != "p1" {
+			t.Error("wrong page", sent)
+		}
+		delete(sent, "task_id")
+		delete(sent, "page")
+		var want map[string]any
+		if json.Unmarshal([]byte(tc.sent), &want) != nil || !reflect.DeepEqual(sent, want) {
+			t.Errorf("%s sent %v", tc.src, sent)
+		}
+	}
+	for _, wrong := range []any{7, map[string]any{}, "{", ""} {
+		answer = wrong
+		out := checkedRun(t, a, webCaller, "browser", task, `try { browser.page("p1").evaluate("1") } catch {} return 1`)
+		if out["error_code"] != "bridge_bad_response" || out["outcome"] != "unknown" {
+			t.Error(wrong, out)
+		}
+	}
+	if b.count("browser_evaluate") != 14 || b.count("browser_cdp") != 3 {
+		t.Fatal(b.list())
+	}
+}
+
+func TestPageCodeArguments(t *testing.T) {
+	a, b, _ := browserApp(t)
+	task := startWeb(t, a, webCaller)
+	for _, src := range []string{
+		`p.evaluate("")`, `p.evaluate(" \n")`, `p.evaluate("x".repeat(65537))`, `p.evaluate("한".repeat(21846))`,
+		`p.evaluate("x => x", "x".repeat(65535))`, `p.evaluate("x => x", "x".repeat(70000))`, `p.evaluate("x => x", () => 1)`,
+		`p.evaluate("x => x", 0/0)`, `p.evaluate("x => x", Array.from({length: 5000}, () => 0))`,
+		`const loop: Record<string, unknown> = {}; loop.me = loop; p.evaluate("x => x", loop)`,
+		`(p as any).evaluate(1)`, `(p as any).evaluate()`, `(p as any).evaluate("1", 1, 1)`,
+		`p.cdp("")`, `p.cdp("enable")`, `p.cdp("DOM.enable ")`, `p.cdp("dom.enable")`, `p.cdp("DOM.enable\n")`, `p.cdp("a/b.c")`,
+		`p.cdp("DOM.enable", {x: "x".repeat(65536)})`, `(p as any).cdp("DOM.enable", [])`, `(p as any).cdp("DOM.enable", "{}")`,
+		`(p as any).cdp("DOM.enable", null)`, `(p as any).cdp()`, `(p as any).cdp("DOM.enable", {}, 1)`,
+	} {
+		out := checkedRun(t, a, webCaller, "browser", task, `const p = browser.page("p1"); `+src)
+		if out["error_code"] != "invalid_args" || out["outcome"] != "not_sent" {
+			t.Error(src, out)
+		}
+		if strings.Contains(testJSONV1(out), "xxx") {
+			t.Error("argument repeated", src)
+		}
+	}
+	if b.count("browser_evaluate")+b.count("browser_cdp") != 0 {
+		t.Fatal(b.list())
+	}
+	out := checkedRun(t, a, webCaller, "browser", task, `const p = browser.page("p1")
+		p.evaluate("<".repeat(65536), "<".repeat(65534)); p.cdp("DOM.enable", {x: "&".repeat(65528)}); return 1`)
+	if out["ok"] != true {
+		t.Fatal(out)
+	}
+}
+
+func TestPageCodeFailures(t *testing.T) {
+	a, b, f := browserApp(t)
+	task := startWeb(t, a, webCaller)
+	reply := map[string]any{}
+	f.hook = func(req bridgeRequest) any {
+		if req.Action == "browser_evaluate" || req.Action == "browser_cdp" {
+			return reply
+		}
+		return nil
+	}
+	for _, src := range []string{`evaluate("x")`, `cdp("DOM.enable")`} {
+		run := func(code string) map[string]any {
+			return checkedRun(t, a, webCaller, "browser", task, `const p = browser.page("p1"); `+code)
+		}
+		// The page's own error ends the script only if nobody catches it.
+		for _, code := range []string{"evaluate_failed", "cdp_failed", "output_too_large"} {
+			reply = map[string]any{"error_code": code, "error": "Error: no such order", "outcome": "sent"}
+			out := run(`try { p.` + src + ` } catch (e: any) { return [e.code, e.outcome, e.message.split(": ").slice(1).join(": ")].join("|") }`)
+			if out["ok"] != true || out["result"] != code+"|sent|Error: no such order" || out["outcome"] != "sent" {
+				t.Error(out)
+			}
+			out = run(`p.` + src)
+			if out["error_code"] != code || out["outcome"] != "sent" || !strings.Contains(optString(out, "error"), "no such order") {
+				t.Error(out)
+			}
+		}
+		// Whether it ran is unknown: nothing else may.
+		before := b.count("browser_tabs")
+		for _, m := range []map[string]any{
+			{"error_code": "deadline_exceeded", "outcome": "unknown"}, {"error_code": "evaluate_failed"}, {"error_code": "deadline_exceeded"},
+			{"ok": true}, {"ok": true, "json": "1"},
+		} {
+			reply = m
+			out := run(`try { p.` + src + ` } catch {} browser.tabs(); browser.tabs(); return 1`)
+			if out["ok"] != false || out["outcome"] != "unknown" || out["result"] != nil {
+				t.Error(m, out)
+			}
+		}
+		if n := b.count("browser_tabs") - before; n != 5 {
+			t.Error("went on after an unknown outcome", n)
+		}
+		for _, code := range []string{"page_crashed", "page_not_found", "snapshot_required", "unsupported", "busy"} {
+			reply = map[string]any{"error_code": code, "outcome": "not_sent"}
+			if out := run(`p.` + src); out["error_code"] != code || out["outcome"] != "not_sent" || out["mutating_calls"] != float64(0) {
+				t.Error(out)
+			}
+		}
+		for _, code := range []string{"paused", "owner_control", "protected_ui"} {
+			reply = map[string]any{"error_code": code, "outcome": "not_sent"}
+			if out := run(`try { p.` + src + ` } catch {} return 1`); out["ok"] != false || out["error_code"] != code {
+				t.Error(out)
+			}
+		}
+	}
+}
+
+func TestPageCodeStopsForTheOwner(t *testing.T) {
+	for _, src := range []string{`evaluate("x")`, `cdp("DOM.enable")`} {
+		action := "browser_" + src[:strings.Index(src, "(")]
+		code := `const p = browser.page("p1"); try { return p.` + src + ` } catch { return "caught" }`
+		a, b, f := browserApp(t)
+		task := startWeb(t, a, webCaller)
+		key := browserLink(t, a, task)
+		if out := checkedRun(t, a, webCaller, "browser", task, code); out["ok"] == true {
+			t.Fatal("ran while the owner was asked", out)
+		}
+		view := browserClaim(t, a, key)
+		if out := checkedRun(t, a, webCaller, "browser", task, code); out["error_code"] != "owner_control" {
+			t.Fatal(out)
+		}
+		takeDo(t, a, "release", view, "")
+		if out := checkedRun(t, a, webCaller, "browser", task, code+``); out["result"] != "caught" {
+			t.Fatal("ran before a new snapshot", out)
+		}
+		a.setPaused(true)
+		if out := checkedRun(t, a, webCaller, "browser", task, code); out["ok"] == true {
+			t.Fatal("ran while paused", out)
+		}
+		a.setPaused(false)
+		if b.count(action) != 0 {
+			t.Fatal(b.list())
+		}
+
+		// Taken away while the page was at it: no result, and no second try.
+		for _, stop := range []string{"pause", "revoke"} {
+			a, b, f = browserApp(t)
+			task = startWeb(t, a, webCaller)
+			f.hook = func(req bridgeRequest) any {
+				if req.Action == action {
+					if stop == "pause" {
+						a.setPaused(true)
+					} else if _, _, err := a.revokeAll(); err != nil {
+						t.Error(err)
+					}
+				}
+				return nil
+			}
+			out := checkedRun(t, a, webCaller, "browser", task, code+` finally { p.`+src+` }`)
+			if out["ok"] == true || out["result"] != nil || b.count(action) != 1 || strings.Contains(testJSONV1(out), "done") {
+				t.Fatal(stop, out, b.list())
+			}
+		}
+	}
+}
+
+func TestPageCDPDestinations(t *testing.T) {
+	a, b, _ := browserApp(t)
+	task := startWeb(t, a, webCaller)
+	for _, method := range []string{"Page.navigate", "Target.createTarget"} {
+		for address, code := range map[string]string{
+			`"https://phone.example.com/take"`: "protected_ui", `"https://PHONE.example.com.:443/approve/1"`: "protected_ui",
+			`"https://%70hone.example.com"`: "protected_ui", `"http://127.0.0.1:18787/"`: "blocked_address",
+			`"http://2130706433:18788/"`: "blocked_address", `"http://localhost"`: "blocked_address", `"http://[::1]/"`: "blocked_address",
+			`"file:///data/data/x"`: "blocked_scheme", `"chrome://crash"`: "blocked_scheme", `7`: "blocked_scheme", `null`: "blocked_scheme",
+		} {
+			out := checkedRun(t, a, webCaller, "browser", task, `browser.page("p1").cdp("`+method+`", {url: `+address+`})`)
+			if out["error_code"] != code || out["outcome"] != "not_sent" {
+				t.Error(method, address, out)
+			}
+			var params map[string]any
+			if json.Unmarshal([]byte(`{"url":`+address+`}`), &params) != nil {
+				t.Fatal(address)
+			}
+			_, err := a.callPhoneRPC(t.Context(), "browser_cdp", map[string]any{"method": method, "params": params})
+			if pe, ok := err.(*phoneError); !ok || pe.Code != code {
+				t.Error(method, address, err)
+			}
+		}
+		if out := checkedRun(t, a, webCaller, "browser", task, `browser.page("p1").cdp("`+method+`")`); out["outcome"] != "not_sent" {
+			t.Error(out)
+		}
+	}
+	if b.count("browser_cdp") != 0 {
+		t.Fatal(b.list())
+	}
+}
+
+// The script, its argument, DevTools parameters, what comes back and what a
+// page throws are the client's: neither log nor activity may hold any of it.
+func TestPageCodeIsNotLogged(t *testing.T) {
+	var logs strings.Builder
+	var logMu sync.Mutex
+	prev := log.Writer()
+	log.SetOutput(writerFunc(func(p []byte) (int, error) {
+		logMu.Lock()
+		defer logMu.Unlock()
+		return logs.Write(p)
+	}))
+	t.Cleanup(func() { log.SetOutput(prev) })
+	a, b, f := browserApp(t)
+	task := startWeb(t, a, webCaller)
+	failing, dropped := false, false
+	f.hook = func(req bridgeRequest) any {
+		if req.Action != "browser_evaluate" && req.Action != "browser_cdp" {
+			return nil
+		}
+		if dropped {
+			return map[string]any{"error_code": "deadline_exceeded", "error": "zz-text", "outcome": "unknown"}
+		}
+		if failing {
+			return map[string]any{"error_code": "evaluate_failed", "error": "zz-thrown", "outcome": "sent"}
+		}
+		return map[string]any{"ok": true, "outcome": "sent", "json": `"zz-result"`}
+	}
+	calls := []string{`evaluate("zz-script", {"zz-arg": "zz-value"})`, `cdp("DOM.zzMethod", {"zz-param": "zz-value"})`}
+	for _, src := range calls {
+		for _, mode := range []string{"", "failing", "dropped"} {
+			failing, dropped = mode == "failing", mode == "dropped"
+			checkedRun(t, a, webCaller, "browser", task, `return browser.page("p1").`+src)
+		}
+	}
+	checkedRun(t, a, webCaller, "browser", task, `browser.page("p1").cdp("zz-method", {"zz-param": 1})`)
+	checkedRun(t, a, webCaller, "browser", task, `browser.page("p1").cdp("Page.navigate", {url: "http://127.0.0.1/zz-path"})`)
+	if b.count("browser_evaluate") != 3 || b.count("browser_cdp") != 3 {
+		t.Fatal(b.list())
+	}
+	entries := testJSONV1(a.activity.list())
+	logMu.Lock()
+	defer logMu.Unlock()
+	if strings.Contains(strings.ToLower(logs.String()+entries), "zz") {
+		t.Fatalf("logged: %s\n%s", logs.String(), entries)
+	}
+	if !strings.Contains(entries, "evaluate_failed") {
+		t.Fatal("the code is missing", entries)
 	}
 }
 

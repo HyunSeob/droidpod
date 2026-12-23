@@ -56,6 +56,8 @@ var operations = []operation{
 	{"page", "type", "browser_type", true, "text", "(text: string, options: {target: WebTarget}): ActionReceipt", "Type into one field. Check popups in the receipt.", `return page.type("Hello",{target:{css:"#note"}})`},
 	{"page", "scroll", "browser_scroll", true, "direction", "(direction: 'up' | 'down', options?: {target?: WebTarget}): void", "Scroll this viewport once.", `page.scroll("down")`},
 	{"page", "wait", "browser_wait", false, "target", "(target: WebTarget, options?: {state?: 'visible' | 'hidden', timeout_ms?: number}): void", "Visible, 10000 ms by default, 0–30000. Throws wait_timeout.", `page.wait({role:"button",name:"Send"})`},
+	{"page", "evaluate", "browser_evaluate", true, "script", "<T = unknown>(script: string, arg?: unknown): T", "Run JavaScript in this page: an expression, or a function called with arg. Awaits a Promise. Returns JSON data or undefined. Script, arg and result are up to 64 KiB each. The script may hold the page for 4 s, a Promise may take the call's 15 s. Throws evaluate_failed with the page's error. Counts as an input.", `return page.evaluate<string | null>("sel => document.querySelector(sel)?.textContent", "h1")`},
+	{"page", "cdp", "browser_cdp", true, "method", "(method: string, params?: Record<string, unknown>): unknown", "Call one Chromium DevTools method on this page. No events. Params are up to 64 KiB, the result up to 256 KiB. Throws cdp_failed with Chromium's error. Page.navigate takes the URLs of goto. Methods that reach past the page are unsupported: Browser, Target, Fetch, Security, Tracing, local files and downloads. Counts as an input.", `return page.cdp("Page.getLayoutMetrics")`},
 }
 
 const phoneTypes = `
@@ -181,7 +183,7 @@ func apiDeclarations(target string) string {
 }
 
 const phoneGuide = "Phone selectors match all supplied keys. Use text, desc, hint, text_regex, res_id, class, editable, clickable, within or index where supported. Inputs normally return a settled tree. On stale_node or ambiguous_selector read again and choose one match. Stop on protected_ui or blocked_app."
-const pageGuide = "Use task_id on continuation. Resolve a Page with browser.page(label). Its readonly label stays bound across navigation and popups. WebTarget accepts a snapshot ref like @21, {role,name} or {css}. On stale_ref or ambiguous_selector take a fresh snapshot and choose one match. After unknown inspect tabs and snapshot before deciding what remains."
+const pageGuide = "Use task_id on continuation. Resolve a Page with browser.page(label). Its readonly label stays bound across navigation and popups. WebTarget accepts a snapshot ref like @21, {role,name} or {css}. On stale_ref or ambiguous_selector take a fresh snapshot and choose one match. After unknown inspect tabs and snapshot before deciding what remains. Prefer snapshot, find and click. Use evaluate or cdp for what they cannot do."
 
 func scriptGuide(topic string) string {
 	var b strings.Builder

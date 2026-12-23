@@ -51,6 +51,7 @@ javac -encoding UTF-8 --release 17 -Xlint:-options -d "$OUT" \
   "$PKG/browser/BrowserException.java" \
   "$PKG/browser/BrowserSessionManager.java" \
   "$PKG/browser/BrowserUrls.java" \
+  "$PKG/browser/DevToolsRules.java" \
   "$PKG/browser/FramePump.java" \
   "$PKG/browser/HostNames.java" \
   "$PKG/browser/ManagedBrowserEngine.java" \

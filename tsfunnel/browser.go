@@ -6,6 +6,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +15,10 @@ import (
 
 var pageLabel = regexp.MustCompile(pagePattern)
 var webRef = regexp.MustCompile("^@[1-9][0-9]{0,15}$")
+var cdpMethod = regexp.MustCompile(`^[A-Z][A-Za-z]{0,49}\.[a-z][A-Za-z]{0,79}$`)
+
+// Android measures the script, its argument and DevTools parameters too.
+const maxPageScriptBytes = 64 << 10
 
 type browserTab struct {
 	Label    string `json:"label"`
@@ -188,7 +193,7 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		minArgs, maxArgs = 1, 1
 	}
 	switch o.name {
-	case "open", "wait", "scroll":
+	case "open", "wait", "scroll", "evaluate", "cdp":
 		maxArgs = 2
 	case "type":
 		minArgs, maxArgs = 2, 2
@@ -207,7 +212,11 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 			p[o.key] = v.String()
 		}
 	}
-	if maxArgs == 2 {
+	if o.name == "evaluate" || o.name == "cdp" {
+		if msg := s.pageCode(name, p, c.Argument(1)); msg != "" {
+			fail("invalid_args", msg)
+		}
+	} else if maxArgs == 2 {
 		opts := s.objArg(name, o.control, c.Argument(1))
 		for k, v := range opts {
 			switch {
@@ -386,6 +395,21 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 			return bad()
 		}
 		return s.vm.ToValue(value)
+	case "evaluate", "cdp":
+		raw, present := m["json"]
+		if !present {
+			return goja.Undefined()
+		}
+		text, ok := raw.(string)
+		if !ok {
+			return bad()
+		}
+		// Parsed in the VM: plain objects with their keys in the page's order.
+		value, err := s.jsonParse(goja.Undefined(), s.vm.ToValue(text))
+		if err != nil {
+			return bad()
+		}
+		return value
 	case "click", "type":
 		if m["popups"] == nil {
 			m["popups"] = []any{}
@@ -397,6 +421,36 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		return s.vm.ToValue(receipt)
 	}
 	return goja.Undefined()
+}
+
+// pageCode checks what evaluate and cdp hand to the page as it is, and adds
+// the second argument to p. It returns what is wrong, never quoting any of it.
+func (s *scriptRun) pageCode(name string, p map[string]any, v goja.Value) string {
+	key := "arg"
+	if method, ok := p["method"].(string); ok {
+		key = "params"
+		if !cdpMethod.MatchString(method) {
+			return "method is the name of a DevTools method, like DOM.getDocument."
+		}
+	} else if script := optString(p, "script"); strings.TrimSpace(script) == "" || len(script) > maxPageScriptBytes {
+		return "script is required, up to 64 KiB."
+	}
+	if goja.IsUndefined(v) {
+		return ""
+	}
+	if key == "params" {
+		p[key] = s.objArg(name, true, v)
+	} else {
+		arg, err := s.exportJSON(v, maxPageScriptBytes)
+		if err != nil || arg == nil && !goja.IsNull(v) {
+			return "arg must be JSON data, up to 64 KiB, 4096 entries and 16 levels."
+		}
+		p[key] = arg
+	}
+	if len(compactJSON(p[key])) > maxPageScriptBytes {
+		return key + " is up to 64 KiB."
+	}
+	return ""
 }
 
 func (r *browserRun) updateTabs(raw any, replace bool) bool {

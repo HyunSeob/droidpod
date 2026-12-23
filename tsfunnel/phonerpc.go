@@ -189,8 +189,8 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 	}
 	// The phone's browser may hold the owner's cookie. Keep agents away
 	// from DroidPod's own host, including /take and /oauth. Android checks too.
-	if action == "open_url" || action == "browser_open" || action == "browser_goto" || action == "browser_owner_tab" && params["url"] != nil {
-		if pe := a.checkDestination(optString(params, "url"), action != "open_url"); pe != nil {
+	if address, ok := rpcDestination(action, params); ok {
+		if pe := a.checkDestination(address, action != "open_url"); pe != nil {
 			return nil, pe
 		}
 	}
@@ -254,6 +254,26 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 	}
 	a.updates.set(rpcResp.Update)
 	return rpcResp.Result, nil
+}
+
+// rpcDestination is the address an action sends the phone's or the managed
+// browser to, if it is one that does.
+func rpcDestination(action string, params map[string]any) (string, bool) {
+	switch action {
+	case "open_url", "browser_open", "browser_goto":
+	case "browser_owner_tab":
+		if params["url"] == nil {
+			return "", false
+		}
+	case "browser_cdp":
+		if method := params["method"]; method != "Page.navigate" && method != "Target.createTarget" {
+			return "", false
+		}
+		params, _ = params["params"].(map[string]any)
+	default:
+		return "", false
+	}
+	return optString(params, "url"), true
 }
 
 // hostOnly is the host of a base URL such as https://phone.tailnet.ts.net.

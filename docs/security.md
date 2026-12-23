@@ -194,6 +194,14 @@ DroidPod can replace itself with a newer release, started by you in the app or b
   sessions, the Settings app) is fully visible and operable. Text on screen is also untrusted input to the
   agent: a web page or a chat message can try to steer it (prompt injection). The safest setup is a phone
   that only holds the accounts you are willing to hand to an agent.
+- **A paired agent has a browser's developer tools.** `page.evaluate` runs JavaScript in a page of the
+  managed browser and `page.cdp` calls Chromium's DevTools methods on it. They can read password fields, and
+  the cookies of every site you have signed in to there. A script that an agent has left in a page before you
+  take control stays in it: it can see what you type during Take Control and pass it on. DroidPod blocks new
+  calls while you are in control, but does not find or remove such a script. Revoke All does not end a
+  website session whose cookie was copied; sign out on that site for that. Pair only clients you trust with
+  the sites you sign in to, and enter passwords in a **New tab** that you open during Take Control: it starts
+  without the scripts of the agent's page. If you doubt a client, also clear the site data on the phone.
 - **The endpoint is public in the default mode.** Funnel exposes the hostname to the internet, and the
   certificate puts `droidpod.<your-tailnet>.ts.net` in public Certificate Transparency logs. Authentication
   is what protects it, not obscurity. Without a token, `/health` reveals only

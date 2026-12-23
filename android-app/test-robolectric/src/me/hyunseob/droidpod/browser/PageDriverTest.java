@@ -2,6 +2,7 @@ package me.hyunseob.droidpod.browser;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -16,6 +17,7 @@ import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Locator;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Mode;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Node;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Op;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Reply;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Snapshot;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -43,6 +45,8 @@ public class PageDriverTest {
         final Set<String> refuses = new HashSet<>();
         /** Answers of the helper functions, by a word that only one of them holds. */
         final Map<String, String> helpers = new HashMap<>();
+        /** What comes of the agent's own scripts and methods. */
+        PageDriver.Answer said;
         int scrollY;
         /** What is on top everywhere, or 0. */
         int cover;
@@ -90,6 +94,13 @@ public class PageDriverTest {
             } catch (JSONException e) {
                 throw new AssertionError(method, e);
             }
+        }
+
+        @Override
+        public PageDriver.Answer ask(String method, String params, Op op) throws BrowserException {
+            op.commit();
+            done.add(method + " " + params);
+            return said;
         }
 
         private String answer(String method, JSONObject p) throws JSONException {
@@ -360,6 +371,64 @@ public class PageDriverTest {
         }
         op.stopped = true;
         fails("paused", this::look);
+    }
+
+    private Reply said(boolean ok, String json) throws BrowserException {
+        page.said = new PageDriver.Answer(ok, json);
+        return driver.evaluate("1", null, 10, 1000, op);
+    }
+
+    @Test
+    public void aScriptIsAskedForOnceAndAnswered() throws Exception {
+        page.said = new PageDriver.Answer(true, "{\"result\":{\"type\":\"string\",\"value\":\"a\"}}");
+        assertEquals("\"a\"", driver.evaluate("document.title;\n", null, 10, -5, op).json());
+        assertEquals(1, page.done.size());
+        JSONObject asked = new JSONObject(page.done.get(0).substring("Runtime.evaluate ".length()));
+        assertTrue(asked.toString(), asked.getBoolean("awaitPromise") && asked.getBoolean("returnByValue")
+                && asked.getBoolean("silent"));
+        assertEquals("a script is always ended", 1, asked.getInt("timeout"));
+        assertTrue(asked.getString("expression"), asked.getString("expression").contains("(document.title\n)"));
+        op.stopped = true;
+        fails("paused", () -> driver.evaluate("1", null, 10, 1000, op));
+        fails("paused", () -> driver.cdp("DOM.enable", "{}", 10, op));
+        assertEquals("nothing goes out after a pause", 1, page.done.size());
+    }
+
+    @Test
+    public void whatAScriptComesTo() throws Exception {
+        assertNull("undefined", said(true, "{\"result\":{\"type\":\"undefined\"}}").json());
+        assertEquals("null", said(true, "{\"result\":{\"type\":\"object\",\"subtype\":\"null\",\"value\":null}}").json());
+        assertEquals("null", said(true, "{\"result\":{\"type\":\"number\",\"unserializableValue\":\"NaN\"}}").json());
+        assertEquals("evaluate_failed", said(true, "{\"result\":{\"type\":\"bigint\",\"unserializableValue\":\"1n\"}}").error());
+        assertEquals("evaluate_failed", said(true, "{}{").error());
+        assertEquals("[1,\"]\"]", said(true, "{\"result\":{\"type\":\"object\",\"value\":[1,\"]\"]}}").json());
+        assertEquals("\"12345678\"", said(true, "{\"result\":{\"value\":\"12345678\"}}").json());
+        assertEquals("output_too_large", said(true, "{\"result\":{\"value\":\"123456789\"}}").error());
+        assertEquals("counted in bytes", "output_too_large", said(true, "{\"result\":{\"value\":\"한글이\"}}").error());
+        Reply thrown = said(true, "{\"result\":{\"type\":\"object\"},\"exceptionDetails\":{\"text\":\"Uncaught\",\"exception\":"
+                + "{\"type\":\"object\",\"description\":\"Error: no\\n    at <anonymous>:1:7\"}}}");
+        assertEquals("evaluate_failed", thrown.error());
+        assertEquals("Error: no", thrown.message());
+        assertNull(thrown.json());
+        assertFalse("no text of a page's in a log", thrown.toString().contains("Error: no"));
+        Reply gone = said(false, "{\"code\":-32000,\"message\":\"Inspected target navigated or closed\"}");
+        assertEquals("evaluate_failed", gone.error());
+        assertEquals("Inspected target navigated or closed", gone.message());
+        assertEquals("Chromium refused it.", said(false, null).message());
+    }
+
+    @Test
+    public void whatAMethodComesTo() throws Exception {
+        page.said = new PageDriver.Answer(true, "{\"nodeId\":7}");
+        assertEquals("{\"nodeId\":7}", driver.cdp("DOM.querySelector", "{\"selector\":\"a\"}", 20, op).json());
+        assertEquals("[DOM.querySelector {\"selector\":\"a\"}]", page.done.toString());
+        assertEquals("output_too_large", driver.cdp("DOM.querySelector", "{}", 11, op).error());
+        page.said = new PageDriver.Answer(true, "");
+        assertEquals("{}", driver.cdp("DOM.enable", "{}", 11, op).json());
+        page.said = new PageDriver.Answer(false, "{\"code\":-32601,\"message\":\"'DOM.nothing' wasn't found\"}");
+        Reply refused = driver.cdp("DOM.nothing", "{}", 11, op);
+        assertEquals("cdp_failed", refused.error());
+        assertEquals("'DOM.nothing' wasn't found", refused.message());
     }
 
     @Test

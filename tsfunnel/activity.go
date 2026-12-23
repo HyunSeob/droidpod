@@ -148,7 +148,7 @@ var activityCodes = func() map[string]bool {
 	m := map[string]bool{}
 	for _, c := range []string{
 		"disabled_by_owner", "android_version", "engine_failed",
-		"task_not_found", "page_crashed", "page_not_found", "snapshot_required", "sensitive_field", "blocked_address", "waiting_for_owner", "no_agent", "no_history", "navigation_failed", "navigation_timeout", "page_changed", "page_too_large", "browser_failed",
+		"task_not_found", "page_crashed", "page_not_found", "snapshot_required", "sensitive_field", "blocked_address", "waiting_for_owner", "no_agent", "no_history", "navigation_failed", "navigation_timeout", "page_changed", "page_too_large", "browser_failed", "evaluate_failed", "cdp_failed",
 		"type_error", "legacy_script", "legacy_tool", "task_lost", "owner_tab", "page_closed", "stale_ref", "tab_limit", "browser_unavailable", "accessibility_disabled", "action_timeout", "ambiguous_app", "ambiguous_selector", "app_not_found",
 		"append_unsupported", "bad_request", "blocked_app",
 		"blocked_notification", "blocked_scheme", "bridge_bad_response", "bridge_error", "bridge_interrupted",

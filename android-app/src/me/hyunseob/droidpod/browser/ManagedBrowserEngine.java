@@ -114,6 +114,28 @@ public interface ManagedBrowserEngine {
     record Frame(byte[] bytes, String mimeType, int width, int height) {
     }
 
+    /**
+     * What came of a script or a DevTools method of the agent's. {@code json} is
+     * its result as the engine wrote it, or null when it has none. {@code error}
+     * is empty, or a fixed code when it failed; {@code message} then says why in
+     * the page's or the engine's own words, for the agent and for no log.
+     */
+    record Reply(String json, String error, String message) {
+        public static Reply of(String json) {
+            return new Reply(json, "", "");
+        }
+
+        public static Reply failed(String error, String message) {
+            return new Reply(null, error, message);
+        }
+
+        /** Never the text: these objects may end up in a log. */
+        @Override
+        public String toString() {
+            return "Reply[" + error + "]";
+        }
+    }
+
     /** Input of the owner's, already bound to the document it was meant for. */
     record OwnerInput(Kind kind, Phase phase, float x, float y, float dx, float dy, int pointer, Key key, String text) {
         public enum Kind { TOUCH, MOUSE, WHEEL, KEY, COMPOSE, COMMIT, FINISH_COMPOSING, CANCEL_COMPOSING }
@@ -215,6 +237,17 @@ public interface ManagedBrowserEngine {
         /** Fails with {@code sensitive_field} while the page shows a field for a password, a code or a card. */
         Frame screenshot(boolean png, Op op) throws BrowserException;
 
+        /**
+         * Runs a script of the agent's as the page's own scripts run: an expression,
+         * or a function that is called with {@code arg}, which is JSON or null for
+         * none. A promise is waited for. What the script throws is a {@link Reply}
+         * and no exception, and so is a result of more than {@code maxResult} bytes.
+         */
+        Reply evaluate(String script, String arg, int maxResult, Op op) throws BrowserException;
+
+        /** Calls a method of the DevTools protocol on this page that {@link DevToolsRules} allows. */
+        Reply cdp(String method, String params, int maxResult, Op op) throws BrowserException;
+
         /** Starts sending pictures of the page as it changes, or stops with null. Does not wait. */
         void setFrameListener(FrameListener listener);
 
@@ -228,9 +261,10 @@ public interface ManagedBrowserEngine {
 
         /**
          * Returns once nothing that was asked of the page before is still under
-         * way in it: no load, no call, no input. Fails with {@code busy} when the
-         * page does not get there in time. A page that has crashed or was closed
-         * has nothing under way. After {@link #stop}.
+         * way in it: no load, no call, no input. What a script of the agent's has
+         * left in the page, such as a timer or a promise, is the page's own by then.
+         * Fails with {@code busy} when the page does not get there in time. A page
+         * that has crashed or was closed has nothing under way. After {@link #stop}.
          */
         void drain(Op op) throws BrowserException;
 

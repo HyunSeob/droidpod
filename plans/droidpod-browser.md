@@ -25,12 +25,12 @@ The successful path needs one DroidPod APK, an ordinary browser on the owner's d
 | --- | --- |
 | Browser | One DroidPod-managed Chromium browser. Desktop at 1440 × 900 and mobile at 390 × 844. Choose the preset before navigation. Zooming the viewer preserves the tab's layout. |
 | Session | One active client and one browser task at a time, up to three tabs including popups. Bind each live task to its client. All paired clients share signed-in sites across tasks. **Clear site data** on the phone ends the task and wipes the profile. |
-| Automation | Navigate, go back, reload, inspect a compact snapshot, target by reference, role and name or CSS selector, click, type, scroll, wait for a condition, switch tabs and capture a browser frame. Reject ambiguous or stale targets. |
+| Automation | Navigate, go back, reload, inspect a compact snapshot, target by reference, role and name or CSS selector, click, type, scroll, wait for a condition, switch tabs and capture a browser frame. Reject ambiguous or stale targets. For everything else `page.evaluate()` runs JavaScript in the page and `page.cdp()` calls one DevTools method on it, as in ego-browser. See [what they give up](#page-scripts-and-devtools-methods). |
 | Owner control | Remote live view of one tab, touch and text input including Korean composition, zoom, popup switching within the task, reconnect, explicit return and end. The owner can initiate a takeover from their authenticated owner page even if Pickle did not request help. |
 | Android app | Enable or disable the feature, show active control and allow the owner to stop it. Preserve Pause and Revoke All. Start the engine on demand. Existing Android browsers retain ordinary accessibility support. |
 | Runtime | Keep browser work independent of the physical screen lease. A browser action must never tap the foreground Android app, wake the phone or dismiss the keyguard. Report interruptions honestly. |
 
-**Outside this release.** A full Android browser UI, multiple simultaneous agents, a profile chooser, bookmarks, history UI, extensions, uploads, downloads, arbitrary viewport sizes, raw CDP and arbitrary page JavaScript exposed to agents. Device-bound biometric, passkey, app-switch and payment prompts may require local action. Explain that limitation and offer **End task**.
+**Outside this release.** A full Android browser UI, multiple simultaneous agents, a profile chooser, bookmarks, history UI, extensions, uploads, downloads and arbitrary viewport sizes. Device-bound biometric, passkey, app-switch and payment prompts may require local action. Explain that limitation and offer **End task**.
 
 ## The script experience
 
@@ -78,6 +78,12 @@ A possible task summary for a popup follows. It travels alongside the script's r
 }
 ```
 
+### Page scripts and DevTools methods
+
+The owner chose to expose `page.evaluate()` and `page.cdp()` in 1.0, for parity with ego-browser's escape hatches. An earlier version of this brief kept both internal. They run through the same task, client, Pause, revocation and `owner_control` checks as a click, count as an input and are never logged. DroidPod opens no debugging port. `page.cdp()` refuses methods that reach past the page, such as the `Browser`, `Target` and `Fetch` domains, local files and downloads. The [contract](../android-app/BROWSER_RPC.md#scripts-and-devtools-methods) has the limits.
+
+**The trade-off.** An agent that runs a page script or a DevTools method before a handoff can leave a listener or observer behind in that page. It stays during Take Control, can read what the owner types there, passwords included, and can send it away or hold it until the return. DroidPod blocks new calls during the handoff and cannot find or remove what an earlier one left. Both functions also read what `sensitive_field` withholds, and `page.cdp()` can copy the cookies of every signed-in site in the shared profile. Pairing a client therefore means trusting it with every sign-in made in this browser. An owner with doubts opens a new tab during the takeover for the password, which starts without the scripts of the agent's page. Only **Clear site data** also removes what an agent changed in a site's storage.
+
 ### Returning and finishing
 
 An agent requests a manual step through `request_control` with the task ID and selected page label. Only the owner can explicitly return the task. After return, `status` identifies the surviving page the owner handed back. Require a new snapshot before the next agent input. If the tab was lost, report that fact. Never infer return from a message, redirect or network reconnection.
@@ -112,9 +118,9 @@ The server owns the state. One handoff covers every tab and popup sharing the ta
 
 **No automatic return.** A timeout, backgrounded Safari tab, dropped socket, revoked client, expired owner session, renderer crash or server restart can never give Pickle control. Pause, client revocation and Revoke All interrupt active streams and input immediately. Revoke All also signs out owner sessions and removes registered passkeys. Resuming the server does not resurrect a handoff. If the original tab was lost, say so and require a fresh task.
 
-**No observation during owner control.** Apply the block to all clients, in-flight calls, scripts, other tabs, screenshots, cached handles and delayed results. Cancel outstanding work and invalidate existing references before the first owner frame. Prevent agent-installed scripts or observers from surviving into owner input. Keep raw page evaluation out of the launch interface. If exclusive control cannot be established, refuse takeover. Never replay an input with an unknown outcome.
+**No observation during owner control.** Apply the block to all clients, in-flight calls, scripts, other tabs, screenshots, cached handles and delayed results. Cancel outstanding work and invalidate existing references before the first owner frame. What an agent left in the page with `page.evaluate()` or `page.cdp()` is the exception. It survives into owner input, as described under [Page scripts and DevTools methods](#page-scripts-and-devtools-methods). If exclusive control cannot be established, refuse takeover. Never replay an input with an unknown outcome.
 
-**Protect sign-in.** Redact credentials and sensitive fields from agent output. Keep the agent paused on authentication pages and sensitive popups until the owner has left them and explicitly returned control. Preserve the phone-wide hold during owner control, including notification reads, files and webhook delivery. Withhold notifications received during control from later feeds. Tell the owner what may still be visible on the page or in an app after return.
+**Protect sign-in.** Redact credentials and sensitive fields from the output of every action except `page.evaluate()` and `page.cdp()`. Keep the agent paused on authentication pages and sensitive popups until the owner has left them and explicitly returned control. Preserve the phone-wide hold during owner control, including notification reads, files and webhook delivery. Withhold notifications received during control from later feeds. Tell the owner what may still be visible on the page or in an app after return.
 
 ## Implementation
 
@@ -134,7 +140,7 @@ Use the [1.0 agent contract](droidpod-1.0.md#the-mcp-surface) and the [shared ha
 
 - [ ] **Away from home.** From a real Pickle conversation on an iPhone using cellular data, open the owner page in Safari, complete a test sign-in and return the same tab. Confirm Pickle can continue without touching or waking the Android display. Repeat with a reachable Tailnet Only setup.
 - [ ] **Continuity.** Continue a task across fresh VMs, navigate, trigger immediate and delayed popups and exercise the tab limit. Verify a stale reference, closed label, wrong task or wrong client cannot operate another page. Cover owner-opened tabs and the page selected on return.
-- [ ] **Control integrity.** A chat preview, copied link, agent bearer token, second client and stale viewer cannot claim control or receive frames. Interrupt an active script and prove that no late callback, screenshot, page observer or other tab exposes the owner's test input. Verify no duplicate submission after a connection loss.
+- [ ] **Control integrity.** A chat preview, copied link, agent bearer token, second client and stale viewer cannot claim control or receive frames. Interrupt an active script and prove that no late callback, screenshot or other tab exposes the owner's test input. Observers left by `page.evaluate()` or `page.cdp()` are a known exception and cannot pass this check. Verify no duplicate submission after a connection loss.
 - [ ] **Recovery.** Exercise in-app browser cookie separation, expired owner sessions, network switching, closing Safari, Pause, each revocation path, a renderer crash and process restart. Confirm the documented state and recovery action each time.
 - [ ] **Usability.** Complete Korean input, correction, scrolling, pinch zoom, clicking and a sign-in popup on a mobile screen against both viewport presets. Check the visible origin and recipient before return. Verify blocked local-only authentication has a clear exit.
 - [ ] **Persistence.** Verify that a second client gets `busy` during a task, can reuse a login after **End task**, and gets a clean profile after **Clear site data**. Test sustained screen-off work, Android idle restrictions, memory pressure and simultaneous ordinary phone use. A browser crash must leave phone MCP available.

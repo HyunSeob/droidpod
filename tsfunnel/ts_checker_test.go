@@ -99,7 +99,8 @@ func TestTSCancel(t *testing.T) {
 func tsTestBrowser(vm *goja.Runtime) (*goja.Object, error) {
 	v, err := vm.RunString(`({
 		tabs(){return [{label:"p1",openedBy:"agent"}, {label:"p2",openedBy:"site",opener:"p1"}]},
-		page(label){return {label,readField(){return "delivered"}}},
+		page(label){return {label,readField(){return "delivered"},
+			evaluate(script){return script==="document.title"?"Shop":1},cdp(){return {root:{nodeId:7}}}}},
 		open(url){return this.page("p1")}
 	})`)
 	if err != nil {
@@ -143,6 +144,12 @@ func TestTSGoja(t *testing.T) {
 			return delivery`, map[string]any{"url": "https://shop.example"}, "delivered"},
 		{"phone", `const {items} = args
 			return items[0]?.name ?? "none"`, map[string]any{"items": []any{map[string]any{"name": "book"}}}, "book"},
+		// The page's script is text to the checker: its names are the page's.
+		{"browser", `const page = browser.page("p1")
+			const title = page.evaluate<string>("document.title")
+			const sum: number = page.evaluate("async (sel) => { const r = await fetch(sel); return eval(window.x) }", "#a")
+			const {root} = page.cdp("DOM.getDocument", {depth: 1}) as {root: {nodeId: number}}
+			return title.length + sum + root.nodeId`, nil, int64(12)},
 		{"phone", `return "// @ts-ignore"`, nil, "// @ts-ignore"},
 		{"phone", `return Object.entries({a:1}).length`, nil, int64(1)},
 		{"phone", `const f: Function = () => 1; const obj = { eval: 1, Function: 2 }; return obj.eval + obj["Function"] + f()`, nil, int64(4)},
@@ -191,6 +198,12 @@ func TestTSRejections(t *testing.T) {
 		{"Promise", "phone", `return Promise.resolve(1)`, "Promise"},
 		{"DOM", "browser", `return fetch("https://shop.example")`, "fetch"},
 		{"window", "browser", `return window.location`, "window"},
+		{"evaluate result", "browser", `const n: number = browser.page("p1").evaluate<string>("document.title")`, "string"},
+		{"evaluate unknown", "browser", `return browser.page("p1").evaluate("document.title").length`, "unknown"},
+		{"evaluate function", "browser", `browser.page("p1").evaluate(() => 1)`, "string"},
+		{"cdp result", "browser", `return browser.page("p1").cdp("DOM.getDocument").root`, "unknown"},
+		{"cdp params", "browser", `browser.page("p1").cdp("DOM.getDocument", "{}")`, "Record"},
+		{"cdp on browser", "browser", `(browser as DroidPod.Browser).cdp("DOM.enable")`, "cdp"},
 		{"Node", "phone", `return process.env`, "process"},
 		{"legacy", "phone", `click("send")`, "click"},
 		{"ignore", "phone", "// @ts-ignore\nphone.clik()", "suppression"},

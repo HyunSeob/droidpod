@@ -29,8 +29,10 @@ at the latest, or one second before the deadline.
 
 Success is `{"ok": true, ...}`. Failure is `{"error_code", "error", "outcome"?}`:
 
-- `outcome: "sent"`: `browser_click`, `browser_type`, `browser_scroll` or
-  `browser_owner_input` was delivered once.
+- `outcome: "sent"`: `browser_click`, `browser_type`, `browser_scroll`,
+  `browser_evaluate`, `browser_cdp` or `browser_owner_input` was delivered once.
+  With `evaluate_failed`, `cdp_failed` or `output_too_large` it was delivered as
+  well and may have changed the page. Such an answer has no `task`.
 - `outcome: "not_sent"`: refused, nothing happened.
 - `outcome: "unknown"`: it may have reached the page. Look first, never repeat.
 - No `outcome`: a page did not load, or something could not be read.
@@ -71,6 +73,8 @@ owner's are still open).
 | `browser_scroll` | `task_id`, `page`, `direction`: `up` or `down`, `target?` | the same, `moved` |
 | `browser_wait` | `task_id`, `page`, `target`, `state?="visible"` or `"hidden"`, `timeout_ms?=10000` (30,000) | |
 | `browser_screenshot` | `task_id`, `page`, `format?="jpeg"` or `"png"` | `mime_type`, `base64`, `image_width`, `image_height` |
+| `browser_evaluate` | `task_id`, `page`, `script`, `arg?` | `outcome`, `json?` |
+| `browser_cdp` | `task_id`, `page`, `method`, `params?={}` | `outcome`, `json` |
 | `browser_release` | `task_id` | `owner_tabs`: how many tabs the owner keeps |
 | `browser_invite` | `task_id`, `page` | `state`: `waiting_for_owner` |
 
@@ -87,7 +91,8 @@ owner's are still open).
   sent.
 - A snapshot holds what is in view, at most 400 nodes, never what fields hold.
 - Fields for passwords, one-time codes, card details and identity numbers are
-  the owner's. They are told by type, `autocomplete`, and what their name, id,
+  the owner's, except to `browser_evaluate` and `browser_cdp` (see below). They
+  are told by type, `autocomplete`, and what their name, id,
   placeholder and labels say, elements with `contenteditable` included.
   `browser_read_field` refuses them, no name in an answer repeats what they
   hold, and `browser_screenshot` refuses the whole page while one is on it, all
@@ -101,6 +106,39 @@ owner's are still open).
 
 Arguments are taken literally: an unknown name or a wrong type is
 `invalid_args`.
+
+### Scripts and DevTools methods
+
+`browser_evaluate` and `browser_cdp` are for what the other actions cannot do.
+Both count as an input: they need a fresh snapshot after a turn of the owner's,
+and stop for a pause, a revocation and a takeover. Neither opens a debugging
+port. The engine is asked inside the app.
+
+- `script` is an expression, or a function that is called with `arg`, any JSON
+  value. A Promise is awaited. The script runs among the page's own scripts and
+  can do what they can. An `arg` for something that is not a function is
+  `evaluate_failed`.
+- `method` is the name of a DevTools method, such as `DOM.getDocument`, and
+  `params` an object. Events are not delivered.
+- `json` is the result as JSON text. It is absent when a script comes to
+  `undefined`. `NaN` and infinities are `null`; a BigInt is `evaluate_failed`.
+- `script`, `arg` and `params` take up to 64 KiB of UTF-8 each. A result over
+  64 KiB for a script or 256 KiB for a method is `output_too_large`.
+- `error` of `evaluate_failed` and `cdp_failed` is the page's or Chromium's own
+  message, up to a limit. It is for the client and in no log.
+- A script may hold the page for 4 seconds. What it awaits has until
+  `deadline_ms`; after that the answer is `deadline_exceeded` with
+  `outcome: "unknown"`, and the script may still be going.
+- `url` of `Page.navigate` and `Target.createTarget` is checked like the `url` of
+  `browser_goto`. Everything the page then loads is checked as always.
+- `unsupported`, because they reach past the page (`DevToolsRules.java`): the
+  domains `Browser`, `Cast`, `Extensions`, `Fetch`, `PWA`, `Security`,
+  `SystemInfo`, `Target`, `Tethering` and `Tracing`, and the methods
+  `DOM.setFileInputFiles`, `Input.dispatchDragEvent`, `Page.close`,
+  `Page.handleFileChooser`, `Page.setDownloadBehavior`,
+  `Network.setRequestInterception`, `Network.continueInterceptedRequest` and
+  `Network.loadNetworkResource`. A tab made by `Target.createTarget` would be
+  outside the task and its limit, so that method is refused with a good `url` too.
 
 ## Owner actions
 
@@ -226,12 +264,41 @@ refused with `owner_control`.
   local links are sealed for that reason.
 - Logs hold the action's name, the class of an exception, how many tabs were
   closed on the phone, and the way a page's process ended: never an address, a
-  page's content or an input. Cefrium 0.23 logs addresses passed to
+  page's content or an input, and nothing of a script, its `arg`, `params`, a
+  result or a page's error. Cefrium 0.23 logs addresses passed to
   `loadUrl`, so only the initial `about:blank` goes through it. Real addresses
   go through `Page.navigate` with the same navigation and request checks.
 
+## What scripts and DevTools methods give up
+
+`browser_evaluate` and `browser_cdp` give a client what a page's own scripts and
+Chromium's developer tools have. The rules above stop new calls. They cannot take
+back what an earlier one has done:
+
+- **The owner can be watched during Take Control.** A listener, timer or
+  observer that a script has left in the page, a script added with
+  `Page.addScriptToEvaluateOnNewDocument` and a DevTools domain left switched on
+  all stay when the owner takes over. They can read what the owner types,
+  passwords included, and send it away or keep it for the client to read after
+  the return. A takeover ends calls that are under way, not what they left.
+- **`sensitive_field` does not hold for them.** They can read password, code and
+  card fields and picture a page that `browser_screenshot` refuses.
+- **They reach sign-ins.** `browser_cdp` can read, set and delete cookies of all
+  sites in the shared profile, `HttpOnly` ones included. A copied cookie stays
+  good after Revoke All, until the site ends that session.
+- **They can hang a page.** Then `browser_owner_begin` fails with `busy`, and the
+  owner can only end the task.
+
+A tab that the owner opens during the takeover (`browser_owner_tab` with `open`)
+starts without the scripts of the agent's pages, so it is the better place for a
+password. It shares the profile: a client can have changed what a site has
+stored, and only **Clear** on the phone removes that.
+
 ## Known limits
 
+- A script with `await` in it that never lets go of the page after an `await` is
+  ended after 4 seconds, but Chromium does not say so: the answer comes at the
+  deadline, as `unknown`.
 - A sensitive field is recognized by what the page says about it. One that says
   nothing, one inside a closed shadow root, and one in a frame of another site
   whose address and title say nothing are not.
@@ -253,8 +320,9 @@ Refusals: `invalid_args`, `invalid_url`, `blocked_scheme`, `blocked_address`,
 `update_running`.
 
 Failures: `navigation_failed`, `navigation_timeout`, `page_changed`,
-`page_too_large`, `wait_timeout`, `screenshot_failed`, `browser_failed`,
-`deadline_exceeded`, `request_cancelled`, `storage_error`, `internal_error`.
+`page_too_large`, `evaluate_failed`, `cdp_failed`, `output_too_large`,
+`wait_timeout`, `screenshot_failed`, `browser_failed`, `deadline_exceeded`,
+`request_cancelled`, `storage_error`, `internal_error`.
 
 `reason` is `android_version` below Android 10, `engine_failed` when the engine
 could not be loaded, and `disabled_by_owner` when the owner has switched the

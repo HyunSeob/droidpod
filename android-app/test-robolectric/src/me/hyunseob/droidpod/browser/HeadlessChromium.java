@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Op;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -107,6 +108,10 @@ final class HeadlessChromium implements PageDriver.Cdp, PageDriver.Hand, AutoClo
 
     /** The result, or null when Chromium refused. */
     private JSONObject send(String method, String params, String to) throws Exception {
+        return post(method, params, to).get(30, TimeUnit.SECONDS).optJSONObject("result");
+    }
+
+    private CompletableFuture<JSONObject> post(String method, String params, String to) throws Exception {
         CompletableFuture<JSONObject> answer = new CompletableFuture<>();
         synchronized (this) {
             int id = ++last;
@@ -116,7 +121,7 @@ final class HeadlessChromium implements PageDriver.Cdp, PageDriver.Hand, AutoClo
             out.write((message + "\0").getBytes(StandardCharsets.UTF_8));
             out.flush();
         }
-        return answer.get(30, TimeUnit.SECONDS).optJSONObject("result");
+        return answer;
     }
 
     JSONObject need(String method, String params) throws Exception {
@@ -149,6 +154,27 @@ final class HeadlessChromium implements PageDriver.Cdp, PageDriver.Hand, AutoClo
         try {
             JSONObject answer = send(method, params, session);
             return answer == null ? null : answer.toString();
+        } catch (Exception e) {
+            throw new AssertionError(method, e);
+        }
+    }
+
+    @Override
+    public PageDriver.Answer ask(String method, String params, Op op) throws BrowserException {
+        op.commit();
+        try {
+            CompletableFuture<JSONObject> answer = post(method, params, session);
+            while (true) {
+                try {
+                    JSONObject told = answer.get(20, TimeUnit.MILLISECONDS);
+                    JSONObject result = told.optJSONObject("result");
+                    return new PageDriver.Answer(result != null, (result != null ? result : told.getJSONObject("error")).toString());
+                } catch (TimeoutException e) {
+                    op.check();
+                }
+            }
+        } catch (BrowserException e) {
+            throw e;
         } catch (Exception e) {
             throw new AssertionError(method, e);
         }

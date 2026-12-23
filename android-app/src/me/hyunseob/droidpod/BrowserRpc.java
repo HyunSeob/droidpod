@@ -29,6 +29,7 @@ import me.hyunseob.droidpod.browser.CefriumBrowserEngine;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Mode;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Reply;
 import me.hyunseob.droidpod.browser.UnavailableBrowserEngine;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -255,6 +256,8 @@ final class BrowserRpc {
             case "browser_click":
             case "browser_type":
             case "browser_scroll":
+            case "browser_evaluate":
+            case "browser_cdp":
             case "browser_owner_input":
                 return true;
             default:
@@ -320,7 +323,8 @@ final class BrowserRpc {
             }
             Call call = new Call(client, a.string("task_id", ""), deadline, () -> request.stale(ctx));
             JSONObject answer = act(action, a, call);
-            if (answer.has("task")) return answer;
+            // After a script that failed, the next answer tells of the task.
+            if (answer.has("task") || answer.has("error_code")) return answer;
             if (action.equals("browser_release") || action.equals("browser_invite")) return answer;
             try {
                 return answer.put("task", summary(manager.summary(call)));
@@ -404,6 +408,15 @@ final class BrowserRpc {
                 String format = a.string("format", "jpeg");
                 if (!format.equals("jpeg") && !format.equals("png")) throw invalid("format is jpeg or png.");
                 return image(ok(), manager.screenshot(call, a.page(), format.equals("png")));
+            }
+            case "browser_evaluate":
+                a.only("task_id", "page", "script", "arg");
+                return reply(manager.evaluate(call, a.page(), a.string("script"), a.json("arg")));
+            case "browser_cdp": {
+                a.only("task_id", "page", "method", "params");
+                JSONObject params = a.object("params");
+                String url = params.opt("url") instanceof String text ? text : null;
+                return reply(manager.cdp(call, a.page(), a.string("method"), url, params.toString()));
             }
             case "browser_release":
                 a.only("task_id");
@@ -623,6 +636,17 @@ final class BrowserRpc {
         return o;
     }
 
+    /**
+     * What a script or a DevTools method came to. A failure of its own is an
+     * answer to an input that was delivered, and its text is for the agent alone.
+     */
+    private static JSONObject reply(Reply r) throws JSONException {
+        if (!r.error().isEmpty()) return new JSONObject().put("error_code", r.error()).put("error", r.message());
+        JSONObject o = ok();
+        if (r.json() != null) o.put("json", r.json());
+        return o;
+    }
+
     private static JSONObject image(JSONObject o, ManagedBrowserEngine.Frame image) throws JSONException {
         return o.put("mime_type", image.mimeType()).put("base64", Base64.encodeToString(image.bytes(), Base64.NO_WRAP))
                 .put("image_width", image.width()).put("image_height", image.height());
@@ -677,6 +701,19 @@ final class BrowserRpc {
 
         String page() throws BridgeException {
             return string("page");
+        }
+
+        /** Any value as JSON, or null when there is none. */
+        String json(String key) {
+            if (!p.has(key)) return null;
+            String list = new JSONArray().put(p.opt(key)).toString();
+            return list.substring(1, list.length() - 1);
+        }
+
+        JSONObject object(String key) throws BridgeException {
+            if (!p.has(key)) return new JSONObject();
+            if (!(p.opt(key) instanceof JSONObject value)) throw invalid(key + " must be an object.");
+            return value;
         }
 
         boolean flag(String key) throws BridgeException {

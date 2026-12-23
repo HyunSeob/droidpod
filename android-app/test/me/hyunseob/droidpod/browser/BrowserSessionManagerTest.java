@@ -23,6 +23,7 @@ import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Mode;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput.Key;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput.Phase;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Reply;
 
 /** The browser task and its tabs, with an engine that has no browser. */
 public final class BrowserSessionManagerTest {
@@ -180,6 +181,9 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().tabsNeverExceedTheLimit();
         new BrowserSessionManagerTest().sensitiveScreenshot();
         new BrowserSessionManagerTest().switchedOff();
+        new BrowserSessionManagerTest().scripts();
+        new BrowserSessionManagerTest().scriptsAndTheOwner();
+        new BrowserSessionManagerTest().devTools();
         urls();
     }
 
@@ -1191,6 +1195,124 @@ public final class BrowserSessionManagerTest {
         task = "";
         open();
         m.snapshot(call(), "p1");
+    }
+
+    private Reply evaluate(String script) throws BrowserException {
+        return m.evaluate(call(), "p1", script, null);
+    }
+
+    private Reply cdp(String method) throws BrowserException {
+        return m.cdp(call(), "p1", method, null, "{}");
+    }
+
+    private void scripts() throws Exception {
+        refused("task_not_found", () -> evaluate("1"), "a script needs a task");
+        FakeTab tab = open();
+        PageView seen = m.snapshot(call(), "p1");
+        eq("\"done\"", m.evaluate(call(), "p1", "x => x", "[1]").json(), "its result");
+        eq("x => x [1]", tab.script + " " + tab.arg, "as it was written");
+        eq("\"done\"", m.cdp(call(), "p1", "DOM.getDocument", null, "{\"depth\":1}").json(), "a method's result");
+        eq("DOM.getDocument {\"depth\":1}", tab.script + " " + tab.arg, "on that page");
+        m.click(call(), "p1", Target.ref(ref(seen, "Buy")));
+        eq(List.of("load", "evaluate", "cdp", "click Buy"), tab.done, "what was seen stays good on the same document");
+        tab.after = () -> tab.listener.onDocument(tab, true);
+        evaluate("location.reload()");
+        stale(seen, "a script that loads another document");
+
+        tab.reply = Reply.failed("evaluate_failed", "Error: no");
+        eq("evaluate_failed", evaluate("x").error(), "what it throws is an answer");
+        refused("task_not_found", () -> m.evaluate(call("other", task), "p1", "1", null), "not for another client");
+        refused("page_not_found", () -> m.evaluate(call(), "p9", "1", null), "nor a page that is not there");
+        refused("page_not_found", () -> m.cdp(call(), "p9", "DOM.enable", null, "{}"), "for either");
+
+        int sent = tab.done.size();
+        String most = "x".repeat(BrowserSessionManager.MAX_SCRIPT);
+        for (String bad : new String[] {null, "", " \n", most + "x", "한".repeat(BrowserSessionManager.MAX_SCRIPT / 3 + 1)}) {
+            refused("invalid_args", () -> evaluate(bad), "a script of the wrong size");
+        }
+        refused("invalid_args", () -> m.evaluate(call(), "p1", "x", most + "x"), "nor an argument");
+        refused("invalid_args", () -> m.cdp(call(), "p1", "DOM.enable", null, most + "x"), "nor parameters");
+        eq(sent, tab.done.size(), "reaches the page");
+        m.evaluate(call(), "p1", most, most);
+        m.cdp(call(), "p1", "DOM.enable", null, most);
+
+        tab.listener.onCrashed(tab);
+        refused("page_crashed", () -> evaluate("1"), "nothing runs in a crashed page");
+        refused("page_crashed", () -> cdp("DOM.enable"), "either way");
+        m.reload(call(), "p1");
+        Call late = new Call("agent", task, world.now() - 1, () -> false);
+        refused("deadline_exceeded", () -> m.evaluate(late, "p1", "1", null), "nor after the deadline");
+        tab.closed = true;
+        refused("page_closed", () -> evaluate("1"), "nor in a closed one");
+    }
+
+    private void scriptsAndTheOwner() throws Exception {
+        for (boolean method : new boolean[] {false, true}) {
+            Step step = method ? () -> cdp("DOM.enable") : () -> evaluate("1");
+            task = "";
+            FakeTab tab = open();
+            world.paused = true;
+            refused("paused", step, "not while paused");
+            world.paused = false;
+            tab.before = m::freeze;
+            BrowserException e = failure(step);
+            eq(BrowserException.Outcome.NOT_SENT, e.outcome, "stopped before it went out");
+            tab.before = null;
+            tab.after = m::freeze;
+            e = failure(step);
+            eq(BrowserException.Outcome.UNKNOWN, e.outcome, "stopped while it ran, and its result is not handed over");
+            m.invite(call(), "p1");
+            refused("waiting_for_owner", step, "not once the owner was asked");
+            begin("viewer", "");
+            int sent = tab.done.size();
+            refused("owner_control", step, "not while the owner has control");
+            m.ownerDisconnect("viewer");
+            refused("owner_control", step, "nor when the connection is lost");
+            begin("viewer", "");
+            m.ownerReturn("viewer", "p1", 0, soon());
+            refused("snapshot_required", step, "nor before the agent has looked again");
+            eq(sent, tab.done.size(), "nothing reached the page");
+            m.snapshot(call(), "p1");
+            step.run();
+            world.disabled = true;
+            refused("browser_unavailable", step, "nor while the browser is off");
+            world.disabled = false;
+            m.revoked("agent");
+            refused("task_not_found", step, "nor after a revocation");
+        }
+    }
+
+    private void devTools() throws Exception {
+        FakeTab tab = open();
+        for (String bad : new String[] {null, "", "enable", "DOM", "DOM.", ".enable", "dom.enable", "DOM.Enable", "DOM.enable ",
+                " DOM.enable", "DOM.enable\n", "DOM..enable", "DOM.a.b", "DOM.get-it", "DOM.\"x\"", "D".repeat(60) + ".a"}) {
+            refused("invalid_args", () -> cdp(bad), "no method: " + bad);
+        }
+        for (String method : new String[] {"Page.navigate", "Target.createTarget"}) {
+            String[][] cases = {{"https://phone.tail1.ts.net/manage", "protected_ui"},
+                    {"http://127.0.0.1:18787/", "blocked_address"}, {"http://[::1]/", "blocked_address"},
+                    {"file:///data/", "blocked_scheme"}, {"chrome://crash", "blocked_scheme"}, {"shop.example", "invalid_url"},
+                    {null, "invalid_url"}};
+            for (String[] each : cases) {
+                refused(each[1], () -> m.cdp(call(), "p1", method, each[0], "{}"), method + " " + each[0]);
+            }
+        }
+        for (String beyond : new String[] {"Browser.close", "Browser.crash", "Browser.grantPermissions", "Browser.setDownloadBehavior",
+                "Page.setDownloadBehavior", "Page.close", "DOM.setFileInputFiles", "Input.dispatchDragEvent", "Target.getTargets",
+                "Target.attachToTarget", "Target.sendMessageToTarget", "Fetch.enable", "Fetch.continueRequest",
+                "Network.setRequestInterception", "Network.loadNetworkResource", "Security.setIgnoreCertificateErrors",
+                "Tracing.start", "Tethering.bind", "SystemInfo.getInfo", "Extensions.loadUnpacked"}) {
+            refused("unsupported", () -> cdp(beyond), beyond);
+        }
+        refused("unsupported", () -> m.cdp(call(), "p1", "Target.createTarget", URL, "{}"), "no tab that DroidPod does not know");
+        eq(List.of("load"), tab.done, "none of them reached the page");
+        for (String fine : new String[] {"DOM.enable", "Runtime.evaluate", "Accessibility.getFullAXTree", "Page.captureScreenshot",
+                "Input.dispatchMouseEvent", "Network.getCookies", "Emulation.setTimezoneOverride", "CSS.getComputedStyleForNode"}) {
+            cdp(fine);
+        }
+        m.cdp(call(), "p1", "Page.navigate", URL, "{}");
+        m.cdp(call(), "p1", "Network.setCookie", "about:blank", "{}");
+        eq(11, tab.done.size(), "the rest does");
     }
 
     private static void urls() {

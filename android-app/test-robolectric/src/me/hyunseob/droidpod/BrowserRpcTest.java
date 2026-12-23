@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import me.hyunseob.droidpod.browser.BrowserException;
 import me.hyunseob.droidpod.browser.FakeBrowserEngine;
 import me.hyunseob.droidpod.browser.FakeBrowserEngine.FakeTab;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Reply;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
@@ -151,6 +152,78 @@ public class BrowserRpcTest {
     }
 
     @Test
+    public void whatAScriptComesTo() throws Exception {
+        FakeTab tab = open();
+        String ready = "'task':{'task_id':'" + task + "','state':'ready','tabs':[{'label':'p1','openedBy':'agent'}]}";
+        tab.reply = Reply.of("[1.50,\"a\"]");
+        same("{'ok':true,'json':'[1.50,\\\"a\\\"]'," + ready + ",'outcome':'sent'}",
+                agent("browser_evaluate", "{'task_id':'$T','page':'p1','script':'document.title'}"));
+        assertEquals("document.title", tab.script);
+        assertNull(tab.arg);
+        String[][] args = {{"null", "null"}, {"'a/b'", null}, {"-1.5", "-1.5"}, {"true", "true"}, {"[1,{'b':null}]", "[1,{\"b\":null}]"}};
+        for (String[] each : args) {
+            ok(agent("browser_evaluate", "{'task_id':'$T','page':'p1','script':'x => x','arg':" + each[0] + "}"));
+            if (each[1] != null) assertEquals(each[1], tab.arg);
+            else assertEquals("a/b", new JSONArray("[" + tab.arg + "]").getString(0));
+        }
+        tab.reply = Reply.of(null);
+        JSONObject none = ok(agent("browser_evaluate", "{'task_id':'$T','page':'p1','script':'undefined'}"));
+        assertFalse(none.has("json"));
+        same("{'ok':true," + ready + ",'outcome':'sent'}",
+                agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'DOM.enable'}"));
+        assertEquals("DOM.enable {}", tab.script + " " + tab.arg);
+        ok(agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'DOM.getDocument','params':{'depth':1}}"));
+        assertEquals("{\"depth\":1}", tab.arg);
+
+        // What it threw is an answer: it ran, and the agent may go on.
+        tab.after = () -> tab.popup("https://login.example/");
+        tab.reply = Reply.failed("evaluate_failed", "Error: no");
+        same("{'error_code':'evaluate_failed','error':'Error: no','outcome':'sent'}",
+                agent("browser_evaluate", "{'task_id':'$T','page':'p1','script':'x'}"));
+        assertEquals("the popup is told with the next answer", "[\"p2\"]",
+                ok(agent("browser_tabs", "{'task_id':'$T'}")).getJSONObject("task").getJSONArray("newPages").toString());
+        tab.reply = Reply.failed("cdp_failed", "Not found");
+        same("{'error_code':'cdp_failed','error':'Not found','outcome':'sent'}",
+                agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'DOM.nothing'}"));
+        tab.reply = Reply.of("1");
+        for (String each : new String[] {"browser_evaluate {'task_id':'$T','page':'p1','script':'1'}",
+                "browser_cdp {'task_id':'$T','page':'p1','method':'DOM.enable'}"}) {
+            String[] parts = each.split(" ", 2);
+            tab.after = BrowserRpc::freeze;
+            JSONObject interrupted = agent(parts[0], parts[1]);
+            assertEquals("unknown", interrupted.getString("outcome"));
+            assertFalse(interrupted.has("json"));
+            tab.listener.onCrashed(tab);
+            refused(agent(parts[0], parts[1]), "page_crashed");
+            ok(agent("browser_reload", "{'task_id':'$T','page':'p1'}"));
+        }
+    }
+
+    @Test
+    public void devToolsStayOnThePage() throws Exception {
+        FakeTab tab = open();
+        String[][] refused = {
+                {"'method':'Page.navigate','params':{'url':'https://phone.tail1.ts.net/manage'}", "protected_ui"},
+                {"'method':'Page.navigate','params':{'url':'http://127.0.0.1:18787/'}", "blocked_address"},
+                {"'method':'Page.navigate','params':{'url':'http://2130706433/'}", "blocked_address"},
+                {"'method':'Page.navigate','params':{'url':'file:///data/data/x'}", "blocked_scheme"},
+                {"'method':'Page.navigate','params':{'url':7}", "invalid_url"},
+                {"'method':'Page.navigate'", "invalid_url"},
+                {"'method':'Target.createTarget','params':{'url':'https://PHONE.tail1.ts.net./approve/1'}", "protected_ui"},
+                {"'method':'Target.createTarget','params':{'url':'http://localhost/'}", "blocked_address"},
+                {"'method':'Target.createTarget','params':{'url':'https://a.example/'}", "unsupported"},
+                {"'method':'DOM.setFileInputFiles','params':{'files':['/data/data/x']}", "unsupported"},
+                {"'method':'Browser.close'", "unsupported"}};
+        for (String[] each : refused) {
+            JSONObject answer = agent("browser_cdp", "{'task_id':'$T','page':'p1'," + each[0] + "}");
+            refused(answer, each[1]);
+            assertEquals(each[0], "not_sent", answer.getString("outcome"));
+        }
+        assertEquals("nothing reached the page", "[load]", tab.done.toString());
+        ok(agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'Page.navigate','params':{'url':'https://a.example/'}}"));
+    }
+
+    @Test
     public void anInputSaysWhetherItArrived() throws Exception {
         FakeTab tab = open();
         JSONObject missing = agent("browser_click", "{'task_id':'$T','page':'p1','target':{'css':'dialog'}}");
@@ -191,6 +264,14 @@ public class BrowserRpcTest {
                 "browser_wait {'task_id':'$T','page':'p1','target':{'css':'a'},'timeout_ms':30001}",
                 "browser_wait {'task_id':'$T','page':'p1','target':{'css':'a'},'state':'gone'}",
                 "browser_screenshot {'task_id':'$T','page':'p1','format':'webp'}",
+                "browser_evaluate {'task_id':'$T','page':'p1'}", "browser_evaluate {'task_id':'$T','page':'p1','script':''}",
+                "browser_evaluate {'task_id':'$T','page':'p1','script':1}",
+                "browser_evaluate {'task_id':'$T','page':'p1','script':'1','timeout_ms':5}",
+                "browser_cdp {'task_id':'$T','page':'p1'}", "browser_cdp {'task_id':'$T','page':'p1','method':''}",
+                "browser_cdp {'task_id':'$T','page':'p1','method':'enable'}",
+                "browser_cdp {'task_id':'$T','page':'p1','method':'DOM.enable','params':[]}",
+                "browser_cdp {'task_id':'$T','page':'p1','method':'DOM.enable','params':null}",
+                "browser_cdp {'task_id':'$T','page':'p1','method':'DOM.enable','url':'https://a.example/'}",
                 "browser_resize {'task_id':'$T','page':'p1'}"};
         for (String each : wrong) {
             String[] parts = each.split(" ", 2);
@@ -210,7 +291,8 @@ public class BrowserRpcTest {
                 "browser_revoke", "browser_clear_profile", "browser_nothing"}) {
             refused(agent(action, "{'session':'viewer','client_id':'agent'}"), "owner_control");
         }
-        for (String action : new String[] {"browser_status", "browser_open", "browser_snapshot", "browser_click"}) {
+        for (String action : new String[] {"browser_status", "browser_open", "browser_snapshot", "browser_click",
+                "browser_evaluate", "browser_cdp"}) {
             refused(call("", action, "{'task_id':'$T','page':'p1'}"), "owner_control");
         }
         refused(call("other", "browser_snapshot", "{'task_id':'$T','page':'p1'}"), "task_not_found");
@@ -237,6 +319,8 @@ public class BrowserRpcTest {
         BridgeService.setPaused(ctx, true);
         for (String each : new String[] {"browser_status {}", "browser_tabs {'task_id':'$T'}",
                 "browser_open {'url':'https://a.example/'}", "browser_snapshot {'task_id':'$T','page':'p1'}",
+                "browser_evaluate {'task_id':'$T','page':'p1','script':'1'}",
+                "browser_cdp {'task_id':'$T','page':'p1','method':'DOM.enable'}",
                 "browser_click {'task_id':'$T','page':'p1','target':{'css':'button'}}"}) {
             String[] parts = each.split(" ", 2);
             refused(agent(parts[0], parts[1]), "paused");
@@ -264,6 +348,8 @@ public class BrowserRpcTest {
         }
         same("{'take_blocked':true}", agent("status", "{}"));
         refused(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"), "owner_control");
+        refused(agent("browser_evaluate", "{'task_id':'$T','page':'p1','script':'1'}"), "owner_control");
+        refused(agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'DOM.enable'}"), "owner_control");
         same("{'ok':true,'available':true,'busy':false,'state':'owner_active','take_blocked':true}",
                 agent("browser_status", "{}"));
 
@@ -301,6 +387,8 @@ public class BrowserRpcTest {
         JSONObject back = ok(agent("browser_tabs", "{'task_id':'$T'}")).getJSONObject("task");
         assertEquals("p2", back.getString("returnedPage"));
         refused(agent("browser_close", "{'task_id':'$T','page':'p2'}"), "snapshot_required");
+        refused(agent("browser_evaluate", "{'task_id':'$T','page':'p2','script':'1'}"), "snapshot_required");
+        refused(agent("browser_cdp", "{'task_id':'$T','page':'p2','method':'DOM.enable'}"), "snapshot_required");
         ok(agent("browser_snapshot", "{'task_id':'$T','page':'p2'}"));
         refused(agent("browser_close", "{'task_id':'$T','page':'p2'}"), "owner_tab");
         assertEquals(1, ok(agent("browser_release", "{'task_id':'$T'}")).getInt("owner_tabs"));
@@ -674,10 +762,24 @@ public class BrowserRpcTest {
         agent("browser_read_field", "{'task_id':'$T','page':'p1','target':{'css':'textbox'}}");
         agent("browser_type", "{'task_id':'$T','page':'p1','target':{'css':'textbox'},'text':'typed-secret'}");
         agent("browser_click", "{'task_id':'$T','page':'p1','target':{'css':'css-secret'}}");
-        tab.before = () -> {
-            throw new IllegalStateException("thrown-secret");
-        };
-        agent("browser_snapshot", "{'task_id':'$T','page':'p1'}");
+        String evaluate = "{'task_id':'$T','page':'p1','script':'script-secret','arg':{'arg-secret':1}}";
+        String cdp = "{'task_id':'$T','page':'p1','method':'DOM.secret','params':{'params-secret':1}}";
+        tab.reply = Reply.of("\"result-secret\"");
+        agent("browser_evaluate", evaluate);
+        agent("browser_cdp", cdp);
+        tab.reply = Reply.failed("evaluate_failed", "Error: message-secret");
+        agent("browser_evaluate", evaluate);
+        agent("browser_cdp", cdp);
+        agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'secret'}");
+        agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'Page.navigate','params':{'url':'http://127.0.0.1/secret'}}");
+        for (String action : new String[] {"browser_snapshot", "browser_evaluate", "browser_cdp"}) {
+            tab.before = () -> {
+                throw new IllegalStateException("thrown-secret");
+            };
+            agent(action, action.equals("browser_cdp") ? cdp : action.equals("browser_evaluate") ? evaluate
+                    : "{'task_id':'$T','page':'p1'}");
+            tab.before = null;
+        }
         owner("browser_owner_begin", "{'session':'viewer-secret'}");
         for (ShadowLog.LogItem line : ShadowLog.getLogs()) {
             String text = line.msg + " " + line.throwable;

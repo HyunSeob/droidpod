@@ -162,7 +162,9 @@ type scriptRun struct {
 
 	// gopd is the built-in Object.getOwnPropertyDescriptor, taken before
 	// the script runs so the script cannot replace it.
-	gopd            goja.Callable
+	gopd goja.Callable
+	// jsonParse is the built-in JSON.parse, taken at the same time.
+	jsonParse       goja.Callable
 	objectPrototype *goja.Object
 
 	mu    sync.Mutex
@@ -857,6 +859,11 @@ func (s *scriptRun) install() error {
 		s.gopd = gopd
 	} else {
 		return errors.New("Object.getOwnPropertyDescriptor is missing")
+	}
+	if parse, ok := goja.AssertFunction(vm.Get("JSON").ToObject(vm).Get("parse")); ok {
+		s.jsonParse = parse
+	} else {
+		return errors.New("JSON.parse is missing")
 	}
 	script := s.opts.Checked
 	if script.target != "browser" {

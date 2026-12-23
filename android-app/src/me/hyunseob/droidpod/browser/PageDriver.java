@@ -1,5 +1,6 @@
 package me.hyunseob.droidpod.browser;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -7,10 +8,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Locator;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Mode;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Node;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Op;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Reply;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Snapshot;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -23,7 +26,8 @@ import org.json.JSONObject;
  *
  * <p>The page's own scripts are never used: helper functions run in a separate
  * world, where the page can neither see nor replace them, and are fixed in
- * this file. Clicks and typed text go in as the engine's native input.
+ * this file. Clicks and typed text go in as the engine's native input. Only
+ * {@link #evaluate} runs in the page's own world, and what the agent wrote.
  *
  * <p>An element is known by Chromium's id of its node and by the role and name
  * it had when it was seen. Both have to be the same when it is used: pages
@@ -41,6 +45,17 @@ final class PageDriver {
          * is gone. With {@code commit}, {@link Op#commit} is asked right before.
          */
         String call(String method, String params, boolean commit, Op op) throws BrowserException;
+
+        /**
+         * Runs a method on the agent's behalf, after {@link Op#commit}, and tells
+         * a refusal's reason as well. One that is given up on is forgotten: a
+         * promise that never settles must not keep the page busy.
+         */
+        Answer ask(String method, String params, Op op) throws BrowserException;
+    }
+
+    /** The result of a method, or the protocol's error. */
+    record Answer(boolean ok, String json) {
     }
 
     /** Native input. Every method asks {@link Op#commit} right before it delivers. */
@@ -66,6 +81,11 @@ final class PageDriver {
     private static final int MIN_SECRET = 4;
     /** What a page may take to describe, in characters. */
     private static final int MAX_JSON = 40_000_000;
+    /** What an exception may take to describe, in characters. */
+    private static final int MAX_THROWN = 200_000;
+    private static final Pattern AWAIT = Pattern.compile("(?<![\\w$.])await(?![\\w$])");
+    private static final String EVALUATE_FAILED = "evaluate_failed";
+    private static final String CDP_FAILED = "cdp_failed";
     private static final long SETTLE_MS = 1000;
     private static final long WRITE_MS = 500;
     private static final long STEP_MS = 40;
@@ -235,6 +255,109 @@ final class PageDriver {
         } finally {
             release(op);
         }
+    }
+
+    // ---- What the agent runs itself -----------------------------------------------------------
+
+    /**
+     * {@code timeoutMs} ends a script that does not let go of the page. How long
+     * its promise takes is up to the operation.
+     */
+    Reply evaluate(String script, String arg, int maxResult, long timeoutMs, Op op) throws BrowserException {
+        Answer answer = cdp.ask("Runtime.evaluate", params("expression", expression(script, arg), "awaitPromise", true,
+                "returnByValue", true, "silent", true, "timeout", Math.max(1, timeoutMs)).toString(), op);
+        if (!answer.ok()) return Reply.failed(EVALUATE_FAILED, reason(answer.json()));
+        try {
+            JsonReader thrown = JsonReader.member(answer.json(), "exceptionDetails");
+            if (thrown != null) return Reply.failed(EVALUATE_FAILED, thrown(thrown.nextRaw(MAX_THROWN)));
+            JsonReader result = JsonReader.member(answer.json(), "result");
+            if (result == null) throw new JSONException("result");
+            result.beginObject();
+            for (String key; (key = result.nextKey()) != null; ) {
+                if (key.equals("value")) return bounded(result.nextRaw(maxResult), maxResult);
+                if (!key.equals("unserializableValue")) {
+                    result.skip();
+                    continue;
+                }
+                // What JSON.stringify does with a number that JSON has no word for.
+                String number = result.nextString();
+                if (number.equals("-0")) return Reply.of(number);
+                if (!number.endsWith("n")) return Reply.of("null");
+                return Reply.failed(EVALUATE_FAILED, "The result is a BigInt, which JSON cannot hold. Return a string.");
+            }
+            return Reply.of(null);
+        } catch (JSONException e) {
+            return Reply.failed(EVALUATE_FAILED, "The result could not be read.");
+        }
+    }
+
+    Reply cdp(String method, String params, int maxResult, Op op) throws BrowserException {
+        Answer answer = cdp.ask(method, params, op);
+        if (!answer.ok()) return Reply.failed(CDP_FAILED, reason(answer.json()));
+        String json = answer.json();
+        return json == null || json.isEmpty() ? Reply.of("{}")
+                : bounded(json.length() > maxResult ? null : json, maxResult);
+    }
+
+    /**
+     * The script stands in a function of its own, so that it can neither see the
+     * names used here nor change them. It is not evaluated in the page, which a
+     * site's security policy could forbid. The line break ends a comment that the
+     * script may end with.
+     *
+     * <p>Only a script with {@code await} in it gets an async function: what runs
+     * after an await is ended by the timeout as well, but without an answer.
+     */
+    static String expression(String script, String arg) {
+        String call = arg == null ? "f()" : "f(JSON.parse(" + JSONObject.quote(arg) + "))";
+        String other = arg == null ? "f" : "(() => { throw new TypeError('The script is not a function, so it takes no arg.') })()";
+        boolean waits = AWAIT.matcher(script).find();
+        String async = waits ? "async " : "";
+        return "(" + async + "s => { const f = " + (waits ? "await " : "") + "s(); return typeof f === 'function' ? "
+                + call + " : " + other + "; })(" + async + "() => (" + withoutEnd(script) + "\n))";
+    }
+
+    /** An expression is often written with the semicolon of a statement. */
+    private static String withoutEnd(String script) {
+        int end = script.length();
+        while (end > 0 && (script.charAt(end - 1) == ';' || Character.isWhitespace(script.charAt(end - 1)))) end--;
+        return script.substring(0, end);
+    }
+
+    private static Reply bounded(String json, int max) {
+        if (json != null && json.getBytes(StandardCharsets.UTF_8).length <= max) return Reply.of(json);
+        return Reply.failed("output_too_large", "The result is over " + max / 1024 + " KiB. Ask for less of it.");
+    }
+
+    /** What an exception says of itself, without where in the script it was. */
+    private static String thrown(String details) throws JSONException {
+        if (details == null) return "The script threw something too large to tell.";
+        JSONObject json = new JSONObject(details);
+        JSONObject exception = json.optJSONObject("exception");
+        String text = "";
+        if (exception != null) {
+            text = exception.optString("description");
+            if (text.isEmpty() && exception.has("value")) text = exception.optString("value");
+        }
+        if (text.isEmpty()) text = json.optString("text");
+        int trace = text.indexOf("\n    at ");
+        return clipped(trace < 0 ? text : text.substring(0, trace), "The script failed.");
+    }
+
+    private static String reason(String error) {
+        try {
+            String message = error == null ? "" : new JSONObject(error).optString("message");
+            // All that V8 has to say about a script it has ended.
+            if (message.equals("Internal error")) return "Chromium ended it, most likely because it held the page for too long.";
+            return clipped(message, "Chromium refused it.");
+        } catch (JSONException e) {
+            return "Chromium refused it.";
+        }
+    }
+
+    private static String clipped(String text, String none) {
+        String tidy = tidy(text, MAX_LINE);
+        return tidy.isEmpty() ? none : tidy;
     }
 
     // ---- Reading a page ---------------------------------------------------------------------

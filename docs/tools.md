@@ -43,6 +43,21 @@ Choose desktop (1440 × 900, the default) or mobile (390 × 844) with the `mode`
 
 If the first open has an unknown outcome, check `status` for a recovered task ID before deciding what to do. A lost task requires a new start. Never replay an uncertain input. Release a finished browser task with `target:"browser"` and `task_id`. Release preserves signed-in site data and leaves owner-opened tabs to the owner. Uploads and downloads in the managed browser are unavailable.
 
+Two functions cover what the others cannot do. Prefer `snapshot`, `find` and `click` where they are enough.
+
+```ts
+const page = browser.page("p1")
+const title = page.evaluate<string>("document.title")
+const total = page.evaluate<string | null>("sel => document.querySelector(sel)?.textContent", "#total")
+const status = page.evaluate<number>("async url => (await fetch(url)).status", "/api/orders")
+const metrics = page.cdp("Page.getLayoutMetrics")
+```
+
+- `page.evaluate(script, arg?)` runs JavaScript in the page and returns JSON data. `script` is a string holding an expression, or a function that is called with `arg`. A Promise is awaited. The type you name for the result is not checked. `script`, `arg` and the result are up to 64 KiB each. The script may hold the page for 4 seconds and has 15 seconds in all. What the page throws arrives as `evaluate_failed`.
+- `page.cdp(method, params?)` calls one Chromium DevTools method on that page. There are no events. `params` is up to 64 KiB and the result up to 256 KiB. A refusal by Chromium is `cdp_failed`. Methods that reach past the page, such as those of `Browser`, `Target` and `Fetch`, are `unsupported`.
+- Both count as an input. `evaluate_failed`, `cdp_failed` and `output_too_large` carry `outcome: "sent"`: the page may have changed. After `unknown`, observe before you decide what remains.
+- What a script leaves in a page, such as a listener, stays there during Take Control and can see what the owner types. Leave nothing behind before `request_control`. See [Security](security.md).
+
 ## Owner handoff
 
 `request_control` with `target:"phone"` or `target:"browser"` returns a pending invitation for ten minutes. The link

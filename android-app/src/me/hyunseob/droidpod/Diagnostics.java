@@ -34,6 +34,7 @@ final class Diagnostics {
             "browser_status", "browser_open", "browser_tabs", "browser_goto", "browser_back", "browser_reload",
             "browser_resize", "browser_close", "browser_snapshot", "browser_find", "browser_read_field",
             "browser_click", "browser_type", "browser_scroll", "browser_wait", "browser_screenshot",
+            "browser_evaluate", "browser_cdp",
             "browser_release", "browser_invite", "browser_invite_end", "browser_owner_status",
             "browser_owner_invite", "browser_owner_begin", "browser_owner_frame", "browser_owner_input",
             "browser_owner_tab", "browser_owner_disconnect", "browser_owner_return", "browser_owner_end",

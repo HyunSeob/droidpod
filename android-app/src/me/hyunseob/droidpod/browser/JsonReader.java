@@ -123,6 +123,14 @@ final class JsonReader {
         throw new JSONException("string");
     }
 
+    /** One value as it is written, or null when that takes more than {@code max} characters. */
+    String nextRaw(int max) throws JSONException {
+        peek();
+        int from = at;
+        skip();
+        return at - from > max ? null : text.substring(from, at);
+    }
+
     /** Passes over one value. */
     void skip() throws JSONException {
         int depth = 0;

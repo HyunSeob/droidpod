@@ -63,6 +63,10 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         /** What is on the page. A node that was removed is gone. */
         public final List<Node> nodes = new ArrayList<>();
         public String value = "value";
+        /** What the next scripts and DevTools methods come to, and what the last one was. */
+        public Reply reply = Reply.of("\"done\"");
+        public String script;
+        public String arg;
         /** The page asks for a password. */
         public boolean sensitive;
         public volatile int stops;
@@ -230,6 +234,24 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
             enter(op);
             if (sensitive) throw BrowserException.notSent("sensitive_field", "The page asks for a password.");
             return new Frame(new byte[] {1, 2, 3}, png ? "image/png" : "image/jpeg", mode.width, mode.height);
+        }
+
+        @Override
+        public Reply evaluate(String script, String arg, int maxResult, Op op) throws BrowserException {
+            enter(op);
+            this.script = script;
+            this.arg = arg;
+            send("evaluate", op);
+            return reply;
+        }
+
+        @Override
+        public Reply cdp(String method, String params, int maxResult, Op op) throws BrowserException {
+            enter(op);
+            script = method;
+            arg = params;
+            send("cdp", op);
+            return reply;
         }
 
         @Override

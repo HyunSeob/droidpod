@@ -1,5 +1,6 @@
 package me.hyunseob.droidpod.browser;
 
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -16,6 +17,7 @@ import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Locator;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Mode;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Node;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Reply;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Snapshot;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Tab;
 
@@ -42,6 +44,10 @@ public final class BrowserSessionManager {
     private static final int MAX_RIVALS = 10;
     static final int MAX_TEXT = 10_000;
     private static final int MAX_REFS = 4000;
+    /** In bytes, for a script, its argument and the parameters of a DevTools method, each. */
+    static final int MAX_SCRIPT = 64 * 1024;
+    static final int MAX_SCRIPT_RESULT = 64 * 1024;
+    static final int MAX_CDP_RESULT = 256 * 1024;
     private static final long POLL_MS = 200;
     /** How long an input waits for the windows it opens; later ones are found with tabs(). */
     private static final long POPUP_MS = 250;
@@ -650,6 +656,45 @@ public final class BrowserSessionManager {
                 throw pageChanged();
             }
             return image;
+        });
+    }
+
+    /**
+     * Runs a script of the agent's in the page, as the page's own scripts run.
+     * It may do whatever they can, so it counts as an input. {@code arg} is JSON,
+     * or null for none.
+     */
+    public Reply evaluate(Call call, String label, String script, String arg) throws BrowserException {
+        if (script == null || script.isBlank()) throw BrowserException.notSent("invalid_args", "script is required.");
+        requireSize("script", script);
+        requireSize("arg", arg);
+        return run(call, label, (page, ticket) -> page.tab.evaluate(script, arg, MAX_SCRIPT_RESULT, ticket));
+    }
+
+    /**
+     * Calls a DevTools method on the page. {@code params} is a JSON object, and
+     * {@code url} its member of this name, or null: {@link DevToolsRules} checks it.
+     */
+    public Reply cdp(Call call, String label, String method, String url, String params) throws BrowserException {
+        DevToolsRules.requireAllowed(method, url, host::isOwnHost);
+        requireSize("params", params);
+        return run(call, label, (page, ticket) -> page.tab.cdp(method, params, MAX_CDP_RESULT, ticket));
+    }
+
+    private static void requireSize(String name, String text) throws BrowserException {
+        // Counted only when it is not far too long already.
+        if (text != null && (text.length() > MAX_SCRIPT
+                || text.getBytes(StandardCharsets.UTF_8).length > MAX_SCRIPT)) {
+            throw BrowserException.notSent("invalid_args", name + " is up to " + MAX_SCRIPT / 1024 + " KiB.");
+        }
+    }
+
+    private Reply run(Call call, String label, PageWork<Reply> work) throws BrowserException {
+        return act(call, label, (page, ticket) -> {
+            synchronized (this) {
+                if (page.crashed) throw crashed();
+            }
+            return work.run(page, ticket);
         });
     }
 

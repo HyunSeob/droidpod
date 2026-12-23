@@ -52,6 +52,10 @@ declare namespace DroidPod {
       state?: "visible" | "hidden"
       timeout_ms?: number
     }): void
+    /** Run JavaScript in the page: an expression, or a function called with arg. */
+    evaluate<T = unknown>(script: string, arg?: unknown): T
+    /** Call one Chromium DevTools method on this page. */
+    cdp(method: string, params?: Record<string, unknown>): unknown
   }
 
   // Only the phone methods and selectors used in these examples are shown.

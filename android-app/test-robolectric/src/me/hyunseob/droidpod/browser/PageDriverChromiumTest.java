@@ -12,6 +12,8 @@ import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Locator;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Mode;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Node;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Op;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Reply;
+import org.json.JSONObject;
 import org.junit.AfterClass;
 import org.junit.Before;
 import org.junit.Test;
@@ -317,5 +319,144 @@ public class PageDriverChromiumTest {
         page.eval("void setTimeout(() => { const until = Date.now() + 400; while (Date.now() < until); p.textContent = 'done'; })");
         driver.settle(op);
         assertEquals("done", page.eval("p.textContent"));
+    }
+
+    private static final int KB = 1024;
+
+    private Reply evaluate(String script, String arg) throws BrowserException {
+        return driver.evaluate(script, arg, 64 * KB, 5_000, op);
+    }
+
+    private void gives(String json, String script, String arg) throws BrowserException {
+        Reply reply = evaluate(script, arg);
+        assertEquals(script + ": " + reply.message(), "", reply.error());
+        assertEquals(script, json, reply.json());
+    }
+
+    private void fails(String message, String script, String arg) throws BrowserException {
+        Reply reply = evaluate(script, arg);
+        assertEquals(script, "evaluate_failed", reply.error());
+        assertTrue(script + ": " + reply.message(), reply.message().contains(message));
+        assertFalse(reply.message(), reply.message().contains(" at "));
+    }
+
+    @Test
+    public void scriptsRunInThePage() throws Exception {
+        page.show("<h1 class=t>Total</h1><script>var total = {sum: 3, of: ['a']}; let f = 5, s = 6;</script>");
+        gives("\"Test\"", "document.title", null);
+        gives("\"Test\"", " document.title ;\n", null);
+        gives("\"Test\"", "document.title // the title", null);
+        gives("{\"sum\":3,\"of\":[\"a\"]}", "total", null);
+        gives("11", "f + s", null);
+        gives("\"Total\"", "(sel) => document.querySelector(sel)?.textContent", "\"h1.t\"");
+        gives("3", "function(x) { return x + 1 }", "2");
+        gives("[1,{\"b\":null}]", "x => x", "[1,{\"b\":null}]");
+        gives("\"undefined\"", "x => typeof x", null);
+        gives("\"object\"", "x => typeof x", "null");
+        String odd = "\u2028</script>'\"`${1}\\n\n";
+        assertEquals(odd, new JSONObject("{\"was\":" + evaluate("x => x", JSONObject.quote(odd)).json() + "}").getString("was"));
+        gives("[\"__proto__\"]", "x => Object.keys(x)", "{\"__proto__\":1}");
+        gives("null", "document.querySelector('table')", null);
+        gives(null, "undefined", null);
+        gives(null, "() => {}", null);
+        gives("null", "0 / 0", null);
+        gives("{\"a\":1}", "{a: 1}", null);
+        // What a script sets stays for the next one, and for the page.
+        gives("7", "() => { window.kept = 7; return kept }", null);
+        gives("7", "kept", null);
+        assertEquals(7, page.eval("kept"));
+    }
+
+    @Test
+    public void promisesAreWaitedFor() throws Exception {
+        gives("4", "new Promise(done => setTimeout(() => done(4), 30))", null);
+        gives("5", "async (x) => { await new Promise(done => setTimeout(done, 30)); return x + 1 }", "4");
+        gives("6", "await Promise.resolve(6)", null);
+        gives("7", "(await Promise.resolve({a: 7})).a", null);
+        gives("8", "await Promise.resolve(x => x + 1)", "7");
+        gives("\"await\"", "'await'", null);
+        gives("[1,2]", "Promise.all([1, Promise.resolve(2)])", null);
+        fails("late", "new Promise((done, fail) => setTimeout(() => fail(new Error('late')), 30))", null);
+        fails("plain", "async () => { throw 'plain' }", null);
+    }
+
+    @Test
+    public void whatAScriptThrowsIsToldAndLeavesThePageAlone() throws Exception {
+        fails("Error: no such order", "() => { throw new Error('no such order') }", null);
+        fails("ReferenceError: nothing is not defined", "nothing.here", null);
+        fails("TypeError", "document.querySelector('table').rows", null);
+        fails("SyntaxError", "const a = 1; a", null);
+        fails("SyntaxError", "", null);
+        fails("takes no arg", "document.title", "1");
+        fails("BigInt", "10n", null);
+        Reply symbol = evaluate("Symbol('x')", null);
+        assertTrue(symbol.toString(), symbol.json() == null);
+        gives("1", "1", null);
+    }
+
+    @Test
+    public void aStrictPageRunsThemToo() throws Exception {
+        page.show("<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; require-trusted-types-for 'script'\">");
+        gives("2", "x => x + 1", "1");
+    }
+
+    @Test
+    public void resultsAreBounded() throws Exception {
+        assertEquals(64 * KB, evaluate("'x'.repeat(" + (64 * KB - 2) + ")", null).json().length());
+        assertEquals("output_too_large", evaluate("'x'.repeat(" + (64 * KB - 1) + ")", null).error());
+        assertEquals("output_too_large", evaluate("'한'.repeat(22000)", null).error());
+        assertEquals("output_too_large", evaluate("'x'.repeat(50000000)", null).error());
+        gives("1", "1", null);
+    }
+
+    @Test
+    public void aScriptThatNeverEndsIsGivenUp() throws Exception {
+        for (String endless : new String[] {"(() => { while (true); })()", "() => { while (true); }"}) {
+            Reply ended = driver.evaluate(endless, null, KB, 300, op);
+            assertEquals(endless, "evaluate_failed", ended.error());
+            assertTrue(ended.message(), ended.message().contains("too long"));
+            gives("1", "1", null);
+        }
+        long until = System.nanoTime() + 300_000_000L;
+        Op short_ = new Op() {
+            @Override
+            public long deadline() {
+                return Long.MAX_VALUE;
+            }
+
+            @Override
+            public void check() throws BrowserException {
+                if (System.nanoTime() > until) throw BrowserException.failed("deadline_exceeded", "late");
+            }
+
+            @Override
+            public void commit() {
+            }
+        };
+        try {
+            driver.evaluate("new Promise(() => {})", null, KB, 300, short_);
+            throw new AssertionError("it answered");
+        } catch (BrowserException e) {
+            assertEquals("deadline_exceeded", e.code);
+        }
+        driver.settle(op);
+        gives("1", "1", null);
+    }
+
+    @Test
+    public void devToolsMethodsAnswer() throws Exception {
+        page.show("<p id=p>Hi</p>");
+        JSONObject root = new JSONObject(driver.cdp("DOM.getDocument", "{\"depth\":0}", 256 * KB, op).json());
+        int id = root.getJSONObject("root").getInt("nodeId");
+        String found = driver.cdp("DOM.querySelector", "{\"nodeId\":" + id + ",\"selector\":\"#p\"}", 256 * KB, op).json();
+        assertTrue(found, new JSONObject(found).getInt("nodeId") > 0);
+        assertEquals("{}", driver.cdp("DOM.enable", "{}", 256 * KB, op).json());
+        Reply unknown = driver.cdp("DOM.noSuchMethod", "{}", 256 * KB, op);
+        assertEquals("cdp_failed", unknown.error());
+        assertTrue(unknown.message(), unknown.message().contains("noSuchMethod"));
+        assertEquals("cdp_failed", driver.cdp("DOM.querySelector", "{}", 256 * KB, op).error());
+        String big = "{\"expression\":\"'x'.repeat(300000)\",\"returnByValue\":true}";
+        assertEquals("output_too_large", driver.cdp("Runtime.evaluate", big, 256 * KB, op).error());
+        assertTrue(driver.cdp("Runtime.evaluate", big, 512 * KB, op).json().length() > 300_000);
     }
 }

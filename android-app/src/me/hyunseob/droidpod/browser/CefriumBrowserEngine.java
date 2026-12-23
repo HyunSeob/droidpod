@@ -73,6 +73,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
     private static final long CAPTURE_MS = 5_000;
     /** How long the owner waits for a page to stop. */
     private static final long DRAIN_MS = 5_000;
+    /** How long a script of the agent's may hold a page: the owner must not have to wait for it. */
+    private static final long SCRIPT_MS = 4_000;
     private static final long SLICE_MS = 100;
     private static final int FRAME_QUALITY = 60;
     private static final int SHOT_QUALITY = 80;
@@ -677,23 +679,49 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
             @Override
             public String call(String method, String params, boolean commit, Op op) throws BrowserException {
-                CompletableFuture<String> answer = new CompletableFuture<>();
-                use(op, () -> {
+                PageDriver.Answer answer = awaitPage(send(method, params, () -> {
                     if (commit) commit(op);
+                }, op), op, Long.MAX_VALUE);
+                return answer.ok() ? answer.json() : null;
+            }
+
+            /** Not about one document, unlike an input to something that was seen in it. */
+            @Override
+            public PageDriver.Answer ask(String method, String params, Op op) throws BrowserException {
+                CompletableFuture<PageDriver.Answer> sent = send(method, params, op::commit, op);
+                try {
+                    PageDriver.Answer answer = awaitPage(sent, op, Long.MAX_VALUE);
+                    if (!answer.ok() && closed) throw pageClosed();
+                    return answer;
+                } finally {
+                    answered(sent);
+                }
+            }
+
+            private CompletableFuture<PageDriver.Answer> send(String method, String params, Check before, Op op)
+                    throws BrowserException {
+                CompletableFuture<PageDriver.Answer> answer = new CompletableFuture<>();
+                use(op, () -> {
+                    before.run();
                     synchronized (load) {
                         asked.add(answer);
                     }
                     browser.executeDevToolsMethod(method, params, (ok, json) -> {
-                        synchronized (load) {
-                            asked.remove(answer);
-                            load.notifyAll();
-                        }
+                        answered(answer);
                         if (!ok && json != null && json.contains(BROWSER_GONE)) lost();
-                        answer.complete(ok ? json : null);
+                        answer.complete(new PageDriver.Answer(ok, json));
                     });
                     return null;
                 });
-                return awaitPage(answer, op, Long.MAX_VALUE);
+                return answer;
+            }
+
+            /** The page owes no answer to this call any more. */
+            private void answered(Object call) {
+                synchronized (load) {
+                    asked.remove(call);
+                    load.notifyAll();
+                }
             }
 
             @Override
@@ -802,6 +830,17 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             } finally {
                 shot.recycle();
             }
+        }
+
+        @Override
+        public Reply evaluate(String script, String arg, int maxResult, Op op) throws BrowserException {
+            long left = op.deadline() - SystemClock.uptimeMillis() - ANSWER_MS;
+            return new Visit().page.evaluate(script, arg, maxResult, Math.min(left, SCRIPT_MS), op);
+        }
+
+        @Override
+        public Reply cdp(String method, String params, int maxResult, Op op) throws BrowserException {
+            return new Visit().page.cdp(method, params, maxResult, op);
         }
 
         private BrowserException sensitive() {

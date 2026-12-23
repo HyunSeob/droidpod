@@ -33,6 +33,8 @@ Check `status.browser.available`. Begin with `run` and a new task.
 
 Supply the returned `task_id` on each continuation. Use `browser.tabs()` for labels and `browser.page("p1")` to resolve a live tab. A popup appears in the action's `popups` or a later tab list. The original handle stays bound. Use a fresh snapshot after a change and resolve `stale_ref` or `ambiguous_selector` before acting. Never guess a label or replay a click to recover a missing receipt.
 
+Use `page.evaluate(script, arg?)` or `page.cdp(method, params?)` only for what the other methods cannot do. Never use them to read passwords, codes or cookies, and leave no listener, timer or observer in a page before `request_control`: it would watch the owner.
+
 For an image use `screenshot` with `target:"browser"`, `task_id` and `page`. Act through a page selector, never an Android coordinate. Use `target:"both"` only for work authorized on both targets. On `task_lost` inspect `status`. When finished, call `release` with `target:"browser"` and `task_id`. This preserves site data and owner tabs.
 
 ## Manual steps and saved scripts

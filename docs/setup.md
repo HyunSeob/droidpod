@@ -145,6 +145,11 @@ Pinch to zoom the picture without changing the site layout. Tap the keyboard
 button to type directly, including Korean composition. Some biometric or app
 prompts still require local action.
 
+DroidPod cannot tell whether the agent has left a script in the page you take
+over. Such a script can see what you type there, passwords included. To enter a
+password, choose **New tab** and open the site yourself: that tab starts without
+the scripts of the agent's page.
+
 **Return control** lets the named client see signed-in pages again after a fresh
 snapshot. **End task** closes every tab and keeps the profile locked until you
 explicitly authorize browser access again or clear the site data. If disconnected,

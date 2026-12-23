@@ -1023,6 +1023,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return !ws.isEmpty() && LockScreen.isShowing(this) && !LockScreen.needsCredential(this);
     }
 
+    boolean sendIdleHome() {
+        return performGlobalAction(GLOBAL_ACTION_HOME);
+    }
+
     // A cached foreground package may outlive the window. Require a live,
     // focused launcher with no second app, keyboard or overlay above it.
     boolean onlyHomeVisible(String home, long deadline) {
@@ -1030,7 +1034,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean found = false;
         WindowPackages packages = new WindowPackages(deadline);
         Rect bounds = new Rect();
-        int maxBarHeight = screenSize()[1] / 8;
+        int[] size = screenSize();
         for (AccessibilityWindowInfo w : windowsSafe(deadline)) {
             if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
                 if (found || !w.isActive() || !w.isFocused() || !home.equals(packages.of(w))) return false;
@@ -1038,7 +1042,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
             } else {
                 w.getBoundsInScreen(bounds);
                 if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM || w.isActive() || w.isFocused()
-                        || bounds.height() > maxBarHeight && bounds.width() > maxBarHeight) return false;
+                        || !SYSTEM_UI.equals(packages.of(w)) || bounds.isEmpty()) return false;
+                boolean horizontal = bounds.left == 0 && bounds.right == size[0]
+                        && (bounds.top == 0 || bounds.bottom == size[1]) && bounds.height() <= size[1] / 8;
+                boolean vertical = bounds.top == 0 && bounds.bottom == size[1]
+                        && (bounds.left == 0 || bounds.right == size[0]) && bounds.width() <= size[0] / 8;
+                if (!horizontal && !vertical) return false;
             }
         }
         return found && now() < deadline;

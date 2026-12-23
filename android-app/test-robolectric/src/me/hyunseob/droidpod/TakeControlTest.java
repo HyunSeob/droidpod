@@ -41,6 +41,11 @@ public class TakeControlTest {
         int pixel;
         Runnable afterAction = () -> {};
 
+        @Override boolean sendIdleHome() {
+            afterAction.run();
+            return true;
+        }
+
         @Override public JSONObject performGlobal(JSONObject params) throws Exception {
             assertEquals("home", params.getString("action"));
             afterAction.run();
@@ -99,6 +104,10 @@ public class TakeControlTest {
         assertFalse(result.has("base64") || result.has("screen") || result.has("package"));
     }
 
+    private JSONObject idleViewer() throws Exception {
+        return viewer().put("valid_until_elapsed_ms", SystemClock.elapsedRealtime() + 10000);
+    }
+
     private void installHome() throws Exception {
         ComponentName name = new ComponentName("test.home", "test.home.Main");
         shadowOf(service.getPackageManager()).addActivityIfNotPresent(name);
@@ -113,14 +122,58 @@ public class TakeControlTest {
         installHome();
         begin();
         refusal(call("take_idle_end", new JSONObject()), "owner_control");
-        refusal(call("take_idle_end", viewer().put("session", "old")), "owner_control");
-        refusal(call("take_idle_end", viewer().put("_caller_id", "agent")), "owner_control");
-        refusal(call("take_idle_end", viewer()), "owner_control"); // Home action accepted, app still visible
+        refusal(call("take_idle_end", idleViewer().put("session", "old")), "owner_control");
+        refusal(call("take_idle_end", idleViewer().put("_caller_id", "agent")), "owner_control");
+        refusal(call("take_idle_end", idleViewer()), "owner_control"); // Home action accepted, app still visible
         assertTrue(TakeControl.blocked(service));
         service.afterAction = () -> show("test.home");
-        JSONObject returned = call("take_idle_end", viewer());
+        JSONObject returned = call("take_idle_end", idleViewer());
         assertTrue(returned.toString(), returned.optBoolean("ok"));
         assertFalse(TakeControl.blocked(service));
+    }
+
+    @Test public void idleReturnKeepsPrivateNotificationsUntilCommitted() throws Exception {
+        installHome();
+        begin();
+        service.afterAction = () -> show("test.home");
+        assertTrue(call("take_idle_end", idleViewer()).getBoolean("ok"));
+        long during = System.currentTimeMillis();
+        Object old = TakeControl.pendingNotificationReturn(service);
+        assertNotNull(old);
+        try (FakeTsfunnel ts = new FakeTsfunnel()) {
+            ts.status("{\"take_blocked\":true}");
+            ControlClient.syncControl(service);
+            assertTrue(TakeControl.hideNotification(service, during));
+            begin();
+            assertTrue(call("take_idle_end", idleViewer()).getBoolean("ok"));
+            TakeControl.confirmNotificationReturn(service, old);
+            assertTrue(TakeControl.hideNotification(service, during + 60000));
+            ts.status("{\"take_blocked\":false}");
+            ControlClient.syncControl(service);
+            assertTrue(TakeControl.hideNotification(service, during));
+            assertFalse(TakeControl.hideNotification(service, during + 60000));
+        }
+    }
+
+    @Test public void idleReturnRejectsOldDeadlinesAndNonBarWindows() throws Exception {
+        installHome();
+        begin();
+        service.afterAction = () -> fail("stale Home");
+        refusal(call("take_idle_end", idleViewer().put("valid_until_elapsed_ms", 0)), "owner_control");
+        Screenshot.ScreenContext screen = service.screenContext();
+        int width = screen.width, height = screen.height;
+        for (String pkg : new String[]{"test.overlay", "com.android.systemui"}) {
+            for (int top : new int[]{0, height / 2}) {
+                A11y windows = new A11y();
+                windows.app("Home", Node.of("test.home", "View", 0, 0, width, height));
+                windows.window(android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM, "Bar",
+                        new android.graphics.Rect(0, top, width, top + 20),
+                        Node.of(pkg, "View", 0, top, width, top + 20));
+                shadowOf(service).setWindows(windows.service.getWindows());
+                assertEquals(top == 0 && pkg.equals("com.android.systemui"),
+                        service.onlyHomeVisible("test.home", Long.MAX_VALUE));
+            }
+        }
     }
 
     @Test public void idleReturnCannotUnlockOrOutliveAnInterruption() throws Exception {
@@ -129,10 +182,10 @@ public class TakeControlTest {
         KeyguardManager km = service.getSystemService(KeyguardManager.class);
         shadowOf(km).setKeyguardLocked(true);
         service.afterAction = () -> fail("Home on a locked phone");
-        refusal(call("take_idle_end", viewer()), "device_locked");
+        refusal(call("take_idle_end", idleViewer()), "device_locked");
         shadowOf(km).setKeyguardLocked(false);
         service.afterAction = () -> { show("test.home"); TakeControl.freeze(); };
-        refusal(call("take_idle_end", viewer()), "owner_control");
+        refusal(call("take_idle_end", idleViewer()), "owner_control");
         assertTrue(TakeControl.blocked(service));
     }
 

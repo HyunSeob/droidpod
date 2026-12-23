@@ -16,6 +16,14 @@ func idleClaim(t *testing.T, a *App) takeMessage {
 	return takeMessage{Session: result["session"]}
 }
 
+func expireIdle(a *App, idle *takeIdle, session string) {
+	a.take.mu.Lock()
+	idle.timer.Stop()
+	idle.due = takeElapsed()
+	a.take.mu.Unlock()
+	a.returnIdle(idle, "owner", session)
+}
+
 func TestTakeIdleAfterDisconnect(t *testing.T) {
 	calls := make(chan string, 1)
 	a := takeTestApp(t, func(req bridgeRequest) any {
@@ -49,11 +57,11 @@ func TestTakeIdleAfterDisconnect(t *testing.T) {
 	}
 	takeDo(t, a, "disconnect", view, "")
 	takeDo(t, a, "extend", view, "disconnected")
-	a.returnIdle(second, "owner", view.Session)
+	expireIdle(a, second, view.Session)
 	if !a.take.blocked() || len(calls) > 0 {
 		t.Fatal("stale callback returned control")
 	}
-	a.returnIdle(last, "owner", view.Session)
+	expireIdle(a, last, view.Session)
 	if a.take.blocked() || a.take.idle != nil || len(calls) != 1 || <-calls != view.Session {
 		t.Fatal("missing verified return after disconnect")
 	}
@@ -89,7 +97,7 @@ func TestTakeIdleCancellation(t *testing.T) {
 			case "expired":
 				a.endOwnerSessions("owner")
 			}
-			a.returnIdle(old, "owner", view.Session)
+			expireIdle(a, old, view.Session)
 			if !a.take.blocked() || a.take.idle != nil {
 				t.Fatal("failed to keep access blocked")
 			}
@@ -111,7 +119,10 @@ func TestTakeIdleTimerCannotReturnAcrossPause(t *testing.T) {
 		return nil
 	})
 	idleClaim(t, a)
+	a.take.mu.Lock()
+	a.take.idle.due = takeElapsed()
 	a.take.idle.timer.Reset(time.Millisecond)
+	a.take.mu.Unlock()
 	select {
 	case <-started:
 	case <-time.After(3 * time.Second):
@@ -125,5 +136,51 @@ func TestTakeIdleTimerCannotReturnAcrossPause(t *testing.T) {
 	defer a.take.op.Unlock()
 	if !a.take.blocked() || a.take.idle != nil {
 		t.Fatal("idle return survived pause")
+	}
+}
+
+func TestTakeIdleAfterLongSuspend(t *testing.T) {
+	a := takeTestApp(t, nil) // unexpected Home RPC fails this test
+	view := idleClaim(t, a)
+	idle := a.take.idle
+	a.take.mu.Lock()
+	idle.timer.Stop()
+	idle.due = takeElapsed() - time.Hour
+	a.take.mu.Unlock()
+	a.returnIdle(idle, "owner", view.Session)
+	if !a.take.blocked() || a.take.viewer != "" || a.take.idle != nil {
+		t.Fatal("stale timer did not freeze the viewer")
+	}
+}
+
+func TestTakeIdleNeedsCommittedReturn(t *testing.T) {
+	for _, cause := range []string{"response_lost", "expired", "save_failed"} {
+		t.Run(cause, func(t *testing.T) {
+			var a *App
+			a = takeTestApp(t, func(req bridgeRequest) any {
+				if req.Action != "take_idle_end" {
+					return nil
+				}
+				if req.Params["valid_until_elapsed_ms"].(float64) <= 0 {
+					t.Error("missing elapsed deadline")
+				}
+				switch cause {
+				case "response_lost":
+					return map[string]any{}
+				case "expired":
+					a.endOwnerSessions("owner")
+				case "save_failed":
+					a.mu.Lock()
+					a.stateReadOnly = true
+					a.mu.Unlock()
+				}
+				return map[string]bool{"ok": true}
+			})
+			view := idleClaim(t, a)
+			expireIdle(a, a.take.idle, view.Session)
+			if !a.controlStatus().TakeBlocked || a.take.idle != nil {
+				t.Fatal("unconfirmed return would close the private interval")
+			}
+		})
 	}
 }

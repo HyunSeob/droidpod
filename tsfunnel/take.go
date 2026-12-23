@@ -164,6 +164,7 @@ func (t *takeControl) waitingForOwner(id string, now time.Time) bool {
 // No URL, target, client name, caller metadata or RPC name is accepted
 // from the browser. The only target in this release is the physical phone.
 type takeMessage struct {
+	idleDeadline int64       // private to the on-device idle timer
 	AutoReturn   bool        `json:"auto_return,omitempty"`
 	Binary       bool        `json:"binary,omitempty"`
 	Endpoint     string      `json:"endpoint,omitempty"`
@@ -552,6 +553,7 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 		action = "take_end"
 	case "idle_end":
 		action = "take_idle_end"
+		args["valid_until_elapsed_ms"] = m.idleDeadline
 	case "frame":
 		action = "take_frame"
 		if m.stream != nil {

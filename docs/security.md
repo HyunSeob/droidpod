@@ -122,6 +122,8 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   of the Home screen on the unlocked phone. It does not clear apps, recent
   tasks, widgets or notifications. Choose manual return for sensitive tasks.
   Pause, revocation and restart cancel the timer without restoring access.
+  Android keeps notifications private until a fresh authenticated status
+  check confirms that the server saved the automatic return.
   An invitation or an MCP token cannot grant
   viewer access. Revoke All also removes registered passkeys on the phone.
 

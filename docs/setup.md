@@ -177,8 +177,10 @@ the picture.
 6. At timeout DroidPod ends the viewer and tries to go Home. It may wake an
    unlocked display. It restores agent access and notification webhooks only
    after verifying the launcher. A lock screen, another app window, or an
-   unverifiable transition keeps agents blocked. Pause, revocation, owner
-   session expiry and server restart also prevent automatic return.
+   unverifiable transition keeps agents blocked. The timer includes deep
+   sleep. If Android delays the return by 30 seconds or more, DroidPod
+   skips Home and keeps access blocked. Pause, revocation, owner session
+   expiry and server restart also prevent automatic return.
    Reopen `/take` and reconnect explicitly. If a previous connection
    is still active, wait 15 seconds. You can also end the session in the
    DroidPod app. **Revoke All** invalidates all owner sessions and removes

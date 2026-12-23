@@ -28,6 +28,8 @@ final class TakeControl {
     private static String viewer = "";
     private static long generation;
     private static long lastSequence;
+    // A status request started before a handoff cannot close its private interval.
+    private static volatile Object handoff = new Object();
     private static final int TAP_FRAME_MS = 1200;
     private static final ArrayDeque<Frame> frames = new ArrayDeque<>();
 
@@ -63,12 +65,35 @@ final class TakeControl {
         return prefs(ctx).getBoolean(BLOCKED, false);
     }
 
+    static Object pendingNotificationReturn(Context ctx) {
+        Object ticket = handoff;
+        return !blocked(ctx) && prefs(ctx).contains(PRIVATE_SINCE) ? ticket : null;
+    }
+
+    // The sealed control status must confirm Go committed the return. A lost
+    // event or a process restart is recovered by the next successful sync.
+    static void confirmNotificationReturn(Context ctx, Object ticket) {
+        if (ticket == null) return;
+        gate.writeLock().lock();
+        try {
+            if (ticket != pendingNotificationReturn(ctx)) return;
+            SharedPreferences sp = prefs(ctx);
+            SharedPreferences.Editor edit = sp.edit();
+            recordInterval(sp, edit);
+            edit.commit();
+        } catch (JSONException ignored) {
+            // Keep withholding notifications if the private intervals are unreadable.
+        } finally {
+            gate.writeLock().unlock();
+        }
+    }
+
     // A listener can reconnect after the handoff and replay active notifications.
     // Remember bounded time ranges, never their senders, keys or contents. Existing
     // conversations posted outside a handoff stay readable and replyable.
     static boolean hideNotification(Context ctx, long postedAt) {
         SharedPreferences sp = prefs(ctx);
-        if (sp.getBoolean(BLOCKED, false)) return true;
+        if (sp.getBoolean(BLOCKED, false) || sp.contains(PRIVATE_SINCE)) return true;
         String saved = sp.getString(PRIVATE_INTERVALS, "");
         if (saved.isEmpty()) return false;
         try {
@@ -178,7 +203,7 @@ final class TakeControl {
                     if (!inputLock.tryLock()) throw busy();
                     try {
                         if (Updater.installing()) throw busy();
-                        return returnFromHome(ax, start, deadline);
+                        return returnFromHome(ax, start, deadline, p.optLong("valid_until_elapsed_ms", 0));
                     } finally {
                         inputLock.unlock();
                     }
@@ -295,16 +320,18 @@ final class TakeControl {
 
     // The timer may outlive the browser. Never unlock the device or grant
     // access on the strength of a successful Home key dispatch alone.
-    private static JSONObject returnFromHome(PhoneAccessibilityService ax, long start, long deadline)
+    private static JSONObject returnFromHome(PhoneAccessibilityService ax, long start, long deadline, long validUntil)
             throws Exception {
         String home = GuardAppList.homePackage(ax);
         if (home == null || "android".equals(home) || LegacyScreenCapture.consentPending()) throw denied();
         if (ax.isLocked() || LockScreen.needsCredential(ax)) throw LockScreen.refusal(ax);
-        check(ax, start);
+        checkIdle(ax, start, deadline, validUntil);
         if (!ax.isScreenOn()) PhoneAccessibilityService.wakeScreen(ax);
+        // Do not snapshot the private screen or wait for layout before Home.
         requireViewer(ax);
-        if (SystemClock.uptimeMillis() >= deadline) throw busy();
-        ax.performGlobal(new JSONObject().put("action", "home").put("return_tree", false).put("settle", "none"));
+        InputPauseGuard.beforeInput(ax);
+        checkIdle(ax, start, deadline, validUntil);
+        if (!ax.sendIdleHome()) throw denied();
         // Allow the launcher to settle. Bound the attempts even on a stopped clock.
         for (int attempt = 0; attempt < 16; attempt++) {
             SystemClock.sleep(attempt == 0 ? 350 : 100);
@@ -315,13 +342,25 @@ final class TakeControl {
             ax.guardPixels();
             requireViewer(ax);
             if (ax != PhoneAccessibilityService.instance || !ax.onlyHomeVisible(home, deadline)) throw denied();
-            check(ax, start);
-            return transition(ax, "", start);
+            checkIdle(ax, start, deadline, validUntil);
+            return transition(ax, "", start, true);
         }
         throw denied();
     }
 
+    private static void checkIdle(PhoneAccessibilityService ax, long start, long deadline, long validUntil)
+            throws BridgeException {
+        if (ax.isLocked() || LockScreen.needsCredential(ax)) throw LockScreen.refusal(ax);
+        if (ax != PhoneAccessibilityService.instance || SystemClock.uptimeMillis() >= deadline
+                || SystemClock.elapsedRealtime() >= validUntil) throw denied();
+        check(ax, start);
+    }
+
     private static JSONObject transition(Context ctx, String session, long start) throws Exception {
+        return transition(ctx, session, start, false);
+    }
+
+    private static JSONObject transition(Context ctx, String session, long start, boolean idle) throws Exception {
         boolean active = !session.isEmpty();
         viewer = "";
         lastSequence = 0;
@@ -336,9 +375,11 @@ final class TakeControl {
         FileTransferStore.shared().clear();
         SharedPreferences sp = prefs(ctx);
         SharedPreferences.Editor edit = sp.edit().putBoolean(BLOCKED, active);
-        if (active && !blocked(ctx)) edit.putLong(PRIVATE_SINCE, System.currentTimeMillis());
-        if (!active && blocked(ctx)) recordInterval(sp, edit);
-        if (!edit.commit()) throw BridgeException.failed("storage_error", "Could not save handoff.");
+        if (active && !sp.contains(PRIVATE_SINCE)) edit.putLong(PRIVATE_SINCE, System.currentTimeMillis());
+        if (!active && !idle && sp.contains(PRIVATE_SINCE)) recordInterval(sp, edit);
+        boolean saved = edit.commit();
+        handoff = new Object();
+        if (!saved) throw BridgeException.failed("storage_error", "Could not save handoff.");
         if (active) {
             check(ctx, start);
             generation = start;

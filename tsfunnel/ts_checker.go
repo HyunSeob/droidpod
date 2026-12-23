@@ -5,16 +5,17 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"errors"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/ast"
+	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/checker"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/compiler"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/core"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/evaluator"
+	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/parser"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/scanner"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/tsoptions"
 	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/vfs"
@@ -256,11 +257,19 @@ func (f tsFiles) ReadFile(name string) (string, bool) {
 type tsHost struct {
 	compiler.CompilerHost
 	declarations map[string]*ast.SourceFile
+	scriptCtx    context.Context
 }
 
 func (h tsHost) GetSourceFile(opts ast.SourceFileParseOptions) *ast.SourceFile {
 	name := opts.FileName
-	if name == tsScriptPath || name == tsGlobalsPath {
+	if name == tsScriptPath {
+		text, ok := h.FS().ReadFile(name)
+		if !ok {
+			return nil
+		}
+		return parser.ParseScript(h.scriptCtx, opts, text)
+	}
+	if name == tsGlobalsPath {
 		return h.CompilerHost.GetSourceFile(opts)
 	}
 	if sf := h.declarations[name]; sf != nil {
@@ -273,11 +282,11 @@ func (h tsHost) GetSourceFile(opts ast.SourceFileParseOptions) *ast.SourceFile {
 	return sf
 }
 
-func (c *tsChecker) host(globals, body string) tsHost {
+func (c *tsChecker) host(ctx context.Context, globals, body string) tsHost {
 	fs := tsFiles{iovfs.From(tsgo.Libraries, true), map[string]string{
 		tsScriptPath: tsPrefix + body + tsSuffix, tsAPIPath: tsAPI, tsGlobalsPath: globals,
 	}}
-	return tsHost{compiler.NewCompilerHost("/", fs, "/libs", nil, nil, nil), c.declarations}
+	return tsHost{compiler.NewCompilerHost("/", fs, "/libs", nil, nil, nil), c.declarations, ctx}
 }
 
 var errTSEmitLimit = errors.New("Emitted JavaScript exceeds 512 KiB.")
@@ -291,6 +300,10 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 			switch {
 			case ctx.Err() != nil:
 				failure = tsCanceled(ctx)
+			case r == parser.ErrParseLimit:
+				failure = tsFailure("type_error", "Script nesting is too deep or parsing is too complex.")
+			case r == checker.ErrTypeLimit:
+				failure = tsFailure("type_error", "TypeScript type expansion is too complex.")
 			case r == evaluator.ErrLiteralLimit:
 				failure = tsFailure("type_error", "TypeScript literal expansion is too large.")
 			case r == errTSEmitLimit:
@@ -308,7 +321,7 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 	base := c.bases.Get(sig)
 	if base == nil {
 		base = compiler.NewProgram(compiler.ProgramOptions{
-			Host: c.host(globals, ""), SingleThreaded: core.TSTrue,
+			Host: c.host(context.Background(), globals, ""), SingleThreaded: core.TSTrue,
 			Config: &tsoptions.ParsedCommandLine{ParsedConfig: &tsoptions.ParsedOptions{
 				FileNames: []string{tsAPIPath, tsGlobalsPath, tsScriptPath},
 				CompilerOptions: &core.CompilerOptions{
@@ -331,7 +344,7 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 	if ctx.Err() != nil {
 		return tsCompiled{}, tsCanceled(ctx)
 	}
-	p, _, _ := base.UpdateProgram(tsScriptPath, c.host(globals, body), nil)
+	p, _, _ := base.UpdateProgram(tsScriptPath, c.host(ctx, globals, body), nil)
 	sf := p.GetSourceFile(tsScriptPath)
 	if ds := p.GetSyntacticDiagnostics(ctx, sf); len(ds) != 0 {
 		return tsCompiled{}, tsErrors(sf, ds)
@@ -380,7 +393,11 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 	if len(js) > tsMaxJSBytes {
 		return tsCompiled{}, tsFailure("type_error", errTSEmitLimit.Error())
 	}
+	// compileScript checks the emitted AST after enum inlining and lowering.
 	prog, err := compileScript(js)
+	if err == errLogicalFold || err == errBigIntFold {
+		return tsCompiled{}, tsFailure("type_error", err.Error())
+	}
 	if err != nil {
 		return tsCompiled{}, tsFailure("type_error", "The emitted script cannot run in Goja.")
 	}
@@ -415,7 +432,6 @@ func tsForbidden(sf *ast.SourceFile) *tsDiagnostic {
 		return &tsDiagnostic{1, 1, "Submit only a function body."}
 	}
 	var depth int
-	foldBits := 8 * tsMaxJSBytes
 	var bad *tsDiagnostic
 	var walk ast.Visitor
 	walk = func(n *ast.Node) bool {
@@ -425,10 +441,6 @@ func tsForbidden(sf *ast.SourceFile) *tsDiagnostic {
 		}
 		message := ""
 		switch n.Kind {
-		case ast.KindBigIntLiteral:
-			if !tsBigIntFits(n, &foldBits) {
-				message = "BigInt constant expression is too large or complex."
-			}
 		case ast.KindAsyncKeyword:
 			message = "Scripts are synchronous. Async functions are disabled."
 		case ast.KindImportKeyword, ast.KindImportDeclaration, ast.KindImportEqualsDeclaration:
@@ -462,45 +474,4 @@ func tsValueReference(n *ast.Node) bool {
 		return ast.IsIdentifier(base) && base.Text() == "globalThis"
 	}
 	return ast.IsIdentifier(n) && (ast.IsInExpressionContext(n) || ast.IsShorthandPropertyAssignment(p))
-}
-
-// Goja folds constant arithmetic during compilation, before VM execution
-// limits apply. Bound each literal's contribution to powers and shifts across
-// the expression. A non-literal exponent or shift count cannot be sized here.
-func tsBigIntFits(n *ast.Node, remaining *int) bool {
-	// Four bits per source digit also covers hexadecimal literals.
-	bits := 4 * len(n.Text())
-	for p := n.Parent; p != nil; p = p.Parent {
-		if ast.IsOuterExpression(p, ast.OEKAll) || ast.IsPrefixUnaryExpression(p) || ast.IsConditionalExpression(p) {
-			continue
-		}
-		if !ast.IsBinaryExpression(p) {
-			break
-		}
-		expr := p.AsBinaryExpression()
-		switch expr.OperatorToken.Kind {
-		case ast.KindAsteriskAsteriskToken, ast.KindLessThanLessThanToken, ast.KindGreaterThanGreaterThanToken:
-			count := ast.SkipOuterExpressions(expr.Right, ast.OEKAll)
-			if !ast.IsBigIntLiteral(count) {
-				return false
-			}
-			size, err := strconv.ParseUint(strings.TrimSuffix(count.Text(), "n"), 0, 32)
-			if err != nil || size > uint64(*remaining) {
-				return false
-			}
-			if count == n {
-				return true // The left operand pays for the result.
-			}
-			if expr.OperatorToken.Kind == ast.KindAsteriskAsteriskToken {
-				if bits > *remaining/max(1, int(size)) {
-					return false
-				}
-				bits *= max(1, int(size))
-			} else {
-				bits += int(size)
-			}
-		}
-	}
-	*remaining -= bits
-	return *remaining >= 0
 }

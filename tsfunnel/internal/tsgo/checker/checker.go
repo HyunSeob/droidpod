@@ -4,6 +4,7 @@ package checker
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"iter"
 	"maps"
@@ -623,6 +624,7 @@ type Checker struct {
 	globals                                     ast.SymbolTable
 	evaluate                                    evaluator.Evaluator
 	literalBudget                               evaluator.LiteralBudget
+	typeElements                                int
 	stringLiteralTypes                          map[string]*Type
 	numberLiteralTypes                          map[jsnum.Number]*Type
 	nanType                                     *Type
@@ -14187,8 +14189,30 @@ func (c *Checker) hasParseDiagnostics(sourceFile *ast.SourceFile) bool {
 	return len(sourceFile.Diagnostics()) > 0
 }
 
+var ErrTypeLimit = errors.New("type expansion limit exceeded")
+
+// DroidPod discards this checker after one request. Count synthesized members
+// as well as types: a mapped object can have thousands of properties of the
+// very same type. Unlike instantiationCount, these totals never reset between
+// statements. Unwind only to the single-threaded preflight recovery handler.
+func (c *Checker) checkTypeBudget() {
+	if c.TypeCount+c.SymbolCount+c.TotalInstantiationCount > 25_000 {
+		panic(ErrTypeLimit)
+	}
+}
+
+// A single union or tuple can also accumulate many references to existing
+// types. Charge the elements before constructing or flattening their lists.
+func (c *Checker) chargeTypeElements(n int) {
+	c.typeElements += n
+	if c.typeElements > 250_000 {
+		panic(ErrTypeLimit)
+	}
+}
+
 func (c *Checker) newSymbol(flags ast.SymbolFlags, name string) *ast.Symbol {
 	c.SymbolCount++
+	c.checkTypeBudget()
 	result := c.symbolArena.New()
 	result.Flags = flags | ast.SymbolFlagsTransient
 	result.Name = name
@@ -21043,6 +21067,7 @@ func (c *Checker) resolveMappedTypeMembers(t *Type) {
 	templateModifiers := getMappedTypeModifiers(t)
 	include := TypeFlagsStringOrNumberLiteralOrUnique
 	addMemberForKeyTypeWorker := func(keyType *Type, propNameType *Type) {
+		c.chargeTypeElements(1)
 		// If the current iteration type constituent is a string literal type, create a property.
 		// Otherwise, for type string create a string index signature.
 		if isTypeUsableAsPropertyName(propNameType) {
@@ -22268,6 +22293,7 @@ func (c *Checker) instantiateTypeWithAlias(t *Type, m *TypeMapper, alias *TypeAl
 		return cachedType
 	}
 	c.TotalInstantiationCount++
+	c.checkTypeBudget()
 	c.instantiationCount++
 	c.instantiationDepth++
 	result := c.instantiateTypeWorker(t, m, alias)
@@ -22902,6 +22928,7 @@ func (c *Checker) instantiateTypeAlias(alias *TypeAlias, m *TypeMapper) *TypeAli
 }
 
 func (c *Checker) instantiateTypes(types []*Type, m *TypeMapper) []*Type {
+	c.chargeTypeElements(len(types))
 	return instantiateList(c, types, m, (*Checker).instantiateType)
 }
 
@@ -25157,6 +25184,7 @@ func isUnaryTupleTypeNode(node *ast.Node) bool {
 
 func (c *Checker) newType(flags TypeFlags, objectFlags ObjectFlags, data TypeData) *Type {
 	c.TypeCount++
+	c.checkTypeBudget()
 	t := data.AsType()
 	t.flags = flags
 	t.objectFlags = objectFlags &^ (ObjectFlagsCouldContainTypeVariablesComputed | ObjectFlagsCouldContainTypeVariables | ObjectFlagsMembersResolved)
@@ -25260,6 +25288,7 @@ func (c *Checker) createTypeReference(target *Type, typeArguments []*Type) *Type
 }
 
 func (c *Checker) createTypeReferenceEx(target *Type, typeArguments []*Type, objectFlags ObjectFlags) *Type {
+	c.chargeTypeElements(len(typeArguments))
 	id := getTypeListKey(typeArguments)
 	intf := target.AsInterfaceType()
 	if t, ok := intf.instantiations[id]; ok {
@@ -25914,6 +25943,7 @@ func (c *Checker) UnionTypes() iter.Seq[*Type] {
 }
 
 func (c *Checker) addTypesToUnion(sourceTypes []*Type) ([]*Type, TypeFlags) {
+	c.chargeTypeElements(len(sourceTypes))
 	types := make([]*Type, 0, len(sourceTypes))
 	var includes TypeFlags
 	addType := func(t *Type) {
@@ -25948,6 +25978,7 @@ func (c *Checker) addTypesToUnion(sourceTypes []*Type) ([]*Type, TypeFlags) {
 		if t != lastType {
 			if t.flags&TypeFlagsUnion != 0 {
 				u := t.AsUnionType()
+				c.chargeTypeElements(len(u.types))
 				if t.alias != nil || u.origin != nil {
 					includes |= TypeFlagsUnion
 				}

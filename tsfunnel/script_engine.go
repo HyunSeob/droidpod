@@ -223,6 +223,11 @@ func compileScript(js string) (*goja.Program, error) {
 	if err != nil {
 		return nil, err
 	}
+	var budget foldBudget
+	budget.visit(reflect.ValueOf(tree.Body), 1, 1)
+	if budget.err != nil {
+		return nil, budget.err
+	}
 	return goja.CompileAST(tree, false)
 }
 

@@ -64,24 +64,44 @@ func TestTSPhoneWorkflow(t *testing.T) {
 	}
 }
 
+// Interrupt an active check deterministically. A wall-clock timer races
+// with the work budget, which can now reject the recursive type first.
+type tsDeadlineDuringCheck struct {
+	context.Context
+	cancel    context.CancelCauseFunc
+	remaining int
+}
+
+func (ctx *tsDeadlineDuringCheck) Err() error {
+	ctx.remaining--
+	if ctx.remaining == 0 {
+		ctx.cancel(context.DeadlineExceeded)
+	}
+	return ctx.Context.Err()
+}
+
 func TestTSCancel(t *testing.T) {
 	c := newTSChecker()
-	if _, err := c.check(t.Context(), tsRequest{Code: "return 1", Target: "phone"}); err != nil {
+	sig := tsSignature{target: "phone"}
+	if _, err := c.compile(t.Context(), sig, "", "return 1"); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, err := c.check(ctx, tsRequest{Target: "phone", Code: `
-type Deep<T, N extends unknown[] = []> = N["length"] extends 999 ? T : Deep<{ a: T; b: T }, [...N, 1]>;
-const x: Deep<string> = {} as any;
-return x;`})
-	elapsed := time.Since(start)
-	t.Logf("20ms timeout returned in %s", elapsed)
-	if err["error_code"] != "script_timeout" || elapsed >= 100*time.Millisecond {
-		t.Fatalf("elapsed=%s, failure=%v", elapsed, err)
+	for _, tc := range []struct {
+		polls int
+		code  string
+	}{
+		{10, "return " + strings.Repeat("a<(b=", 18) + "0" + strings.Repeat(")", 18)},
+		{100, tupleScript(2)},
+	} {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		start := time.Now()
+		_, err := c.compile(&tsDeadlineDuringCheck{ctx, cancel, tc.polls}, sig, "", tc.code)
+		cancel(nil)
+		if elapsed := time.Since(start); err["error_code"] != "script_timeout" || elapsed >= 100*time.Millisecond {
+			t.Fatalf("elapsed=%s, failure=%v", elapsed, err)
+		}
 	}
-	if _, err := c.check(t.Context(), tsRequest{Code: "return 2", Target: "phone"}); err != nil {
+	if _, err := c.compile(t.Context(), sig, "", "return 2"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -598,14 +618,15 @@ func TestTSLargeHomogeneousArgs(t *testing.T) {
 	args := map[string]any{"rows": rows, "numbers": numbers}
 	contract := tsContract{"rows": {Type: "array", Items: &tsField{Type: "object", Properties: cols}}, "numbers": {Type: "array", Items: &tsField{Type: "number"}}}
 	c := newTSChecker()
+	const code = "phone.click({text: String(args.rows[0]!.f13 + args.numbers[4999]!)})"
 	for _, schema := range []tsContract{nil, contract} {
-		req := tsRequest{Target: "phone", Code: "return args.rows[0]!.f13 + args.numbers[4999]!", Args: args, Contract: schema}
+		req := tsRequest{Target: "phone", Code: code, Args: args, Contract: schema}
 		if _, fail := c.check(t.Context(), req); fail != nil {
 			t.Fatal(fail)
 		}
 	}
 	rows[len(rows)-1] = map[string]any{"f13": "wrong"}
-	if _, err := c.check(t.Context(), tsRequest{Target: "phone", Code: "return args.rows[0]!.f13 + args.numbers[4999]!", Args: args, Contract: contract}); err["error_code"] != "type_error" {
+	if _, err := c.check(t.Context(), tsRequest{Target: "phone", Code: code, Args: args, Contract: contract}); err["error_code"] != "type_error" {
 		t.Fatal("failed to validate final row")
 	}
 }
@@ -674,7 +695,7 @@ func TestTSEmitContextAndLowering(t *testing.T) {
 	}
 	body := `return /(?<a>x)/.exec("x")?.groups?.a ?? 10n`
 	for _, interrupt := range []bool{false, true} {
-		p, _, _ := c.bases.Get(sig).UpdateProgram(tsScriptPath, c.host("", body), nil)
+		p, _, _ := c.bases.Get(sig).UpdateProgram(tsScriptPath, c.host(t.Context(), "", body), nil)
 		sf := p.GetSourceFile(tsScriptPath)
 		ctx, cancel := context.WithCancel(t.Context())
 		if ds := p.GetSemanticDiagnostics(ctx, sf); len(ds) != 0 {

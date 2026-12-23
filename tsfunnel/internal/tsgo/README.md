@@ -30,9 +30,17 @@ the Android cross-build from `tsfunnel`.
 - Preserve the scanner's handling of suppression directives inside a wrapped
   body, including `@ts-nocheck`. Keep the ES2018 target for named regexp
   captures and lowering of `?.` and `??`. Goja handles BigInt literals
-  directly, so the grammar check permits them at this target. Preflight
-  bounds powers and shifts involving BigInt literals because Goja can fold
-  them during compilation, before the runtime watchdog starts.
+  directly, so the grammar check permits them at this target. Before Goja
+  compilation, [check the emitted JS tree](../../script_compile.go) for
+  repeated logical folding and constant BigInt powers and shifts. This
+  catches inlined enum values and covers the plain JS entry point too.
+- Keep the submitted file on the parser's bounded `ParseScript` path. Charge
+  scans, speculation marks and completed nodes even when rewinding (25,000
+  steps total). Poll cancellation and cap recursive type and assignment
+  parsing at 256 levels. Use the ordinary parser for the declarations.
+- Keep the checker's cumulative limit of 25,000 types, synthesized symbols
+  and instantiations combined. Separately charge 250,000 elements across
+  mapped members, union flattening, instantiation and type argument lists.
 - Keep cancellation polls in expression and contextual checking, constant
   evaluation, instantiation, conditional types, type nodes and recursive
   comparisons. Scope the request context to both checking and emit. Only

@@ -123,6 +123,7 @@
   "take_browser_missing": "No hay pestañas disponibles. Si el control sigue en pausa, finaliza la tarea.",
   "take_browser_stale": "La página cambió. Comprueba el sitio antes de seguir escribiendo.",
   "take_browser_no_origin": "Sitio no disponible",
+  "take_browser_navigation_failed": "No se ha podido cargar la página. Revisa la pestaña actual antes de volver a intentarlo.",
   "take_browser_reload": "Recargar",
   "take_browser_tabs": "Pestañas",
   "take_browser_open": "Nueva pestaña",

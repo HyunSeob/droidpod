@@ -85,11 +85,11 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
         if (this.src.endsWith('slow')) await rtc.decoding;
       } },
     performance:rtc || performance, atob, btoa, AbortController, TextDecoder,
-    setTimeout(fn, delay) { if (delay < 10000) timers.set(fn, delay); return fn; },
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
     clearTimeout(fn) { timers.delete(fn); },
   });
   await flush();
-  const tick = async (ms = Infinity) => {
+  const tick = async (ms = 9999) => {
     for (const [fn, delay] of [...timers]) {
       if (delay <= ms) { timers.delete(fn); fn(); }
     }
@@ -97,7 +97,7 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
   };
   const claim = async () => { await el.claim.onclick(); await flush(); };
   const tap = () => { el.stage.onpointerdown(event(100, 300)); el.stage.onpointerup(event(100, 300)); };
-  return {events, el, calls, api, tick, claim, tap, document, navigator, push, close: () => controller.close(),
+  return {events, el, calls, api, timers, tick, claim, tap, document, navigator, push, close: () => controller.close(),
     blobs, revoked, draws, bytes: chunk => controller.enqueue(chunk)};
 }
 
@@ -972,4 +972,226 @@ test('browser drops superseded frames and stops queued input on stale_input', as
   assert.equal(calls.filter(c => c.op === 'input').length,1);
   assert.match(el.warning.textContent,/page changed/);
   assert.equal(el.viewer.hidden,false);
+});
+
+test('200 wheel events at 60 Hz coalesce while the first ack is delayed', async () => {
+  let ack;
+  const {claim, el, calls} = await browserViewer({input:new Promise(r => { ack = r; })});
+  await claim();
+  for (let i = 0; i < 200; i++) {
+    el.stage.onwheel({...event(100+i, 200+i, i*1000/60), deltaX:-1, deltaY:2, preventDefault(){}});
+    await flush();
+  }
+  assert.equal(calls.filter(c => c.op === 'input').length, 1);
+  ack({ok:true});
+  await flush();
+  assert.deepEqual(calls.filter(c => c.op === 'input').map(c => [c.kind,c.seq,c.dx,c.dy,c.x,c.y]), [
+    ['wheel',1,-3,6,150,600], ['wheel',2,-597,1194,747,1197],
+  ]);
+  assert.ok(!calls.some(c => c.op === 'disconnect'));
+  assert.equal(el.viewer.hidden, false);
+});
+
+const edits = calls => calls.filter(c => c.op === 'input').map(c => [c.kind, c.text ?? c.key]);
+
+test('standard Korean composition commits each syllable once even with a trailing input', async () => {
+  const {claim, el:{draft}, calls} = await browserViewer();
+  await claim();
+  for (const updates of [['ㅎ','하','한'],['ㄱ','그','글']]) {
+    draft.oncompositionstart();
+    for (const data of updates) {
+      draft.value = data;
+      draft.oncompositionupdate({data});
+      draft.oninput({data,isComposing:true});
+      await flush();
+    }
+    draft.oncompositionend({data:updates.at(-1)});
+    draft.oninput({data:updates.at(-1)});
+    await flush();
+  }
+  assert.deepEqual(edits(calls), [
+    ['compose','ㅎ'],['compose','하'],['compose','한'],['commit','한'],
+    ['compose','ㄱ'],['compose','그'],['compose','글'],['commit','글'],
+  ]);
+  assert.equal(draft.value, '');
+});
+
+test('WebKit Korean input without composition events replaces only the unfinished syllable', async () => {
+  const {claim, el:{draft}, calls} = await browserViewer();
+  await claim();
+  for (const value of ['ㅎ','하','한','한글','한글 ']) {
+    draft.value = value;
+    draft.oninput({data:value.at(-1),inputType:'insertText'});
+    assert.equal(draft.value, value.endsWith(' ') ? '' : value);
+    await flush();
+  }
+  assert.deepEqual(edits(calls), [
+    ['compose','ㅎ'],['compose','하'],['compose','한'],['commit','한'],['compose','글'],['commit','글 '],
+  ]);
+  assert.equal(edits(calls).filter(([k]) => k === 'commit').map(([,s]) => s).join(''), '한글 ');
+});
+
+test('WebKit Korean preedit ends on blur, Enter and deletion', async () => {
+  const {claim, el:{draft}, events, calls} = await browserViewer();
+  await claim();
+  for (const boundary of ['blur','enter','delete']) {
+    draft.value = '한';
+    draft.oninput({data:null});
+    if (boundary === 'blur') draft.onblur();
+    if (boundary === 'enter') events.keydown({key:'Enter',target:draft,preventDefault(){}});
+    if (boundary === 'delete') {
+      draft.value = '';
+      draft.oninput({inputType:'deleteContentBackward'});
+    }
+    assert.equal(draft.value, '');
+    await flush();
+  }
+  assert.deepEqual(edits(calls), [
+    ['compose','한'],['commit','한'],['compose','한'],['commit','한'],['key','enter'],
+    ['compose','한'],['cancel_composing',undefined],
+  ]);
+});
+
+test('confirmation and toolbar wrap the full origin including the rightmost domain at 390px', async () => {
+  const origin = 'https://accounts.google.com.signin.v3.identifier.session-check.example.net';
+  const {claim, el} = await browserViewer({status:{state:'pending',target:'browser',page:'p1',origin},
+    frame:{...webFrame,origin}});
+  el.gate.clientWidth = el.browserBar.clientWidth = 390;
+  assert.equal(el.site.textContent, origin);
+  await claim();
+  assert.equal(el.origin.textContent, origin);
+  const rules = read('assets/take.css').match(/#site,\s*#origin\s*\{([^}]+)\}/)[1];
+  assert.match(rules, /overflow-wrap:\s*anywhere/);
+  assert.match(rules, /word-break:\s*break-word/);
+  assert.match(rules, /white-space:\s*normal/);
+  assert.doesNotMatch(rules, /overflow(-x)?:|ellipsis|nowrap|line-clamp|max-height/);
+});
+
+test('history changes preserve queued edits and composition but changing tabs discards them', async () => {
+  for (const page of ['p1','p2']) {
+    let ack;
+    const {claim, el:{draft}, calls, push} = await browserViewer({input:new Promise(r => { ack = r; })});
+    await claim();
+    draft.oncompositionstart();
+    draft.oncompositionupdate({data:'ㅎ'});
+    draft.oncompositionupdate({data:'하'});
+    draft.value = '하';
+    push({...webFrame,id:2,page,document:10});
+    await flush();
+    assert.equal(draft.value, page === 'p1' ? '하' : '');
+    draft.oncompositionupdate({data:'한'});
+    draft.oncompositionend({data:'한'});
+    ack({ok:true});
+    await flush();
+    const inputs = calls.filter(c => c.op === 'input').map(c => [c.kind,c.text,c.document]);
+    assert.deepEqual(inputs, page === 'p1' ? [
+      ['compose','ㅎ',9],['compose','하',9],['compose','한',10],['commit','한',10],
+    ] : [['compose','ㅎ',9]]);
+  }
+});
+
+test('stale_input clears a WebKit draft without committing it into a new field', async () => {
+  const {claim, el:{draft}, calls} = await browserViewer({input:{error:'stale_input'}});
+  await claim();
+  draft.value = '한';
+  draft.oninput({data:'한'});
+  await flush();
+  draft.onblur();
+  assert.equal(draft.value, '');
+  assert.deepEqual(edits(calls), [['compose','한']]);
+});
+
+test('tab navigation can outlast 20s and reports load errors without dropping the viewer', async () => {
+  for (const error of ['navigation_failed','navigation_timeout']) {
+    let finish;
+    const {claim, el, calls, push, timers, tick, tap} = await browserViewer({tab:new Promise(r => { finish = r; })});
+    await claim();
+    el.address.value = 'https://slow.example.org';
+    const changing = error === 'navigation_failed' ? el.openTab.onsubmit({preventDefault(){}}) : el.reload.onclick();
+    await tick(25000);
+    assert.equal(el.viewer.hidden, false);
+    assert.equal(timers.size, 2); // Both the request and frame watchdog must still be pending.
+    finish({error});
+    await changing;
+    push({...webFrame,id:2,version:1,document:10});
+    await flush();
+    assert.equal(el.warning.hidden, false);
+    assert.match(el.warning.textContent, /page didn.t load/);
+    assert.equal(el.reload.disabled, false);
+    assert.equal(el.screen.hidden, false);
+    tap();
+    await flush();
+    assert.equal(el.warning.hidden, true);
+    assert.equal(calls.filter(c => c.op === 'input').length, 2);
+    assert.ok(!calls.some(c => c.op === 'disconnect'));
+  }
+});
+
+test('resize, viewport movement and zoom cancel a held browser press exactly once', async () => {
+  const view = {};
+  const viewport = {scale:1, addEventListener(k,fn) { view[k] = fn; }};
+  const {claim, el, events, calls} = await browserViewer({viewport});
+  await claim();
+  const wheelZoom = () => el.stage.onwheel({ctrlKey:true, deltaY:-20, preventDefault(){}});
+  for (const pointerType of ['mouse','touch']) {
+    for (const change of [events.resize,view.resize,view.scroll,el.zoom.onclick,wheelZoom]) {
+      const e = {...event(100,300),pointerType};
+      const start = calls.length;
+      el.stage.onpointerdown(e);
+      el.stage.onpointermove({...e,clientX:150});
+      change();
+      el.stage.onpointerup(e);
+      el.stage.onlostpointercapture(e);
+      await flush();
+      assert.deepEqual(calls.slice(start).map(c => [c.kind,c.phase,c.x]), [
+        [pointerType,'down',150],[pointerType,'move',300],[pointerType,'cancel',300],
+      ]);
+    }
+  }
+});
+
+test('transient owner status failure leaves reconnect available and refreshes consent first', async () => {
+  const {api,claim,el,calls} = await browserViewer({status:{state:'disconnected',target:'browser',retry:true}});
+  assert.equal(el.claim.hidden,false);
+  assert.equal(el.recover.hidden,false);
+  assert.match(el.notice.textContent,/reach the phone/);
+  api.status = {state:'disconnected',target:'browser',page:'p1',origin:webFrame.origin};
+  await claim();
+  assert.deepEqual(calls.map(c => c.op),['status','status']);
+  assert.equal(el.site.textContent,webFrame.origin);
+  await claim();
+  assert.equal(calls.find(c => c.op === 'claim').origin, webFrame.origin);
+  assert.equal(el.viewer.hidden,false);
+});
+
+test('a retained tab selected on begin needs explicit origin confirmation before streaming', async () => {
+  const {api,claim,el,calls} = await browserViewer({status:{state:'pending',target:'browser',page:'p1'},
+    claim:{error:'confirm_origin'}});
+  api.status = {state:'disconnected',target:'browser',page:'p1',origin:webFrame.origin};
+  await claim();
+  assert.deepEqual(calls.map(c => c.op),['status','claim','status']);
+  assert.equal(el.site.textContent,webFrame.origin);
+  assert.equal(el.viewer.hidden,true);
+  api.claim = {target:'browser',session:'second'};
+  await claim();
+  assert.equal(calls.at(-2).origin,webFrame.origin);
+  assert.equal(calls.at(-1).op,'stream');
+});
+
+test('a document change keeps queued wheels separate and a held pointer bound to its original frame', async () => {
+  let ack;
+  const {claim, el, calls, push, events} = await browserViewer({input:new Promise(r => { ack = r; })});
+  await claim();
+  const wheel = () => el.stage.onwheel({...event(100,300),deltaX:1,deltaY:2,preventDefault(){}});
+  el.stage.onpointerdown({...event(100,300),pointerType:'touch'});
+  wheel();
+  push({...webFrame,id:2,document:10});
+  await flush();
+  wheel();
+  events.resize();
+  ack({ok:true});
+  await flush();
+  assert.deepEqual(calls.filter(c => c.op === 'input').map(c => [c.phase || c.kind,c.document]), [
+    ['down',9],['wheel',9],['wheel',10],['cancel',9],
+  ]);
 });

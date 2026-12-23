@@ -401,6 +401,8 @@ Use `scripts` with `action:"list"` to find names and `action:"get"` with `name` 
 
 Each field has a `type` of `string`, `number`, `boolean`, `null`, `array` or `object`. Set `optional:true` for an optional field, use `items` for the array element definition and `properties` for nested object fields. An omitted schema means an empty argument object. Call `run` with `{"name":"find_label","args":{"label":"Search"}}`. A named run uses the approved target. Delete through `scripts` with `action:"delete"` and `name`.
 
+Saved names are shared across targets. If some scripts are outside your read grants, saving an unlisted name returns `insufficient_scope` whether the name is taken or free. You can still update a listed script with control of both its current and proposed targets.
+
 Under `off` only list and get are available for scripts. Under `saved_only` use an enabled, approved saved script or request review. The default `run_approve_save` allows inline runs and requires approval for saving or deleting. `full` permits direct changes under the target grants. If the result supplies `approval_url`, share it with the owner. After approval repeat the same request with `approval_id`. The client, original source, arguments, script name, API version, target and task must match.
 
 Existing 0.x JavaScript remains readable. A named run stops with `legacy_script` until the agent rewrites the body with namespaced operations and explicitly saves the TypeScript version. No implicit conversion or execution occurs.

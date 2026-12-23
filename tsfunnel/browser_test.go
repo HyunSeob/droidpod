@@ -598,3 +598,244 @@ func TestBrowserActivityCodes(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserWebHostsAndPhoneAppLinks(t *testing.T) {
+	a, b := newScriptApp(t, nil)
+	a.publicBase = "https://phone.example.com"
+	for _, url := range []string{"https://my_site.example.org", "https://r3---sn-abc.googlevideo.com", "https://한글.example.org"} {
+		for _, managed := range []bool{false, true} {
+			if err := a.checkDestination(url, managed); err != nil {
+				t.Errorf("rejected %s: %v", url, err)
+			}
+		}
+	}
+	for _, url := range []string{"kakaotalk://open_page/1", "sample.app://command+detail/2", "app://section.123/view"} {
+		if _, err := a.callPhoneRPC(t.Context(), "open_url", map[string]any{"url": url}); err != nil {
+			t.Error(url, err)
+		}
+		if pe := a.checkDestination(url, true); pe == nil || pe.Code != "blocked_scheme" {
+			t.Error(url, pe)
+		}
+	}
+	for _, url := range []string{"kakaotalk://PHONE.example.com:443/take", "sample.app://user@ph\u00adone。example.com./take", "app://%70hone.example.com/approve", "app://phone.example.com:99999/take"} {
+		if pe := a.checkDestination(url, false); pe == nil || pe.Code != "protected_ui" {
+			t.Error(url, pe)
+		}
+	}
+	for _, url := range []string{"app://localhost", "app://127.1/action", "app://[64:ff9b::7f00:1]/"} {
+		if pe := a.checkDestination(url, false); pe == nil || pe.Code != "blocked_address" {
+			t.Error(url, pe)
+		}
+	}
+	if b.count("open_url") != 3 {
+		t.Fatal(b.list())
+	}
+}
+
+func TestBrowserEmbeddedLocalAddresses(t *testing.T) {
+	a, b := webApp(t)
+	for _, host := range []string{
+		"[::127.0.0.1]", "[::7f00:1]", "[64:ff9b::7f00:1]", "[64:ff9b::127.0.0.1]", "[64:ff9b::a9fe:1]",
+		"[::ffff:0.0.0.1]", "[::]", "[::1]", "0.0.0.1", "0.255.255.255", "0x00ffffff", "ip6-localhost", "LOCALHOST.localdomain.",
+	} {
+		for _, action := range []string{"open_url", "browser_open", "browser_goto", "browser_owner_tab"} {
+			_, err := a.callPhoneRPC(t.Context(), action, map[string]any{"url": "https://" + host + "/path"})
+			if pe, ok := err.(*phoneError); !ok || pe.Code != "blocked_address" {
+				t.Error(action, host, err)
+			}
+		}
+	}
+	if len(b.list()) != 0 {
+		t.Fatal(b.list())
+	}
+	for _, host := range []string{"[64:ff9b::c000:201]", "[2001:db8::7f00:1]", "1.0.0.1", "192.168.0.1"} {
+		if pe := a.checkDestination("https://"+host, true); pe != nil {
+			t.Error(host, pe)
+		}
+	}
+}
+
+func TestBrowserMutationWithoutReceipt(t *testing.T) {
+	for _, tc := range []struct{ action, src, code, want string }{
+		{"open", `browser.open("https://example.org")`, "navigation_timeout", outcomeUnknown},
+		{"goto", `browser.page("p1").goto("https://example.org")`, "navigation_failed", outcomeUnknown},
+		{"reload", `browser.page("p1").reload()`, "deadline_exceeded", outcomeUnknown},
+		{"back", `browser.page("p1").back()`, "internal_error", outcomeUnknown},
+		{"click", `browser.page("p1").click("@1")`, "browser_failed", outcomeUnknown},
+		{"reload", `browser.page("p1").reload()`, "unrecognized", outcomeUnknown},
+		{"open", `browser.open("https://example.org")`, "invalid_url", outcomeNotSent},
+		{"goto", `browser.page("p1").goto("https://example.org")`, "blocked_address", outcomeNotSent},
+		{"back", `browser.page("p1").back()`, "no_history", outcomeNotSent},
+		{"click", `browser.page("p1").click("@1")`, "stale_ref", outcomeNotSent},
+		{"reload", `browser.page("p1").reload()`, "owner_control", outcomeNotSent},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			a, b, f := browserApp(t)
+			var task string
+			if tc.action != "open" {
+				task = startWeb(t, a, webCaller)
+			}
+			f.fail[tc.action] = tc.code
+			src, count := tc.src, float64(0)
+			if tc.want == outcomeUnknown {
+				src, count = "try { "+src+" } catch {} browser.tabs()", 1
+			}
+			out := checkedRun(t, a, webCaller, "browser", task, src)
+			if out["error_code"] != tc.code || out["outcome"] != tc.want || out["mutating_calls"] != count || b.count("browser_"+tc.action) != 1 {
+				t.Fatal(out, b.list())
+			}
+		})
+	}
+}
+
+func TestOwnerTabsConfirmSelectedOrigin(t *testing.T) {
+	for _, source := range []string{"invite", "tab", "begin"} {
+		t.Run(source, func(t *testing.T) {
+			a, b, f := browserApp(t)
+			f.state, f.profile = "owner_tabs", webCaller.ClientID
+			f.tabs = []browserTab{{Label: "p2", OpenedBy: "owner"}, {Label: "p3", OpenedBy: "owner"}}
+			f.hook = func(req bridgeRequest) any {
+				switch req.Action {
+				case "browser_owner_status":
+					if source == "begin" && f.state == "owner_disconnected" {
+						return map[string]any{"ok": true, "state": f.state, "available": true, "client_id": f.profile, "tabs": f.tabs}
+					}
+					if source == "tab" && f.state == "owner_tabs" {
+						return map[string]any{"ok": true, "state": f.state, "available": true, "client_id": f.profile,
+							"tabs": []map[string]string{{"label": "p2", "openedBy": "owner", "origin": testOrigin}, {"label": "p3", "openedBy": "owner", "origin": "https://different.example.org"}}}
+					}
+				case "browser_owner_invite":
+					if source == "begin" {
+						return map[string]string{"error_code": "task_not_found"}
+					}
+					if req.Params["page"] != "p2" {
+						t.Error(req.Params)
+					}
+				case "browser_owner_begin":
+					if req.Params["page"] != "p2" {
+						t.Error(req.Params)
+					}
+					f.page = "p2"
+				}
+				return nil
+			}
+			key := takeDo(t, a, "browser", takeMessage{}, "").(map[string]string)["request"]
+			if b.count("browser_owner_begin") != 0 || a.take.blocked() {
+				t.Fatal("took control before consent")
+			}
+			if source == "begin" {
+				takeDo(t, a, "claim", takeMessage{Request: key, Target: "browser"}, "confirm_origin")
+				if a.take.viewer != "" || !a.take.blocked() || b.count("browser_owner_disconnect") != 1 {
+					t.Fatal(b.list())
+				}
+			}
+			view := browserClaim(t, a, key)
+			if view.Page != "p2" || view.Session == "" || b.count("browser_owner_frame") != 0 || a.take.client.ClientID != "" {
+				t.Fatal(view, b.list())
+			}
+			takeDo(t, a, "end", view, "")
+		})
+	}
+}
+
+func TestBrowserDisconnectedStatusOnlyLosesMissingTask(t *testing.T) {
+	a, _, f := browserApp(t)
+	key := browserLink(t, a, startWeb(t, a, webCaller))
+	view := browserClaim(t, a, key)
+	takeDo(t, a, "disconnect", view, "")
+	for _, code := range []string{"bridge_timeout", "internal_error", "browser_failed", "task_not_found", ""} {
+		f.fail["owner_status"] = code
+		info := takeDo(t, a, "status", takeMessage{Request: key}, "").(map[string]any)
+		if info["state"] != "disconnected" || info["lost"] != (code == "task_not_found") || (info["retry"] == true) != (code != "" && code != "task_not_found") {
+			t.Fatal(code, info)
+		}
+	}
+	view = browserClaim(t, a, key)
+	takeDo(t, a, "disconnect", view, "")
+	f.state = "idle"
+	if info := takeDo(t, a, "status", takeMessage{Request: key}, "").(map[string]any); info["lost"] != true {
+		t.Fatal(info)
+	}
+}
+
+type checkTabDeadline struct{ t *testing.T }
+
+func (c checkTabDeadline) RoundTrip(r *http.Request) (*http.Response, error) {
+	deadline, ok := r.Context().Deadline()
+	if !ok || time.Until(deadline) < 24*time.Second {
+		c.t.Errorf("short tab RPC deadline %v", deadline)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func TestBrowserTabNavigationFailureKeepsViewer(t *testing.T) {
+	a, b, f := browserApp(t)
+	view := browserClaim(t, a, browserLink(t, a, startWeb(t, a, webCaller)))
+	a.longHTTPClient.Transport = checkTabDeadline{t}
+	a.httpClient.Timeout = time.Nanosecond // Ensure tab navigation uses the longer transport.
+	f.hook = func(req bridgeRequest) any {
+		if req.Action != "browser_owner_tab" {
+			return nil
+		}
+		if req.DeadlineMs != 15000 {
+			t.Errorf("Android budget changed to %d", req.DeadlineMs)
+		}
+		if req.Params["op"] == "reload" {
+			return map[string]string{"error_code": "navigation_timeout", "outcome": "unknown"}
+		}
+		return map[string]string{"error_code": "navigation_failed"}
+	}
+	for i, op := range []string{"reload", "open", "goto"} {
+		m := takeMessage{Session: view.Session, Op: op, Page: "p1", URL: testOrigin}
+		code := "navigation_failed"
+		if op == "reload" {
+			code = "navigation_timeout"
+		}
+		takeDo(t, a, "tab", m, code)
+		if a.take.version != uint64(i+1) || a.take.viewer != view.Session || !a.take.blocked() {
+			t.Fatal("lost viewer or stale version")
+		}
+	}
+	a.httpClient.Timeout = phoneRPCTimeout
+	if frame := takeDo(t, a, "frame", view, "").(*takeFrame); frame.Version != 3 || frame.Page != "p1" || b.count("browser_owner_tab") != 3 {
+		t.Fatal(frame, b.list())
+	}
+	takeDo(t, a, "end", view, "")
+}
+
+func TestSaveCannotProbeHiddenScriptNames(t *testing.T) {
+	for _, policy := range []string{scriptPolicyFull, scriptPolicyRunApproveSave} {
+		a, _ := webApp(t)
+		if _, err := a.setScriptPolicy(policy, false); err != nil {
+			t.Fatal(err)
+		}
+		private, err := a.scripts.put("private", "old", "return 1", "old", true, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = a.scripts.saveIfHash("visible", "", "return 2", "owner", true, true, false, "", scriptDefinition{scriptAPIVersion, "browser", tsContract{}}); err != nil {
+			t.Fatal(err)
+		}
+		save := func(c rpcCaller, target, name string) map[string]any {
+			out, _ := callScriptTool(t, a, c, "scripts", map[string]any{"action": "save", "target": target, "name": name, "code": "return 3"})
+			return out
+		}
+		for _, tc := range []struct {
+			caller         rpcCaller
+			target, hidden string
+		}{{webCaller, "browser", "private"}, {fullCaller, "phone", "visible"}} {
+			hidden, free := save(tc.caller, tc.target, tc.hidden), save(tc.caller, tc.target, "free")
+			if hidden["error_code"] != "insufficient_scope" || testJSONV1(hidden) != testJSONV1(free) {
+				t.Fatal(hidden, free)
+			}
+		}
+		if s, _ := a.scripts.get("private"); s.version() != private.version() || a.scripts.count() != 2 {
+			t.Fatal("changed hidden scripts")
+		}
+		for _, out := range []map[string]any{save(webCaller, "browser", "visible"), save(bothCaller, "browser", "fresh")} {
+			if policy == scriptPolicyFull && out["saved"] != true || policy != scriptPolicyFull && out["approval_id"] == nil {
+				t.Fatal(out)
+			}
+		}
+	}
+}

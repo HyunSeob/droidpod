@@ -440,10 +440,19 @@ func (a *App) toolScripts(ctx context.Context, id any, args map[string]any, c rp
 		}
 		return scriptToolResult(id, map[string]any{"scripts": visible, "policy": pol.Policy, "effective_policy": pol.EffectivePolicy})
 	}
-	if action == "save" && !g.permits(optString(args, "target"), true) {
-		return denied(id)
+	var prev *SavedScript
+	if action == "save" {
+		if !g.permits(optString(args, "target"), true) {
+			return denied(id)
+		}
+		var allowed bool
+		if prev, allowed = a.scripts.saveCandidate(name, g); !allowed {
+			return denied(id)
+		}
+	} else {
+		prev, _ = a.scripts.get(name)
 	}
-	prev, exists := a.scripts.get(name)
+	exists := prev != nil
 	if exists {
 		if !g.permits(prev.target(), false) {
 			return refused(id, "script_not_found", "No saved script with that name.")

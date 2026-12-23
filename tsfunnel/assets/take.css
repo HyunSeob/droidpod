@@ -213,14 +213,15 @@ dialog::backdrop { background: #080a0dba }
 }
 #site, #origin {
   display: block; color: white; font: 600 14px/1.5 ui-monospace, monospace;
-  white-space: nowrap; overflow-x: auto; unicode-bidi: isolate;
+  max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+  word-break: break-word; unicode-bidi: isolate;
 }
 #site { margin-top: 14px }
 #chooseBrowser, #recover, #decline { margin-top: 10px }
 #browserBar { padding: 6px 10px; background: #1c2026; border-bottom: 1px solid #353d47 }
 #browserBar > div, #openTab { display: flex; align-items: center; gap: 6px; margin: 3px 0 }
 #origin { flex: 1; min-width: 0 }
-#connection { color: #85e89d; font-size: 12px; text-align: end }
+#connection { max-width: 30%; color: #85e89d; font-size: 12px; text-align: end }
 #browserBar button, #tabs, #address {
   min-height: 38px; width: auto; color: inherit; border: 1px solid #353d47;
   border-radius: 8px; font: inherit; font-weight: 600; font-size: 14px; padding: 6px 10px;

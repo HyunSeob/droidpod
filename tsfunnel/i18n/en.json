@@ -123,6 +123,7 @@
   "take_browser_missing": "No live browser tab is available. If control is still paused, end the task.",
   "take_browser_stale": "The page changed. Check the site before entering anything else.",
   "take_browser_no_origin": "Site unavailable",
+  "take_browser_navigation_failed": "The page didn’t load. Check the current tab before trying again.",
   "take_browser_reload": "Reload",
   "take_browser_tabs": "Browser tabs",
   "take_browser_open": "New tab",

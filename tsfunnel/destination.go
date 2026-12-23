@@ -55,13 +55,22 @@ func browserIP(host string) (netip.Addr, bool) {
 	return netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)}), true
 }
 
+// Use UTS-46 lookup mapping without the DNS-only bans on underscores
+// and hyphens in positions 3 and 4. Still reject URL delimiters after mapping.
+var webHostIDNA = idna.New(idna.MapForLookup(), idna.StrictDomainName(false), idna.CheckHyphens(false), idna.BidiRule())
+
 func normalizedHost(host string) (string, bool) {
 	if strings.Contains(host, ":") {
 		ip, e := netip.ParseAddr(host)
 		return ip.Unmap().String(), e == nil && ip.Zone() == ""
 	}
-	host, err := idna.Lookup.ToASCII(host)
+	host, err := webHostIDNA.ToASCII(host)
 	host = strings.TrimRight(strings.ToLower(host), ".")
+	for _, c := range host {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return "", false
+		}
+	}
 	return host, err == nil && host != "" && !strings.Contains(host, "..") && !strings.HasPrefix(host, ".")
 }
 
@@ -107,8 +116,30 @@ func destinationHost(raw string) (string, bool) {
 
 func (a *App) isSelfHostURL(raw string) bool {
 	host, ok := destinationHost(raw)
+	if !ok {
+		// App links can use authorities (e.g. ports) that HTTP rejects.
+		host, ok = normalizedHost(hostOnly(raw))
+	}
 	self, valid := normalizedHost(hostOnly(a.publicBase))
 	return ok && valid && host == self
+}
+
+var (
+	compatibleIPv4 = netip.MustParsePrefix("::/96")
+	nat64IPv4      = netip.MustParsePrefix("64:ff9b::/96")
+)
+
+func blockedDestination(host string, ip netip.Addr) bool {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "ip6-localhost" || host == "localhost.localdomain" {
+		return true
+	}
+	// Unmap already handled IPv4-mapped IPv6. Check the embedded
+	// destination of IPv4-compatible and well-known NAT64 literals too.
+	if compatibleIPv4.Contains(ip) || nat64IPv4.Contains(ip) {
+		b := ip.As16()
+		ip = netip.AddrFrom4([4]byte(b[12:]))
+	}
+	return ip.Is4() && ip.As4()[0] == 0 || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
 }
 
 func (a *App) checkDestination(raw string, managed bool) *phoneError {
@@ -117,19 +148,28 @@ func (a *App) checkDestination(raw string, managed bool) *phoneError {
 	}
 	lower := strings.ToLower(strings.TrimSpace(raw))
 	web := strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://")
+	appLink := false
 	if !web {
 		if managed {
 			return &phoneError{outcomeNotSent, "blocked_scheme", "Use an HTTP or HTTPS URL."}
 		}
-		// Android handles explicitly enabled app links.
-		if u, e := url.Parse(raw); e == nil && u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https" && !strings.Contains(u.Scheme, ".") && u.Host == "" && u.Scheme != "localhost" {
-			return nil
+		// App-link authorities can be commands, not DNS names. Keep the
+		// own-host check above and leave app-specific syntax to Android.
+		if u, e := url.Parse(raw); e == nil && u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https" &&
+			(u.Host != "" || !strings.Contains(u.Scheme, ".") && u.Scheme != "localhost") {
+			if u.Host == "" {
+				return nil
+			}
+			appLink = true
 		}
 	}
 	host, ok := destinationHost(raw)
+	if !ok && appLink {
+		host, _ = normalizedHost(hostOnly(raw))
+	}
 	ip, valid := browserIP(host)
 	invalid := &phoneError{outcomeNotSent, "invalid_url", "Check the URL and host."}
-	if !ok || !valid || strings.ContainsAny(raw, "\\\t\n\r") {
+	if !appLink && (!ok || !valid) || strings.ContainsAny(raw, "\\\t\n\r") {
 		return invalid
 	}
 	if managed {
@@ -141,7 +181,7 @@ func (a *App) checkDestination(raw string, managed bool) *phoneError {
 			return invalid
 		}
 	}
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+	if blockedDestination(host, ip) {
 		return &phoneError{outcomeNotSent, "blocked_address", "Local destinations are unavailable."}
 	}
 	return nil

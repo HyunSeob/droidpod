@@ -1249,6 +1249,23 @@ func (s *scriptRun) preflight(name string, mutating bool) bool {
 	return true
 }
 
+// Only the refusals in contract/browser.md establish that no mutation
+// occurred. A load failure (including a new, unrecognized failure) can
+// follow a successful dispatch even when the bridge omitted the outcome.
+func browserRefusal(code string) bool {
+	switch code {
+	case "invalid_args", "invalid_url", "blocked_scheme", "blocked_address", "protected_ui",
+		"paused", "browser_unavailable", "browser_not_authorized", "profile_locked", "profile_in_use",
+		"busy", "tab_limit", "task_not_found", "task_lost", "page_not_found", "owner_tab",
+		"stale_ref", "ambiguous_selector", "no_match", "snapshot_required", "page_crashed",
+		"page_closed", "waiting_for_owner", "owner_control", "stale_input", "no_agent",
+		"node_disabled", "not_editable", "not_visible", "obscured", "sensitive_field",
+		"no_history", "unsupported", "update_running":
+		return true
+	}
+	return false
+}
+
 // call runs one phone action for the script. It returns nil after it has
 // stopped the script; a non-fatal failure is thrown as a JS error.
 func (s *scriptRun) call(name, action string, mutating bool, params map[string]any) map[string]any {
@@ -1345,28 +1362,26 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 	outcome, _ := m["outcome"].(string)
 	if strings.HasPrefix(action, "browser_") {
 		if m["owner_control"] == true || m["error_code"] == "owner_control" {
-			s.stop("owner_control", "The owner has control.", name)
-			return nil
+			m["error_code"], m["error"] = "owner_control", "The owner has control."
 		}
 		if lostTask(optString(m, "error_code")) {
 			s.opts.Task.forget()
 		}
 		if m["error_code"] == "unknown_action" {
 			m["error_code"] = "browser_unavailable"
-			outcome = outcomeNotSent
 		}
-		if mutating && outcome == "" && action != "browser_click" && action != "browser_type" && action != "browser_scroll" {
-			if m["ok"] == true {
-				outcome = outcomeSent
-			} else if m["error_code"] != nil {
+		if mutating {
+			code := optString(m, "error_code")
+			switch {
+			case outcome == outcomeUnknown || outcome == outcomeSent:
+				// Never downgrade an explicit delivery or uncertainty.
+			case code != "" && browserRefusal(code):
 				outcome = outcomeNotSent
+			case code == "" && outcome == "" && m["ok"] == true && action != "browser_click" && action != "browser_type" && action != "browser_scroll":
+				outcome = outcomeSent
+			default:
+				outcome = outcomeUnknown
 			}
-		}
-		if mutating && outcome != outcomeSent && outcome != outcomeNotSent && outcome != outcomeUnknown {
-			outcome = outcomeUnknown
-		}
-		if outcome == outcomeNotSent && optString(m, "error_code") == "" {
-			m["error_code"] = "bridge_bad_response"
 		}
 	}
 	notSent(outcome)

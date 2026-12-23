@@ -42,6 +42,7 @@ type takeDeniedKey struct{}
 type takeRequest struct {
 	browser             bool
 	task, page, profile string
+	origin              string // Owner-only confirmation metadata, never part of browserTask.
 	generation          uint64
 	client              rpcCaller
 	expiry              time.Time
@@ -50,6 +51,7 @@ type takeRequest struct {
 const (
 	takeRequestTTL = 10 * time.Minute
 	takeHeartbeat  = 15 * time.Second
+	takeTabTimeout = 25 * time.Second
 )
 
 func (t *takeControl) blocked() bool { return t.epoch.Load()&1 != 0 }
@@ -417,7 +419,11 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		answer     any
 		code       string
 	)
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	timeout := 12 * time.Second
+	if op == "tab" {
+		timeout = takeTabTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if op == "browser" {
 		a.expireInvitations()
@@ -517,12 +523,19 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				code = "disconnected"
 				return nil
 			}
-			if op == "tab" && !browser {
-				code = "invalid_args"
-				return nil
+			if op == "tab" {
+				if !browser {
+					code = "invalid_args"
+					return nil
+				}
+				// This viewer command blocks frame capture and thus heartbeats
+				// until Android returns. Bound the grace period to this RPC.
+				t.until = a.now().Add(takeTabTimeout)
 			}
 			if op == "heartbeat" {
-				t.until = a.now().Add(takeHeartbeat)
+				if until := a.now().Add(takeHeartbeat); until.After(t.until) {
+					t.until = until
+				}
 				answer = map[string]bool{"ok": true}
 				return nil
 			}
@@ -641,6 +654,11 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			}
 		}
 		if code != "" {
+			if op == "claim" && code == "confirm_origin" && data != nil {
+				// The bridge may clear the viewed page on disconnect.
+				// Only this origin survives until the next confirmation.
+				t.bound.origin = data.Origin
+			}
 			return nil
 		}
 		switch op {
@@ -648,7 +666,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			t.viewer, t.owner, t.sequence = m.Session, owner, 0
 			if browser {
 				t.disconnect = func() { a.disconnectBrowser(m.Session) }
-				t.bound.page = data.Page
+				t.bound.page, t.bound.origin = data.Page, ""
 				t.version = 0
 				t.document = 0
 			}

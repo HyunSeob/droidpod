@@ -101,6 +101,24 @@ func (a *App) inviteBrowser(ctx context.Context, id any, c rpcCaller, r *browser
 	return result
 }
 
+// An owner-only profile can have tabs but no page in view. Only use
+// metadata for the selected label, and keep origins out of agent tab lists.
+func ownerPageOrigin(st map[string]any, page string) string {
+	if optString(st, "page") == page {
+		if origin := optString(st, "origin"); origin != "" {
+			return origin
+		}
+	}
+	tabs, _ := st["tabs"].([]any)
+	for _, row := range tabs {
+		tab, _ := row.(map[string]any)
+		if optString(tab, "label") == page {
+			return optString(tab, "origin")
+		}
+	}
+	return ""
+}
+
 // An explicit click on the owner page suspends an existing task. A bare
 // status POST never suspends anything. Discover the client and the actual
 // origin on Android, never from the URL fragment or agent arguments.
@@ -155,16 +173,20 @@ func (a *App) prepareBrowser(ctx context.Context, owner string) (any, string) {
 	if !pageLabel.MatchString(page) {
 		return nil, "page_closed"
 	}
-	if state == "ready" {
+	// Ask Android to select the tab for confirmation if owner_status
+	// listed only labels. A passive status check must never do this.
+	if state == "ready" || state == "owner_tabs" && ownerPageOrigin(st, page) == "" {
 		if a.asOwner(owner, func() error { return nil }) != nil {
 			return nil, "unauthorized"
 		}
-		st, pe = a.browserCall(ctx, rpcCaller{}, "browser_owner_invite", map[string]any{"page": page})
-		if pe != nil {
-			if pe.Outcome == outcomeUnknown {
-				a.queueInviteEnd()
-				a.flushInviteEnd()
-			}
+		invite, pe := a.browserCall(ctx, rpcCaller{}, "browser_owner_invite", map[string]any{"page": page})
+		if pe == nil {
+			st = invite
+		} else if pe.Outcome == outcomeUnknown {
+			a.queueInviteEnd()
+			a.flushInviteEnd()
+			return nil, pe.Code
+		} else if state != "owner_tabs" || (pe.Code != "task_not_found" && pe.Code != "no_agent" && pe.Code != "busy") {
 			return nil, pe.Code
 		}
 	}
@@ -184,6 +206,9 @@ func (a *App) prepareBrowser(ctx context.Context, owner string) (any, string) {
 			c = rpcCaller{ClientID: profile, ClientName: name}
 		}
 		req := takeRequest{client: c, profile: profile, task: id, page: page, browser: true, generation: a.authGen.Load(), expiry: a.now().Add(takeRequestTTL)}
+		if state == "owner_tabs" {
+			req.origin = ownerPageOrigin(st, page)
+		}
 		r := browserRun{browserTask: browserTask{client: profile, id: id, started: id != "", pending: req.expiry}}
 		if !r.updateTabs(st["tabs"], true) {
 			code = "bridge_bad_response"
@@ -224,7 +249,10 @@ func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[stri
 	}
 	if pe != nil {
 		if info["state"] == "disconnected" {
-			info["lost"] = true
+			// A failed status read says nothing about the lifetime of the
+			// task. Refresh the confirmation before trying to reconnect.
+			info["lost"] = pe.Code == "task_not_found"
+			info["retry"] = pe.Code != "task_not_found"
 			return info, ""
 		}
 		return nil, pe.Code
@@ -232,10 +260,15 @@ func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[stri
 	if info["state"] == "pending" && (req.task != optString(st, "task_id") || req.profile != optString(st, "client_id")) {
 		return nil, "request_expired"
 	}
-	info["origin"] = optString(st, "origin")
-	if page := optString(st, "page"); page != "" {
-		info["page"] = page
+	page := optString(st, "page")
+	if page == "" {
+		page = req.page
 	}
+	origin := ownerPageOrigin(st, page)
+	if origin == "" && page == req.page && st["state"] != "idle" {
+		origin = req.origin
+	}
+	info["page"], info["origin"] = page, origin
 	info["lost"] = st["state"] == "idle"
 	return info, ""
 }
@@ -343,7 +376,15 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 		State   string `json:"state"`
 		Locked  *bool  `json:"locked"`
 	}
-	if json.Unmarshal(raw, &result) != nil || result.Outcome == outcomeUnknown {
+	if json.Unmarshal(raw, &result) != nil {
+		return nil, "unknown"
+	}
+	// A failed navigation may still have changed the tab. A fresh frame
+	// is authoritative. Never replay the navigation or an uncertain input.
+	if op == "tab" && (result.Code == "navigation_failed" || result.Code == "navigation_timeout") {
+		return nil, result.Code
+	}
+	if result.Outcome == outcomeUnknown {
 		return nil, "unknown"
 	}
 	if result.Code != "" {
@@ -369,9 +410,19 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 		a.disconnectBrowser(m.Session)
 		return nil, "bridge_bad_response"
 	}
-	if op == "claim" && (bound.task != "" && (bound.task != result.Task || bound.profile != result.Client) || frame.Origin != m.Origin) {
-		a.disconnectBrowser(m.Session)
-		return nil, "page_changed"
+	if op == "claim" {
+		mismatch := bound.task != "" && bound.task != result.Task || bound.profile != "" && bound.profile != result.Client ||
+			bound.page != "" && bound.page != frame.Page
+		if mismatch || frame.Origin != m.Origin {
+			a.disconnectBrowser(m.Session)
+			// Some bridges only select a retained tab on begin (there is
+			// no agent to invite). Require explicit confirmation of the
+			// newly available origin before issuing any viewer session.
+			if !mismatch && bound.task == "" && bound.page != "" && m.Origin == "" && frame.Origin != "" {
+				return &takeFrame{Origin: frame.Origin}, "confirm_origin"
+			}
+			return nil, "page_changed"
+		}
 	}
 	if op == "release" {
 		if result.State != "ready" || result.Task != bound.task || result.Client != bound.profile || result.Locked == nil || *result.Locked {

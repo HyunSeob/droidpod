@@ -6,9 +6,12 @@ let request = setupOnly ? '' : location.hash.slice(1);
 let live = null;
 let visibilityEpoch = 0;
 
+// Navigation holds the phone operation lock, so the stream can be silent
+// for the entire RPC (25 s) plus the network round trip.
+const tabTimeout = 30000;
 async function post(path, data, keepalive = false) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
+  const timeout = setTimeout(() => controller.abort(), path === 'api/tab' ? tabTimeout : 12000);
   try {
     const res = await fetch('/take/' + path, {
       method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
@@ -43,6 +46,7 @@ function gateError(err) {
     case 'request_expired': return gate('direct', labels.take_expired, true);
     case 'browser_unavailable': case 'task_not_found': case 'page_closed':
       return gate('retry', labels.take_browser_missing, true);
+    case 'confirm_origin': return status();
     case 'page_changed': return gate('retry', labels.take_browser_stale, true);
     case 'busy': return gate('retry', labels.take_busy, true);
     default: return gate('retry', labels.take_offline, true);
@@ -75,7 +79,7 @@ async function status() {
     $('client').textContent = info.client || '';
     $('claim').textContent = reconnect ? labels.take_reconnect : labels.take_claim;
     $('setup').open = setupOnly;
-    gate('ready', info.lost ? labels.take_browser_missing : reconnect ? labels.take_check : '');
+    gate('ready', info.retry ? labels.take_offline : info.lost ? labels.take_browser_missing : reconnect ? labels.take_check : '');
     if (setupOnly) {
       $('direct').hidden = false;
       $('start').hidden = true;
@@ -157,12 +161,12 @@ async function authenticate(op) {
 }
 
 function setEditor(open) {
-  if (!open && composing && live?.browser && !live.ending) finishComposition('finish_composing');
+  if (!open && live?.browser && !live.ending) flushDraft();
   $('editor').hidden = !open;
   fitEditor();
   $('keyboard').setAttribute('aria-expanded', String(open));
   if (open) $('draft').focus({preventScroll:true});
-  else { $('draft').value = ''; composing = false; }
+  else clearDraft();
 }
 
 // Invalidate queued patches and decodes on a guard error or path change.
@@ -215,6 +219,7 @@ function disconnect(v, message) {
 }
 
 async function claim() {
+  if (consent?.retry) return status();
   const epoch = visibilityEpoch;
   gate('', labels.take_connecting);
   try {
@@ -436,9 +441,9 @@ async function connectPeer(v) {
     if (v.binary) channel.binaryType = 'arraybuffer';
     const active = () => live === v && !v.ending && v.peer === p;
     const fallback = () => relay(v, p);
-    const expectFrame = () => {
+    const expectFrame = p.expectFrame = () => {
       clearTimeout(p.timer);
-      p.timer = setTimeout(fallback, 2200);
+      p.timer = setTimeout(fallback, v.changing ? tabTimeout : 2200);
     };
     const parse = (v.binary ? binaryRecords : records)(record => {
       if (!active()) return;
@@ -509,7 +514,7 @@ function peerInput(p, message) {
 
 function watchdog(v) {
   clearTimeout(v.timer);
-  v.timer = setTimeout(() => disconnect(v, v.sending ? labels.take_unknown : labels.take_offline), 10000);
+  v.timer = setTimeout(() => disconnect(v, v.sending ? labels.take_unknown : labels.take_offline), v.changing ? tabTimeout : 10000);
 }
 
 // Only a browser receiving current frames can renew the viewer. Acks
@@ -644,11 +649,12 @@ async function showFrame(v, frame, render) {
   }
   if (frame.seq < v.seq && !v.browser) return;
   if (v.browser) {
-    if (v.page !== frame.page || v.document !== frame.document) {
+    // A history update can change the document counter while the field
+    // stays focused. Android decides whether queued input is still valid.
+    if (v.page !== frame.page) {
       v.queue = [];
-      composing = false;
-      $('draft').value = '';
-      resetGestures();
+      clearDraft();
+      discardGestures();
     }
     v.painted = performance.now();
     v.page = frame.page;
@@ -693,7 +699,7 @@ async function showFrame(v, frame, render) {
   v.displayed = frame.seq;
   v.tapOnly = false;
   $('status').textContent = labels.take_live;
-  warn('');
+  warn(v.tabWarning || '');
   controls();
 }
 
@@ -757,10 +763,21 @@ function transform(scale, x, y) {
   $('zoom').textContent = +zoom.toFixed(1) + '×';
 }
 
-function resetGestures() {
+function cancelPress() {
+  if (gesture?.kind) pointer(gesture, 'cancel', gesture.event);
   pointers.clear();
   gesture = null;
+}
+
+function resetGestures() {
+  cancelPress();
   transform(1, 0, 0);
+}
+
+// Never forward a cancellation to a different page or after stale_input.
+function discardGestures() {
+  gesture = null;
+  resetGestures();
 }
 
 function pinch() {
@@ -796,13 +813,17 @@ stage.onpointerdown = e => {
   gesture = {rect, event: e, frame: live.frame, start: point(rect, e)};
   if (live.browser) {
     gesture.kind = e.pointerType === 'mouse' ? 'mouse' : 'touch';
+    gesture.document = live.document;
     pointer(gesture, 'down', e);
   }
 };
 stage.onpointermove = e => {
   if (!pointers.has(e.pointerId)) return;
   pointers.set(e.pointerId, e);
-  if (gesture?.kind) pointer(gesture, 'move', e);
+  if (gesture?.kind) {
+    gesture.event = e;
+    pointer(gesture, 'move', e);
+  }
   if (gesture?.pan) {
     transform(zoom, gesture.dx + e.clientX - gesture.pan.clientX, gesture.dy + e.clientY - gesture.pan.clientY);
   } else if (pointers.size === 2 && gesture?.pinch) {
@@ -856,7 +877,10 @@ $('chooseBrowser').onclick = async () => {
 };
 $('return').onclick = release;
 $('cancel').onclick = () => $('confirm').close();
-$('zoom').onclick = () => transform(zoom >= 3 ? 1 : Math.floor(zoom) + 1, 0, 0);
+$('zoom').onclick = () => {
+  cancelPress();
+  transform(zoom >= 3 ? 1 : Math.floor(zoom) + 1, 0, 0);
+};
 $('keyboard').onclick = () => setEditor($('editor').hidden);
 function confirmDecision(op) {
   decision = op;
@@ -888,10 +912,11 @@ async function tab(op, value) {
   if (!v?.browser || v.sending || v.ending) return;
   v.sending = 1;
   v.changing = true;
+  v.tabWarning = '';
+  warn('');
+  watchdog(v);
+  if (v.peer?.open) v.peer.expectFrame();
   v.frame = null;
-  v.queue = [];
-  composing = false;
-  setEditor(false);
   clearScreen(v);
   controls();
   $('connection').textContent = labels.take_connecting;
@@ -899,6 +924,10 @@ async function tab(op, value) {
     const result = await post('api/tab', {session:v.session, op, ...(op === 'open' ? {url:value} : {page:value || v.page})});
     if (live !== v) return;
     v.version = result.version ?? 0;
+    if (v.page !== result.page) {
+      clearDraft();
+      setEditor(false);
+    }
     v.page = result.page;
     $('origin').textContent = result.origin || labels.take_browser_no_origin;
     showTabs(v, result.tabs);
@@ -908,17 +937,23 @@ async function tab(op, value) {
     }
   } catch (err) {
     if (live !== v) return;
-    if (['no_history','tab_limit','blocked_address','protected_ui','invalid_url','blocked_scheme','page_closed','page_not_found'].includes(err.message)) {
+    const navigation = ['navigation_failed','navigation_timeout'].includes(err.message);
+    if (navigation || ['no_history','tab_limit','blocked_address','protected_ui','invalid_url','blocked_scheme','page_closed','page_not_found'].includes(err.message)) {
       v.changing = false;
       v.version++;
       if (v.next?.version === v.version) receive(v, v.next);
-      warn(labels.take_input_failed);
+      v.tabWarning = navigation ? labels.take_browser_navigation_failed : labels.take_input_failed;
+      warn(v.tabWarning);
     } else disconnect(v, labels.take_unknown);
   } finally {
     v.next = null;
     v.changing = false;
     v.sending = 0;
-    if (live === v) controls();
+    if (live === v) {
+      watchdog(v);
+      if (v.peer?.open) v.peer.expectFrame();
+      controls();
+    }
   }
 }
 $('tabs').onchange = () => tab('select', $('tabs').value);
@@ -937,13 +972,23 @@ $('openTab').onsubmit = e => {
 };
 
 // Ordered input without replay. A queued gesture stays tied to its
-// original document. Coalesce only adjacent moves or unfinished text.
+// original document. Never coalesce across a key, gesture or navigation.
 function webInput(kind, data = {}) {
   const v = live;
   if (!v?.browser || !v.frame || document.hidden || v.ending || v.changing) return;
   const message = {page:v.page, document:v.document, kind, ...data};
   const last = v.queue.at(-1);
-  if (last?.kind === kind && (kind === 'compose' || data.phase === 'move' && last.phase === 'move')) v.queue.pop();
+  if (v.tabWarning) { v.tabWarning = ''; warn(''); }
+  if (last?.kind === kind && last.page === message.page && last.document === message.document) {
+    if (kind === 'wheel') {
+      last.dx += message.dx;
+      last.dy += message.dy;
+      last.x = message.x;
+      last.y = message.y;
+      return;
+    }
+    if (kind === 'compose' || data.phase === 'move' && last.phase === 'move') v.queue.pop();
+  }
   if (v.queue.length >= 128) return disconnect(v, labels.take_unknown);
   v.queue.push(message);
   if (!v.sending) drainInputs(v);
@@ -962,9 +1007,9 @@ async function drainInputs(v) {
     if (live !== v) return;
     v.queue = [];
     if (err.message === 'stale_input') {
-      composing = false;
+      clearDraft();
       setEditor(false);
-      resetGestures();
+      discardGestures();
       warn(labels.take_browser_stale);
     } else disconnect(v, labels.take_unknown);
   } finally {
@@ -974,12 +1019,15 @@ async function drainInputs(v) {
 }
 
 function pointer(g, phase, e) {
-  webInput(g.kind, {phase, ...point(g.rect,e)});
+  webInput(g.kind, {phase, document:g.document, ...point(g.rect,e)});
 }
 stage.onwheel = e => {
   if (!live?.browser || !live.frame) return;
   e.preventDefault();
-  if (e.ctrlKey) return transform(zoom * Math.exp(-e.deltaY / 300), dx, dy);
+  if (e.ctrlKey) {
+    cancelPress();
+    return transform(zoom * Math.exp(-e.deltaY / 300), dx, dy);
+  }
   const rect = $('screen').getBoundingClientRect();
   const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? live.height : live.height / rect.height;
   webInput('wheel', {...point(rect,e), dx:e.deltaX * scale, dy:e.deltaY * scale});
@@ -987,38 +1035,66 @@ stage.onwheel = e => {
 
 // The phone keeps a local replacement draft. Browser IMEs instead send
 // each preedit string to Chromium, then replace it with one final commit.
-let composing = false, justCommitted = null;
-function finishComposition(kind, text) {
+let composing = false, justCommitted = null, hangul = '';
+function clearDraft() {
   composing = false;
-  if (!live?.browser) return;
-  $('draft').value = '';
+  justCommitted = null;
+  hangul = $('draft').value = '';
+}
+function finishComposition(kind, text) {
+  clearDraft();
   webInput(kind, text == null ? {} : {text});
 }
-$('draft').oncompositionstart = () => { composing = true; justCommitted = null; };
+function flushDraft() {
+  if (composing) finishComposition('finish_composing');
+  else if (hangul) finishComposition('commit', hangul.at(-1));
+}
+$('draft').oncompositionstart = () => {
+  if (hangul) flushDraft();
+  composing = true;
+  justCommitted = null;
+};
 $('draft').oncompositionupdate = e => { if (composing) webInput('compose', {text:e.data}); };
 $('draft').oncompositionend = e => {
   if (!live?.browser) { composing = false; return; }
   if (!composing) return;
   if (e.data) {
-    justCommitted = e.data;
     finishComposition('commit', e.data);
+    justCommitted = e.data;
     setTimeout(() => { justCommitted = null; }, 0);
   } else finishComposition('cancel_composing');
 };
-$('draft').onblur = () => {
-  if (live?.browser && composing) finishComposition('finish_composing');
-};
+$('draft').onblur = () => { if (live?.browser) flushDraft(); };
+
+// WebKit can replace a Korean syllable via input alone. Leave the native
+// draft intact while it is evolving. Everything before its last syllable
+// has already been committed remotely and must not be sent a second time.
+function updateHangul(text) {
+  const committed = hangul.slice(0, -1);
+  const pending = text.startsWith(committed) ? text.slice(committed.length) : text;
+  if (!pending) return finishComposition('cancel_composing');
+  if (!/\p{Script=Hangul}$/u.test(pending)) return finishComposition('commit', pending);
+  if (pending.length > 1) webInput('commit', {text:pending.slice(0, -1)});
+  if (text !== hangul) webInput('compose', {text:pending.at(-1)});
+  hangul = text;
+}
 $('draft').oninput = e => {
-  if (!live?.browser || composing || e.isComposing) return;
-  const text = e.data || $('draft').value;
-  $('draft').value = '';
-  if (text && text !== justCommitted) webInput('commit', {text});
+  if (!live?.browser || composing) return;
+  const text = $('draft').value || e.data || '';
+  if (justCommitted && text === justCommitted) return clearDraft();
   justCommitted = null;
+  if (hangul || (e.inputType !== 'insertFromPaste' && /\p{Script=Hangul}$/u.test(text))) {
+    return updateHangul(text);
+  }
+  if (e.isComposing) return;
+  $('draft').value = '';
+  if (text) webInput('commit', {text});
 };
 $('draft').onbeforeinput = e => {
   if (!live?.browser || composing || e.isComposing) return;
   const key = {deleteContentBackward:'backspace', deleteContentForward:'delete', insertLineBreak:'enter', insertParagraph:'enter'}[e.inputType];
-  if (key) { e.preventDefault(); webInput('key', {key}); }
+  if (hangul && key === 'backspace') return; // Let WebKit edit the preedit.
+  if (key) { e.preventDefault(); flushDraft(); webInput('key', {key}); }
 };
 window.addEventListener('keydown', e => {
   if (!live?.browser || !live.frame || composing || e.isComposing || e.keyCode === 229 ||
@@ -1027,7 +1103,8 @@ window.addEventListener('keydown', e => {
   const key = {Enter:'enter', Tab:'tab', Backspace:'backspace', Delete:'delete', Escape:'escape',
     ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down', Home:'home',
     End:'end', PageUp:'page_up', PageDown:'page_down', ' ':'space'}[e.key];
-  if (key) { e.preventDefault(); webInput('key', {key}); }
+  if (hangul && key === 'backspace' && e.target === $('draft')) return;
+  if (key) { e.preventDefault(); flushDraft(); webInput('key', {key}); }
   else if (e.target !== $('draft') && e.key.length === 1) { e.preventDefault(); webInput('commit', {text:e.key}); }
 });
 
@@ -1081,6 +1158,7 @@ function fitEditor() {
   style.top = fit ? viewport.offsetTop + 'px' : '';
 }
 function viewportChanged() {
+  cancelPress();
   if (live && !$('editor').hidden) window.requestAnimationFrame(fitEditor);
 }
 window.visualViewport?.addEventListener('resize', viewportChanged);

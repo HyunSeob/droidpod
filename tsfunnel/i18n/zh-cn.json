@@ -123,6 +123,7 @@
   "take_browser_missing": "没有可用的浏览器标签页。如果控制仍暂停，请结束任务。",
   "take_browser_stale": "页面已更改。请先确认网站再继续输入。",
   "take_browser_no_origin": "无法确认网站",
+  "take_browser_navigation_failed": "页面加载失败。请先检查当前标签页，然后再试。",
   "take_browser_reload": "刷新",
   "take_browser_tabs": "浏览器标签页",
   "take_browser_open": "新建标签页",

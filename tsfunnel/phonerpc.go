@@ -219,7 +219,9 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 	}
 	payload, _ := json.Marshal(reqBody)
 	client := a.httpClient
-	if budgetMs > phoneBudgetMs {
+	// The owner tab RPC still requests Android's 15 s budget. Let the
+	// enclosing take operation set its transport deadline (25 s).
+	if budgetMs > phoneBudgetMs || action == "browser_owner_tab" {
 		client = a.longHTTPClient
 	}
 	inFlight := a.rpcInFlight.Add(1)

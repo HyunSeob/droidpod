@@ -289,6 +289,25 @@ func (st *scriptStore) get(name string) (*SavedScript, bool) {
 	return copyScript(s), ok
 }
 
+// Saved names are global, including on the owner's approval and management
+// screens. A caller can replace a visible script with the right grants. It
+// can reserve a new name only if it can see the whole namespace. Otherwise a
+// collision would reveal a hidden name, even if both errors used one code.
+func (st *scriptStore) saveCandidate(name string, g grants) (*SavedScript, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var visible *SavedScript
+	complete := true
+	for _, s := range st.scripts {
+		if !g.permits(s.target(), false) {
+			complete = false
+		} else if s.Name == name {
+			visible = s
+		}
+	}
+	return copyScript(visible), complete || visible != nil
+}
+
 // put creates or replaces a script. A replaced script keeps its creation
 // time and run history; approved and enabled are set as given, so changed
 // code is never run on an earlier approval.

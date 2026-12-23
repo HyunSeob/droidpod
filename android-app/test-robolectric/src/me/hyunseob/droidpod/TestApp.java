@@ -93,6 +93,12 @@ final class TestApp {
             e.updateError = "";
             e.legacyScreenshotReady = false;
             e.legacyConsentPending = false;
+            e.scriptPolicy = "";
+            e.effectiveScriptPolicy = "";
+            e.tempPolicyUntil = 0L;
+            e.savedScripts = Collections.<BridgeState.SavedScript>emptyList();
+            e.activityLastAt = 0L;
+            e.activityLastClient = "";
         });
         ReflectionHelpers.setStaticField(Updater.class, "job", null);
         ReflectionHelpers.setStaticField(Updater.class, "lastTryElapsed", -1L);

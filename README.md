@@ -47,15 +47,8 @@ from selected apps to your own endpoint.
 
 ## Why DroidPod?
 
-DroidPod runs the MCP server on the phone itself. You can leave the phone on Wi-Fi
-and turn off your computer.
-
-| | Desktop agent using ADB over USB | DroidPod |
-| --- | --- | --- |
-| Where the phone connection runs | On a connected computer | Inside the Android app |
-| Setup on the phone | Enable USB debugging and authorize the computer | Grant Accessibility and notification access |
-| How the agent connects | Through the computer’s ADB tools | Over HTTPS with MCP and OAuth |
-| How to stop access | Disconnect USB or revoke debugging authorization | Tap **Pause** or **Revoke All** |
+The phone runs its own server. No USB debugging or computer needs to stay on.
+Use Public Funnel for cloud connectors or Tailnet Only for private access.
 
 ## Quick start
 
@@ -95,10 +88,10 @@ under **Settings → Network** on the phone before restarting the server.
 <details>
 <summary>Have your agent walk you through setup</summary>
 
-Paste this into a chat that can read [the agent setup guide](docs/agent-setup.md).
+Paste this into your agent:
 
 ```text
-Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through DroidPod setup one step at a time. If there is no MCP connector menu or it fails, do not stop just because that menu is missing: check whether your shell or HTTP tool (such as curl or Python) can send HTTPS requests and save tokens privately in a workspace file (never in chat or logs), and if so use OAuth Device Flow to call MCP directly. I’ll enter the pairing code only on the DroidPod consent page. Verify with phone_status. If phone_status succeeds and you support skills, offer to install the optional DroidPod skill (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md) once. Install it only with my explicit consent. If blocked, tell me which step failed and what to try next.
+Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through setup. If the connector is missing or fails, check whether your shell or HTTP tool can use OAuth Device Flow and store tokens privately. I’ll enter the pairing code only on the consent page. Verify with phone_status. Ask before installing the optional skill. If blocked, explain the failed step and what to try next.
 ```
 
 </details>
@@ -117,50 +110,24 @@ Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through Dro
 
 ## How it works
 
-```text
-Remote MCP client
-       │  HTTPS · OAuth 2.0
-       ▼
-Public Funnel or Tailnet Only
-       │
-       ▼
-Android phone
-  ├── Embedded Go server     Tailscale, TLS, OAuth and MCP
-  └── Android services       Screen reading, taps, typing and notifications
-```
-
-TLS terminates on the phone. The embedded server passes requests to Android over an
-authenticated, encrypted local connection. The agent normally reads a compact text tree
-and can request a screenshot when it needs visual context.
-
-[See the architecture and build instructions](docs/development.md)
+The [embedded server](docs/development.md#architecture) terminates HTTPS on the phone
+and talks to Android services over an encrypted local connection. Agents can read
+the screen as text or request a screenshot.
 
 ## Take Control
 
-Use [Take Control](docs/take-control.md) from a trusted browser to finish a step yourself.
-Agents and webhooks pause while you control the phone. The viewer can access protected
-apps and DroidPod settings. Closing the tab keeps agents blocked. Return control
-explicitly when you finish.
+Use [a trusted browser](docs/take-control.md) to operate the phone yourself, including
+protected apps and DroidPod settings. Agents and webhooks stay blocked until you
+explicitly return control, even if you close the tab.
 
 ## Security and privacy
 
-- **Use a dedicated phone.** An agent with control access can read messages, operate apps
-  and send replies. Keep only accounts you are willing to share with the agent on that device.
-  Text in apps and notifications can also mislead an agent.
-- **Check the consent page.** Read-only access includes screens and notifications.
-  Control access also allows actions such as tapping, typing and sending messages.
-- **Choose who can connect.** Public Funnel is the default and exposes the endpoint to the
-  internet. Tailnet Only limits connections to your tailnet. Both require OAuth for MCP access.
-- **Choose protected apps before pairing.** The guard starts with an empty list.
-  It cannot identify a banking website in a browser.
-- **Stop access from the phone.** **Pause** blocks requests across restarts.
-  **Revoke All** disconnects clients, signs out owner browsers and removes registered passkeys.
-- **Review access.** Open **Recent activity** on Home to check calls and access changes.
-  A [webhook](docs/webhook.md) sends notification content to the destination you configure.
-  Clients with control access can start [verified updates](docs/security.md#updates) by default.
-
-See [Security and privacy](docs/security.md) for guard settings, hardware pause, display
-controls and the limits of each protection.
+- Use a spare phone. Read-only clients can see screens and notifications.
+  Control also allows sending messages and starting updates. On-screen text can mislead an agent.
+- Public Funnel exposes the endpoint to the internet. Both modes require OAuth.
+  The [app guard](docs/security.md#sensitive-app-guard) cannot identify websites inside a browser.
+- **Pause** persists across restarts. **Revoke All** disconnects clients, signs out owner
+  browsers and removes passkeys. Review calls under **Recent activity** on Home.
 
 ## Documentation
 
@@ -172,16 +139,15 @@ controls and the limits of each protection.
 | Control what agents can see and do | [Security and privacy](docs/security.md) |
 | Look up tools, selectors and results | [MCP tools](docs/tools.md) |
 | Automate several steps in one call | [Scripts](docs/scripts.md) |
-| Fix a rejected call after an update | [Input migration](docs/migration.md) |
+| Fix a rejected call after an update | [Input migration](docs/tools.md#fix-rejected-calls) |
 | Forward notifications to a server | [Webhook](docs/webhook.md) |
 | Guide a user through pairing or use a connected phone | [Agent setup](docs/agent-setup.md) · [DroidPod skill](SKILL.md) |
 | Build, test or document DroidPod | [Development](docs/development.md) · [Documentation guidelines](DOCUMENTATION.md) |
 
 ## Known limitations
 
-Android controls wake, lock and screen capture. DroidPod cannot enter your PIN, pattern or
-password. Android 9 and 10 require explicit screenshot consent. See [device compatibility](docs/troubleshooting.md#device-compatibility)
-and [other limitations](docs/troubleshooting.md#known-limitations).
+DroidPod cannot enter a PIN, pattern or password. Wake and screenshot support
+[vary by device](docs/troubleshooting.md#device-compatibility).
 
 ## Contributing
 

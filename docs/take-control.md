@@ -2,43 +2,28 @@
 
 # Take Control
 
-Open an invitation from your agent or replace `/mcp` with `/take` on the phone’s HTTPS host.
-You can operate the phone from a browser while DroidPod blocks agents and notification webhooks.
-
-Closing the tab keeps agents blocked. [Return control](#return-control) explicitly when you finish.
+Use a trusted browser on a separate device. The viewer can operate DroidPod,
+see the pairing code and access apps and notifications protected from agents.
+Agents and webhooks stay blocked until you [return control](#return-control).
 
 ## Before you start
 
-Use a personal browser on a separate device. Public Funnel works from Safari
-without installing an app on the iPhone. Tailnet Only requires a route to
-the tailnet. Android 9 and 10 also need local screen capture permission.
-The phone must be unlocked. Once you take control, your signed-in browser
-can see and operate DroidPod itself, including the pairing code and security
-settings, as well as apps and notifications protected from agents. Use only
-a browser you trust. Android still hides secure windows, including the
-DroidPod window on Android 11 and 12. Take Control cannot dismiss a lock
-screen or approve screen capture permission for you.
-
-Taking and returning control leave the phone's AMOLED black screen in place.
-On Android 13 the viewer waits until someone double-taps the phone to exit
-black screen mode. On Android 14 and later the viewer can show a single
-full-screen app while this mode is active. A keyboard or dialog can interrupt
-the picture.
+- Unlock the phone. Android 9–10 also need [local capture consent](troubleshooting.md#screenshot-consent).
+  Secure windows stay hidden, including DroidPod on Android 11–12.
+- Public Funnel works in Safari. Tailnet Only requires a route into the tailnet.
+- Takeover and return leave [black screen mode](security.md#display-controls) unchanged.
+  On Android 13, double-tap the phone to uncover it. On Android 14+ the viewer
+  can show one full-screen app until a keyboard or dialog interrupts.
 
 ## Set up a passkey
 
-1. Before leaving home, approve the connection in your personal browser.
-   On the client approval form, select **Remember this browser** to sign in
-   as the owner at the same time. After Device Flow approval, choose **Set
-   up Take Control with a passkey**. You can also replace `/mcp` in the
-   phone’s HTTPS URL with `/take#setup`. If signed out, privately enter the
-   phone’s pairing code. Signing in directly on `/take` with a pairing code
-   or passkey keeps this browser signed in for up to 30 days.
-2. Choose **Save a passkey**. On a PC, choose to save on another device if
-   the browser offers it, then scan the system QR code with your iPhone.
-   A key saved only on the PC might not be available on the phone.
-   Test sign-in from Safari before leaving. Passkeys use the exact device
-   hostname. A hostname change can require a new registration.
+1. Replace `/mcp` on the phone’s HTTPS host with `/take#setup`. Alternatively,
+   select **Remember this browser** during pairing and **Set up Take Control
+   with a passkey** after Device Flow approval. Direct sign-in with the pairing
+   code or passkey lasts up to 30 days.
+2. Choose **Save a passkey** on a device you’ll have with you. From a PC,
+   choose another device if offered and scan the system QR code with your phone.
+   Test sign-in before leaving. Changing hostnames can require a new passkey.
 
 ## Take over the phone
 
@@ -49,14 +34,10 @@ Tap or swipe on the viewer. Use the keyboard button to replace the focused field
 
 ## Return control
 
-The controls move beside or below the phone to fit the entire screen.
-**End** or **Return** opens a confirmation showing the device address and, for
-an agent request, the agent name. You can cancel to keep control.
-
-Hide private information, including visible notifications, before confirming
-return. Existing agents can see the current screen again after return.
-Notifications posted during control are withheld from the notification
-feed and webhook. Content left in an app may still be readable later.
+Hide private content, including visible notifications. Choose **End** or **Return**,
+check the device and requesting agent, then confirm or cancel. Agents regain
+screen access on return. Notifications posted during control stay out of the feed
+and webhook, but the app itself may still show the content.
 
 ## Reconnect or end a session
 
@@ -68,25 +49,12 @@ passkey registrations on the phone. Use the pairing code for recovery.
 
 ## Connection and latency
 
-In Public Funnel mode the browser and phone try a direct WebRTC connection
-after the first screen arrives. They use Cloudflare STUN to learn their
-public addresses. STUN sees the public IPs and ports and carries no screen
-or input data. The authenticated browser receives the phone’s connection
-addresses, which can include local addresses. **P2P** appears when direct
-frames arrive. If the network prevents a direct connection, the existing
-HTTPS stream continues. Tailnet Only uses HTTPS throughout. The viewer
-never retries a tap whose outcome is uncertain.
+**TS Direct** and **TS Relay** estimate the Tailscale route. **P2P** means
+WebRTC carries the screen and inputs. Public Funnel tries WebRTC after the first
+frame. Cloudflare STUN sees public IPs and ports only. The authenticated viewer
+may also receive local addresses. HTTPS continues if P2P fails and is always
+used in Tailnet Only mode.
 
-The viewer sends taps independently of the screen stream. On Android 11 and
-later the phone can send a JPEG of just the rectangle containing the changes.
-The accessibility capture interval limits updates to about three per second. A touch indicator
-shows where you tapped. Check the Android screen for the result before
-repeating a sensitive action, especially after a connection loss.
-
-**TS Direct** and **TS Relay** show the current Tailscale route when the phone
-can identify the active peer. This estimate refreshes every eight seconds.
-**P2P** indicates that WebRTC is carrying the screen and inputs. The time in
-milliseconds runs from sending the most recent input to processing its first
-corresponding screen update in the browser. The update may still show the
-previous image if the app is slow to react. The viewer keeps this measurement
-in memory only.
+Milliseconds measure time to the first corresponding screen update. At about
+three frames per second, the image may still be stale. Verify the result before
+repeating a tap, especially after disconnecting. The viewer never retries uncertain taps.

@@ -1,6 +1,6 @@
 # DroidPod Browser
 
-**Product brief · 2026-12-22 · Proposed for [DroidPod 1.0](droidpod-1.0.md)**
+**Product brief · 2026-12-23 · Proposed for [DroidPod 1.0](droidpod-1.0.md)**
 
 **Release decision.** The first release requires [Remote Take Control](take-control.md), a shared DroidPod feature. This brief specifies its behavior for a managed browser profile. A user away from home must be able to finish a manual step in the agent's existing tab from their personal phone. If that requires walking back to the Android device during a normal paired session, the feature is not ready to ship.
 
@@ -32,6 +32,58 @@ The successful path needs one DroidPod APK, an ordinary browser on the owner's d
 
 **Outside this release.** A full Android browser UI, multiple simultaneous agents, a profile chooser, bookmarks, history UI, extensions, uploads, downloads, arbitrary viewport sizes, raw CDP and arbitrary page JavaScript exposed to agents. Device-bound biometric, passkey, app-switch and payment prompts may require local action. Explain that limitation and offer **End task**.
 
+## The script experience
+
+Follow ego-browser's rhythm of observing a page, acting on known targets, waiting for a specific change and returning the smallest useful result. Use DroidPod's [checked TypeScript contract](droidpod-1.0.md#type-checking-before-execution) and synchronous host calls. This is an interaction model, with no dependency on a desktop browser, Node or a second automation protocol.
+
+### Task, page and element lifetimes
+
+| Object | Retained across calls | Invalidated by |
+| --- | --- | --- |
+| Browser task | The server returns an opaque `task_id` bound to the client, profile and task. A continuation supplies it explicitly. | Release, task termination or loss of the runtime. Never silently create a substitute. |
+| Page | A task-local label such as `p1` continues to identify the same tab after navigation. Reacquire its handle with `browser.page("p1")` in each run. | Closing the tab or losing the task. Never reuse a closed label in that task. |
+| Element | A short reference such as `@21` can be used in a later run on the same live snapshot. A role and name or CSS selector resolves again at use time. | A newer snapshot, relevant page change, navigation, resize or change of control. Never retarget an old reference to a different element. |
+| Script variables | Only bounded data explicitly returned to the caller survives. A new VM receives the next call's arguments. | End of the run. Live page handles, host functions and site credentials cannot be serialized. |
+
+Omitting `task_id` starts a task only when the first browser operation opens a page and the authorized profile is available. Return `busy` if another task already holds it. Verify ownership on every call. References are scoped to a particular task, page, document and observation. Allocate them uniquely within a task so a reference copied to the wrong page fails. A task ID, label or reference never grants access.
+
+### One round of work
+
+- Start with `browser.open(url, {mode: "desktop"})`. Reuse a known page with `page.goto(url)`. Use `page.snapshot()` for a compact view of visible elements, their roles, names and references. Mark truncation explicitly. Use `page.readField()` if one value is enough. Only request a screenshot when the snapshot cannot answer the question.
+- Use the observed reference for the next action and a stable selector for repeated work. Require a unique match for single-element actions. Wait for an observed or otherwise known condition with `page.wait()`. Keep the action, wait and result in one script whenever the next step is clear.
+- Return a compact task summary beside the script result when the agent may observe it. Include the task ID, page labels, opener relationships and newly opened pages. A popup never redirects later calls on the original handle. Report a blocked fourth tab explicitly. While the owner has control, suppress the entire summary.
+- On an uncertain click, check `browser.tabs()` and take a new snapshot before choosing the next step. Do not repeat the click to recover a missing receipt. Prefer a fresh observation in the current task over restarting the browser.
+
+For example, a previous snapshot showed a details button at `@21`. Its link may open a popup. The action reports immediate popups, and the next call can discover later arrivals through `browser.tabs()`.
+
+```ts
+const orders = browser.page("p1")
+const receipt = orders.click("@21")
+const popup = receipt.popups[0]
+if (popup) return browser.page(popup.label).snapshot()
+return { pages: browser.tabs(), current: orders.snapshot() }
+```
+
+A possible task summary for a popup follows. It travels alongside the script's return value. The agent can pick up `p2` without a separate discovery call.
+
+```json
+{
+  "task_id": "t7",
+  "state": "ready",
+  "tabs": [
+    {"label": "p1", "openedBy": "agent"},
+    {"label": "p2", "openedBy": "site", "opener": "p1"}
+  ],
+  "newPages": ["p2"]
+}
+```
+
+### Returning and finishing
+
+An agent requests a manual step through `request_control` with the task ID and selected page label. Only the owner can explicitly return the task. After return, `status` identifies the surviving page the owner handed back. Require a new snapshot before the next agent input. If the tab was lost, report that fact. Never infer return from a message, redirect or network reconnection.
+
+Track who opened each tab. Reject agent attempts to close an owner-opened tab. If any remain at release, hand them to the authenticated owner for a decision before freeing the profile. Ordinary release closes the agent's remaining tabs and site popups. Never discard owner work to make room for another tab.
+
 ## Pairing and access away from home
 
 Use the existing [Pickle Device Flow](../docs/agent-setup.md) and [owner sign-in](../docs/setup.md#take-control). Consent forms issue an owner session only when the user selects **Remember this browser**. Direct sign-in on `/take` with a pairing code or passkey starts a session of up to 30 days. Show that duration before sign-in. Encourage setup and a test sign-in from Safari before the owner leaves the phone at home.
@@ -53,10 +105,10 @@ The server owns the state. One handoff covers every tab and popup sharing the ta
 | State | Agent access | Owner action or transition |
 | --- | --- | --- |
 | Agent active | Authorized browser operations | Agent requests help or owner requests takeover. Suspend operations on this browser task immediately. A pending invitation leaves the phone available. |
-| Waiting for owner | Browser task status only | On confirmation block agents globally, cancel and drain existing work. Require an authenticated confirmation before sending any frames. An expired or declined invitation closes the task without granting any new access. |
+| Waiting for owner | Browser task status only | On confirmation block agents globally, cancel and drain existing work. Require an authenticated confirmation before sending any frames. An expired or declined invitation ends agent work without granting any new access. |
 | Owner active | Status only | Owner sees the live tab. Explicit return closes the viewer and permits a new agent snapshot. End closes the task. |
 | Disconnected | Status only | Freeze input and discard queued frames. Reauthenticate and explicitly reconnect to the same live tab, or end the task on expiry. |
-| Ended | No access to this task | Invalidate the handoff, close its tabs and release resources. If the owner claimed control and never returned it, keep the profile blocked across restarts and new tasks. |
+| Ended | No access to this task | Invalidate the handoff and release resources. Preserve owner-opened tabs for owner disposition on agent release. If the owner claimed control and never returned it, keep the profile blocked across restarts and new tasks. |
 
 **No automatic return.** A timeout, backgrounded Safari tab, dropped socket, revoked client, expired owner session, renderer crash or server restart can never give Pickle control. Pause, client revocation and Revoke All interrupt active streams and input immediately. Revoke All also signs out owner sessions and removes registered passkeys. Resuming the server does not resurrect a handoff. If the original tab was lost, say so and require a fresh task.
 
@@ -68,7 +120,7 @@ The server owns the state. One handoff covers every tab and popup sharing the ta
 
 Use the [1.0 agent contract](droidpod-1.0.md#the-mcp-surface) and the [shared handoff rules](take-control.md#handoff-rules).
 
-- **Agent.** Use `run` with the `browser` or `both` target and the approved `browser.*` methods. Use `help` for discovery, `screenshot` for images and `status` for recovery. End the current script before calling `request_control`. Return an invitation immediately. On return, recheck authorization and fetch a fresh snapshot.
+- **Agent.** Use `run` with the `browser` or `both` target and the approved `browser` and `Page` methods. Use `help` for discovery, `screenshot` for images and `status` for recovery. End the current script before calling `request_control`. Return an invitation immediately. On return, recheck authorization and fetch a fresh snapshot.
 - **Owner.** Extend the existing `/take` viewer. Resolve the task and target on the server. Bind the request to the client, profile, task, authorization generation and expiry. GET is inert. Recheck the owner session, origin and CSRF protection on state changes. Confirm the actual site and client before opening the stream.
 - **Transport.** Reuse the authenticated HTTPS stream and existing optional direct connection where supported. Measure frame latency and bandwidth on both Funnel and Tailnet Only. Drop superseded frames and bind input to the tab, document and viewport generation. Reject stale input after navigation, resize or reconnect.
 - **Android.** Use Cefrium off-screen rendering and native pointer, wheel and IME events. Keep the browser runtime independent of the Android activity. Use the existing sealed app link for internal communication. Measure frame throughput and contention with phone calls. Never expose a debug listener, raw loopback route, Android screenshot or general input endpoint to the viewer.
@@ -81,10 +133,11 @@ Use the [1.0 agent contract](droidpod-1.0.md#the-mcp-surface) and the [shared ha
 **Ship only after the following checks pass.** Record the device, OS, network, latency, failures and recovery for each run. Use synthetic credentials for automated tests.
 
 - [ ] **Away from home.** From a real Pickle conversation on an iPhone using cellular data, open the owner page in Safari, complete a test sign-in and return the same tab. Confirm Pickle can continue without touching or waking the Android display. Repeat with a reachable Tailnet Only setup.
+- [ ] **Continuity.** Continue a task across fresh VMs, navigate, trigger immediate and delayed popups and exercise the tab limit. Verify a stale reference, closed label, wrong task or wrong client cannot operate another page. Cover owner-opened tabs and the page selected on return.
 - [ ] **Control integrity.** A chat preview, copied link, agent bearer token, second client and stale viewer cannot claim control or receive frames. Interrupt an active script and prove that no late callback, screenshot, page observer or other tab exposes the owner's test input. Verify no duplicate submission after a connection loss.
 - [ ] **Recovery.** Exercise in-app browser cookie separation, expired owner sessions, network switching, closing Safari, Pause, each revocation path, a renderer crash and process restart. Confirm the documented state and recovery action each time.
 - [ ] **Usability.** Complete Korean input, correction, scrolling, pinch zoom, clicking and a sign-in popup on a mobile screen against both viewport presets. Check the visible origin and recipient before return. Verify blocked local-only authentication has a clear exit.
 - [ ] **Persistence.** Verify an authorized client's website login on the following day, profile clearing and isolation from other clients. Choose **End task** after sign-in and verify that a new task cannot inherit the login. Test sustained screen-off work, Android idle restrictions, memory pressure and simultaneous ordinary phone use. A browser crash must leave phone MCP available.
-- [ ] **Distribution.** Validate one signed APK, release size, in-place update, all three phone ABIs (`arm64-v8a`, `armeabi-v7a`, `x86_64`) and existing Android 9 phone functionality. The lab used ARM64, Android 10+, Gradle, JDK 25 and an Android 17 renderer workaround. The standalone debug APK measured about 196 MiB. Verify each supported browser configuration separately. Where the engine cannot ship, report browser unavailability and keep phone features working. Check the [300 MiB updater limit](../android-app/src/me/hyunseob/droidpod/Updater.java), engine patch cadence, license obligations, localization and existing security tests before release.
+- [ ] **Distribution.** Validate a signed APK per ABI, release size, in-place update, all three phone ABIs (`arm64-v8a`, `armeabi-v7a`, `x86_64`) and existing Android 9 phone functionality. The lab used ARM64, Android 10+, Gradle, JDK 25 and an Android 17 renderer workaround. The standalone debug APK measured about 196 MiB. Verify each supported browser configuration separately. Where the engine cannot ship, report browser unavailability and keep phone features working. Check the [300 MiB updater limit](../android-app/src/me/hyunseob/droidpod/Updater.java), engine patch cadence, license obligations, localization and existing security tests before release.
 
 **Next experiment.** Connect one off-screen tab to an authenticated Safari viewer through the existing listener. Drive a synthetic Korean sign-in form over cellular data. Disconnect halfway through typing, reconnect, submit once and explicitly return control. Demonstrate that the agent receives only the post-login state. This is the smallest test of the required product experience.

@@ -23,7 +23,7 @@ Success means:
 
 ## Planned product work
 
-Start with the [DroidPod 1.0 design](plans/droidpod-1.0.md) for the proposed script-first MCP interface, typed help, compatibility and release criteria.
+Start with the [DroidPod 1.0 design](plans/droidpod-1.0.md) for the proposed MCP interface, mandatory TypeScript checks before execution, typed help and compatibility. The [script API design fixture](plans/script-api.d.ts) shows how an agent addresses a specific browser page across calls.
 
 - [Remote Take Control](plans/take-control.md) already supports the physical phone. Extend the owner experience to the managed browser.
 - [DroidPod Browser](plans/droidpod-browser.md) requires same-tab handoff at launch. A Pickle user must be able to complete a manual step while the Android display stays off.

@@ -49,6 +49,21 @@ final class BrowserInputConnection extends BaseInputConnection {
         return result;
     }
 
+    // Only text immediately before Chromium's caret can safely be replaced with Backspace.
+    // Finish any live composition and report the empty selection in a single update.
+    boolean resetContext() {
+        if (!active) return false;
+        Editable text = getEditable();
+        text.clear();
+        Selection.setSelection(text, 0);
+        return finishComposingText();
+    }
+
+    @Override public boolean setSelection(int start, int end) {
+        // A local selection cannot move the page caret.
+        return resetContext();
+    }
+
     @Override public boolean setComposingRegion(int start, int end) {
         if (!active) return false;
         Editable text = getEditable();
@@ -70,13 +85,15 @@ final class BrowserInputConnection extends BaseInputConnection {
         if (from >= 0 && to > from) deleteKeys(Character.codePointCount(text, from, to), 0);
     }
 
+    // Cefrium places the caret at the end of both composed and committed text.
+    // Applying a different IME cursor offset only here would point Backspace at the wrong word.
     @Override public boolean setComposingText(CharSequence text, int cursor) {
         if (!active) return false;
         replaceCommittedRegion();
         // Each Korean jamo updates one composition. Never append the intermediate syllables.
         composing = text.length() != 0;
         send.accept(composing ? OwnerInput.compose(text.toString()) : OwnerInput.endComposing(false));
-        return updated(super.setComposingText(text, cursor));
+        return updated(super.setComposingText(text, 1));
     }
 
     @Override public boolean commitText(CharSequence text, int cursor) {
@@ -91,14 +108,17 @@ final class BrowserInputConnection extends BaseInputConnection {
         replaceCommittedRegion();
         composing = false;
         send.accept(value.isEmpty() ? OwnerInput.endComposing(false) : OwnerInput.commit(value));
-        boolean result = super.commitText(value, cursor);
+        boolean result = super.commitText(value, 1);
+        if (enter) {
+            performEditorAction(0);
+            return result;
+        }
         // Retain only bounded context typed through this connection. Never query the page for text.
         Editable context = getEditable();
         if (context.length() > 256) {
             int cut = context.length() - 128;
             context.delete(0, Character.isLowSurrogate(context.charAt(cut)) ? cut + 1 : cut);
         }
-        if (enter) performEditorAction(0);
         return updated(result);
     }
 
@@ -134,16 +154,19 @@ final class BrowserInputConnection extends BaseInputConnection {
 
     @Override public boolean performEditorAction(int action) {
         if (!active) return false;
-        finishComposingText();
-        send.accept(OwnerInput.key(Key.ENTER));
+        sendKey(OwnerInput.key(Key.ENTER));
         return true;
     }
 
     @Override public boolean sendKeyEvent(KeyEvent event) {
         if (!active) return false;
         if (event.getAction() == KeyEvent.ACTION_UP) return true;
-        finishComposingText();
-        return key(event, send);
+        return key(event, this::sendKey);
+    }
+
+    private void sendKey(OwnerInput input) {
+        resetContext();
+        send.accept(input);
     }
 
     static boolean key(KeyEvent event, Consumer<OwnerInput> send) {
@@ -167,9 +190,8 @@ final class BrowserInputConnection extends BaseInputConnection {
 
     void retire() {
         if (!active) return;
-        finishComposingText();
+        resetContext();
         active = false;
-        getEditable().clear();
     }
 
     @Override public void closeConnection() {

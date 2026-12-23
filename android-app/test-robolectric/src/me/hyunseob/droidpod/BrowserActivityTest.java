@@ -508,6 +508,88 @@ public class BrowserActivityTest {
         ime.commitText("search\r\n", 1);
         assertEquals(List.of(OwnerInput.compose("한"), OwnerInput.endComposing(true), OwnerInput.key(Key.ENTER),
                 OwnerInput.commit("search"), OwnerInput.key(Key.ENTER)), events);
+        assertEquals("", ime.getEditable().toString());
+    }
+
+    @Test public void imeRecompositionCannotBackspaceAcrossEnter() {
+        List<OwnerInput> events = new ArrayList<>();
+        BrowserInputConnection ime = new BrowserInputConnection(new android.view.View(ctx), events::add);
+        ime.commitText("hello", 1);
+        ime.commitText("\n", 1);
+        ime.commitText("wor", 1);
+        assertFalse(ime.setComposingRegion(0, 8));
+        assertTrue(ime.setComposingRegion(0, 3));
+        assertTrue(ime.setComposingText("work", 1));
+        assertEquals("work", ime.getEditable().toString());
+        assertEquals(List.of(OwnerInput.commit("hello"), OwnerInput.key(Key.ENTER), OwnerInput.commit("wor"),
+                OwnerInput.key(Key.BACKSPACE), OwnerInput.key(Key.BACKSPACE), OwnerInput.key(Key.BACKSPACE),
+                OwnerInput.compose("work")), events);
+    }
+
+    @Test public void sameFieldTapForgetsTextWithoutAnotherFocusCallback() {
+        List<OwnerInput> events = new ArrayList<>();
+        BrowserCanvasView canvas = new BrowserCanvasView(ctx, events::add, () -> {});
+        canvas.layout(0, 0, 800, 600);
+        canvas.clearFrame(true);
+        canvas.pixels(400, 300, ByteBuffer.allocate(400 * 300 * 4));
+        canvas.editable("text", "");
+        InputConnection ime = canvas.onCreateInputConnection(new EditorInfo());
+        ime.commitText("hello", 1);
+        touch(canvas, MotionEvent.ACTION_DOWN, 300);
+        touch(canvas, MotionEvent.ACTION_UP, 300);
+        assertFalse(ime.setComposingRegion(0, 5));
+        assertTrue(ime.setComposingText("x", 1));
+        assertEquals(List.of(OwnerInput.commit("hello"), OwnerInput.touch(Phase.DOWN, 200, 150, 0),
+                OwnerInput.touch(Phase.UP, 200, 150, 0), OwnerInput.compose("x")), events);
+    }
+
+    @Test public void imeAndHardwareKeysInvalidateTheCommittedRegion() {
+        List<OwnerInput> events = new ArrayList<>();
+        BrowserCanvasView canvas = new BrowserCanvasView(ctx, events::add, () -> {});
+        canvas.clearFrame(true);
+        InputConnection ime = canvas.onCreateInputConnection(new EditorInfo());
+        for (int code : new int[]{KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_TAB}) {
+            ime.commitText("abc", 1);
+            assertTrue(ime.setComposingRegion(0, 3));
+            assertTrue(ime.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code)));
+            assertFalse(ime.setComposingRegion(0, 3));
+        }
+        ime.setComposingText("한", 1);
+        assertTrue(canvas.onKeyDown(KeyEvent.KEYCODE_FORWARD_DEL,
+                new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_FORWARD_DEL)));
+        assertFalse(ime.setComposingRegion(0, 1));
+        assertEquals(List.of(OwnerInput.commit("abc"), OwnerInput.key(Key.BACKSPACE),
+                OwnerInput.commit("abc"), OwnerInput.key(Key.LEFT), OwnerInput.commit("abc"),
+                OwnerInput.key(Key.TAB), OwnerInput.compose("한"), OwnerInput.endComposing(true),
+                OwnerInput.key(Key.DELETE)), events);
+
+        // Hardware keys still work when Android closes the soft keyboard's connection.
+        ime.closeConnection();
+        assertFalse(ime.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)));
+        assertTrue(canvas.onKeyDown(KeyEvent.KEYCODE_DEL, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)));
+        assertEquals(OwnerInput.key(Key.BACKSPACE), events.get(events.size() - 1));
+    }
+
+    @Test public void imeSelectionCannotAuthorizeBackspacesAtAnUnmovedPageCaret() {
+        List<OwnerInput> events = new ArrayList<>();
+        BrowserInputConnection ime = new BrowserInputConnection(new android.view.View(ctx), events::add);
+        ime.commitText("hello", 1);
+        ime.setSelection(2, 2);
+        assertFalse(ime.setComposingRegion(0, 2));
+        assertTrue(ime.setComposingText("x", 1));
+        assertEquals(List.of(OwnerInput.commit("hello"), OwnerInput.compose("x")), events);
+    }
+
+    @Test public void imeCursorOffsetsCannotMoveTheCaretIndependentlyOfChromium() {
+        List<OwnerInput> events = new ArrayList<>();
+        BrowserInputConnection ime = new BrowserInputConnection(new android.view.View(ctx), events::add);
+        ime.commitText("abc", 1);
+        ime.commitText("d", 0);
+        assertFalse(ime.setComposingRegion(0, 3));
+        ime.setComposingText("e", 0);
+        ime.finishComposingText();
+        assertFalse(ime.setComposingRegion(0, 4));
+        assertEquals("abcde", ime.getTextBeforeCursor(5, 0).toString());
     }
 
     @Test public void imeRecomposesCommittedWordWithoutDuplicatingIt() {

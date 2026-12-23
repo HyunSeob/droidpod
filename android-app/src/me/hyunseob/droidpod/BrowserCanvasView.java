@@ -172,11 +172,11 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
                 startY = lastY = y;
                 down = viewport.map(x, y);
                 if (owner && down != null) {
-                    if (connection != null) connection.finishComposingText();
                     requestFocus();
                     keyboardUntil = SystemClock.uptimeMillis() + 1200;
                     pressed = true;
-                    send.accept(OwnerInput.touch(Phase.DOWN, down.x, down.y, 0));
+                    // A tap can move the caret within the same field without a focus callback.
+                    sendAfterReset(OwnerInput.touch(Phase.DOWN, down.x, down.y, 0));
                 }
             }
             case MotionEvent.ACTION_POINTER_DOWN -> {
@@ -254,7 +254,12 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
         return connection;
     }
 
+    private void sendAfterReset(OwnerInput input) {
+        if (connection != null) connection.resetContext();
+        send.accept(input);
+    }
+
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
-        return owner && BrowserInputConnection.key(event, send) || super.onKeyDown(keyCode, event);
+        return owner && BrowserInputConnection.key(event, this::sendAfterReset) || super.onKeyDown(keyCode, event);
     }
 }

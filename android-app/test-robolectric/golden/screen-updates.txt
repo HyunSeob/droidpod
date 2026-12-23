@@ -202,50 +202,44 @@ ScrollView
           LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
 -           Text "Access & Protection" color=#FFF1F3F5 size=16
 +           Text "Managed Browser" color=#FFF1F3F5 size=16
-+           Text "A browser inside DroidPod that agents use while the phone's screen stays off. When a page asks for a password or a code, you can take over from your own browser and hand it back." color=#FF9AA4B0 size=12 top=4
++           Text "Paired clients share this browser and its signed-in sites, one task at a time. It works with the screen off. You can take control to enter passwords or codes." color=#FF9AA4B0 size=12 top=4
   ...
               LinearLayout
 -               Text "Connected clients" color=#FFF1F3F5 size=14
 -               Text "None paired yet" color=#FF9AA4B0 size=13 top=2
 -             Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 disabled alpha=0.4 tappable
+-           View bg=#FF2A3038 top=14
 +               Text "Let agents use the browser" color=#FFF1F3F5 size=14
 +               Text "Switching it off closes every tab at once. It can only be switched on again here." color=#FF9AA4B0 size=12 top=2
 +             Switch "" color=#FFFFFFFF size=14 on desc="Let agents use the browser"
-+           LinearLayout top=14
-+             LinearLayout
-+               Text "Status" color=#FFF1F3F5 size=14
-+               Text "Not in use" color=#FF9AA4B0 size=12 top=2
   ...
               LinearLayout
 -               Text "Protect sensitive apps" color=#FFF1F3F5 size=14
 -               Text "Only apps you select are protected" color=#FF9AA4B0 size=12 top=2
 -             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
-+               Text "Open-source licenses" color=#FFF1F3F5 size=14
-+               Text "The browser runs on Cefrium (LGPL-3.0-or-later), which includes CEF and Chromium (BSD-3-Clause)." color=#FF9AA4B0 size=12 top=2
-+             Text "View" color=#FF56D364 size=13 pad=10,8,2,8 tappable
-+         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
-+           LinearLayout
-+             Text "Scripts" color=#FFF1F3F5 size=16
-+             Text "" color=#FF56D364 size=12
-+           Text "AI clients can run JavaScript on the phone in one call and save scripts to run again. The policy decides what needs your approval; a request you must approve opens as a link the client gives you." color=#FF9AA4B0 size=12 top=4
-  ...
-              LinearLayout
+-           LinearLayout top=10
+-             LinearLayout
 -               Text "Protected apps" color=#FFF1F3F5 size=14
 -               Text "No apps selected" color=#FF9AA4B0 size=12 top=2
 -             Text "Change" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
--           View bg=#FF2A3038 top=14
-+               Text "Policy" color=#FFF1F3F5 size=14
-+               Text "Unavailable while the server is starting" color=#FF9AA4B0 size=12 top=2
-+             Text "Change" color=#FF56D364 size=13 pad=10,8,2,8 disabled alpha=0.4 tappable
-+           Text "" color=#FF8B96A3 size=12 top=2
-+           Text "Stop all running scripts" color=#FFF0B072 size=13 pad=10,8,2,8 top=6 disabled alpha=0.4 tappable
-+         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
-+           Text "Updates" color=#FFF1F3F5 size=16
++               Text "Status" color=#FFF1F3F5 size=14
++               Text "Not in use" color=#FF9AA4B0 size=12 top=2
   ...
               LinearLayout
 -               Text "Control indicator" color=#FFF1F3F5 size=14
 -               Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
 -             Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"
++               Text "Open-source licenses" color=#FFF1F3F5 size=14
++               Text "The browser runs on Cefrium (LGPL-3.0-or-later), which includes CEF and Chromium (BSD-3-Clause)." color=#FF9AA4B0 size=12 top=2
++             Text "View" color=#FF56D364 size=13 pad=10,8,2,8 tappable
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
++           Text "Scripts" color=#FFF1F3F5 size=16
++           Text "Paired clients can run, save and delete TypeScript scripts. DroidPod checks types before each run and save. Tap a saved script to inspect or delete it." color=#FF9AA4B0 size=12 top=4
++           Text "Stop all running scripts" color=#FFF0B072 size=13 pad=10,8,2,8 top=6 disabled alpha=0.4 tappable
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
++           Text "Updates" color=#FFF1F3F5 size=16
++           LinearLayout top=14
++             LinearLayout
 +               Text "DroidPod version" color=#FFF1F3F5 size=14
 +               Text "DroidPod 99.0.0 is available\nThe downloaded file is not a genuine newer DroidPod, so it was not installed." color=#FFF0B072 size=12 top=2
 +             Button "Try again" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable

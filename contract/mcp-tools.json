@@ -4,18 +4,13 @@
   "result": {
     "tools": [
       {
-        "description": "Checked synchronous TypeScript body with target, or saved name. Use return. Continue browser work with task_id. On approval_url ask the owner, then retry with approval_id. Never repeat sent or uncertain steps.",
+        "description": "Checked synchronous TypeScript body with target, or saved name. Use return. Continue browser work with task_id. Never repeat sent or uncertain steps.",
         "inputSchema": {
           "additionalProperties": false,
           "if": {
             "type": "object"
           },
           "properties": {
-            "approval_id": {
-              "minLength": 1,
-              "pattern": "[^\\x00-\\x20\\x85   -‍\u2028\u2029  ⁠　﻿]",
-              "type": "string"
-            },
             "args": {
               "additionalProperties": true,
               "default": {},
@@ -116,7 +111,7 @@
         "name": "run"
       },
       {
-        "description": "List authorized namespaces or inspect a topic such as phone.click or page.wait. No lease.",
+        "description": "List namespaces or inspect a topic such as phone.click or page.wait. No lease.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -432,7 +427,7 @@
         "name": "screenshot"
       },
       {
-        "description": "Check API, grants, script policy, device availability and owner return before resuming.",
+        "description": "Check API version, device availability and owner return before resuming.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {},
@@ -441,7 +436,7 @@
         "name": "status"
       },
       {
-        "description": "Manage named TypeScript. Save with target and optional args_schema (field name to {type, optional?, properties?, items?}, empty if omitted). Save/delete require target control and owner policy.",
+        "description": "Manage named TypeScript. Save with target and optional args_schema (field name to {type, optional?, properties?, items?}, empty if omitted). Saves are typechecked. Changes apply immediately to all paired clients.",
         "inputSchema": {
           "additionalProperties": false,
           "if": {
@@ -455,11 +450,6 @@
                 "save",
                 "delete"
               ],
-              "type": "string"
-            },
-            "approval_id": {
-              "minLength": 1,
-              "pattern": "[^\\x00-\\x20\\x85   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
             "args_schema": {
@@ -598,7 +588,6 @@
                 },
                 "then": {
                   "properties": {
-                    "approval_id": false,
                     "args_schema": false,
                     "code": false,
                     "description": false,
@@ -637,7 +626,6 @@
                 },
                 "then": {
                   "properties": {
-                    "approval_id": false,
                     "args_schema": false,
                     "code": false,
                     "description": false,
@@ -844,7 +832,7 @@
         "name": "release"
       },
       {
-        "description": "Client-bound Android files. Inline up to 700 KiB, POST/GET /files up to 8 MiB. Reuse operation_id for retries. Requires phone:control.",
+        "description": "Client-bound Android files. Inline up to 700 KiB, POST/GET /files up to 8 MiB. Reuse operation_id for retries.",
         "inputSchema": {
           "additionalProperties": false,
           "if": {

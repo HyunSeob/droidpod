@@ -133,9 +133,7 @@ var knownRPCActions = map[string]bool{
 	"browser_owner_disconnect": true,
 	"browser_owner_return":     true,
 	"browser_owner_end":        true,
-	"browser_authorize":        true,
 	"browser_revoke":           true,
-	"browser_clear_profile":    true,
 
 	"status": true, "get_tree": true, "find": true, "screenshot": true, "wait": true,
 	"click": true, "type": true, "clipboard": true, "scroll": true, "drag": true,
@@ -189,9 +187,8 @@ func (a *App) callPhoneRPCBudget(ctx context.Context, action string, params map[
 	if params == nil {
 		params = map[string]any{}
 	}
-	// DroidPod's own pages (/approve, /oauth) are the owner's: an
-	// agent opening them in the phone's browser, which may hold the owner
-	// cookie, could approve its own requests. The phone checks this too.
+	// The phone's browser may hold the owner's cookie. Keep agents away
+	// from DroidPod's own host, including /take and /oauth. Android checks too.
 	if action == "open_url" || action == "browser_open" || action == "browser_goto" || action == "browser_owner_tab" && params["url"] != nil {
 		if pe := a.checkDestination(optString(params, "url"), action != "open_url"); pe != nil {
 			return nil, pe

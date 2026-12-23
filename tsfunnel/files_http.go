@@ -33,7 +33,7 @@ func (a *App) localFileURL(path string) string {
 	return u.String()
 }
 
-// authenticateFileRequest enforces OAuth Bearer auth, phone:control scope, and
+// authenticateFileRequest enforces OAuth Bearer auth and
 // pause state for /files and /files/{id}. Returns ok=false after writing the
 // refusal response.
 func (a *App) authenticateFileRequest(w http.ResponseWriter, r *http.Request) (rpcCaller, bool) {
@@ -42,14 +42,6 @@ func (a *App) authenticateFileRequest(w http.ResponseWriter, r *http.Request) (r
 		setCORS(w)
 		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/.well-known/oauth-protected-resource"`, a.baseURL(r)))
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
-		return rpcCaller{}, false
-	}
-	if !scopeAllowsControl(caller.Scope) {
-		writeJSON(w, http.StatusForbidden, map[string]any{
-			"error":      "insufficient_scope",
-			"error_code": "insufficient_scope",
-			"message":    "/files requires phone:control",
-		})
 		return rpcCaller{}, false
 	}
 	if a.isPaused() {

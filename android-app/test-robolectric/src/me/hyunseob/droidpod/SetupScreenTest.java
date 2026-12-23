@@ -19,10 +19,8 @@ public class SetupScreenTest {
         // The recordings show Settings with one script, which SettingsScreenTest
         // used to leave behind when it happened to run first.
         BridgeState.update(e -> {
-            e.scriptPolicy = "saved_only";
-            e.effectiveScriptPolicy = "saved_only";
             e.savedScripts = Collections.singletonList(
-                    new BridgeState.SavedScript("tidy", "", "", true, false, 0, 0, "71d10000"));
+                    new BridgeState.SavedScript("tidy", "", "", 0, 0, "71d10000"));
         });
     }
 

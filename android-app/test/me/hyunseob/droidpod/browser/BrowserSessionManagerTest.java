@@ -96,9 +96,6 @@ public final class BrowserSessionManagerTest {
     }
 
     private FakeTab open() throws Exception {
-        if (task.isEmpty()) {
-            m.authorize("agent");
-        }
         task = m.open(call(), URL, Mode.DESKTOP).task();
         return engine.last();
     }
@@ -158,7 +155,7 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().ownerInput();
         new BrowserSessionManagerTest().ownerPages();
         new BrowserSessionManagerTest().disconnect();
-        new BrowserSessionManagerTest().endLocksTheProfile();
+        new BrowserSessionManagerTest().endAllowsAnotherClient();
         new BrowserSessionManagerTest().crashDuringOwnerControl();
         new BrowserSessionManagerTest().clearing();
         new BrowserSessionManagerTest().unavailable();
@@ -179,7 +176,7 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().ownerInputRaces();
         new BrowserSessionManagerTest().referenceRaces();
         new BrowserSessionManagerTest().stopsThePages();
-        new BrowserSessionManagerTest().failedRevocation();
+        new BrowserSessionManagerTest().revocationWithFullStorage();
         new BrowserSessionManagerTest().tabsNeverExceedTheLimit();
         new BrowserSessionManagerTest().sensitiveScreenshot();
         new BrowserSessionManagerTest().switchedOff();
@@ -188,12 +185,8 @@ public final class BrowserSessionManagerTest {
 
     private void lifecycle() throws Exception {
         that(m.status("agent").available(), "the engine is there");
-        refused("browser_not_authorized", () -> m.open(call(), URL, Mode.DESKTOP), "nobody has the browser at first");
-        eq(0, engine.starts, "a refusal starts no engine");
-        m.authorize("agent");
-        that(m.status("agent").authorized(), "the owner's choice counts");
-        that(!m.status("other").authorized(), "for that client only");
-        eq(0, engine.starts, "nor does an authorization");
+        that(!m.status("other").busy(), "any paired caller can start");
+        eq(0, engine.starts, "status starts no engine");
 
         BrowserSessionManager.Opened opened = m.open(call(), URL, Mode.MOBILE);
         task = opened.task();
@@ -237,8 +230,10 @@ public final class BrowserSessionManagerTest {
                 () -> m.tabs(call("", task)), () -> m.tabs(call("agent", "")), () -> m.tabs(call("agent", "t")))) {
             refused("task_not_found", step, "a task id alone gives nothing");
         }
-        refused("browser_not_authorized", () -> m.open(call("other", task), URL, Mode.DESKTOP), "nor another tab");
+        refused("task_not_found", () -> m.open(call("other", task), URL, Mode.DESKTOP), "nor another tab");
         eq(List.of("load"), tab.done, "nothing reached the page");
+        that(m.status("other").busy(), "other clients see a busy browser");
+        refused("busy", () -> m.open(call("other", ""), URL, Mode.DESKTOP), "cannot start a second task");
         eq(null, m.status("other").task(), "and the status tells nothing");
     }
 
@@ -407,7 +402,7 @@ public final class BrowserSessionManagerTest {
         refused("no_agent", () -> m.ownerReturn("viewer", "p2", 0, soon()), "there is nobody to return it to");
         m.ownerClose("viewer", "p2", soon());
         eq(State.OWNER, state(), "the owner still has control");
-        m.ownerEnd("viewer", true, 0);
+        m.ownerEnd("viewer", 0);
         eq(State.IDLE, state(), "done");
         task = "";
         open();
@@ -439,7 +434,7 @@ public final class BrowserSessionManagerTest {
                 () -> m.waitFor(call(), "p1", BUY, true, 100), () -> m.release(call()), () -> m.invite(call(), "p1"))) {
             refused("owner_control", step, "no agent call works");
         }
-        refused("profile_locked", () -> m.open(call(), URL, Mode.DESKTOP), "nor another tab");
+        refused("owner_control", () -> m.open(call(), URL, Mode.DESKTOP), "nor another tab");
         BrowserSessionManager.Status status = m.status("agent");
         that(status.state() == State.OWNER && status.task() == null, "the status names the state and no more");
         eq(List.of("load"), tab.done, "nothing reached the page");
@@ -608,34 +603,21 @@ public final class BrowserSessionManagerTest {
         eq("owner_control", waiting.get() == null ? "nothing" : waiting.get().code, "a waiting viewer is told at once");
     }
 
-    private void endLocksTheProfile() throws Exception {
+    private void endAllowsAnotherClient() throws Exception {
         FakeTab tab = open();
         begin("viewer", "");
         m.ownerOpen("viewer", URL, Mode.DESKTOP, soon());
-        refused("owner_control", () -> m.ownerEnd("another", false, 0), "not by another viewer");
-        BrowserSessionManager.OwnerStatus after = m.ownerEnd("viewer", false, 0);
+        refused("owner_control", () -> m.ownerEnd("another", 0), "not by another viewer");
+        BrowserSessionManager.OwnerStatus after = m.ownerEnd("viewer", 0);
         that(tab.closed && engine.last().closed, "every tab is closed");
-        that(after.state() == State.IDLE && after.locked(), "the profile stays locked");
-        refused("profile_locked", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "no new task");
-        that(m.status("agent").locked() && !m.status("agent").authorized(), "and the client can see why");
-
+        that(after.state() == State.IDLE && !after.locked(), "the turn is over");
+        refused("task_not_found", () -> m.tabs(call()), "old task ended");
         restart();
-        refused("profile_locked", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "not after a restart either");
-        eq(0, engine.starts, "the engine does not even start");
-        refused("profile_in_use", () -> m.authorize("other"), "another client never gets these site data");
-        m.authorize("agent");
-        that(!world.saved.locked(), "the owner allows it again");
-        task = "";
-        open();
-        eq("managed-1", engine.profiles.get(0), "with its sign-ins");
-
-        begin("viewer", "");
-        that(!m.ownerEnd("viewer", true, 0).locked(), "or allows it while ending");
-        task = "";
-        open();
-        m.ownerEnd("", false, 0);
-        that(world.saved.locked(), "ending an agent's task on the phone locks as well");
-        eq(State.IDLE, state(), "ended");
+        String next = m.open(call("other", ""), URL, Mode.DESKTOP).task();
+        that(!next.equals(task), "a different client obtains a new task");
+        eq("managed-1", engine.profiles.get(0), "site data stays until cleared");
+        m.ownerEnd("", 0);
+        that(!world.saved.locked(), "local stop allows a new task too");
     }
 
     private void crashDuringOwnerControl() throws Exception {
@@ -643,30 +625,27 @@ public final class BrowserSessionManagerTest {
         begin("viewer", "");
         restart();
         eq(State.IDLE, state(), "the tabs are lost");
-        refused("profile_locked", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "but control never went back");
+        refused("owner_control", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "but control never went back");
         refused("task_not_found", () -> m.snapshot(call(), "p1"), "the task does not come back");
     }
 
     private void clearing() throws Exception {
         open();
         refused("busy", () -> m.clearProfile(), "not while it is used");
-        m.ownerEnd("", false, 0);
+        m.ownerEnd("", 0);
         BrowserSessionManager.OwnerStatus cleared = m.clearProfile();
         eq(List.of("managed-1"), engine.deleted, "the old data go");
-        that(!cleared.locked() && !cleared.used() && cleared.client().equals("agent"), "the client may start afresh");
+        that(!cleared.locked() && !cleared.used() && cleared.client().isEmpty(), "the client may start afresh");
         task = "";
         open();
         eq("managed-2", engine.last() == null ? "" : engine.profiles.get(engine.profiles.size() - 1), "in a new profile");
         m.release(call());
         m.clearProfile();
-        m.authorize("other");
-        refused("browser_not_authorized", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "the first one is out");
         m.open(call("other", ""), URL, Mode.DESKTOP);
         eq("managed-3", engine.profiles.get(engine.profiles.size() - 1), "never a name again");
     }
 
     private void unavailable() throws Exception {
-        m.authorize("agent");
         m = new BrowserSessionManager(new UnavailableBrowserEngine("android_version"), world);
         BrowserSessionManager.Status status = m.status("agent");
         that(!status.available() && status.reason().equals("android_version"), "Android 9 says why");
@@ -682,7 +661,6 @@ public final class BrowserSessionManagerTest {
     }
 
     private void addresses() throws Exception {
-        m.authorize("agent");
         String[][] cases = {{"https://phone.tail1.ts.net/manage", "protected_ui"},
                 {"http://127.0.0.1:18787/", "blocked_address"}, {"file:///data/", "blocked_scheme"},
                 {"javascript:alert(1)", "blocked_scheme"}, {"shop.example", "invalid_url"}};
@@ -727,9 +705,8 @@ public final class BrowserSessionManagerTest {
         refused("paused", () -> m.ownerFrame("viewer", 0, soon()), "a pause stops the owner's viewer too");
         world.paused = false;
         refused("owner_control", () -> m.ownerFrame("viewer", 0, soon()), "a resume brings back no handoff");
-        m.ownerEnd("", true, 0);
-        that(world.saved.locked(), "the way out without a viewer never lets the client back in");
-        m.authorize("agent");
+        m.ownerEnd("", 0);
+        that(!world.saved.locked(), "local end clears the owner hold");
 
         task = "";
         engine.duringLoad = () -> {
@@ -768,11 +745,8 @@ public final class BrowserSessionManagerTest {
         m.revoked("agent");
         that(tab.closed && state() == State.IDLE, "the task ends");
         refused("task_not_found", () -> m.snapshot(call(), "p1"), "at once");
-        refused("browser_not_authorized", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "for good");
-        refused("profile_in_use", () -> m.authorize("next"), "its site data are nobody else's");
-        restart();
-        refused("profile_in_use", () -> m.authorize("next"), "after a restart too");
-        m.clearProfile();
+        String next = m.open(call("next", ""), URL, Mode.DESKTOP).task();
+        m.release(call("next", next));
         task = "";
         open();
         begin("viewer", "");
@@ -784,15 +758,14 @@ public final class BrowserSessionManagerTest {
         eq(State.DISCONNECTED, state(), "for the owner to see again");
         begin("viewer", "");
         refused("no_agent", () -> m.ownerReturn("viewer", "p1", 0, soon()), "but not to return");
-        m.ownerEnd("viewer", false, 0);
+        m.ownerEnd("viewer", 0);
         eq(State.IDLE, state(), "only to end");
         m.revoked(null);
     }
 
     private void fullStorage() throws Exception {
         world.full = true;
-        refused("storage_error", () -> m.authorize("agent"), "an authorization that cannot be saved");
-        that(!m.status("agent").authorized(), "does not count");
+        refused("storage_error", this::open, "recording use of site data must succeed");
         world.full = false;
         FakeTab tab = open();
         world.full = true;
@@ -805,7 +778,7 @@ public final class BrowserSessionManagerTest {
         refused("storage_error", () -> m.ownerReturn("viewer", "p1", 0, soon()), "a return that cannot be saved");
         refused("owner_control", () -> m.snapshot(call(), "p1"), "is none");
         eq(State.OWNER, state(), "the owner keeps control");
-        refused("storage_error", () -> m.ownerEnd("viewer", false, 0), "nor an end");
+        refused("storage_error", () -> m.ownerEnd("viewer", 0), "nor an end");
         that(!tab.closed, "which closes nothing yet");
     }
 
@@ -891,36 +864,27 @@ public final class BrowserSessionManagerTest {
         open();
         begin("old", "");
         m.ownerDisconnect("old");
-        refused("owner_control", () -> m.ownerEnd("old", true, 0), "a lost connection ends nothing");
-        refused("owner_control", () -> m.ownerEnd("old", false, 0), "whatever it asks for");
+        refused("owner_control", () -> m.ownerEnd("old", 0), "a lost connection ends nothing");
         eq(State.DISCONNECTED, state(), "the task waits for the owner");
         that(world.saved.locked(), "and stays closed to the client");
 
         begin("new", "");
-        refused("owner_control", () -> m.ownerEnd("old", true, 0), "nor in somebody else's turn");
+        refused("owner_control", () -> m.ownerEnd("old", 0), "nor in somebody else's turn");
         long now = m.takeover("new");
-        refused("owner_control", () -> m.ownerEnd("new", true, now - 1), "nor with the number of an earlier turn");
+        refused("owner_control", () -> m.ownerEnd("new", now - 1), "nor with the number of an earlier turn");
         refused("owner_control", () -> m.ownerReturn("new", "p1", now - 1, soon()), "which returns nothing either");
-        m.ownerEnd("new", false, now);
-        that(world.saved.locked() && state() == State.IDLE, "ended and locked");
+        m.ownerEnd("new", now);
+        that(!world.saved.locked() && state() == State.IDLE, "ended");
 
-        refused("owner_control", () -> m.ownerEnd("new", true, 0), "the same request once more");
-        refused("owner_control", () -> m.ownerEnd("old", true, 0), "or the old viewer's");
-        that(world.saved.locked(), "leaves the profile locked");
-        refused("profile_locked", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "to the client as well");
-
-        m.ownerEnd("", true, 0);
-        that(world.saved.locked(), "nor does the way out without a viewer unlock anything");
+        refused("owner_control", () -> m.ownerEnd("new", 0), "the same request once more");
+        refused("owner_control", () -> m.ownerEnd("old", 0), "or the old viewer's");
         restart();
-        refused("profile_locked", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "not even after a restart");
-        refused("owner_control", () -> m.ownerEnd("new", true, 0), "when the viewer of before is back");
-        that(world.saved.locked(), "still");
+        refused("owner_control", () -> m.ownerEnd("new", 0), "a restart cannot restore a viewer");
 
         // An agent's next task is not an earlier viewer's to end.
-        m.authorize("agent");
         task = "";
         open();
-        refused("owner_control", () -> m.ownerEnd("new", false, 0), "nor is a task it never had");
+        refused("owner_control", () -> m.ownerEnd("new", 0), "nor is a task it never had");
         eq(State.READY, state(), "which goes on");
         refused("owner_control", () -> m.takeover("new"), "it has no turn");
     }
@@ -1133,43 +1097,20 @@ public final class BrowserSessionManagerTest {
         m.ownerDisconnect("viewer");
         second.draining = m::freeze;
         refused("owner_control", () -> begin("viewer", ""), "a pause meanwhile ends the attempt");
-        m.ownerEnd("", false, 0);
+        m.ownerEnd("", 0);
         int before = tab.stops;
         m.freeze();
         eq(before, tab.stops, "a closed tab is left alone");
     }
 
-    private void failedRevocation() throws Exception {
+    private void revocationWithFullStorage() throws Exception {
         FakeTab tab = open();
         world.full = true;
-        refused("storage_error", () -> m.revoked("agent"), "a revocation that cannot be written says so");
-        that(tab.closed, "but the task is over");
-        refused("task_not_found", () -> m.snapshot(call(), "p1"), "at once");
-        refused("browser_not_authorized", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "and the client is out");
-        that(!m.status("agent").authorized(), "in its own eyes too");
-        that(m.ownerStatus().locked() && m.ownerStatus().client().isEmpty(), "the owner sees a locked profile");
-        eq("agent", world.saved.client(), "though the old state is still what a restart would read");
-        refused("storage_error", () -> m.revoked("agent"), "asking again tries again");
-        refused("storage_error", () -> m.revoked(null), "whoever it names");
-        world.full = false;
         m.revoked("agent");
-        eq("", world.saved.client(), "until it is written");
-        that(!m.ownerStatus().locked(), "and counts as an ordinary revocation");
+        that(tab.closed && m.ownerStatus().client().isEmpty(), "revocation needs no profile write");
+        refused("task_not_found", () -> m.snapshot(call(), "p1"), "old id is invalid");
         restart();
-        refused("browser_not_authorized", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "which a restart keeps");
-        m.revoked("agent");
-
-        // Any other change that is written brings the revocation along.
-        m.clearProfile();
-        task = "";
-        open();
-        m.release(call());
-        world.full = true;
-        refused("storage_error", () -> m.revoked("agent"), "again");
-        world.full = false;
-        m.clearProfile();
-        eq("", world.saved.client(), "clearing the profile wrote it");
-        that(!m.ownerStatus().locked(), "and nothing is left to write");
+        refused("task_not_found", () -> m.snapshot(call(), "p1"), "including after restart");
     }
 
     /** The owner opens a tab at the moment a site opens windows. */
@@ -1242,12 +1183,11 @@ public final class BrowserSessionManagerTest {
             refused("browser_unavailable", step, "nothing works while it is off");
         }
         eq(List.of("load"), tab.done, "nothing reached the page");
-        m.ownerEnd("", false, 0);
-        that(tab.closed && world.saved.locked(), "ending still does");
+        m.ownerEnd("", 0);
+        that(tab.closed && !world.saved.locked(), "ending still does");
         m.clearProfile();
         m.revoked("agent");
         world.disabled = false;
-        m.authorize("agent");
         task = "";
         open();
         m.snapshot(call(), "p1");

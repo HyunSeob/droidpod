@@ -49,13 +49,9 @@ type controlStatus struct {
 	// Tailscale is the live node health (online state, key expiry, runtime
 	// auth URL) once tsnet.Up has finished.
 	Tailscale *tailscaleHealth `json:"tailscale,omitempty"`
-	// The script policy and the saved scripts, without their code.
-	ScriptPolicy          string          `json:"script_policy"`
-	EffectiveScriptPolicy string          `json:"effective_script_policy"`
-	TempPolicyUntil       int64           `json:"temp_policy_until,omitempty"`
-	Scripts               []scriptSummary `json:"scripts"`
+	Scripts   []scriptSummary  `json:"scripts"`
 	// OwnerSessionCount is the number of browsers signed in as the owner
-	// (/approve). Revoke All signs them out too, so the app offers
+	// (/take). Revoke All signs them out too, so the app offers
 	// it while any is left even with no client connected.
 	OwnerSessionCount int  `json:"owner_session_count"`
 	TakeBlocked       bool `json:"take_blocked"`
@@ -140,10 +136,6 @@ func (a *App) controlStatus() controlStatus {
 		st.Transport = stats.snapshot()
 	}
 	st.Pairing = a.pairingStatusLocked()
-	pol := a.scriptPolicyLocked()
-	st.ScriptPolicy = pol.Policy
-	st.EffectiveScriptPolicy = pol.EffectivePolicy
-	st.TempPolicyUntil = pol.TempPolicyUntil
 	st.TakeBlocked = a.take.blocked()
 	if a.state.Passkeys != nil {
 		st.PasskeyCount = len(a.state.Passkeys.Keys)
@@ -173,8 +165,7 @@ func (a *App) controlStatus() controlStatus {
 }
 
 // revokeAll drops every client registration, access and refresh token,
-// pending authorization code, owner browser session and pending script
-// approval in one step, so nothing issued before the call
+// pending authorization code, and owner browser session in one step, so nothing issued before the call
 // works after it. It reports how many connected clients and tokens were cut
 // off; err is set when the empty state could not be written to disk (the
 // in-memory state is cleared either way). Every in-flight MCP request and
@@ -186,23 +177,13 @@ func (a *App) revokeAll() (clients, tokens int, err error) {
 	defer a.ownerGate.Unlock()
 	a.mu.Lock()
 	a.authGen.Add(1)
-	hasBrowser := false
-	for _, rec := range a.state.Tokens {
-		if rec.BrowserConsent {
-			hasBrowser = true
-			break
-		}
-	}
 	clients = len(a.connectedLocked())
 	tokens = len(a.state.Tokens)
 	a.state.Clients = make(map[string]OAuthClient)
 	a.state.Tokens = make(map[string]TokenRecord)
 	clear(a.devices)
 	a.authCodes = make(map[string]AuthCodeRecord)
-	// The owner's browser sessions and every script request waiting for
-	// them go too: after Revoke All nothing issued before it works remotely.
 	a.state.OwnerSessions = make(map[string]OwnerSessionRecord)
-	clear(a.approvals)
 	a.passkeyFlows = nil
 	a.state.Passkeys = nil
 	err = a.saveStateLocked()
@@ -212,7 +193,7 @@ func (a *App) revokeAll() (clients, tokens int, err error) {
 	if a.lease != nil {
 		a.lease.clear()
 	}
-	a.revokeBrowser("", hasBrowser)
+	a.revokeBrowser("")
 	a.recordEvent(activityAllRevoked, "", "", "", "")
 	return clients, tokens, err
 }
@@ -221,17 +202,10 @@ func (a *App) revokeAll() (clients, tokens int, err error) {
 // authorization codes, and active screen lease without disturbing other clients.
 func (a *App) revokeClient(clientID string) (found bool, tokens int, err error) {
 	a.mu.Lock()
-	for id, r := range a.approvals {
-		if r.ClientID == clientID {
-			delete(a.approvals, id)
-		}
-	}
-	hasBrowser := false
 	client, hadClient := a.state.Clients[clientID]
 	delete(a.state.Clients, clientID)
 	for tok, rec := range a.state.Tokens {
 		if rec.ClientID == clientID {
-			hasBrowser = hasBrowser || rec.BrowserConsent
 			delete(a.state.Tokens, tok)
 			tokens++
 		}
@@ -261,7 +235,7 @@ func (a *App) revokeClient(clientID string) (found bool, tokens int, err error) 
 	}
 	if found {
 		a.take.interruptClient(clientID)
-		a.revokeBrowser(clientID, hasBrowser)
+		a.revokeBrowser(clientID)
 		a.recordEvent(activityClientRevoked, clientID, client.ClientName, "", "")
 	}
 	return found, tokens, err
@@ -276,7 +250,6 @@ func writeControlJSON(w http.ResponseWriter, status int, v any) {
 
 func (a *App) controlHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/control/browser-clear-profile", a.clearBrowserProfile)
 	mux.HandleFunc("/control/funnel-check", a.controlFunnelCheck)
 	mux.HandleFunc("/control/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -368,6 +341,7 @@ func (a *App) controlHandler() http.Handler {
 		writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "cleared_failures": failures})
 	})
 	mux.HandleFunc("/control/take-end", a.controlTakeEnd)
+	mux.HandleFunc("/control/browser-ended", a.controlBrowserEnded)
 	mux.HandleFunc("/control/webhook", a.handleControlWebhook)
 	mux.HandleFunc("/control/script-stop", func(w http.ResponseWriter, r *http.Request) {
 		if !readControlBody(w, r, &struct{}{}) {
@@ -376,8 +350,6 @@ func (a *App) controlHandler() http.Handler {
 		n := a.cancelRunsWithCause("", errOwnerStop)
 		writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "stopped": n})
 	})
-	mux.HandleFunc("/control/script-policy", a.controlScriptPolicy)
-	mux.HandleFunc("/control/script-update", a.controlScriptUpdate)
 	mux.HandleFunc("/control/script-delete", a.controlScriptDelete)
 	mux.HandleFunc("/control/script-get", a.controlScriptGet)
 	mux.HandleFunc("/control/activity", a.controlActivity)
@@ -486,34 +458,6 @@ func readControlBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-// controlScriptPolicy sets the persistent script policy and/or ends a
-// temporary elevation: {policy?, clear_temp?}.
-func (a *App) controlScriptPolicy(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Policy    string `json:"policy"`
-		ClearTemp bool   `json:"clear_temp"`
-	}
-	if !readControlBody(w, r, &body) {
-		return
-	}
-	if body.Policy != "" && !validScriptPolicy(body.Policy) {
-		writeControlJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "unknown_policy"})
-		return
-	}
-	prev := a.scriptPolicy()
-	pol, err := a.setScriptPolicy(body.Policy, body.ClearTemp)
-	log.Printf("[Control] script policy=%s clear_temp=%v", pol.Policy, body.ClearTemp)
-	if err != nil {
-		writeControlJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "persist_failed"})
-		return
-	}
-	if pol.Policy != prev.Policy || pol.EffectivePolicy != prev.EffectivePolicy {
-		a.recordEvent(activityScriptPolicy, "", "", "", pol.Policy)
-	}
-	writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "script_policy": pol.Policy,
-		"effective_script_policy": pol.EffectivePolicy, "temp_policy_until": pol.TempPolicyUntil})
-}
-
 // writeScriptStoreError answers a failed script change.
 func writeScriptStoreError(w http.ResponseWriter, err error) {
 	switch {
@@ -526,49 +470,8 @@ func writeScriptStoreError(w http.ResponseWriter, err error) {
 	}
 }
 
-// controlScriptUpdate switches a saved script on or off and approves or
-// withdraws it: {name, code_hash, enabled?, approved?}. code_hash is the
-// version the app showed; a script saved again since is not changed
-// (409 script_changed).
-func (a *App) controlScriptUpdate(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name     string `json:"name"`
-		CodeHash string `json:"code_hash"`
-		Enabled  *bool  `json:"enabled"`
-		Approved *bool  `json:"approved"`
-	}
-	if !readControlBody(w, r, &body) {
-		return
-	}
-	if body.CodeHash == "" {
-		writeControlJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "code_hash_required"})
-		return
-	}
-	prev, _ := a.scripts.get(body.Name)
-	s, err := a.scripts.setFlagsIfHash(body.Name, body.CodeHash, body.Approved, body.Enabled)
-	if err != nil {
-		writeScriptStoreError(w, err)
-		return
-	}
-	if prev != nil && s.Approved != prev.Approved {
-		kind := activityScriptWithdrawn
-		if s.Approved {
-			kind = activityScriptApproved
-		}
-		a.recordEvent(kind, "", "", s.Name, "")
-	}
-	if prev != nil && s.Enabled != prev.Enabled {
-		kind := activityScriptDisabled
-		if s.Enabled {
-			kind = activityScriptEnabled
-		}
-		a.recordEvent(kind, "", "", s.Name, "")
-	}
-	writeControlJSON(w, http.StatusOK, map[string]any{"ok": true, "script": s.summary()})
-}
-
 // controlScriptDelete deletes a saved script: {name, code_hash}, bound to the
-// version the app showed like controlScriptUpdate.
+// version the app showed.
 func (a *App) controlScriptDelete(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name     string `json:"name"`

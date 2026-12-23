@@ -820,7 +820,7 @@ test('a managed tab has its own consent, controls and return warning', async () 
   assert.equal(el.home.hidden, true);
   assert.equal(el.recents.hidden, true);
   await claim();
-  assert.match(el.check.textContent, /signed-in pages/);
+  assert.match(el.check.textContent, /signed-in sites/);
   assert.deepEqual(calls.find(c => c.op === 'claim'), {op: 'claim', request: 'invitation', target:'browser'});
 });
 
@@ -834,7 +834,7 @@ function browserViewer(extra = {}) {
 test('browser consent, changing origin, tabs and explicit return of the selected page', async () => {
   const {claim, el, calls, push, api} = await browserViewer();
   assert.equal(el.site.textContent, webFrame.origin);
-  assert.match(el.privacy.textContent, /signed-in pages/);
+  assert.match(el.privacy.textContent, /signed-in sites/);
   assert.equal(el.client.textContent, 'Pickle');
   assert.deepEqual(calls.map(c => c.op), ['status']);
   await claim();
@@ -931,7 +931,7 @@ test('browser disconnect discards queued input, reconnect is explicit and end ne
   api.claim.session = 'next';
   await claim();
   el.endTask.onclick();
-  assert.match(el.check.textContent,/lock this profile/);
+  assert.match(el.check.textContent,/close all tabs.*start new tasks/);
   await el.return.onclick();
   assert.deepEqual(calls.at(-1), {op:'end',session:'next'});
   assert.ok(!calls.some(c => c.op === 'release'));

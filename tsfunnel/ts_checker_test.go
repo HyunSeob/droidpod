@@ -18,30 +18,20 @@ func TestTSPhoneWorkflow(t *testing.T) {
 	app, bridge := newScriptApp(t, nil)
 	run := func(code string) (map[string]any, bool) {
 		t.Helper()
-		req := approvalRequest{Kind: approvalRunScript, ClientID: fullCaller.ClientID, Code: code, CodeHash: codeHash(code)}
-		id := app.requestApproval(req).ID
-		if _, ok := app.decideApproval(id, approvalApprovedOnce); !ok || !app.approvalUsable(id, req) {
-			t.Fatal("missing approval")
-		}
+		used := false
 		result := app.preflightTS(t.Context(), tsRequest{Target: "phone", Code: code}, func(script checkedScript) map[string]any {
 			release, ttl, busy := app.lease.acquire(fullCaller, "run", screenControl)
 			if busy != nil {
 				t.Fatal(busy)
 			}
 			defer release()
-			if !app.consumeApproval(id, req) {
-				t.Fatal("approval unavailable")
-			}
+			used = true
 			return app.runScript(t.Context(), scriptOptions{
-				Checked: &script, Caller: fullCaller, Control: true,
+				Checked: &script, Caller: fullCaller,
 				LeaseTTLMs: ttl.Milliseconds(), Timeout: 5 * time.Second,
 			})
 		})
-		approval, ok := app.approval(id)
-		if !ok {
-			t.Fatal("approval lost")
-		}
-		return result, approval.Used
+		return result, used
 	}
 	const first = "phone.click({text: \"Send\"})\n"
 	bad, used := run(first + `phone.clik({text: "Done"})`)
@@ -122,7 +112,7 @@ func runTS(t *testing.T, app *App, req tsRequest) map[string]any {
 	t.Helper()
 	return app.preflightTS(t.Context(), req, func(script checkedScript) map[string]any {
 		return app.runScript(t.Context(), scriptOptions{
-			Checked: &script, Caller: fullCaller, Control: true, Timeout: 5 * time.Second, Browser: tsTestBrowser,
+			Checked: &script, Caller: fullCaller, Timeout: 5 * time.Second, Browser: tsTestBrowser,
 		})
 	})
 }
@@ -281,7 +271,7 @@ func TestTSContractsAndCache(t *testing.T) {
 	if first.program != next.program || next.argsJSON == first.argsJSON {
 		t.Fatal("value change must reuse code only")
 	}
-	decl := c.declarations[tsAPIPath]
+	decl := c.declarations[tsAPIPath+":phone"]
 	req.Code = `return args.b`
 	if mustCheck(req).program == next.program || c.bases.Len() != 1 {
 		t.Fatal("source change must reuse the template, not the emit")
@@ -300,7 +290,7 @@ func TestTSContractsAndCache(t *testing.T) {
 		}
 		next = got
 	}
-	if decl == nil || c.declarations[tsAPIPath] != decl || c.bases.Len() != 5 {
+	if decl == nil || c.declarations[tsAPIPath+":phone"] != decl || c.bases.Len() != 5 {
 		t.Fatalf("declaration cache not shared, bases=%d", c.bases.Len())
 	}
 	delete(req.Args, "b")
@@ -636,7 +626,7 @@ func TestTSCancelCauses(t *testing.T) {
 		cause error
 		code  string
 	}{
-		{errAccessRevoked, "revoked"}, {errScriptsOff, "script_policy_blocked"},
+		{errAccessRevoked, "revoked"},
 		{errScriptPaused, "paused"}, {errOwnerStop, "script_interrupted"},
 		{context.DeadlineExceeded, "script_timeout"}, {context.Canceled, "request_cancelled"},
 	} {
@@ -668,13 +658,13 @@ func TestTSCancelPanicKeepsBase(t *testing.T) {
 	if _, fail := c.compile(t.Context(), sig, "", "return 1"); fail != nil {
 		t.Fatal(fail)
 	}
-	base, decl := c.bases.Get(sig), c.declarations[tsAPIPath]
+	base, decl := c.bases.Get(sig), c.declarations[tsAPIPath+":phone"]
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
 	if _, fail := c.compile(&tsPanicOnCancel{ctx, cancel}, sig, "", "return 2"); fail["error_code"] != "revoked" {
 		t.Fatal(fail)
 	}
-	if base == nil || c.bases.Get(sig) != base || decl == nil || c.declarations[tsAPIPath] != decl {
+	if base == nil || c.bases.Get(sig) != base || decl == nil || c.declarations[tsAPIPath+":phone"] != decl {
 		t.Fatal("healthy templates lost on cancel panic")
 	}
 	if _, fail := c.compile(t.Context(), sig, "", "return 3"); fail != nil {
@@ -690,7 +680,7 @@ func TestTSEmitContextAndLowering(t *testing.T) {
 	}
 	body := `return /(?<a>x)/.exec("x")?.groups?.a ?? 10n`
 	for _, interrupt := range []bool{false, true} {
-		p, _, _ := c.bases.Get(sig).UpdateProgram(tsScriptPath, c.host(t.Context(), "", body), nil)
+		p, _, _ := c.bases.Get(sig).UpdateProgram(tsScriptPath, c.host(t.Context(), "", body, sig.target), nil)
 		sf := p.GetSourceFile(tsScriptPath)
 		ctx, cancel := context.WithCancel(t.Context())
 		if ds := p.GetSemanticDiagnostics(ctx, sf); len(ds) != 0 {

@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-var webCaller = rpcCaller{ClientID: "web", Scope: browserFull}
-var bothCaller = rpcCaller{ClientID: "combined", Scope: scopeFull + " " + browserFull}
+var webCaller = rpcCaller{ClientID: "web"}
+var bothCaller = rpcCaller{ClientID: "combined"}
 
 func checkedRun(t *testing.T, a *App, c rpcCaller, target, task, code string) map[string]any {
 	t.Helper()
@@ -58,20 +58,15 @@ func TestV1CatalogAndPreflight(t *testing.T) {
 		c                  rpcCaller
 		target, code, want string
 	}{
-		{fullCaller, "browser", "return 1", "insufficient_scope"},
-		{webCaller, "phone", "return 1", "insufficient_scope"},
-		{webCaller, "both", "return 1", "insufficient_scope"},
 		{bothCaller, "phone", "return browser.tabs()", "type_error"},
 		{bothCaller, "browser", "return phone.read()", "type_error"},
 		{bothCaller, "phone", "let p: DroidPod.Page", "type_error"},
-		{readCaller, "phone", "phone.click('OK')", "type_error"},
-		{rpcCaller{ClientID: "web", Scope: browserRead}, "browser", `browser.open("https://example.org")`, "type_error"},
 	} {
 		if got := checkedRun(t, a, tc.c, tc.target, "", tc.code); got["error_code"] != tc.want {
 			t.Fatal(tc, got)
 		}
 	}
-	if len(b.list()) != 0 || a.lease.snapshot("") != nil || len(a.approvals) > 0 || a.browser.active != nil {
+	if len(b.list()) != 0 || a.lease.snapshot("") != nil || a.browser.active != nil {
 		t.Fatal("preflight left side effects", b.list())
 	}
 	out = checkedRun(t, a, fullCaller, "phone", "", `phone.wait("Ready"); return phone.click("OK").outcome`)
@@ -80,15 +75,14 @@ func TestV1CatalogAndPreflight(t *testing.T) {
 	}
 }
 
-func TestV1ScopedGuide(t *testing.T) {
+func TestV1SharedGuide(t *testing.T) {
 	a, b := newScriptApp(t, nil)
 	for _, tc := range []struct {
 		c                    rpcCaller
 		names, topic, hidden string
 	}{
-		{fullCaller, "phone", "phone.click", "browser.open"},
-		{readCaller, "phone", "phone.find", "phone.click"},
-		{webCaller, "browser page", "page.click", "phone.read"},
+		{fullCaller, "phone browser page", "browser.open", "phone_click"},
+		{webCaller, "phone browser page", "phone.click", "phone_click"},
 		{bothCaller, "phone browser page", "browser.open", "phone_click"},
 	} {
 		m, failed := callScriptTool(t, a, tc.c, "help", map[string]any{})
@@ -103,10 +97,10 @@ func TestV1ScopedGuide(t *testing.T) {
 		res := a.handleRPC(ctx, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": map[string]any{"uri": "droidpod://script-api"}})
 		ref := res["result"].(map[string]any)["contents"].([]map[string]any)[0]["text"].(string)
 		if strings.Contains(ref, tc.hidden) || !strings.Contains(ref, tc.topic+"(") {
-			t.Fatalf("wrong resource scope %s", tc.names)
+			t.Fatalf("wrong resource contents %s", tc.names)
 		}
 		if _, failed = callTool(t, a, ctx, "help", map[string]any{"topic": tc.hidden}); !failed {
-			t.Fatal("unscoped help")
+			t.Fatal("unknown topic accepted")
 		}
 	}
 	if len(b.list()) != 0 || a.lease.snapshot("") != nil {
@@ -174,53 +168,29 @@ func TestV1BrowserPages(t *testing.T) {
 	if o, failed := callScriptTool(t, a, webCaller, "release", args); failed || o["released"] != true {
 		t.Fatal(o)
 	}
-	if run("return 1")["error_code"] != "task_lost" || a.state.BrowserProfile != webCaller.ClientID || b.count("browser_close") != 0 || b.count("browser_clear_profile") != 0 {
+	if run("return 1")["error_code"] != "task_lost" || b.count("browser_close") != 0 || b.count("browser_clear_profile") != 0 {
 		t.Fatal("invalid release")
 	}
 }
 
-func TestV1BothReservationAndApproval(t *testing.T) {
+func TestV1BothReservation(t *testing.T) {
 	a, b := webApp(t)
 	blocker, issue := a.reserveBrowser(webCaller, "")
 	if issue != nil {
 		t.Fatal(issue)
 	}
 	defer blocker.finish()
-	if _, err := a.setScriptPolicy(scriptPolicySavedOnly, false); err != nil {
-		t.Fatal(err)
-	}
 	in := map[string]any{"target": "both", "code": `phone.click("Go"); return browser.open("https://example.org").label`}
-	out, _ := callScriptTool(t, a, bothCaller, "run", in)
-	id, ok := out["approval_id"].(string)
-	if !ok {
-		t.Fatal(out)
-	}
-	in["approval_id"] = id
-	req, ok := a.decideApproval(id, approvalApprovedOnce)
-	if !ok {
-		t.Fatal("approval")
-	}
-	altered := *req
-	altered.Target = "phone"
-	if req.sameRequest(altered) {
-		t.Fatal("target not bound")
-	}
-	altered = *req
-	altered.APIVersion = "0.x"
-	if req.sameRequest(altered) {
-		t.Fatal("API not bound")
-	}
 	code := in["code"]
 	in["code"] = `phone.click("Go"); phone.clik("typo")`
-	if out, _ = callScriptTool(t, a, bothCaller, "run", in); out["stage"] != "typecheck" {
+	if out, _ := callScriptTool(t, a, bothCaller, "run", in); out["stage"] != "typecheck" {
 		t.Fatal(out)
 	}
 	in["code"] = code
 	busy := func() {
 		t.Helper()
 		m, _ := callScriptTool(t, a, bothCaller, "run", in)
-		current, _ := a.approval(id)
-		if m["error_code"] != "busy" || current.Used || len(b.list()) != 0 {
+		if m["error_code"] != "busy" || len(b.list()) != 0 {
 			t.Fatal(m, b.list())
 		}
 	}
@@ -235,9 +205,8 @@ func TestV1BothReservationAndApproval(t *testing.T) {
 		t.Fatal("lost pre-existing lease")
 	}
 	blocker.finish()
-	out, _ = callScriptTool(t, a, bothCaller, "run", in)
-	current, _ := a.approval(id)
-	if out["ok"] != true || !current.Used || b.count("click") != 1 || b.count("browser_open") != 1 {
+	out, _ := callScriptTool(t, a, bothCaller, "run", in)
+	if out["ok"] != true || b.count("click") != 1 || b.count("browser_open") != 1 {
 		t.Fatal(out, b.list())
 	}
 }
@@ -253,11 +222,11 @@ func TestV1OwnerSuspensionAndRecovery(t *testing.T) {
 	}
 	key := strings.TrimPrefix(out["url"].(string), a.publicBase+"/take#")
 	pending := a.take.pending[key]
-	if pending.page != "p1" || pending.task != task || pending.profile != webCaller.ClientID || pending.generation != a.authGen.Load() || pending.client.ClientID != webCaller.ClientID || !pending.expiry.After(a.now()) {
+	if pending.page != "p1" || pending.task != task || pending.taskClient != webCaller.ClientID || pending.generation != a.authGen.Load() || pending.client.ClientID != webCaller.ClientID || !pending.expiry.After(a.now()) {
 		t.Fatal("unbound request")
 	}
 	status := func() map[string]any { m, _ := callScriptTool(t, a, webCaller, "status", map[string]any{}); return m }
-	if m := status(); m["api_version"] != "1.0" || m["task_id"] != task || m["take_control"] != "pending" || m["screen_on"] != nil {
+	if m := status(); m["api_version"] != "1.0" || m["task_id"] != task || m["take_control"] != "pending" || m["screen_on"] == nil {
 		t.Fatal(m)
 	}
 	if m := checkedRun(t, a, webCaller, "browser", task, "return browser.tabs()"); m["error_code"] != "busy" {
@@ -300,11 +269,8 @@ func TestV1OwnerSuspensionAndRecovery(t *testing.T) {
 
 func TestV1ScriptsAndMigration(t *testing.T) {
 	a, b := newScriptApp(t, nil)
-	if _, err := a.setScriptPolicy(scriptPolicyFull, true); err != nil {
-		t.Fatal(err)
-	}
 	const legacy = `click("legacy")`
-	if _, err := a.scripts.put("legacy", "old", legacy, "old", true, true); err != nil {
+	if _, err := a.scripts.put("legacy", "old", legacy, "old"); err != nil {
 		t.Fatal(err)
 	}
 	original, err := os.ReadFile(a.scripts.path)
@@ -364,7 +330,7 @@ func TestV1BrowserRevocation(t *testing.T) {
 			c := webCaller
 			c.TokenHash = tokenHash("test")
 			c.AuthGen = a.authGen.Load()
-			a.state.Tokens[c.TokenHash] = TokenRecord{Scope: browserFull, ClientID: c.ClientID, BrowserConsent: true}
+			a.state.Tokens[c.TokenHash] = TokenRecord{ClientID: c.ClientID}
 			task := startWeb(t, a, c)
 			if entries := testJSONV1(a.activity.list()); strings.Contains(entries, "example.org") || strings.Contains(entries, task) || strings.Contains(entries, `"p1"`) {
 				t.Fatal(entries)
@@ -393,7 +359,7 @@ func TestV1BrowserRevocation(t *testing.T) {
 				}
 			}
 			out := checkedRun(t, a, c, "browser", task, "return browser.tabs()")
-			if out["ok"] != false || b.count("browser_tabs") != 0 || a.browser.task.started || a.state.BrowserProfile != c.ClientID {
+			if out["ok"] != false || b.count("browser_tabs") != 0 || a.browser.task.started {
 				t.Fatal(out, b.list())
 			}
 		})
@@ -441,7 +407,7 @@ func TestV1OwnerImageRefusedEvenInError(t *testing.T) {
 	}
 }
 
-func TestV1BrowserProfileOwnershipAndClear(t *testing.T) {
+func TestV1BrowserTaskExclusionAndHandoff(t *testing.T) {
 	a, b := webApp(t)
 	f, _, _ := a.lease.acquire(fullCaller, "screenshot", screenRead)
 	f()
@@ -450,37 +416,19 @@ func TestV1BrowserProfileOwnershipAndClear(t *testing.T) {
 	if a.lease.ownerID != fullCaller.ClientID || a.lease.expiresAt != expiry || a.lease.acquired != 1 {
 		t.Fatal("browser touched the phone lease")
 	}
-	ctl := newControlServer(t, a)
-	clear := func(want int) {
-		t.Helper()
-		if code, result := control(t, ctl, "secret", "POST", "/control/browser-clear-profile", "{}"); code != want {
-			t.Fatal(code, result)
+	for _, id := range []string{"", task} {
+		if m := checkedRun(t, a, bothCaller, "browser", id, "return browser.tabs()"); m["error_code"] != "busy" {
+			t.Fatal(m)
 		}
 	}
-	hold, err := a.reserveBrowser(webCaller, task)
-	if err != nil {
-		t.Fatal(err)
+	if out := a.browserStatus(t.Context(), bothCaller); out["task"] != nil || out["error_code"] != "busy" {
+		t.Fatal(out)
 	}
-	clear(409)
-	hold.finish()
 	if out, failed := callScriptTool(t, a, webCaller, "release", map[string]any{"target": "browser", "task_id": task}); failed {
 		t.Fatal(out)
 	}
-	if a.state.BrowserProfile != webCaller.ClientID {
-		t.Fatal("release detached site data")
-	}
-	if out := checkedRun(t, a, bothCaller, "browser", "", `browser.open("https://example.org")`); out["error_code"] != "profile_in_use" || b.count("browser_open") != 1 {
-		t.Fatal(out)
-	}
-	if b.count("browser_clear_profile") != 0 {
-		t.Fatal("profile was cleared by agent activity")
-	}
-	clear(200)
-	if a.state.BrowserProfile != "" || b.count("browser_clear_profile") != 1 {
-		t.Fatal("clear missing")
-	}
-	if next := startWeb(t, a, bothCaller); next == task || a.state.BrowserProfile != bothCaller.ClientID {
-		t.Fatal("old task survived a clear")
+	if next := startWeb(t, a, bothCaller); next == task || b.count("browser_open") != 2 {
+		t.Fatal("task was not replaced")
 	}
 }
 

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,11 +46,9 @@ func (d scriptDefinition) versionHash(code string) string {
 	return codeHash(string(raw) + "\x00" + code)
 }
 func (s *SavedScript) version() string { return s.versionHash(s.Code) }
-func (s *SavedScript) target() string {
-	if s.APIVersion == "" {
-		return "phone"
-	}
-	return s.Target
+func codeHash(code string) string {
+	sum := sha256.Sum256([]byte(code))
+	return hex.EncodeToString(sum[:])
 }
 
 // SavedScript is one reusable script.
@@ -62,8 +62,6 @@ type SavedScript struct {
 	UpdatedAt   int64  `json:"updated_at"`
 	LastRunAt   int64  `json:"last_run_at,omitempty"`
 	RunCount    int64  `json:"run_count"`
-	Approved    bool   `json:"approved"`
-	Enabled     bool   `json:"enabled"`
 }
 
 // scriptSummary is a saved script without its code, for lists.
@@ -77,9 +75,7 @@ type scriptSummary struct {
 	UpdatedAt   int64  `json:"updated_at"`
 	LastRunAt   int64  `json:"last_run_at,omitempty"`
 	RunCount    int64  `json:"run_count"`
-	Approved    bool   `json:"approved"`
-	Enabled     bool   `json:"enabled"`
-	// CodeHash names the version: an owner who approves, switches or deletes
+	// CodeHash names the version: an owner who deletes
 	// a script from a list sends it back, and the change applies only to
 	// that version (errScriptChanged otherwise).
 	CodeHash string `json:"code_hash"`
@@ -89,7 +85,7 @@ func (s *SavedScript) summary() scriptSummary {
 	return scriptSummary{
 		Name: s.Name, Description: s.Description, CreatedBy: s.CreatedBy,
 		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, LastRunAt: s.LastRunAt,
-		RunCount: s.RunCount, Approved: s.Approved, Enabled: s.Enabled,
+		RunCount: s.RunCount,
 		CodeHash: s.version(), APIVersion: s.APIVersion, Target: s.Target,
 	}
 }
@@ -289,36 +285,16 @@ func (st *scriptStore) get(name string) (*SavedScript, bool) {
 	return copyScript(s), ok
 }
 
-// Saved names are global, including on the owner's approval and management
-// screens. A caller can replace a visible script with the right grants. It
-// can reserve a new name only if it can see the whole namespace. Otherwise a
-// collision would reveal a hidden name, even if both errors used one code.
-func (st *scriptStore) saveCandidate(name string, g grants) (*SavedScript, bool) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	var visible *SavedScript
-	complete := true
-	for _, s := range st.scripts {
-		if !g.permits(s.target(), false) {
-			complete = false
-		} else if s.Name == name {
-			visible = s
-		}
-	}
-	return copyScript(visible), complete || visible != nil
-}
-
 // put creates or replaces a script. A replaced script keeps its creation
-// time and run history; approved and enabled are set as given, so changed
-// code is never run on an earlier approval.
-func (st *scriptStore) put(name, desc, code, createdBy string, approved, enabled bool) (*SavedScript, error) {
-	return st.saveIfHash(name, desc, code, createdBy, approved, enabled, false, "")
+// time and run history.
+func (st *scriptStore) put(name, desc, code, createdBy string) (*SavedScript, error) {
+	return st.saveIfHash(name, desc, code, createdBy, false, "")
 }
 
 // saveIfHash is put that, when check is set, applies only if what is saved
 // under name is still what the owner saw: no script when prevHash is "", or
 // the version whose code hashes to prevHash.
-func (st *scriptStore) saveIfHash(name, desc, code, createdBy string, approved, enabled, check bool, prevHash string, definition ...scriptDefinition) (*SavedScript, error) {
+func (st *scriptStore) saveIfHash(name, desc, code, createdBy string, check bool, prevHash string, definition ...scriptDefinition) (*SavedScript, error) {
 	if err := validateScriptName(name); err != nil {
 		return nil, err
 	}
@@ -348,8 +324,6 @@ func (st *scriptStore) saveIfHash(name, desc, code, createdBy string, approved, 
 		CreatedBy:   clipRunes(strings.TrimSpace(createdBy), maxScriptCreatorRunes),
 		CreatedAt:   now,
 		UpdatedAt:   now,
-		Approved:    approved,
-		Enabled:     enabled,
 	}
 	if len(definition) > 0 {
 		s.scriptDefinition = definition[0]
@@ -393,39 +367,6 @@ func (st *scriptStore) deleteIfHash(name, expectedHash string) error {
 		return err
 	}
 	return nil
-}
-
-// setFlags changes approved and/or enabled; nil leaves a flag as it is.
-func (st *scriptStore) setFlags(name string, approved, enabled *bool) (*SavedScript, error) {
-	return st.setFlagsIfHash(name, "", approved, enabled)
-}
-
-// setFlagsIfHash is setFlags for the version whose code hashes to
-// expectedHash ("" to skip the check), checked under the same lock.
-func (st *scriptStore) setFlagsIfHash(name, expectedHash string, approved, enabled *bool) (*SavedScript, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	prev, ok := st.scripts[name]
-	if !ok {
-		return nil, errScriptNotFound
-	}
-	if expectedHash != "" && prev.version() != expectedHash {
-		return nil, errScriptChanged
-	}
-	next := *prev
-	if approved != nil {
-		next.Approved = *approved
-	}
-	if enabled != nil {
-		next.Enabled = *enabled
-	}
-	next.UpdatedAt = st.now().UnixMilli()
-	st.scripts[name] = &next
-	if err := st.saveLocked(); err != nil {
-		st.scripts[name] = prev
-		return nil, err
-	}
-	return copyScript(&next), nil
 }
 
 // recordRun notes a run. Losing it to a failed write costs only statistics.

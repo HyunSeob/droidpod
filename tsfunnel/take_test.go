@@ -24,7 +24,7 @@ func takeTestApp(t *testing.T, phone func(bridgeRequest) any) *App {
 			}
 		}
 		switch req.Action {
-		case "take_begin", "take_end":
+		case "take_begin", "take_end", "browser_status", "browser_revoke":
 			return map[string]bool{"ok": true}
 		case "take_frame":
 			return map[string]any{"base64": "ownerPixels", "screenshot_id": "current", "image_width": 360, "image_height": 720}
@@ -39,7 +39,7 @@ func takeTestApp(t *testing.T, phone func(bridgeRequest) any) *App {
 		app.state.OwnerSessions[name] = OwnerSessionRecord{ExpiresAt: app.now().Add(time.Hour).UnixMilli()}
 	}
 	app.state.Clients["agent"] = OAuthClient{ClientID: "agent", ClientName: "Pickle"}
-	app.state.Tokens[tokenHash("example")] = TokenRecord{ClientID: "agent", Scope: scopeFull}
+	app.state.Tokens[tokenHash("example")] = TokenRecord{ClientID: "agent"}
 	return app
 }
 
@@ -63,7 +63,7 @@ func takeClaim(t *testing.T, a *App, request string) takeMessage {
 
 func takeLink(t *testing.T, a *App) string {
 	t.Helper()
-	ctx := withCaller(context.Background(), rpcCaller{ClientID: "agent", ClientName: "Pickle", Scope: scopeFull})
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "agent", ClientName: "Pickle"})
 	text, failed := callTool(t, a, ctx, "request_control", phoneTarget())
 	if failed {
 		t.Fatal(text)

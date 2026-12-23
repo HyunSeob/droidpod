@@ -106,12 +106,6 @@ const browserTypes = `  type PageLabel = ` + "`" + `p${number}` + "`" + `
 
 `
 
-func (o operation) allowed(g grants) bool {
-	if o.receiver == "phone" {
-		return g.permits("phone", o.control)
-	}
-	return g.permits("browser", o.control)
-}
 func typeTitle(s string) string         { return strings.ToUpper(s[:1]) + s[1:] }
 func (o operation) optionsName() string { return typeTitle(o.name) + "Options" }
 func (o operation) method() string {
@@ -150,23 +144,23 @@ func optionType(p map[string]any) string {
 	}
 	return p["type"].(string)
 }
-func apiDeclarations(g grants) string {
+func apiDeclarations(target string) string {
 	var b strings.Builder
 	b.WriteString("declare namespace DroidPod {\n")
-	if g.phone {
+	if target != "browser" {
 		b.WriteString(phoneTypes)
 		fmt.Fprintf(&b, "type PhoneTarget = %s\n", optionType(selectorProp("", true)))
 		for _, o := range operations {
-			if o.receiver == "phone" && o.allowed(g) && o.action != "" {
+			if o.receiver == "phone" && o.action != "" {
 				fmt.Fprintf(&b, "type %s = %s\n", o.optionsName(), optionType(inputContracts[o.action].schema))
 			}
 		}
 	}
-	if g.browser {
+	if target != "phone" {
 		b.WriteString(browserTypes)
 	}
 	for _, ns := range []string{"phone", "browser", "page"} {
-		if (ns == "phone" && !g.phone) || (ns != "phone" && !g.browser) {
+		if (ns == "phone" && target == "browser") || (ns != "phone" && target == "phone") {
 			continue
 		}
 		fmt.Fprintf(&b, "interface %s {\n", typeTitle(ns))
@@ -174,7 +168,7 @@ func apiDeclarations(g grants) string {
 			b.WriteString("readonly label: PageLabel\n")
 		}
 		for _, o := range operations {
-			if o.receiver == ns && o.allowed(g) {
+			if o.receiver == ns {
 				if ns == "phone" && o.name == "read" {
 					b.WriteString("read(options: ReadOptions & {format:'compact'}): CompactScreen\n")
 				}
@@ -189,21 +183,17 @@ func apiDeclarations(g grants) string {
 const phoneGuide = "Phone selectors match all supplied keys. Use text, desc, hint, text_regex, res_id, class, editable, clickable, within or index where supported. Inputs normally return a settled tree. On stale_node or ambiguous_selector read again and choose one match. Stop on protected_ui or blocked_app."
 const pageGuide = "Use task_id on continuation. Resolve a Page with browser.page(label). Its readonly label stays bound across navigation and popups. WebTarget accepts a snapshot ref like @21, {role,name} or {css}. On stale_ref or ambiguous_selector take a fresh snapshot and choose one match. After unknown inspect tabs and snapshot before deciding what remains."
 
-func scriptGuide(g grants, topic string) string {
+func scriptGuide(topic string) string {
 	var b strings.Builder
-	if g.browser && (topic == "page.label" || topic == "page" || topic == "browser" || topic == "") {
-		b.WriteString("\n### page.label [read]\nreadonly label: PageLabel\nTask-local tab identity. A closed label gives page_closed.\nExample: return browser.page(\"p1\").label\n")
+	if topic == "page.label" || topic == "page" || topic == "browser" || topic == "" {
+		b.WriteString("\n### page.label\nreadonly label: PageLabel\nTask-local tab identity. A closed label gives page_closed.\nExample: return browser.page(\"p1\").label\n")
 	}
 	for _, o := range operations {
 		key := o.receiver + "." + o.name
-		if !o.allowed(g) || topic != "" && topic != key && topic != o.receiver && !(topic == "browser" && o.receiver == "page") {
+		if topic != "" && topic != key && topic != o.receiver && !(topic == "browser" && o.receiver == "page") {
 			continue
 		}
-		permission := "read"
-		if o.control {
-			permission = "control"
-		}
-		fmt.Fprintf(&b, "\n### %s.%s [%s]\n%s\n", o.receiver, o.method(), permission, o.notes)
+		fmt.Fprintf(&b, "\n### %s.%s\n%s\n", o.receiver, o.method(), o.notes)
 		if o.receiver == "phone" && o.name == "readField" && topic == key {
 			fmt.Fprintf(&b, "FindOptions = %s\n", optionType(inputContracts["find"].schema))
 		}
@@ -230,26 +220,23 @@ func scriptGuide(g grants, topic string) string {
 	if b.Len() == 0 {
 		return ""
 	}
-	if g.phone && (topic == "" || topic == "phone" || strings.HasPrefix(topic, "phone.")) {
+	if topic == "" || topic == "phone" || strings.HasPrefix(topic, "phone.") {
 		b.WriteString("\n" + phoneGuide + "\n")
 	}
-	if g.browser && (topic == "" || strings.HasPrefix(topic, "browser") || strings.HasPrefix(topic, "page")) {
+	if topic == "" || strings.HasPrefix(topic, "browser") || strings.HasPrefix(topic, "page") {
 		b.WriteString("\n" + pageGuide + "\n")
 	}
 	if topic == "" {
-		b.WriteString("\n```ts\n" + apiDeclarations(g) + "```\n")
+		b.WriteString("\n```ts\n" + apiDeclarations("both") + "```\n")
 	}
 	return b.String()
 }
-func helpResult(id any, g grants, topic string) map[string]any {
+func helpResult(id any, topic string) map[string]any {
 	if topic == "" {
-		ns := g.targets()
-		if g.browser {
-			ns = append(ns, "page")
-		}
+		ns := []string{"phone", "browser", "page"}
 		return scriptToolResult(id, map[string]any{"namespaces": ns, "api_version": scriptAPIVersion, "resource": "droidpod://script-api", "hint": "Ask for a namespace or namespace.method."})
 	}
-	if guide := scriptGuide(g, strings.ToLower(topic[:1])+topic[1:]); guide != "" {
+	if guide := scriptGuide(strings.ToLower(topic[:1]) + topic[1:]); guide != "" {
 		return textResult(id, guide, false)
 	}
 	return scriptArgError(id, "Unavailable topic "+strconv.Quote(clipRunes(topic, 60))+". Call help with no arguments.")

@@ -14,7 +14,7 @@ An owner has left a spare Android phone plugged in at home. They use Pickle on a
 2. **The owner opens the link in Safari.** After verifying the owner session, DroidPod identifies the requesting client and the actual site origin. It explains what Pickle can see after control returns. Opening a link or generating a chat preview grants no access.
 3. **The owner taps Take Control.** They see the existing Chromium tab, including its current form and scroll position. They can zoom, scroll, tap and type with their own keyboard. The Android display stays off. Pickle cannot see the stream, typed text or page state.
 4. **The owner finishes the manual step.** The toolbar shows the current site origin, who has control, connection status, **Return to Pickle** and **End task**. A site cannot draw over this toolbar. If the origin changes, the toolbar changes with it.
-5. **The owner chooses what happens next.** Returning lets the named client read and operate the signed-in page. Ending closes the task and keeps that profile unavailable to agents until the owner explicitly authorizes reuse or clears it. Closing Safari or losing connectivity leaves the agent blocked.
+5. **The owner chooses what happens next.** Returning lets the named client read and operate the signed-in page. **End task** closes every tab and invalidates the task ID. Any paired client can start a new task using the saved sign-ins. Closing Safari or losing connectivity leaves the agent blocked.
 6. **Pickle resumes from fresh state.** It reads a new snapshot of the same tab and reports the delivery status. If the client cannot wait in the background, the owner can say “Continue” in chat. That message alone cannot return control.
 
 The successful path needs one DroidPod APK, an ordinary browser on the owner's device and the existing DroidPod HTTPS endpoint. No companion installation, PC, ADB, new account or additional relay service is required.
@@ -24,7 +24,7 @@ The successful path needs one DroidPod APK, an ordinary browser on the owner's d
 | Area | First-release requirement |
 | --- | --- |
 | Browser | One DroidPod-managed Chromium browser. Desktop at 1440 × 900 and mobile at 390 × 844. Choose the preset before navigation. Zooming the viewer preserves the tab's layout. |
-| Session | One active client and one browser task at a time, up to three tabs including popups. Bind the persistent profile to the explicitly authorized client. Never silently transfer it to another client. Give the owner a way to clear site data. |
+| Session | One active client and one browser task at a time, up to three tabs including popups. Bind each live task to its client. All paired clients share signed-in sites across tasks. **Clear site data** on the phone ends the task and wipes the profile. |
 | Automation | Navigate, go back, reload, inspect a compact snapshot, target by reference, role and name or CSS selector, click, type, scroll, wait for a condition, switch tabs and capture a browser frame. Reject ambiguous or stale targets. |
 | Owner control | Remote live view of one tab, touch and text input including Korean composition, zoom, popup switching within the task, reconnect, explicit return and end. The owner can initiate a takeover from their authenticated owner page even if Pickle did not request help. |
 | Android app | Enable or disable the feature, show active control and allow the owner to stop it. Preserve Pause and Revoke All. Start the engine on demand. Existing Android browsers retain ordinary accessibility support. |
@@ -40,12 +40,12 @@ Follow ego-browser's rhythm of observing a page, acting on known targets, waitin
 
 | Object | Retained across calls | Invalidated by |
 | --- | --- | --- |
-| Browser task | The server returns an opaque `task_id` bound to the client, profile and task. A continuation supplies it explicitly. | Release, task termination or loss of the runtime. Never silently create a substitute. |
+| Browser task | The server returns an opaque `task_id` bound to the client and live task. A continuation supplies it explicitly. | Release, task termination or loss of the runtime. Never silently create a substitute. |
 | Page | A task-local label such as `p1` continues to identify the same tab after navigation. Reacquire its handle with `browser.page("p1")` in each run. | Closing the tab or losing the task. Never reuse a closed label in that task. |
 | Element | A short reference such as `@21` can be used in a later run on the same live snapshot. A role and name or CSS selector resolves again at use time. | A newer snapshot, relevant page change, navigation, resize or change of control. Never retarget an old reference to a different element. |
 | Script variables | Only bounded data explicitly returned to the caller survives. A new VM receives the next call's arguments. | End of the run. Live page handles, host functions and site credentials cannot be serialized. |
 
-Omitting `task_id` starts a task only when the first browser operation opens a page and the authorized profile is available. Return `busy` if another task already holds it. Verify ownership on every call. References are scoped to a particular task, page, document and observation. Allocate them uniquely within a task so a reference copied to the wrong page fails. A task ID, label or reference never grants access.
+Omitting `task_id` starts a task only when the first browser operation opens a page and the browser is available. Return `busy` if another task already holds it. Verify ownership on every call. References are scoped to a particular task, page, document and observation. Allocate them uniquely within a task so a reference copied to the wrong page fails. A task ID, label or reference never grants access.
 
 ### One round of work
 
@@ -92,8 +92,8 @@ There are three independent kinds of access.
 
 | Access | What it allows |
 | --- | --- |
-| Pickle's MCP authorization | The explicitly granted browser actions for its task. Existing phone grants do not automatically grant browser access. |
-| DroidPod owner session | The owner may claim or end a pending task after confirmation. The current [owner session lifetime](../tsfunnel/script_policy.go) is up to 30 days. |
+| Pickle's MCP authorization | Pairing with the six-digit code gives every client all nine tools. Permission decisions belong to the agent. There are no target-specific scopes, per-client profiles or script approvals. TypeScript preflight is mandatory on each run and save. |
+| DroidPod owner session | The owner may claim or end a pending task after confirmation. The current [owner session lifetime](../tsfunnel/owner_session.go) is up to 30 days. |
 | Website login inside Chromium | Website state stays in the Android browser profile. Safari displays pixels and sends input. It never receives the site's cookies or runs the site's HTML. |
 
 If an in-app browser lacks the owner cookie, offer **Open in Safari** or copy the link to the previously paired browser. Allow a same-origin continuation for a valid strict cookie after a cross-site link. If the owner session has expired, use a previously registered passkey or the private pairing-code flow. An owner without either option may have to wait until they are home. Never substitute an agent token, a chat code or possession of the link. Tailnet Only requires the owner's browser and the agent to have a route to the device.
@@ -104,11 +104,11 @@ The server owns the state. One handoff covers every tab and popup sharing the ta
 
 | State | Agent access | Owner action or transition |
 | --- | --- | --- |
-| Agent active | Authorized browser operations | Agent requests help or owner requests takeover. Suspend operations on this browser task immediately. A pending invitation leaves the phone available. |
+| Agent active | Operations for the active client | Agent requests help or owner requests takeover. Suspend operations on this browser task immediately. A pending invitation leaves the phone available. |
 | Waiting for owner | Browser task status only | On confirmation block agents globally, cancel and drain existing work. Require an authenticated confirmation before sending any frames. An expired or declined invitation ends agent work without granting any new access. |
 | Owner active | Status only | Owner sees the live tab. Explicit return closes the viewer and permits a new agent snapshot. End closes the task. |
-| Disconnected | Status only | Freeze input and discard queued frames. Reauthenticate and explicitly reconnect to the same live tab, or end the task on expiry. |
-| Ended | No access to this task | Invalidate the handoff and release resources. Preserve owner-opened tabs for owner disposition on agent release. If the owner claimed control and never returned it, keep the profile blocked across restarts and new tasks. |
+| Disconnected | Status only | Freeze input and discard queued frames. Reauthenticate and explicitly reconnect to the same live tab, or explicitly end the task. Expiry keeps the hold in place. |
+| Ended | No access to this task | Invalidate the handoff and release resources. Preserve owner-opened tabs for owner disposition on agent release. Owner **End task** closes all tabs and allows fresh tasks. A disconnect alone keeps the hold across restarts. |
 
 **No automatic return.** A timeout, backgrounded Safari tab, dropped socket, revoked client, expired owner session, renderer crash or server restart can never give Pickle control. Pause, client revocation and Revoke All interrupt active streams and input immediately. Revoke All also signs out owner sessions and removes registered passkeys. Resuming the server does not resurrect a handoff. If the original tab was lost, say so and require a fresh task.
 
@@ -120,8 +120,8 @@ The server owns the state. One handoff covers every tab and popup sharing the ta
 
 Use the [1.0 agent contract](droidpod-1.0.md#the-mcp-surface) and the [shared handoff rules](take-control.md#handoff-rules).
 
-- **Agent.** Use `run` with the `browser` or `both` target and the approved `browser` and `Page` methods. Use `help` for discovery, `screenshot` for images and `status` for recovery. End the current script before calling `request_control`. Return an invitation immediately. On return, recheck authorization and fetch a fresh snapshot.
-- **Owner.** Extend the existing `/take` viewer. Resolve the task and target on the server. Bind the request to the client, profile, task, authorization generation and expiry. GET is inert. Recheck the owner session, origin and CSRF protection on state changes. Confirm the actual site and client before opening the stream.
+- **Agent.** Use `run` with the `browser` or `both` target and the `browser` and `Page` methods. Use `help` for discovery, `screenshot` for images and `status` for recovery. End the current script before calling `request_control`. Return an invitation immediately. On return, recheck the live task and fetch a fresh snapshot.
+- **Owner.** Extend the existing `/take` viewer. Resolve the task and target on the server. Bind the request to the client, task, authorization generation and expiry. GET is inert. Recheck the owner session, origin and CSRF protection on state changes. Confirm the actual site and client before opening the stream.
 - **Transport.** Reuse the authenticated HTTPS stream and existing optional direct connection where supported. Measure frame latency and bandwidth on both Funnel and Tailnet Only. Drop superseded frames and bind input to the tab, document and viewport generation. Reject stale input after navigation, resize or reconnect.
 - **Android.** Use [Gradle and Java 17](droidpod-1.0.md#android-distribution). Keep Cefrium 0.23.0 behind `ManagedBrowserEngine` and consume the upstream AAR without self-mirroring. Use off-screen rendering and native pointer, wheel and IME events. Retain the `minSdk 28` phone build where the engine is unsupported. Keep the browser runtime independent of the Android activity. Use the existing sealed app link for internal communication. Measure frame throughput and contention with phone calls. Never expose a debug listener, raw loopback route, Android screenshot or general input endpoint to the viewer.
 - **Privacy.** Keep owner UI and handoff routes inaccessible to the agent, including navigation from managed tabs. Protect DroidPod's own host, local services and sensitive destinations. Preserve screen and pixel guards. Keep frames in memory, disable caching, and exclude URLs, page content, keystrokes, credentials and request identifiers from logs. Retain only approved activity metadata.
@@ -137,7 +137,7 @@ Use the [1.0 agent contract](droidpod-1.0.md#the-mcp-surface) and the [shared ha
 - [ ] **Control integrity.** A chat preview, copied link, agent bearer token, second client and stale viewer cannot claim control or receive frames. Interrupt an active script and prove that no late callback, screenshot, page observer or other tab exposes the owner's test input. Verify no duplicate submission after a connection loss.
 - [ ] **Recovery.** Exercise in-app browser cookie separation, expired owner sessions, network switching, closing Safari, Pause, each revocation path, a renderer crash and process restart. Confirm the documented state and recovery action each time.
 - [ ] **Usability.** Complete Korean input, correction, scrolling, pinch zoom, clicking and a sign-in popup on a mobile screen against both viewport presets. Check the visible origin and recipient before return. Verify blocked local-only authentication has a clear exit.
-- [ ] **Persistence.** Verify an authorized client's website login on the following day, profile clearing and isolation from other clients. Choose **End task** after sign-in and verify that a new task cannot inherit the login. Test sustained screen-off work, Android idle restrictions, memory pressure and simultaneous ordinary phone use. A browser crash must leave phone MCP available.
+- [ ] **Persistence.** Verify that a second client gets `busy` during a task, can reuse a login after **End task**, and gets a clean profile after **Clear site data**. Test sustained screen-off work, Android idle restrictions, memory pressure and simultaneous ordinary phone use. A browser crash must leave phone MCP available.
 - [ ] **Distribution.** Validate a signed APK per ABI, release size, in-place update, all three phone ABIs (`arm64-v8a`, `armeabi-v7a`, `x86_64`) and existing Android 9 phone functionality. The lab used ARM64, Android 10+, Gradle, JDK 25 and an Android 17 renderer workaround. The standalone debug APK measured about 196 MiB. Verify each supported browser configuration separately. Where the engine cannot ship, report browser unavailability and keep phone features working. Check the [300 MiB updater limit](../android-app/src/me/hyunseob/droidpod/Updater.java), engine patch cadence, license obligations, localization and existing security tests before release.
 
 **Next experiment.** Connect one off-screen tab to an authenticated Safari viewer through the existing listener. Drive a synthetic Korean sign-in form over cellular data. Disconnect halfway through typing, reconnect, submit once and explicitly return control. Demonstrate that the agent receives only the post-login state. This is the smallest test of the required product experience.

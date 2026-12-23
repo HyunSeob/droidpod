@@ -144,10 +144,10 @@
     <string name="action_copy_first_prompt">Copiar primer prompt</string>
     <string name="action_copy_setup_prompt">Copiar prompt de configuración</string>
     <string name="clipboard_agent_prompt">Prompt para el agente</string>
-    <!-- Keep MCP tool names and OAuth protocol identifiers (RFC 8628, phone:read, phone:control, phone_status) untranslated. -->
-    <string name="prompt_setup_funnel">Ayúdame a conectar mi teléfono Android mediante DroidPod en %1$s usando Streamable HTTP y OAuth (guía: https://hyunseob.github.io/droidpod/agent-setup.md). Si no hay un menú de conector MCP o falla, no te detengas solo por eso: comprueba si tu shell o herramienta HTTP (como curl o Python) puede enviar solicitudes HTTPS y guardar tokens en privado en un archivo del espacio de trabajo (nunca en el chat ni en registros) y, si es posible, usa el Device Flow de RFC 8628 (regístrate para urn:ietf:params:oauth:grant-type:device_code, solicita phone:read phone:control sin callback de localhost, muéstrame el código de solicitud y el enlace de verificación y consulta la aprobación periódicamente) para llamar a MCP directamente. Solo si ninguna ruta funciona, guíame por los ajustes de conectores e indica en qué paso se detuvo. Ingresaré el código de emparejamiento solo en la página de consentimiento de DroidPod. Una vez autorizado, llama a phone_status e informa cualquier problema de configuración. Si phone_status tiene éxito y admites skills, ofréceme una sola vez instalar la skill opcional de DroidPod (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md). Instálala solo con mi consentimiento explícito.</string>
-    <string name="prompt_setup_tailnet">Ayúdame a conectar mi teléfono Android mediante DroidPod en %1$s usando Streamable HTTP y OAuth (guía: https://hyunseob.github.io/droidpod/agent-setup.md). El cliente MCP debe estar en mi tailnet. Si no hay un menú de conector MCP o falla, no te detengas solo por eso: comprueba si tu shell o herramienta HTTP (como curl o Python) puede enviar solicitudes HTTPS y guardar tokens en privado en un archivo del espacio de trabajo (nunca en el chat ni en registros) y, si es posible, usa el Device Flow de RFC 8628 (regístrate para urn:ietf:params:oauth:grant-type:device_code, solicita phone:read phone:control sin callback de localhost, muéstrame el código de solicitud y el enlace de verificación y consulta la aprobación periódicamente) para llamar a MCP directamente. Solo si ninguna ruta funciona, guíame por los ajustes de conectores e indica en qué paso se detuvo. Ingresaré el código de emparejamiento solo en la página de consentimiento de DroidPod. Una vez autorizado, llama a phone_status e informa cualquier problema de configuración. Si phone_status tiene éxito y admites skills, ofréceme una sola vez instalar la skill opcional de DroidPod (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md). Instálala solo con mi consentimiento explícito.</string>
-    <string name="prompt_first">Llama a phone_status para revisar mi teléfono Android. Si phone_status tiene éxito y admites skills, ofréceme una sola vez instalar la skill opcional de DroidPod (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md). Instálala solo con mi consentimiento explícito. Según mis objetivos, sugiere tres tareas útiles que puedas hacer con él. Ofrece una demostración de la calculadora. Espera a que yo elija.</string>
+    <!-- Keep MCP tool names and OAuth protocol identifiers (RFC 8628, droidpod, status) untranslated. -->
+    <string name="prompt_setup_funnel">Ayúdame a conectar mi teléfono Android mediante DroidPod en %1$s usando Streamable HTTP y OAuth (guía: https://hyunseob.github.io/droidpod/agent-setup.md). Si no hay un menú de conector MCP o falla, no te detengas solo por eso: comprueba si tu shell o herramienta HTTP (como curl o Python) puede enviar solicitudes HTTPS y guardar tokens en privado en un archivo del espacio de trabajo (nunca en el chat ni en registros) y, si es posible, usa el Device Flow de RFC 8628 (regístrate para urn:ietf:params:oauth:grant-type:device_code, solicita droidpod sin callback de localhost, muéstrame el código de solicitud y el enlace de verificación y consulta la aprobación periódicamente) para llamar a MCP directamente. Solo si ninguna ruta funciona, guíame por los ajustes de conectores e indica en qué paso se detuvo. Ingresaré el código de emparejamiento solo en la página de consentimiento de DroidPod. Una vez autorizado, llama a status e informa cualquier problema de configuración. Si status tiene éxito y admites skills, ofréceme una sola vez instalar la skill opcional de DroidPod (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md). Instálala solo con mi consentimiento explícito.</string>
+    <string name="prompt_setup_tailnet">Ayúdame a conectar mi teléfono Android mediante DroidPod en %1$s usando Streamable HTTP y OAuth (guía: https://hyunseob.github.io/droidpod/agent-setup.md). El cliente MCP debe estar en mi tailnet. Si no hay un menú de conector MCP o falla, no te detengas solo por eso: comprueba si tu shell o herramienta HTTP (como curl o Python) puede enviar solicitudes HTTPS y guardar tokens en privado en un archivo del espacio de trabajo (nunca en el chat ni en registros) y, si es posible, usa el Device Flow de RFC 8628 (regístrate para urn:ietf:params:oauth:grant-type:device_code, solicita droidpod sin callback de localhost, muéstrame el código de solicitud y el enlace de verificación y consulta la aprobación periódicamente) para llamar a MCP directamente. Solo si ninguna ruta funciona, guíame por los ajustes de conectores e indica en qué paso se detuvo. Ingresaré el código de emparejamiento solo en la página de consentimiento de DroidPod. Una vez autorizado, llama a status e informa cualquier problema de configuración. Si status tiene éxito y admites skills, ofréceme una sola vez instalar la skill opcional de DroidPod (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md). Instálala solo con mi consentimiento explícito.</string>
+    <string name="prompt_first">Llama a status para revisar mi teléfono Android. Si status tiene éxito y admites skills, ofréceme una sola vez instalar la skill opcional de DroidPod (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md). Instálala solo con mi consentimiento explícito. Según mis objetivos, sugiere tres tareas útiles que puedas hacer con él. Ofrece una demostración de la calculadora. Espera a que yo elija.</string>
 
     <!-- Home Access & Protection Card -->
     <string name="access_card_title">Acceso y protección</string>
@@ -338,44 +338,24 @@
     <string name="alert_bg_kill_title">Android detuvo DroidPod</string>
 
     <!-- Scripts & Owner Sessions -->
-    <string name="clients_owner_sessions">Navegadores con sesión iniciada para aprobar scripts: %1$d</string>
+    <string name="clients_owner_sessions">Navegadores con sesión de control iniciada: %1$d</string>
     <string name="action_stop_scripts">Detener todos los scripts en ejecución</string>
     <string name="toast_scripts_stopping">Se ha solicitado detener todos los scripts en ejecución</string>
     <string name="toast_no_running_scripts">No hay scripts en ejecución</string>
     <string name="settings_scripts_title">Scripts</string>
-    <string name="settings_scripts_desc">Los clientes de IA pueden ejecutar JavaScript en el teléfono en una sola llamada y guardar scripts para volver a ejecutarlos. La política decide qué necesita tu aprobación; cada solicitud que debes aprobar se abre mediante un enlace que te da el cliente.</string>
-    <string name="settings_scripts_policy_label">Política</string>
+    <string name="settings_scripts_desc">Los clientes vinculados pueden ejecutar, guardar y eliminar scripts de TypeScript. Se comprueban los tipos antes de cada ejecución y guardado. Toca un script para verlo o eliminarlo.</string>
     <string name="action_change">Cambiar</string>
     <string name="script_policy_off">Desactivado</string>
     <string name="script_policy_saved_only">Solo scripts guardados</string>
     <string name="script_policy_run_approve_save">Ejecutar libremente, aprobar guardados</string>
     <string name="script_policy_full">Acceso completo</string>
-    <string name="script_policy_off_hint">Los scripts nunca se ejecutan y los clientes no pueden guardar ni eliminar ninguno, ni siquiera con una aprobación única. Aún puedes revisar y eliminar los scripts guardados aquí.</string>
-    <string name="script_policy_saved_only_hint">Solo se ejecutan los scripts guardados que hayas aprobado. Todo lo demás te pide permiso primero.</string>
-    <string name="script_policy_run_approve_save_hint">Los clientes pueden ejecutar scripts puntuales. Guardar o eliminar un script te pide permiso primero.</string>
-    <string name="script_policy_full_hint">Los clientes ejecutan y guardan scripts sin preguntar. Úsalo solo con clientes de confianza.</string>
-    <string name="script_policy_unknown">No disponible mientras el servidor se inicia</string>
-    <string name="dialog_script_policy_title">Política de scripts</string>
-    <string name="dialog_script_full_title">¿Permitir acceso completo a scripts?</string>
-    <string name="dialog_script_full_message">Los clientes emparejados ejecutarán y guardarán scripts sin preguntarte. Un script puede hacer todo lo que un cliente puede hacer paso a paso, solo que más rápido.</string>
-    <string name="scripts_temp_banner">Acceso completo hasta las %1$s</string>
-    <string name="action_end_now">Terminar ahora</string>
     <string name="scripts_empty">No hay scripts guardados.</string>
-    <string name="script_meta_approved">Aprobado</string>
-    <string name="script_meta_not_approved">Sin aprobar</string>
-    <string name="script_meta_disabled">Desactivado</string>
     <string name="script_meta_runs">Ejecuciones: %1$d</string>
     <string name="script_meta_by">Por %1$s</string>
     <string name="script_loading_code">Cargando código…</string>
-    <string name="action_approve">Aprobar</string>
-    <string name="action_withdraw_approval">Retirar aprobación</string>
-    <string name="action_enable">Activar</string>
-    <string name="action_disable">Desactivar</string>
     <string name="action_delete">Eliminar</string>
     <string name="dialog_delete_script_title">¿Eliminar %1$s?</string>
     <string name="dialog_delete_script_message">Los clientes ya no podrán ejecutarlo.</string>
-    <string name="toast_script_policy_set">Política de scripts: %1$s</string>
-    <string name="toast_script_temp_ended">El acceso completo temporal terminó.</string>
     <string name="toast_script_deleted">Se eliminó %1$s.</string>
     <string name="toast_script_unreachable">No se pudo contactar con el servidor de DroidPod. Inténtalo de nuevo.</string>
     <string name="toast_script_changed">El script cambió desde que se mostró. Ábrelo de nuevo y lee el código nuevo primero.</string>
@@ -427,7 +407,7 @@
     <string name="activity_event_pairing_failed">Código de emparejamiento incorrecto</string>
     <string name="activity_event_pairing_locked">Emparejamiento bloqueado por códigos incorrectos</string>
     <string name="activity_event_pairing_unlocked">Emparejamiento desbloqueado</string>
-    <string name="activity_event_owner_signed_in">Navegador autorizado para aprobar scripts</string>
+    <string name="activity_event_owner_signed_in">Sesión de control iniciada en el navegador</string>
     <string name="activity_event_client_revoked">Acceso de un cliente revocado</string>
     <string name="activity_event_all_revoked">Todos los accesos revocados</string>
     <string name="activity_event_paused">DroidPod en pausa</string>
@@ -583,7 +563,7 @@
 
     <!-- Managed Browser -->
     <string name="settings_browser_title">Navegador gestionado</string>
-    <string name="settings_browser_desc">Un navegador dentro de DroidPod que los agentes usan con la pantalla del teléfono apagada. Cuando una página pide una contraseña o un código, puedes tomar el control desde tu propio navegador y devolverlo después.</string>
+    <string name="settings_browser_desc">Los clientes vinculados comparten este navegador y sus sesiones abiertas, una tarea a la vez. Funciona con la pantalla apagada. Puedes tomar el control para introducir contraseñas o códigos.</string>
     <string name="browser_enabled_title">Permitir que los agentes usen el navegador</string>
     <string name="browser_enabled_desc">Al desactivarlo se cierran todas las pestañas al instante. Solo se puede volver a activar aquí.</string>
     <string name="browser_requires_android_10">Requiere Android 10 o posterior</string>
@@ -591,8 +571,8 @@
     <string name="browser_status_off">Desactivado. Los agentes no pueden abrir páginas.</string>
     <string name="browser_status_failed">El motor del navegador no se inició. Reinicia DroidPod.</string>
     <string name="browser_status_idle">Sin uso</string>
-    <string name="browser_status_kept">Sin uso. Conserva los inicios de sesión del agente al que pertenece.</string>
-    <string name="browser_status_locked">Bloqueado. Los agentes no pueden usarlo hasta que lo permitas de nuevo o borres sus datos.</string>
+    <string name="browser_status_kept">En reposo. Los clientes vinculados comparten las sesiones guardadas.</string>
+    <string name="browser_status_locked">El propietario tiene el control. Pulsa Detener para terminar.</string>
     <string name="browser_status_agent">Un agente lo está usando</string>
     <string name="browser_status_waiting">Un agente espera a que tomes el control</string>
     <string name="browser_status_owner">Tienes el control. Mientras tanto, los agentes tampoco pueden usar el teléfono.</string>
@@ -602,7 +582,7 @@
     <string name="browser_data_title">Cookies y datos de sitios</string>
     <string name="browser_data_desc">Lo que guardaron los sitios, incluidos los inicios de sesión. Al borrarlo, primero se detiene el navegador.</string>
     <string name="dialog_browser_stop_title">¿Detener el navegador?</string>
-    <string name="dialog_browser_stop_message">Se cierran todas sus pestañas, también las que abriste tú. Los agentes no podrán usar el navegador hasta que lo permitas de nuevo o borres sus datos.</string>
+    <string name="dialog_browser_stop_message">Se cerrarán todas las pestañas, incluidas las tuyas. Los clientes vinculados podrán iniciar otra tarea. Se conservan los datos de los sitios.</string>
     <string name="dialog_browser_clear_title">¿Borrar los datos del navegador?</string>
     <string name="dialog_browser_clear_message">Se cierran todas sus pestañas y se eliminan sus cookies y datos de sitios. Después, los agentes tendrán que volver a iniciar sesión en los sitios.</string>
     <string name="toast_browser_stopped">El navegador se detuvo.</string>

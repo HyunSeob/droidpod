@@ -36,7 +36,7 @@ var mcpResources = []mcpResource{
 		URI:         "droidpod://script-api",
 		Name:        "script-api",
 		Title:       "DroidPod Script API Reference",
-		Description: "Checked TypeScript methods, defaults, recovery and examples for granted targets.",
+		Description: "Checked TypeScript methods, defaults, recovery and examples for phone and browser.",
 		MimeType:    "text/markdown",
 	},
 }
@@ -75,7 +75,7 @@ func readMCPResource(id any, params map[string]any, caller rpcCaller, hasCaller 
 	for _, r := range mcpResources {
 		if r.URI == uri {
 			if r.Name == "script-api" {
-				r.Text = scriptGuide(storedGrants(caller.Scope), "")
+				r.Text = scriptGuide("")
 			}
 			if hasCaller {
 				log.Printf("[MCP] resources/read %s (client=%s)", r.URI, caller.ClientID)

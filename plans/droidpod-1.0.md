@@ -24,11 +24,11 @@ The 1.0 goal is to make that experience reliable enough to keep the public contr
 
 Pickle receives “Where is my latest order?” on a freshly paired device. It should be able to complete the task with the advertised tools alone, even if the client cannot read MCP resources.
 
-1. Check `status` for the API version, allowed targets, script policy and any owner hold. Use `help({topic: "browser"})` only if the method is unfamiliar.
+1. Check `status` for the API version, available targets and any owner hold. Use `help({topic: "browser"})` only if the method is unfamiliar.
 2. Call `run` with the browser target. Open the orders page in desktop mode because the mobile site omits the delivery details. Keep the task ID and page label alongside the compact snapshot.
 3. If sign-in is required, stop. Call `request_control` for this browser task. Send the owner the link and a short explanation. Do not ask for credentials or hold an MCP request open.
 4. The owner authenticates in Safari, checks the client and site, takes control, completes sign-in and explicitly returns the same tab. If Safari disconnects, reconnect to the held task. A chat message cannot release it.
-5. Pickle confirms return through `status`, takes a fresh snapshot of the returned page, extracts the delivery status and releases the task. A subsequent authorized task can reuse the login while the site session is valid.
+5. Pickle confirms return through `status`, takes a fresh snapshot of the returned page, extracts the delivery status and releases the task. A subsequent task by any paired client can reuse the login while the site session is valid.
 
 ### One task across short runs
 
@@ -77,17 +77,17 @@ See the [browser task and page rules](droidpod-browser.md#the-script-experience)
 
 ## The MCP surface
 
-Keep the existing authenticated Streamable HTTP endpoint. Advertise the same nine tools on every connection. A typical task needs only `run`, optional `help` and a visual fallback. Keep actions with different output formats, lifetimes or approval rules explicit.
+Keep the existing authenticated Streamable HTTP endpoint. Advertise the same nine tools on every connection. A typical task needs only `run`, optional `help` and a visual fallback. Keep actions with different output formats or lifetimes explicit.
 
 | Tool | 1.0 contract |
 | --- | --- |
-| `run` | Exactly one of `code` or saved `name`. Inline code declares `target` as `phone`, `browser` or `both`. A saved script carries its approved target. Supply `task_id` to continue browser work. Accept `args`, optional `timeout_ms` and an approval reference where applicable. |
+| `run` | Exactly one of `code` or saved `name`. Inline code declares `target` as `phone`, `browser` or `both`. A saved script carries its declared target. Supply `task_id` to continue browser work. Accept `args` and optional `timeout_ms`. |
 | `help` | No arguments lists available namespaces. A topic returns signatures, selectors, defaults, errors and one short example. Works without an execution lease. |
 | `screenshot` | Return an MCP image for one target, with dimensions and a short-lived reference. Identify the browser task and page explicitly. Never mix phone and browser coordinates or return owner frames. |
-| `status` | Report capabilities, effective policy, availability, pending request and recovery state. During owner control reveal only the hold. |
-| `scripts` | List, get, save or delete named scripts under the existing owner policy. Running by name belongs to `run`. |
-| `request_control` | Create a short-lived invitation for one authorized target. For a browser, bind the task and page shown to the owner. Only the authenticated owner can take or return control. |
-| `release` | Relinquish the caller's phone lease or finish its work on the identified browser task. Preserve authorized site data and [owner-opened tabs](droidpod-browser.md#returning-and-finishing). Cannot release an owner hold. |
+| `status` | Report capabilities, availability, pending request and recovery state. During owner control reveal only the hold. |
+| `scripts` | List, get, save or delete named scripts directly. Running by name belongs to `run`. |
+| `request_control` | Create a short-lived invitation for one target. For a browser, bind the task and page shown to the owner. Only the authenticated owner can take or return control. |
+| `release` | Relinquish the caller's phone lease or finish its work on the identified browser task. Preserve site data and [owner-opened tabs](droidpod-browser.md#returning-and-finishing). Cannot release an owner hold. |
 | `files` | Keep client-bound file transfers and existing size, destination and retry rules. No browser upload or download in this release. |
 | `update` | Preserve the zero-argument signed update flow, owner switches and restart behavior. |
 
@@ -111,7 +111,7 @@ Keep familiar verbs on `phone` and `Page` where semantics agree. Both offer `fin
 
 Add a method to the object that owns its state. A page action must resolve its own page even if a popup takes focus. Keep task management on `browser`, Android actions on `phone` and owner authorization outside the script. Do not add a second spelling for an action on a global “current tab”.
 
-1. Define the receiver, parameter and result types, defaults, required grant, input effects, handle lifetime, errors, retry guidance and a working example together. Generate host bindings, validators, declarations and focused help from the same definition. Keep authorization and state checks in the host.
+1. Define the receiver, parameter and result types, defaults, target, input effects, handle lifetime, errors, retry guidance and a working example together. Generate host bindings, validators, declarations and focused help from the same definition. Keep authorization and state checks in the host.
 2. Expose only available operations for the selected targets. `help({topic: "browser"})` lists task and page methods. `help({topic: "page.click"})` returns the signature, accepted targets, popup receipt and stale-reference recovery. Clients without resource support get the same information.
 3. Add optional fields or new methods without changing established defaults. Tie declarations to an API revision. Check examples, saved workflows and older clients before changing a signature, result or side effect. A change in authority requires fresh consent.
 4. Test extensibility with a hypothetical dropdown action. Adding `page.selectOption` should touch the page contract and implementation, generated help and tests. It must require no new MCP tool, task type or script entry point. Future frame, keyboard or pointer APIs can follow the same pattern. They are outside the initial commitment.
@@ -143,10 +143,10 @@ Keep `ok` separate from input delivery. A read can succeed with `outcome: "not_s
 
 **Required for 1.0.** Every inline and saved script uses TypeScript, including plain-looking code such as `return phone.click({text: "Search"})`. There is no language switch, unchecked retry or caller-controlled compiler configuration. Type inference keeps short scripts short.
 
-1. Check the request, caller, owner hold and script policy. Build an in-memory program with the authorized host declarations, supported standard library and immutable `args`. Infer JSON shapes from supplied arguments for inline code. For saved code, validate values against its stored argument contract. Omit DOM, Node and unavailable target globals.
-2. Check the whole function body for syntax and semantic errors before acquiring new leases, consuming an approval, starting Chromium or issuing any phone input. Use strict null checks and checked indexed access. Reject attempts to suppress diagnostics. Keep lint separate. Bound compilation time, memory and diagnostics. Failure or cancellation of the checker stops the call before execution.
-3. Transform the exact checked source. Recheck consent, policy and ownership, reserve all targets and consume any required approval. Execute in a fresh VM. A changed script, argument contract, API revision, available declarations or compiler configuration invalidates a cached check. Cache only immutable check results, never a permission decision, VM or page handle.
-4. Validate dynamic values and permissions at every host boundary. Type assertions cannot establish that a target exists, that a reference is current or that an action is authorized.
+1. Check the request, caller, Pause and owner hold. Build an in-memory program with the declarations for the selected targets, supported standard library and immutable `args`. Infer JSON shapes from supplied arguments for inline code. For saved code, validate values against its stored argument contract. Omit DOM, Node and unavailable target globals.
+2. Check the whole function body for syntax and semantic errors before acquiring new leases, starting Chromium or issuing any phone input. Use strict null checks and checked indexed access. Reject attempts to suppress diagnostics. Keep lint separate. Bound compilation time, memory and diagnostics. Failure or cancellation of the checker stops the call before execution.
+3. Transform the exact checked source. Recheck pairing, Pause and the owner hold before reserving all targets. Execute in a fresh VM. A changed script, argument contract, API revision, available declarations or compiler configuration invalidates a cached check. Cache only immutable check results, never a device state, VM or page handle.
+4. Validate dynamic values and device safeguards at every host boundary. Type assertions cannot establish that a target exists, that a reference is current or that the owner has returned control.
 
 For example, a typo after a valid action must prevent **both** calls.
 
@@ -172,21 +172,21 @@ Use one-based positions in the submitted body, excluding the wrapper. Return bou
 
 **Compiler.** Embed Microsoft's [typescript-go](../tsfunnel/internal/tsgo/README.md) (tsgo, Apache-2.0) in `tsfunnel`. It checks the full program and emits ES2015 JavaScript directly from that program for [Goja](../tsfunnel/script_engine.go). There is no esbuild dependency. The [checker](../tsfunnel/ts_checker.go) uses an in-memory filesystem with the ES2020 declaration closure, strict mode, checked indexed access and skipped library checks. Resolution cannot reach the phone's files or the network.
 
-Share parsed library and host declarations. Reuse a program template per target set, argument type and API revision. Key successful compilations additionally by the full source hash. The cache is local to a server with fixed compiler options. Each request still validates saved arguments, checks policy and reserves targets independently. A fresh VM receives the current frozen arguments. Phase 1 limits source to 32 KiB, reports at most eight diagnostics and gives compilation including queueing a two-second budget. Poll cancellation inside recursive type instantiation and type comparisons. Deadline expiry, diagnostic suppression directives and dynamic code construction all fail closed.
+Share parsed library and host declarations. Reuse a program template per target set, argument type and API revision. Key successful compilations additionally by the full source hash. The cache is local to a server with fixed compiler options. Each request still validates saved arguments, checks the owner hold and reserves targets independently. A fresh VM receives the current frozen arguments. Phase 1 limits source to 32 KiB, reports at most eight diagnostics and gives compilation including queueing a two-second budget. Poll cancellation inside recursive type instantiation and type comparisons. Deadline expiry, diagnostic suppression directives and dynamic code construction all fail closed.
 
 Keep synchronous calls, disabled source-map loading, bounded output conversion, regexp limits and owner stop. Accept a script body with no external modules, filesystem, arbitrary networking or page globals. Disable dynamic code construction so scripts cannot introduce unchecked code after preflight. Isolate the automation runtime from site code. Browser methods alone reach the engine through controlled operations. Raw CDP and arbitrary page evaluation stay internal.
 
-### Pairing and owner policy
+### Pairing and agent permissions
 
-For a normal Pickle setup, request phone control explicitly and show the consequences once in plain language. Show managed browser access and reuse of signed-in sessions only when requested and enabled. Let the owner approve the requested combination or decline. Keep read-only grants available for constrained clients. Never infer browser access from phone control, or phone access from a browser-only request. Preserve Device Flow's scope-omission behavior. Reject unknown new scopes before legacy normalization.
+The agent decides which actions the user has authorized. DroidPod has no tool-side permission tiers. Pair once using OAuth with PKCE S256 or Device Flow and the phone's six-digit code. Consent explains that every paired client can use all nine tools, both targets and the shared browser's signed-in sites. Omitted, default and arbitrary OAuth scope requests all produce the same `droidpod` grant. Pairing does not contact Chromium or reserve a task.
 
-Preserve `off`, `saved_only`, `run_approve_save` and `full`, including their existing approval rules. With `off`, no script may run, save or delete, even once. Explain that ordinary scripted actions are unavailable. Never silently change policy or retry via a different API. Keep diagnostics and permitted owner recovery available. The current default permits ad hoc runs and requires approval for saves. Bind each one-time approval to client, original source, arguments, script identity, API version and target set. Consume a one-time approval only after reserving every required target.
+Inline and saved `run` calls and `scripts` operations need no separate approval. Every run and save must pass TypeScript preflight. Pause, client revocation, Revoke All, owner-only Take Control, Protected UI (including the pairing code and own host), Sensitive App Guard, lock screen rules and `sensitive_field` still apply. The owner can disable the browser or clear its site data on the phone.
 
 ### Coordinating the phone and browser
 
-Replace the [unconditional phone lease](../tsfunnel/script_tools.go) with explicit reservations. Browser-only work must leave the physical screen alone. For `both`, try the phone first, then the profile, and roll back a new reservation on contention before executing any instruction. Never drop a lease held before the attempt. Check scope, target, script policy, generation and revocation at each host call and immediately before dispatch. Recheck before delivering results.
+Replace the [unconditional phone lease](../tsfunnel/script_tools.go) with explicit reservations. Browser-only work must leave the physical screen alone. For `both`, try the phone first, then the browser task, and roll back a new reservation on contention before executing any instruction. Never drop a lease held before the attempt. Check target, Pause, task ownership, generation and revocation at each host call and immediately before dispatch. Recheck before delivering results.
 
-Share the existing owner session, authenticated viewer and persistent exclusion of agents. An invitation alone cannot block the whole device. While a browser invitation is pending, suspend that browser task. On owner claim, block agent access across both targets and stop file access and notification webhooks as in phone takeover. Drain outstanding work before the first private frame. Explicit return permits fresh observations under existing grants only. See [handoff rules](take-control.md#handoff-rules) for disconnect and recovery.
+Share the existing owner session, authenticated viewer and persistent exclusion of agents. An invitation alone cannot block the whole device. While a browser invitation is pending, suspend that browser task. On owner claim, block agent access across both targets and stop file access and notification webhooks as in phone takeover. Drain outstanding work before the first private frame. Explicit return permits fresh observations for a still-paired client. See [handoff rules](take-control.md#handoff-rules) for disconnect and recovery.
 
 Keep the sealed local link, screen and pixel guards, lock-screen rules, protected apps, own-host restrictions and metadata-only activity log. Do not log source, arguments, page data, credentials, target URLs or images. Preserve Pause and both revocation paths. A renderer failure must leave phone MCP usable.
 
@@ -195,8 +195,8 @@ Keep the sealed local link, screen and pixel guards, lock-screen rules, protecte
 ### One cutover
 
 1. Replace the [0.x tool catalog](../contract/tool-actions.txt) in one release. There is no dual catalog, per-client version switch or legacy JavaScript runtime in 1.0. A call to an old name stops at preflight with `executed: false`, `outcome: "not_sent"` and zero host calls. Tell the agent to refresh discovery, consult `help` and use the [replacement operation](#one-vocabulary). For example, direct `phone_click` callers to `run` with `target: "phone"` and `phone.click(...)`. Never translate and replay a call.
-2. Preserve the limits on existing 0.x grants across upgrades and token refresh. An old phone token never gains browser scopes automatically. A browser request requires new explicit owner consent. Tool discovery conveys no authority.
-3. Keep unmigrated saved JavaScript available for inspection. Reject a run by name at preflight even if the old body happens to be valid TypeScript. Explain how to retrieve the source with `scripts`, use the new namespaces, declare targets and an argument contract, check the new revision and obtain approval. Never rewrite it silently, reuse a prior approval or acquire a lease during failed migration.
+2. Existing and refreshed tokens for paired clients also have full access. Retire old scope, script approval and browser client records. Revoked clients remain revoked. A stale profile ID or an unavailable browser must never prevent pairing.
+3. Keep unmigrated saved JavaScript available for inspection. Reject a run by name at preflight even if the old body happens to be valid TypeScript. Explain how to retrieve the source with `scripts`, use the new namespaces, declare targets and an argument contract, and save the checked revision. Never rewrite it silently or acquire a lease during failed migration.
 
 ### Android distribution
 
@@ -222,16 +222,16 @@ These are single-device observations. The live heap excludes transient peaks. Th
 | --- | --- |
 | Does the smaller tool set help Pickle? | Compare like-for-like tasks below. Measure model tokens separately for each client. The baseline full `tools/list` response was 51,949 JSON bytes. |
 | Where can Chromium ship? | Produce signed builds and verify install, upgrade, renderer isolation and independent phone operation. Publish an OS and ABI matrix before promising support. |
-| Can old clients recover safely? | Test stale discovery, agent guidance, saved-script migration and renewed grants without widening access. |
+| Can old clients recover safely? | Test stale discovery, agent guidance, saved-script migration and the full-access upgrade for existing pairings. |
 
 ### Acceptance checks
 
 - [ ] **Agent experience.** Compare 0.x and 1.0 with the same client, model, prompts and initial state. Test a cold start without MCP resources, one tap, a long list, a saved task, a mixed task and recovery from a bad selector. Record first-try success, total calls, tokens including help, latency and duplicate actions. A smaller catalog alone does not establish improvement.
-- [ ] **Type checking.** Test inferred and annotated code, saved scripts, misspelled methods after valid inputs, wrong argument types, absent targets, missing array elements, cancellation and cache invalidation. On preflight failure assert zero host calls, no new lease and no consumed approval.
+- [ ] **Type checking.** Test inferred and annotated code, saved scripts, misspelled methods after valid inputs, wrong argument types, absent targets, missing array elements, cancellation and cache invalidation. On preflight failure assert zero host calls and no new lease.
 - [ ] **Contract.** Cover every row above, including clipboard, image coordinates, notification reply idempotency and file handles. Follow [MCP API design](../docs/development.md#mcp-api-design). Test the published schema, script wrapper, Go and Android handlers together, including existing fixtures, generated help, examples and migration guides.
-- [ ] **Trust and recovery.** Test both OAuth flows, old and refreshed grants, all script policies, target contention, saved approvals, stop, revoke, Pause and restart. A second client cannot observe private input, inherit a login or resume a stale task.
+- [ ] **Trust and recovery.** Test both OAuth flows, arbitrary and omitted scopes, refreshed tokens, target contention, shared sign-ins, stop, revoke, Pause and restart. A second client cannot observe private input or resume a stale task.
 - [ ] **Browser.** Pass the [browser release checks](droidpod-browser.md#evidence-and-release-gates) with a real Pickle conversation and Safari over cellular data. Exercise desktop-only controls, Korean input, a popup, a dropped connection and next-day login reuse.
 - [ ] **Distribution.** Test a signed in-place upgrade across the supported device matrix. Preserve phone functionality on Android 9 and the three shipped ABIs. Resolve the Chromium support matrix, APK size, notices and patch process. Check localization, Go race tests, JVM and Robolectric suites.
 - [ ] **Version decision.** Confirm stable names, compatibility policy and multi-device results against [Versions and releases](../docs/development.md#versions-and-releases). Keep incomplete work off the daily release branch. No version bump or release follows from this draft.
 
-**First implementation test.** [TestTSPhoneWorkflow](../tsfunnel/ts_checker_test.go) exercises the current phone host through a recording bridge. The valid body sends two clicks. The typo on line 2, column 7 must leave the bridge, lease counter and one-time approval untouched. At the Phase 2 cutover, repeat through public `help` and `run`, including failure recovery and owner interruption.
+**First implementation test.** [TestTSPhoneWorkflow](../tsfunnel/ts_checker_test.go) exercises the current phone host through a recording bridge. The valid body sends two clicks. The typo on line 2, column 7 must leave the bridge and lease counter untouched. At the Phase 2 cutover, repeat through public `help` and `run`, including failure recovery and owner interruption.

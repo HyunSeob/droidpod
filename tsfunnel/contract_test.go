@@ -244,7 +244,7 @@ func TestEmbeddedGuideMatchesSkill(t *testing.T) {
 	if guideResourceText != want {
 		t.Fatalf("tsfunnel/guides/guide.md differs from SKILL.md body; keep them in sync")
 	}
-	if strings.TrimSpace(scriptGuide(storedGrants(scopeFull), "")) == "" {
+	if strings.TrimSpace(scriptGuide("")) == "" {
 		t.Fatal("generated script guide is empty")
 	}
 }

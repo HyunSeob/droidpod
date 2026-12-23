@@ -11,7 +11,7 @@
         "uri": "droidpod://guide"
       },
       {
-        "description": "Checked TypeScript methods, defaults, recovery and examples for granted targets.",
+        "description": "Checked TypeScript methods, defaults, recovery and examples for phone and browser.",
         "mimeType": "text/markdown",
         "name": "script-api",
         "title": "DroidPod Script API Reference",

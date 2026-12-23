@@ -80,8 +80,6 @@ func (a *App) addUpdateNotice(ctx context.Context, tool string, answer map[strin
 	}
 	text := fmt.Sprintf("Note from DroidPod, not part of the result: version %s is out, this phone runs %s. ", n.Latest, n.Current)
 	switch {
-	case !scopeAllowsControl(caller.Scope):
-		text += "This connection can only read, so let the user know; they can update in the DroidPod app."
 	case n.BlockedBy != "":
 		text += "Let the user know. " + errorHints[n.BlockedBy]
 	default:

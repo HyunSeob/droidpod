@@ -14,12 +14,12 @@ import (
 const testOrigin = "https://shop.example.org"
 
 type browserFixture struct {
-	mu                                 sync.Mutex
-	state, id, page, profile, returned string
-	locked                             bool
-	tabs                               []browserTab
-	fail                               map[string]string
-	hook                               func(bridgeRequest) any
+	mu                                    sync.Mutex
+	state, id, page, taskClient, returned string
+	locked                                bool
+	tabs                                  []browserTab
+	fail                                  map[string]string
+	hook                                  func(bridgeRequest) any
 }
 
 func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
@@ -36,7 +36,7 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 		"invite": "task_id page", "owner_status": "", "owner_invite": "page", "invite_end": "", "owner_begin": "session page task_id prepare_token",
 		"owner_frame": "session after wait_ms", "owner_input": "session page document seq kind phase pointer x y dx dy key text",
 		"owner_tab": "session page op mode url", "owner_disconnect": "session takeover", "owner_return": "session page takeover",
-		"owner_end": "session allow_reuse takeover", "revoke": "client_id", "clear_profile": "", "authorize": "client_id",
+		"owner_end": "session takeover", "revoke": "client_id",
 	}[action]
 	if !ok {
 		t.Errorf("unknown browser action %s", action)
@@ -66,7 +66,7 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 			t.Errorf("%s sent unexpected %s", action, k)
 		}
 	}
-	owner := strings.HasPrefix(action, "owner_") || slices.Contains([]string{"invite_end", "clear_profile", "authorize", "revoke"}, action)
+	owner := strings.HasPrefix(action, "owner_") || slices.Contains([]string{"invite_end", "revoke"}, action)
 	if (req.CallerID == "") != owner || req.LeaseTTLMs != 0 {
 		t.Errorf("bad caller or lease on %s", action)
 	}
@@ -86,7 +86,7 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 	p2 := browserTab{Label: "p2", OpenedBy: "site", Opener: "p1"}
 	switch action {
 	case "open":
-		f.profile = req.CallerID
+		f.taskClient = req.CallerID
 		f.state, f.page = "ready", "p1"
 		if f.id == "" {
 			f.id = "t" + randomB64(9)
@@ -94,7 +94,11 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 		f.tabs = []browserTab{p1}
 		m["page"] = "p1"
 	case "status":
-		m["available"], m["authorized"], m["locked"], m["state"] = true, !f.locked, f.locked, f.state
+		m["available"], m["state"] = true, f.state
+		if f.id != "" && f.taskClient != req.CallerID {
+			m["busy"] = true
+			return m
+		}
 	case "tabs":
 		if len(f.tabs) == 1 && f.tabs[0].Label == "p1" && f.returned == "" {
 			f.tabs = []browserTab{p1, p2, {Label: "p3", OpenedBy: "owner"}}
@@ -155,17 +159,10 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 	case "owner_return":
 		f.returned, f.state, f.locked, f.page = optString(p, "page"), "ready", false, ""
 	case "owner_end":
-		if p["allow_reuse"] != false {
-			t.Error("unsafe reuse")
-		}
-		f.id, f.page, f.state, f.locked, f.tabs = "", "", "idle", true, []browserTab{}
-	case "clear_profile":
-		f.locked, f.profile = false, ""
-	case "authorize":
-		f.locked, f.profile = false, optString(p, "client_id")
+		f.id, f.page, f.state, f.locked, f.tabs, f.taskClient = "", "", "idle", false, []browserTab{}, ""
 	}
 	if owner {
-		m["state"], m["available"], m["client_id"], m["locked"], m["used"], m["tabs"] = f.state, true, f.profile, f.locked, false, f.tabs
+		m["state"], m["available"], m["client_id"], m["locked"], m["used"], m["tabs"] = f.state, true, f.taskClient, f.locked, false, f.tabs
 		if f.page != "" {
 			m["page"], m["origin"] = f.page, testOrigin
 		}
@@ -288,7 +285,7 @@ func TestBrowserStreamAndExplicitReturn(t *testing.T) {
 	}
 }
 
-func TestBrowserDirectEndLocksAcrossRestart(t *testing.T) {
+func TestBrowserDirectEndAllowsNewTaskAfterRestart(t *testing.T) {
 	a, b, _ := browserApp(t)
 	startWeb(t, a, webCaller)
 	data := takeDo(t, a, "browser", takeMessage{}, "").(map[string]string)
@@ -303,16 +300,7 @@ func TestBrowserDirectEndLocksAcrossRestart(t *testing.T) {
 		t.Fatal(b.list())
 	}
 	next := newApp(filepath.Dir(a.statePath), a.localRPCURL, "secret")
-	if out := checkedRun(t, next, webCaller, "browser", "", `browser.open("https://example.org")`); out["error_code"] != "profile_locked" || b.count("browser_authorize") != 0 {
-		t.Fatal(out)
-	}
-	if !next.grantBrowser(t.Context(), next.authGen.Load(), webCaller.ClientID, browserFull) {
-		t.Fatal("explicit reuse failed")
-	}
-	startWeb(t, next, webCaller)
-	if b.count("browser_authorize") != 1 {
-		t.Fatal(b.list())
-	}
+	startWeb(t, next, bothCaller)
 }
 
 func TestBrowserHoldRecovery(t *testing.T) {
@@ -392,7 +380,7 @@ func TestBrowserUnknownOpenAndLostTask(t *testing.T) {
 	a, b, f := browserApp(t)
 	f.hook = func(req bridgeRequest) any {
 		if req.Action == "browser_open" {
-			f.state, f.profile, f.id = "ready", webCaller.ClientID, "tRecovered"
+			f.state, f.taskClient, f.id = "ready", webCaller.ClientID, "tRecovered"
 			f.tabs = []browserTab{{Label: "p1", OpenedBy: "agent"}}
 			return map[string]any{"outcome": "unknown", "error_code": "bridge_interrupted"}
 		}
@@ -464,20 +452,14 @@ func TestBrowserDestinationNormalization(t *testing.T) {
 	}
 }
 
-func TestBrowserUnavailableBeforeApproval(t *testing.T) {
+func TestBrowserUnavailableBeforeInput(t *testing.T) {
 	for _, target := range []string{"browser", "both"} {
 		a, b, f := browserApp(t)
-		a.setScriptPolicy(scriptPolicySavedOnly, false)
 		in := map[string]any{"target": target, "code": `browser.open("https://example.org")`}
-		out, _ := callScriptTool(t, a, bothCaller, "run", in)
-		id := out["approval_id"].(string)
-		a.decideApproval(id, approvalApprovedOnce)
-		in["approval_id"] = id
-		for _, code := range []string{"browser_unavailable", "profile_locked", "browser_not_authorized", "profile_in_use"} {
+		for _, code := range []string{"browser_unavailable", "busy", "owner_control"} {
 			f.fail["status"] = code
-			out, _ = callScriptTool(t, a, bothCaller, "run", in)
-			approval, _ := a.approval(id)
-			if out["error_code"] != code || approval.Used || b.count("browser_open") != 0 || a.lease.snapshot("") != nil {
+			out, _ := callScriptTool(t, a, bothCaller, "run", in)
+			if out["error_code"] != code || b.count("browser_open") != 0 || a.lease.snapshot("") != nil {
 				t.Fatal(out)
 			}
 		}
@@ -507,22 +489,18 @@ func TestOverlappingFailedReservations(t *testing.T) {
 	}
 }
 
-func TestBrowserScriptPrivacyAndLegacyActivity(t *testing.T) {
+func TestMissingScriptAndLegacyActivity(t *testing.T) {
 	a, _ := webApp(t)
-	if _, err := a.scripts.put("private", "old", "return 1", "old", true, true); err != nil {
-		t.Fatal(err)
-	}
 	for _, action := range []string{"get", "delete", "run"} {
-		for _, name := range []string{"private", "absent"} {
-			tool, args := "scripts", map[string]any{"action": action, "name": name}
-			if action == "run" {
-				tool = "run"
-				delete(args, "action")
-			}
-			out, _ := callScriptTool(t, a, webCaller, tool, args)
-			if out["error_code"] != "script_not_found" {
-				t.Fatal(out)
-			}
+		name := "absent"
+		tool, args := "scripts", map[string]any{"action": action, "name": name}
+		if action == "run" {
+			tool = "run"
+			delete(args, "action")
+		}
+		out, _ := callScriptTool(t, a, webCaller, tool, args)
+		if out["error_code"] != "script_not_found" {
+			t.Fatal(out)
 		}
 	}
 	for name := range legacyActivityTools {
@@ -588,8 +566,7 @@ func TestBrowserOriginAndTargetAreBound(t *testing.T) {
 }
 
 func TestBrowserActivityCodes(t *testing.T) {
-	for _, code := range strings.Fields(`invalid_args invalid_url blocked_scheme blocked_address protected_ui paused browser_unavailable browser_not_authorized
- profile_locked profile_in_use busy tab_limit task_not_found task_lost page_not_found owner_tab stale_ref ambiguous_selector no_match snapshot_required
+	for _, code := range strings.Fields(`invalid_args invalid_url blocked_scheme blocked_address protected_ui paused browser_unavailable busy tab_limit task_not_found task_lost page_not_found owner_tab stale_ref ambiguous_selector no_match snapshot_required
  page_crashed page_closed waiting_for_owner owner_control stale_input no_agent node_disabled not_editable not_visible obscured sensitive_field no_history
  unsupported update_running navigation_failed navigation_timeout page_changed page_too_large wait_timeout screenshot_failed browser_failed deadline_exceeded
  request_cancelled storage_error internal_error disabled_by_owner android_version engine_failed`) {
@@ -692,16 +669,16 @@ func TestOwnerTabsConfirmSelectedOrigin(t *testing.T) {
 	for _, source := range []string{"invite", "tab", "begin"} {
 		t.Run(source, func(t *testing.T) {
 			a, b, f := browserApp(t)
-			f.state, f.profile = "owner_tabs", webCaller.ClientID
+			f.state, f.taskClient = "owner_tabs", webCaller.ClientID
 			f.tabs = []browserTab{{Label: "p2", OpenedBy: "owner"}, {Label: "p3", OpenedBy: "owner"}}
 			f.hook = func(req bridgeRequest) any {
 				switch req.Action {
 				case "browser_owner_status":
 					if source == "begin" && f.state == "owner_disconnected" {
-						return map[string]any{"ok": true, "state": f.state, "available": true, "client_id": f.profile, "tabs": f.tabs}
+						return map[string]any{"ok": true, "state": f.state, "available": true, "client_id": f.taskClient, "tabs": f.tabs}
 					}
 					if source == "tab" && f.state == "owner_tabs" {
-						return map[string]any{"ok": true, "state": f.state, "available": true, "client_id": f.profile,
+						return map[string]any{"ok": true, "state": f.state, "available": true, "client_id": f.taskClient,
 							"tabs": []map[string]string{{"label": "p2", "openedBy": "owner", "origin": testOrigin}, {"label": "p3", "openedBy": "owner", "origin": "https://different.example.org"}}}
 					}
 				case "browser_owner_invite":
@@ -803,40 +780,18 @@ func TestBrowserTabNavigationFailureKeepsViewer(t *testing.T) {
 	takeDo(t, a, "end", view, "")
 }
 
-func TestSaveCannotProbeHiddenScriptNames(t *testing.T) {
-	for _, policy := range []string{scriptPolicyFull, scriptPolicyRunApproveSave} {
-		a, _ := webApp(t)
-		if _, err := a.setScriptPolicy(policy, false); err != nil {
-			t.Fatal(err)
+func TestScriptsSharedAcrossPairedClients(t *testing.T) {
+	a, _ := webApp(t)
+	for _, target := range []string{"phone", "browser", "both"} {
+		if m, failed := callScriptTool(t, a, webCaller, "scripts", map[string]any{"action": "save", "name": "shared", "target": target, "code": "return 123"}); failed || m["saved"] != true {
+			t.Fatal(m)
 		}
-		private, err := a.scripts.put("private", "old", "return 1", "old", true, true)
-		if err != nil {
-			t.Fatal(err)
+		if m, failed := callScriptTool(t, a, fullCaller, "run", map[string]any{"name": "shared"}); failed || m["result"] != float64(123) {
+			t.Fatal(m)
 		}
-		if _, err = a.scripts.saveIfHash("visible", "", "return 2", "owner", true, true, false, "", scriptDefinition{scriptAPIVersion, "browser", tsContract{}}); err != nil {
-			t.Fatal(err)
-		}
-		save := func(c rpcCaller, target, name string) map[string]any {
-			out, _ := callScriptTool(t, a, c, "scripts", map[string]any{"action": "save", "target": target, "name": name, "code": "return 3"})
-			return out
-		}
-		for _, tc := range []struct {
-			caller         rpcCaller
-			target, hidden string
-		}{{webCaller, "browser", "private"}, {fullCaller, "phone", "visible"}} {
-			hidden, free := save(tc.caller, tc.target, tc.hidden), save(tc.caller, tc.target, "free")
-			if hidden["error_code"] != "insufficient_scope" || testJSONV1(hidden) != testJSONV1(free) {
-				t.Fatal(hidden, free)
-			}
-		}
-		if s, _ := a.scripts.get("private"); s.version() != private.version() || a.scripts.count() != 2 {
-			t.Fatal("changed hidden scripts")
-		}
-		for _, out := range []map[string]any{save(webCaller, "browser", "visible"), save(bothCaller, "browser", "fresh")} {
-			if policy == scriptPolicyFull && out["saved"] != true || policy != scriptPolicyFull && out["approval_id"] == nil {
-				t.Fatal(out)
-			}
-		}
+	}
+	if m, failed := callScriptTool(t, a, bothCaller, "scripts", map[string]any{"action": "delete", "name": "shared"}); failed || m["deleted"] != true {
+		t.Fatal(m)
 	}
 }
 
@@ -850,7 +805,7 @@ func TestBrowserConfirmationAndTurn(t *testing.T) {
 			f.hook = func(req bridgeRequest) any {
 				switch req.Action {
 				case "browser_owner_status", "browser_owner_invite", "browser_owner_begin":
-					out := map[string]any{"ok": true, "available": true, "client_id": f.profile, "task_id": task,
+					out := map[string]any{"ok": true, "available": true, "client_id": f.taskClient, "task_id": task,
 						"state": f.state, "page": f.page, "origin": testOrigin, "tabs": f.tabs, "prepare_token": token}
 					if req.Action == "browser_owner_begin" {
 						if req.Params["task_id"] != task || req.Params["prepare_token"] != token {
@@ -940,7 +895,7 @@ func TestBrowserRecoveryConfirmsTaskWithoutRestoringClient(t *testing.T) {
 	f.hook = func(req bridgeRequest) any {
 		switch req.Action {
 		case "browser_owner_status":
-			return map[string]any{"ok": true, "client_id": f.profile, "task_id": task, "state": f.state,
+			return map[string]any{"ok": true, "client_id": f.taskClient, "task_id": task, "state": f.state,
 				"page": f.page, "origin": testOrigin, "prepare_token": "recovery"}
 		case "browser_owner_begin":
 			if req.Params["task_id"] != task || req.Params["prepare_token"] != "recovery" {
@@ -954,5 +909,37 @@ func TestBrowserRecoveryConfirmsTaskWithoutRestoringClient(t *testing.T) {
 	takeDo(t, a, "end", view, "")
 	if b.count("browser_owner_return") != 0 || a.take.blocked() {
 		t.Fatal(b.list())
+	}
+}
+
+func TestBrowserLocalEnd(t *testing.T) {
+	for _, tc := range []string{"stop", "clear during takeover", "missed notification"} {
+		t.Run(tc, func(t *testing.T) {
+			a, _, f := browserApp(t)
+			ctl := newControlServer(t, a)
+			ended := func() int {
+				status, _ := control(t, ctl, "secret", "POST", "/control/browser-ended", "{}")
+				return status
+			}
+			task := startWeb(t, a, webCaller)
+			held := tc == "clear during takeover"
+			if held {
+				browserClaim(t, a, browserLink(t, a, task))
+			}
+			if status := ended(); status != 409 || a.take.blocked() != held {
+				t.Fatalf("stale end notification: status %d, hold %v", status, a.take.blocked())
+			}
+			f.mu.Lock()
+			f.id, f.state, f.page, f.taskClient, f.tabs, f.locked = "", "idle", "", "", []browserTab{}, false
+			f.mu.Unlock()
+			if tc != "missed notification" {
+				if status := ended(); status != 200 || a.take.blocked() {
+					t.Fatalf("local stop: status %d, hold %v", status, a.take.blocked())
+				}
+			}
+			if next := startWeb(t, a, bothCaller); next == task {
+				t.Fatal("old task survived local end")
+			}
+		})
 	}
 }

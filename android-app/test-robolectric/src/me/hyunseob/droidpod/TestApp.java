@@ -93,9 +93,6 @@ final class TestApp {
             e.updateError = "";
             e.legacyScreenshotReady = false;
             e.legacyConsentPending = false;
-            e.scriptPolicy = "";
-            e.effectiveScriptPolicy = "";
-            e.tempPolicyUntil = 0L;
             e.savedScripts = Collections.<BridgeState.SavedScript>emptyList();
             e.activityLastAt = 0L;
             e.activityLastClient = "";
@@ -157,7 +154,7 @@ final class TestApp {
     /** The threads MainActivity starts for a call that blocks; it names each of them. */
     private static final String[] ACTIVITY_THREADS = {
         "droidpod-revoke-one", "droidpod-revoke", "droidpod-pairing-unlock", "droidpod-webhook-test",
-        "droidpod-script-stop", "droidpod-script-policy", "droidpod-script-code", "droidpod-script-update", "droidpod-script-delete",
+        "droidpod-script-stop", "droidpod-script-code", "droidpod-script-delete",
         "droidpod-activity", "droidpod-activity-clear", "droidpod-guard-apps", "droidpod-funnel-check",
         "droidpod-browser", "droidpod-license"
     };

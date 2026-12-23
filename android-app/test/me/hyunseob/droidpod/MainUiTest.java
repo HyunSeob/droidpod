@@ -102,7 +102,7 @@ final class MainUiTest {
                 "what an agent left can be cleared");
         in.browserLocked = true;
         ui = MainUi.of(in);
-        Check.that(ui.browserStatus.startsWith("Locked") && ui.browserStatusTone == MainUi.Tone.AMBER, "a locked one says so");
+        Check.that(ui.browserStatus.contains("owner session") && ui.browserCanStop && ui.browserStatusTone == MainUi.Tone.AMBER, "a locked one says so");
 
         for (BrowserSessionManager.State state : BrowserSessionManager.State.values()) {
             if (state == BrowserSessionManager.State.IDLE) continue;
@@ -350,7 +350,7 @@ final class MainUiTest {
         });
         ui = MainUi.of(in);
         Check.that(ui.canRevoke, "an owner browser alone still offers Revoke All");
-        Check.eq("None paired yet\nBrowsers signed in to script approvals: 1", ui.clientsText,
+        Check.eq("None paired yet\nBrowsers signed in to Take Control: 1", ui.clientsText,
                 "and the owner browsers are counted");
         Check.that(ui.st == in.st, "the pass keeps the one state it was computed from");
         in = inputs(bs -> {

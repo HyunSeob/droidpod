@@ -41,10 +41,6 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	defer a.take.leave()
 	defer interruptWriteOnCancel(ctx, w)()
-	if !storedGrants(caller.Scope).phone {
-		writeJSON(w, 200, map[string]any{"ok": true, "service": "droidpod"})
-		return
-	}
 	st, err := a.callPhoneRPC(ctx, "status", nil)
 	if a.take.blocked() {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "owner_control": true})
@@ -77,7 +73,7 @@ func (a *App) handleResourceMetadata(w http.ResponseWriter, r *http.Request) {
 		"resource_documentation":   serverWebsiteURL,
 		"authorization_servers":    []string{base},
 		"bearer_methods_supported": []string{"header"},
-		"scopes_supported":         []string{scopeRead, scopeControl, browserControl},
+		"scopes_supported":         []string{oauthScope},
 	})
 }
 
@@ -95,7 +91,7 @@ func (a *App) handleServerMetadata(w http.ResponseWriter, r *http.Request) {
 		"grant_types_supported":                 []string{"authorization_code", "refresh_token", deviceGrantType},
 		"token_endpoint_auth_methods_supported": []string{"none", "client_secret_post", "client_secret_basic"},
 		"code_challenge_methods_supported":      []string{"S256"},
-		"scopes_supported":                      []string{scopeRead, scopeControl, browserControl},
+		"scopes_supported":                      []string{oauthScope},
 	})
 }
 

@@ -75,14 +75,9 @@ public final class BrowserSessionManager {
         public final String id = name().toLowerCase(java.util.Locale.ROOT);
     }
 
-    /**
-     * What has to outlive the process. {@code client} is the one client the
-     * profile belongs to, or empty. {@code used} says that the profile may hold
-     * site data of its client's. {@code locked} keeps every client out until the
-     * owner clears the profile or authorizes its reuse.
-     */
-    public record Saved(String client, int generation, boolean used, boolean locked) {
-        public static final Saved NEW = new Saved("", 1, false, false);
+    /** Only site data and a live owner hold survive restart. Task identity never does. */
+    public record Saved(int generation, boolean used, boolean locked) {
+        public static final Saved NEW = new Saved(1, false, false);
 
         String profile() {
             return PROFILE + generation;
@@ -146,7 +141,7 @@ public final class BrowserSessionManager {
     }
 
     /** What the browser is to one client, with no more about a task than the client may know. */
-    public record Status(boolean available, String reason, boolean authorized, boolean locked, State state,
+    public record Status(boolean available, String reason, boolean busy, State state,
             Summary task) {
     }
 
@@ -288,8 +283,7 @@ public final class BrowserSessionManager {
 
     // Everything below is guarded by this object's monitor.
     private Saved saved;
-    /** A revocation could not be written. It holds here all the same, and every later write includes it. */
-    private boolean unsaved;
+    private String taskClient = "";
     private State state = State.IDLE;
     /** The agent's task, or null once the agent is done with it. */
     private String task;
@@ -383,11 +377,10 @@ public final class BrowserSessionManager {
     public Status status(String client) {
         ManagedBrowserEngine.Availability a = availability();
         synchronized (this) {
-            boolean mine = !client.isEmpty() && client.equals(saved.client());
+            boolean mine = !client.isEmpty() && client.equals(taskClient);
             // While the owner has control, or is about to, a client learns only that.
             Summary summary = mine && state == State.READY ? takeSummary() : null;
-            return new Status(a.available(), a.reason(), mine && !isLocked(), mine && isLocked(),
-                    mine || state == State.IDLE ? state : State.READY, summary);
+            return new Status(a.available(), a.reason(), !mine && state != State.IDLE, state, summary);
         }
     }
 
@@ -430,16 +423,14 @@ public final class BrowserSessionManager {
             synchronized (this) {
                 // Again, now that nothing else can start: it may have been switched off while waiting.
                 if (host.disabled()) throw unavailable(DISABLED);
-                if (!call.client().equals(saved.client()) || call.client().isEmpty()) {
-                    throw BrowserException.notSent("browser_not_authorized",
-                            "The owner has not given this client the managed browser.");
-                }
-                if (isLocked()) throw locked();
+                if (call.client().isEmpty()) throw noTask();
+                if (saved.locked()) throw locked();
                 if (starts) {
                     if (state != State.IDLE) throw busy("Another browser task is still open.");
                     if (!saved.used()) {
-                        store(new Saved(saved.client(), saved.generation(), true, false));
+                        store(new Saved(saved.generation(), true, false));
                     }
+                    taskClient = call.client();
                     task = "t" + token();
                     prepare = token();
                     state = State.READY;
@@ -697,8 +688,8 @@ public final class BrowserSessionManager {
 
     public synchronized OwnerStatus ownerStatus() {
         ManagedBrowserEngine.Availability a = availability();
-        return new OwnerStatus(a.available(), a.reason(), state, saved.client(), task == null ? "" : task,
-                isLocked(), saved.used(), viewed == null ? "" : viewed.label,
+        return new OwnerStatus(a.available(), a.reason(), state, taskClient, task == null ? "" : task,
+                saved.locked(), saved.used(), viewed == null ? "" : viewed.label,
                 viewed == null ? "" : BrowserUrls.origin(viewed.tab.url()), tabInfos(), prepare, takeover);
     }
 
@@ -799,7 +790,7 @@ public final class BrowserSessionManager {
                 if (label.isEmpty()) next = viewed != null ? viewed : firstPage();
                 else next = page(label);
                 if (!saved.locked()) {
-                    store(new Saved(saved.client(), saved.generation(), saved.used(), true));
+                    store(new Saved(saved.generation(), saved.used(), true));
                 }
                 before = viewed;
                 epoch++;
@@ -1007,11 +998,11 @@ public final class BrowserSessionManager {
             Page shown;
             synchronized (this) {
                 requireTurn(session, number);
-                if (task == null || saved.client().isEmpty()) {
+                if (task == null || taskClient.isEmpty()) {
                     throw BrowserException.notSent("no_agent", "The client's task has ended; it cannot be returned.");
                 }
                 Page page = page(label);
-                store(new Saved(saved.client(), saved.generation(), saved.used(), false));
+                store(new Saved(saved.generation(), saved.used(), false));
                 epoch++;
                 refs.clear();
                 for (Page each : pages.values()) {
@@ -1032,23 +1023,12 @@ public final class BrowserSessionManager {
         }
     }
 
-    /**
-     * Closes every tab, whoever opened it, and keeps clients out of the
-     * profile, unless the owner allows its reuse in the same step.
-     *
-     * <p>{@code session} is the connection in control, and only its own turn can
-     * be ended by it: what arrives after that changes nothing, least of all who
-     * may use the profile. An empty one is the owner's way out when no
-     * connection is left. It ends whatever there is and always keeps the
-     * profile locked, whatever {@code allowReuse} says.
-     */
-    public OwnerStatus ownerEnd(String session, boolean allowReuse, long number) throws BrowserException {
+    /** End only this turn, or recover locally without a viewer. Never resume the old task. */
+    public OwnerStatus ownerEnd(String session, long number) throws BrowserException {
         List<Page> closed;
         synchronized (this) {
             if (!session.isEmpty()) requireTurn(session, number);
-            boolean reuse = allowReuse && !session.isEmpty();
-            boolean lock = !reuse && !saved.client().isEmpty() && (saved.locked() || state != State.IDLE);
-            store(new Saved(saved.client(), saved.generation(), saved.used(), lock));
+            if (saved.locked()) store(new Saved(saved.generation(), saved.used(), false));
             epoch++;
             closed = new ArrayList<>(pages.values());
             finish();
@@ -1057,25 +1037,7 @@ public final class BrowserSessionManager {
         return ownerStatus();
     }
 
-    /**
-     * Gives the profile to a client, or lets it back in after the owner ended a
-     * task. A client never gets what another one's sites left: that has to be
-     * cleared first.
-     */
-    public synchronized OwnerStatus authorize(String client) throws BrowserException {
-        if (client.isEmpty()) throw BrowserException.notSent("invalid_args", "client_id is required.");
-        boolean same = client.equals(saved.client());
-        if (same && !isLocked()) return ownerStatus();
-        if (state != State.IDLE) throw busy("End the browser task first.");
-        if (!same && saved.used()) {
-            throw BrowserException.notSent("profile_in_use",
-                    "The browser holds another client's site data. Clear it first.");
-        }
-        store(new Saved(client, saved.generation(), saved.used(), false));
-        return ownerStatus();
-    }
-
-    /** Deletes cookies and site data. The client it belonged to may start afresh. */
+    /** Switch to a fresh profile and discard the previous site data. */
     public OwnerStatus clearProfile() throws BrowserException {
         String old;
         synchronized (this) {
@@ -1083,7 +1045,7 @@ public final class BrowserSessionManager {
             old = saved.profile();
             // A new name, not the old one emptied: the engine keeps files of a
             // profile it has used open for as long as it runs.
-            store(new Saved(saved.client(), saved.generation() + 1, false, false));
+            store(new Saved(saved.generation() + 1, false, false));
         }
         engine.deleteProfile(old);
         return ownerStatus();
@@ -1130,32 +1092,18 @@ public final class BrowserSessionManager {
         close(closed);
     }
 
-    /**
-     * A client was revoked, or all of them (null). Its task ends; what the owner
-     * has open stays. It is out from here on even when that cannot be written:
-     * then this fails with {@code storage_error}, the profile counts as locked,
-     * and asking again tries to write it again.
-     */
-    public void revoked(String client) throws BrowserException {
+    /** Revoke only the matching task. A viewer can still end its turn, never return to a revoked client. */
+    public void revoked(String client) {
         List<Page> closed = Collections.emptyList();
-        boolean written;
         synchronized (this) {
-            if (saved.client().isEmpty()) {
-                if (!unsaved) return;
-            } else {
-                if (client != null && !client.equals(saved.client())) return;
-                epoch++;
-                if (state == State.READY || state == State.WAITING) closed = endAgentWork();
-                task = null;
-                saved = new Saved("", saved.generation(), saved.used(), saved.locked());
-                unsaved = true;
-                notifyAll();
-            }
-            written = host.save(saved);
-            if (written) unsaved = false;
+            if (task == null || (client != null && !client.equals(taskClient))) return;
+            epoch++;
+            if (state == State.READY || state == State.WAITING) closed = endAgentWork();
+            task = null;
+            taskClient = "";
+            notifyAll();
         }
         close(closed);
-        if (!written) throw notSaved();
     }
 
     // ---- Shared by both sides ----------------------------------------------------------------
@@ -1404,10 +1352,6 @@ public final class BrowserSessionManager {
         return out;
     }
 
-    private boolean isLocked() {
-        return saved.locked() || unsaved;
-    }
-
     /** The owner's connection has no control from here on. */
     private void leaveOwner() {
         viewer = "";
@@ -1450,6 +1394,7 @@ public final class BrowserSessionManager {
         } else {
             state = State.OWNER_TABS;
             task = null;
+            taskClient = "";
             prepare = token();
             refs.clear();
         }
@@ -1460,6 +1405,7 @@ public final class BrowserSessionManager {
     private void finish() {
         state = State.IDLE;
         task = null;
+        taskClient = "";
         pages.clear();
         refs.clear();
         newPages.clear();
@@ -1482,19 +1428,18 @@ public final class BrowserSessionManager {
     private void store(Saved next) throws BrowserException {
         if (!host.save(next)) throw notSaved();
         saved = next;
-        unsaved = false;
     }
 
     private void requireTask(Call call) throws BrowserException {
         if (call.stopped().getAsBoolean() || host.paused()) throw paused();
         if (host.disabled()) throw unavailable(DISABLED);
         // Whose turn it is comes first, but only for the client whose task it is.
-        boolean mine = !call.client().isEmpty() && call.client().equals(saved.client());
+        boolean mine = !call.client().isEmpty() && call.client().equals(taskClient);
         if (mine && (state == State.WAITING || state == State.OWNER || state == State.DISCONNECTED)) {
             throw interrupted();
         }
         if (!mine || task == null || call.task().isEmpty() || !call.task().equals(task)) throw noTask();
-        if (isLocked()) throw locked();
+        if (saved.locked()) throw locked();
     }
 
     private void requireViewer(String session) throws BrowserException {
@@ -1588,8 +1533,7 @@ public final class BrowserSessionManager {
     }
 
     private static BrowserException locked() {
-        return BrowserException.notSent("profile_locked",
-                "The owner ended the last browser task. The owner has to allow the browser again.");
+        return BrowserException.notSent("owner_control", "The owner has control.");
     }
 
     private static BrowserException unavailable(String reason) {

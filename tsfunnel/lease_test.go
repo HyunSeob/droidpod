@@ -456,8 +456,8 @@ func TestScreenLeaseForwardsCallerMetaToBridge(t *testing.T) {
 	callTool(t, app, ctxA, "screenshot", phoneTarget())
 	callTool(t, app, ctxA, "status", nil)
 
-	if len(seen) != 4 {
-		t.Fatalf("got %d bridge calls, want 4", len(seen))
+	if len(seen) != 5 || seen[4].Action != "browser_status" || seen[4].LeaseTTLMs != 0 {
+		t.Fatalf("expected 5 calls including browser status, got %v", seen)
 	}
 	// The phone keys a client's operation_ids by this id, so it has to come
 	// from the token and never from the tool's arguments.
@@ -488,8 +488,8 @@ func TestReleaseHandsTheScreenOverAtOnce(t *testing.T) {
 	})
 	ctxA := withCaller(context.Background(), rpcCaller{ClientID: "client_a", ClientName: "Bot A"})
 	ctxB := withCaller(context.Background(), rpcCaller{ClientID: "client_b", ClientName: "Bot B"})
-	// A client that can only read holds the screen too, so it can give it up.
-	ctxR := withCaller(context.Background(), rpcCaller{ClientID: "client_r", ClientName: "Reader", Scope: scopeRead})
+	// A client taking a screenshot holds the screen too, so it can give it up.
+	ctxR := withCaller(context.Background(), rpcCaller{ClientID: "client_r", ClientName: "Reader"})
 
 	release := func(ctx context.Context) map[string]any {
 		t.Helper()

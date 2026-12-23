@@ -247,7 +247,6 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 		// Every call that gets this far is in the activity log, however it ends.
 		ctx, record := a.startCall(ctx, name, args)
 		caller, _ := callerFromContext(ctx)
-		g := storedGrants(caller.Scope)
 		epoch := a.take.epoch.Load()
 		defer func() {
 			if epoch != a.take.epoch.Load() {
@@ -262,7 +261,7 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 				}
 			}
 			record(answer)
-			if g.phone && epoch == a.take.epoch.Load() && !a.take.blocked() && !a.isPaused() && !a.callerRevoked(caller) {
+			if epoch == a.take.epoch.Load() && !a.take.blocked() && !a.isPaused() && !a.callerRevoked(caller) {
 				a.addUpdateNotice(ctx, name, answer)
 			}
 		}()
@@ -305,30 +304,21 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 		if a.callerRevoked(caller) {
 			return refused(id, "revoked", errAccessRevoked.Error())
 		}
-		if name == "scripts" && (args["action"] == "save" || args["action"] == "delete") && !g.phoneControl && !g.browserControl {
-			return denied(id)
-		}
 		if err := validateToolArgsErr(name, args); err != nil {
 			return errorResult(id, true, err)
 		}
 		switch name {
 		case "help":
-			return helpResult(id, g, optString(args, "topic"))
+			return helpResult(id, optString(args, "topic"))
 		case "run":
 			return a.runTool(ctx, id, args, caller)
 		case "scripts":
 			return a.toolScripts(ctx, id, args, caller)
 		case "status":
-			return a.statusTool(ctx, id, caller, g)
+			return a.statusTool(ctx, id, caller)
 		case "files", "update":
-			if !g.phoneControl {
-				return denied(id)
-			}
 		default:
 			target := optString(args, "target")
-			if !g.permits(target, spec.mutating || target == "browser" && name == "release") {
-				return denied(id)
-			}
 			if target == "browser" {
 				return a.browserTool(ctx, id, name, args, caller)
 			}
@@ -426,36 +416,24 @@ func screenshotContent(raw json.RawMessage) (image, meta map[string]any) {
 	return image, meta
 }
 
-func (a *App) statusTool(ctx context.Context, id any, c rpcCaller, g grants) map[string]any {
-	raw := json.RawMessage("{}")
-	if g.phone {
-		res, err := a.callPhoneRPCWithMeta(ctx, "status", nil, c, 0)
-		if err != nil && !g.browser {
-			return errorResult(id, false, err)
-		}
-		if err == nil {
-			raw = res
-		}
-		if snap := a.lease.snapshot(c.ClientID); snap != nil {
-			raw = injectScreenLease(raw, snap)
+func (a *App) statusTool(ctx context.Context, id any, c rpcCaller) map[string]any {
+	raw, err := a.callPhoneRPCWithMeta(ctx, "status", nil, c, 0)
+	if err != nil {
+		return errorResult(id, false, err)
+	}
+	if snap := a.lease.snapshot(c.ClientID); snap != nil {
+		raw = injectScreenLease(raw, snap)
+	}
+	web := a.browserStatus(ctx, c)
+	raw = injectField(raw, "browser", web)
+	if task, ok := web["task"].(map[string]any); ok {
+		raw = injectField(raw, "task_id", task["task_id"])
+		if task["page"] != nil {
+			raw = injectField(raw, "page", task["page"])
 		}
 	}
-	if g.browser {
-		web := a.browserStatus(ctx, c)
-		raw = injectField(raw, "browser", web)
-		if task, ok := web["task"].(map[string]any); ok {
-			raw = injectField(raw, "task_id", task["task_id"])
-			if task["page"] != nil {
-				raw = injectField(raw, "page", task["page"])
-			}
-		}
-	} else {
-		raw = injectField(raw, "browser", map[string]any{"available": false, "error_code": "insufficient_scope"})
-	}
-	raw = injectField(raw, "allowed_targets", g.targets())
-	raw = injectField(raw, "capabilities", strings.Fields(g.scope()))
 	raw = injectField(raw, "api_version", scriptAPIVersion)
-	raw = injectField(raw, "scripts", a.scriptsStatus(g))
+	raw = injectField(raw, "scripts", map[string]any{"saved_count": a.scripts.count()})
 	raw = injectField(raw, "resources", mcpResourceURIs())
 	if a.take.waitingForOwner(c.ClientID, a.now()) {
 		raw = injectField(raw, "take_control", "pending")

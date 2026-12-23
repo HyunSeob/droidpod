@@ -41,7 +41,6 @@ type AuthCodeRecord struct {
 	ClientID      string
 	RedirectURI   string
 	CodeChallenge string
-	Scope         string
 	ExpiresAt     int64
 }
 
@@ -129,11 +128,6 @@ type App struct {
 	activity *activityLog
 	// updates passes on that there is a newer DroidPod.
 	updates updateNotices
-	// approvals are script actions waiting for the owner (memory only).
-	approvals map[string]*approvalRequest
-	// csrfKey signs the forms of the owner pages; it lives as long as the
-	// process, so a page from an earlier run cannot be posted.
-	csrfKey []byte
 	// ownerGate orders owner-page changes against Revoke All: a change holds
 	// it shared while it checks the session and applies, Revoke All holds it
 	// exclusively while it clears the sessions.
@@ -266,13 +260,10 @@ func newApp(stateDir, localRPCURL, localSecret string) *App {
 		longHTTPClient: &http.Client{Timeout: longPhoneRPCTimeout},
 		now:            time.Now,
 		bodyTimeout:    publicBodyTimeout,
-		approvals:      make(map[string]*approvalRequest),
-		csrfKey:        make([]byte, 32),
 		runs:           make(map[uint64]activeRun),
 	}
 	a.preflightTS = newTSChecker().preflight
 	a.authGen.Store(1)
-	_, _ = rand.Read(a.csrfKey)
 	a.scripts = newScriptStore(filepath.Join(stateDir, scriptsFileName), func() time.Time { return a.now() })
 	a.activity = newActivityLog(filepath.Join(stateDir, activityFileName), func() time.Time { return a.now() })
 	a.pairingCode = a.fetchPairingCode
@@ -332,11 +323,7 @@ func (a *App) authenticateBearer(r *http.Request) (rpcCaller, bool) {
 	if rec.ExpiresAt > 0 && a.now().UnixMilli() > rec.ExpiresAt {
 		return rpcCaller{}, false
 	}
-	scope, ok := rec.grantedScope()
-	if !ok {
-		return rpcCaller{}, false
-	}
-	caller := rpcCaller{ClientID: rec.ClientID, Scope: scope, TokenHash: tokenHash(tok), AuthGen: a.authGen.Load()}
+	caller := rpcCaller{ClientID: rec.ClientID, TokenHash: tokenHash(tok), AuthGen: a.authGen.Load()}
 	if c, ok := a.state.Clients[rec.ClientID]; ok {
 		caller.ClientName = c.ClientName
 	}
@@ -409,10 +396,6 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/files/") {
 		a.handleFileDownload(w, r)
-		return
-	}
-	if strings.HasPrefix(r.URL.Path, "/approve/") {
-		a.handleApprove(w, r)
 		return
 	}
 

@@ -333,7 +333,7 @@ func TestMCPResourcesListReadAndErrors(t *testing.T) {
 		listResp := app.handleRPC(ctx, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "resources/list"})
 		list := listResp["result"].(map[string]any)["resources"].([]map[string]any)
 		if len(list) != 2 {
-			t.Fatalf("caller %s: got %d resources, want 2", caller.Scope, len(list))
+			t.Fatalf("caller %s: got %d resources, want 2", caller.ClientID, len(list))
 		}
 		for _, r := range list {
 			uri := r["uri"].(string)
@@ -452,16 +452,14 @@ func TestReviewRegressions(t *testing.T) {
 		t.Errorf("addHint on outcome=sent got %q", h2)
 	}
 
-	// L1: Read-only token calling mutating scripts with invalid args gets
-	// insufficient_scope before invalid_args.
 	for _, args := range []map[string]any{
 		{"action": "save", "code": 123},
 		{"action": "delete", "extra": 1},
 	} {
 		respText, respErr := callTool(t, app, withCaller(context.Background(), readCaller), "scripts", args)
 		rm := decode(t, respText)
-		if !respErr || rm["error_code"] != "insufficient_scope" {
-			t.Errorf("read-only scripts %v got isErr=%v %s, want insufficient_scope", args, respErr, respText)
+		if !respErr || rm["error_code"] != "invalid_args" {
+			t.Errorf("scripts %v got isErr=%v %s, want invalid_args", args, respErr, respText)
 		}
 	}
 }

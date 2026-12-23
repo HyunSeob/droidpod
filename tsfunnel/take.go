@@ -40,14 +40,14 @@ type takeControl struct {
 type takeDeniedKey struct{}
 
 type takeRequest struct {
-	browser             bool
-	task, page, profile string
-	prepare             string // Android confirmation token, never sent to the viewer.
-	takeover            uint64 // Turn returned by Android for this connection.
-	origin              string // Owner-only confirmation metadata, never part of browserTask.
-	generation          uint64
-	client              rpcCaller
-	expiry              time.Time
+	browser                bool
+	task, page, taskClient string
+	prepare                string // Android confirmation token, never sent to the viewer.
+	takeover               uint64 // Turn returned by Android for this connection.
+	origin                 string // Owner-only confirmation metadata, never part of browserTask.
+	generation             uint64
+	client                 rpcCaller
+	expiry                 time.Time
 }
 
 const (
@@ -181,7 +181,7 @@ func (a *App) requestTakeFor(id any, caller rpcCaller, r *browserRun, page strin
 			return ownerBusy(id, true)
 		}
 		req.browser = true
-		req.task, req.page, req.profile = r.id, page, caller.ClientID
+		req.task, req.page, req.taskClient = r.id, page, caller.ClientID
 		time.AfterFunc(takeRequestTTL, a.expireInvitations)
 		r.pending = req.expiry
 		// Publish the suspension before making the invitation claimable.
@@ -286,7 +286,7 @@ func (a *App) finishTakeLocked(returned *takeFrame) string {
 		b := &a.browser
 		b.mu.Lock()
 		b.revision++
-		if returned != nil && b.task.id != "" && b.task.id == t.bound.task && b.task.client == t.bound.profile && t.client.ClientID != "" {
+		if returned != nil && b.task.id != "" && b.task.id == t.bound.task && b.task.client == t.bound.taskClient && t.client.ClientID != "" {
 			b.task.pending = time.Time{}
 			b.task.page = returned.Page
 			b.task.tabs = *returned.Tabs
@@ -500,7 +500,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 					b := &a.browser
 					b.mu.Lock()
 					_, hasPage := b.task.tab(req.page)
-					live := b.active == nil && !b.cleanup && b.task.id == req.task && b.task.client == req.profile && (req.task == "" || req.profile == req.client.ClientID) && b.task.pending.Equal(req.expiry) && a.now().Before(req.expiry) && hasPage
+					live := b.active == nil && !b.cleanup && b.task.id == req.task && b.task.client == req.taskClient && (req.task == "" || req.taskClient == req.client.ClientID) && b.task.pending.Equal(req.expiry) && a.now().Before(req.expiry) && hasPage
 					b.mu.Unlock()
 					if !live {
 						code = "request_expired"

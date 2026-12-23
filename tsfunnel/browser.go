@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"net/http"
 	"regexp"
 	"slices"
 	"sync"
@@ -22,15 +21,15 @@ type browserTab struct {
 	Opener   string `json:"opener,omitempty"`
 }
 
-// Android also enforces the durable profile binding. The Go reservation
+// Android binds each live task to its client. The Go reservation
 // serializes runs without holding a mutex over compilation, JS or RPC.
 type browserCoordinator struct {
-	mu                   sync.Mutex
-	profileMu, cleanupMu sync.Mutex
-	cleanup              bool
-	revision             uint64
-	active               *browserRun
-	task                 browserTask
+	mu        sync.Mutex
+	cleanupMu sync.Mutex
+	cleanup   bool
+	revision  uint64
+	active    *browserRun
+	task      browserTask
 }
 type browserTask struct {
 	client, id, page string
@@ -62,12 +61,6 @@ func (a *App) reserveBrowser(c rpcCaller, id string) (*browserRun, *phoneError) 
 	b := &a.browser
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	a.mu.Lock()
-	profile := a.state.BrowserProfile
-	a.mu.Unlock()
-	if profile != "" && profile != c.ClientID {
-		return nil, browserError("profile_in_use")
-	}
 	if b.active != nil || b.cleanup {
 		return nil, &phoneError{outcomeNotSent, "busy", "Browser task in use."}
 	}
@@ -158,9 +151,8 @@ func (s *scriptRun) browserObject(label string) (*goja.Object, error) {
 			return nil, err
 		}
 	}
-	g := storedGrants(s.opts.Caller.Scope)
 	for _, o := range operations {
-		if o.receiver != receiver || !o.allowed(g) {
+		if o.receiver != receiver {
 			continue
 		}
 		fn := func(c goja.FunctionCall) goja.Value { return s.webCall(o, label, c) }
@@ -184,7 +176,7 @@ func validWebTarget(v any) bool {
 }
 func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja.Value {
 	name := o.receiver + "." + o.name
-	if !s.preflight(name, o.control) {
+	if !s.preflight(name) {
 		return goja.Undefined()
 	}
 	r := s.opts.Task
@@ -282,11 +274,6 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		}
 		if o.name == "close" && tab.OpenedBy == "owner" {
 			fail("owner_tab", "Only the owner may close this tab.")
-		}
-	}
-	if o.name == "open" && !r.started {
-		if !s.a.bindProfile(r.client) {
-			fail("browser_unavailable", "Cannot bind the browser profile.")
 		}
 	}
 	r.opening = o.name == "open" && !r.started
@@ -510,70 +497,4 @@ func (a *App) browserTool(ctx context.Context, id any, name string, args map[str
 	meta["expires_in"] = 60
 	meta["note"] = "Browser viewport only. Use page.snapshot() refs for input."
 	return imageResult(id, image, marshalResult(meta))
-}
-
-func (a *App) bindProfile(client string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.state.BrowserProfile != "" {
-		return a.state.BrowserProfile == client
-	}
-	a.state.BrowserProfile = client
-	if a.saveStateLocked() != nil {
-		a.state.BrowserProfile = ""
-		return false
-	}
-	return true
-}
-
-// Only the sealed owner API can discard a profile. Never relinquish the
-// binding based on a timeout, renderer failure or unconfirmed clear.
-func (a *App) clearBrowserProfile(w http.ResponseWriter, r *http.Request) {
-	if !readControlBody(w, r, &struct{}{}) {
-		return
-	}
-	b := &a.browser
-	b.profileMu.Lock()
-	defer b.profileMu.Unlock()
-	b.mu.Lock()
-	if b.active != nil || b.cleanup || a.take.blocked() || !b.task.pending.IsZero() {
-		b.mu.Unlock()
-		writeControlJSON(w, 409, map[string]any{"ok": false, "error": "busy"})
-		return
-	}
-	marker := &browserRun{b: b}
-	b.revision++
-	b.active = marker
-	b.mu.Unlock()
-	defer func() {
-		b.mu.Lock()
-		if b.active == marker {
-			b.active = nil
-		}
-		b.mu.Unlock()
-	}()
-	a.mu.Lock()
-	client := a.state.BrowserProfile
-	a.mu.Unlock()
-	out, pe := a.browserCall(r.Context(), rpcCaller{}, "browser_clear_profile", nil)
-	if pe != nil || out["locked"] != false || out["used"] != false {
-		writeControlJSON(w, 502, map[string]bool{"ok": false})
-		return
-	}
-	b.mu.Lock()
-	if b.active != marker {
-		b.mu.Unlock()
-		writeControlJSON(w, 409, map[string]bool{"ok": false})
-		return
-	}
-	b.task = browserTask{}
-	a.mu.Lock()
-	a.state.BrowserProfile = ""
-	err := a.saveStateLocked()
-	if err != nil {
-		a.state.BrowserProfile = client
-	}
-	a.mu.Unlock()
-	b.mu.Unlock()
-	writeControlJSON(w, 200, map[string]bool{"ok": err == nil})
 }

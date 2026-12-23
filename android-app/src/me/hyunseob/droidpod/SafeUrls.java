@@ -45,9 +45,9 @@ final class SafeUrls {
 
     /**
      * Whether url points at the same host as ownUrl (DroidPod's own server).
-     * The pages there (consent and script approvals) act for
+     * The pages there (consent and Take Control) act for
      * the phone's owner, so an agent may never open them in the phone's own
-     * browser, where a remembered owner session could approve its own
+     * browser, where a remembered owner session could act on its own
      * requests. Read leniently, the way a browser would: tabs and line breaks
      * dropped, backslashes taken as slashes, user info and port ignored, and
      * the host compared as {@link HostNames} and so the managed browser does.

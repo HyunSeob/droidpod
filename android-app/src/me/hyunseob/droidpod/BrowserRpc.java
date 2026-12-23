@@ -150,17 +150,8 @@ final class BrowserRpc {
         if (rpc != null) rpc.manager.stopped();
     }
 
-    /**
-     * One client, or all of them (null), lost access. The profile stays closed
-     * to every other. Fails with {@code storage_error} when that could not be
-     * written; the client is out all the same, and calling again tries once more.
-     */
-    static void revoked(Context ctx, String client) throws BridgeException {
-        try {
-            get(ctx).manager.revoked(client);
-        } catch (BrowserException e) {
-            throw failed(e);
-        }
+    static void revoked(Context ctx, String client) {
+        get(ctx).manager.revoked(client);
     }
 
     // ---- On the phone itself ---------------------------------------------------------------------
@@ -181,14 +172,13 @@ final class BrowserRpc {
 
     /**
      * The owner's way out on the phone itself, with no viewer left to do it:
-     * closes what is open and lets agents back to the phone, but not to the
-     * browser's profile.
+     * closes all tabs and ends the current browser task.
      */
     static void endHold(Context ctx, long deadline) throws BridgeException {
         if (TakeControl.browserHeld(ctx)) endAll(ctx, deadline);
     }
 
-    /** Ends whatever the browser is doing, for an agent or the owner. Its profile stays closed to agents. */
+    /** Ends whatever the browser is doing, for an agent or the owner. */
     static void endAll(Context ctx, long deadline) throws BridgeException {
         BrowserRpc rpc = get(ctx);
         rpc.manager.interruptAgent();
@@ -225,11 +215,11 @@ final class BrowserRpc {
         if (!written) throw BridgeException.failed("storage_error", "The setting could not be saved.");
     }
 
-    /** No connection is named, so nothing opens the profile again. During a transition. */
+    /** Local owner recovery, during a transition. */
     private OwnerStatus endHere(long deadline) throws BridgeException, BrowserException {
         Log.i(TAG, "The managed browser is ended without a viewer (" + manager.ownerStatus().tabs().size() + " tabs).");
-        if (!TakeControl.browserHeld(ctx)) return manager.ownerEnd("", false, 0);
-        return TakeControl.endBrowserTurn(ctx, TakeControl.browserTurn(), deadline, () -> manager.ownerEnd("", false, 0));
+        if (!TakeControl.browserHeld(ctx)) return manager.ownerEnd("", 0);
+        return TakeControl.endBrowserTurn(ctx, TakeControl.browserTurn(), deadline, () -> manager.ownerEnd("", 0));
     }
 
     private static BridgeException failed(BrowserException e) {
@@ -497,29 +487,21 @@ final class BrowserRpc {
                 }));
             }
             case "browser_owner_end": {
-                a.only("session", "allow_reuse", "takeover");
-                boolean reuse = a.flag("allow_reuse");
+                a.only("session", "takeover");
                 long claimed = a.number("takeover", 0);
                 return owner(transition(deadline, () -> {
                     if (session.isEmpty()) return endHere(deadline);
                     long turn = turn(session, claimed);
                     return TakeControl.endBrowserTurn(ctx, turn, deadline,
-                            () -> manager.ownerEnd(session, reuse, turn));
+                            () -> manager.ownerEnd(session, turn));
                 }));
             }
-            case "browser_authorize":
-                a.only("client_id");
-                if (Prefs.isPaused(ctx)) throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
-                return owner(manager.authorize(a.string("client_id")));
             case "browser_revoke": {
                 a.only("client_id");
                 String client = a.string("client_id", "");
                 manager.revoked(client.isEmpty() ? null : client);
                 return owner(manager.ownerStatus());
             }
-            case "browser_clear_profile":
-                a.only();
-                return owner(manager.clearProfile());
             default:
                 throw denied();
         }
@@ -594,7 +576,7 @@ final class BrowserRpc {
     }
 
     private JSONObject status(Status s) throws JSONException {
-        JSONObject o = ok().put("available", s.available()).put("authorized", s.authorized()).put("locked", s.locked());
+        JSONObject o = ok().put("available", s.available()).put("busy", s.busy());
         if (!s.available()) o.put("reason", s.reason());
         o.put("state", shown(s.state()).id);
         if (TakeControl.blocked(ctx)) return o.put("take_blocked", true);

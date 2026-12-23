@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -54,9 +53,6 @@ func TestActivityHoldsNothingSensitive(t *testing.T) {
 		return map[string]any{"outcome": "sent", "package": secret,
 			"screen": map[string]any{"package": secret, "tree": "[1] Text \"" + secret + "\""}}
 	})
-	if _, err := app.setScriptPolicy(scriptPolicyFull, false); err != nil {
-		t.Fatal(err)
-	}
 	ctx := withCaller(context.Background(), rpcCaller{ClientID: "client_0123456789abcdef", ClientName: "Claude"})
 	callTool(t, app, ctx, "run", map[string]any{"target": "phone", "code": "phone.type(args)", "args": map[string]any{"text": secret}})
 	callTool(t, app, ctx, "run", map[string]any{"target": "phone", "code": "phone.click(args)", "args": map[string]any{"text": secret}})
@@ -108,13 +104,9 @@ func TestActivityRecordsHowCallsEnd(t *testing.T) {
 		}
 		return map[string]any{}
 	})
-	if _, err := app.setScriptPolicy(scriptPolicyFull, false); err != nil {
-		t.Fatal(err)
-	}
 	clock := &fakeClock{t: time.Unix(1_800_000_000, 0)}
 	app.now = clock.now
 	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Claude"})
-	readOnly := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Claude", Scope: scopeRead})
 	for _, c := range []struct {
 		ctx  context.Context
 		tool string
@@ -126,7 +118,7 @@ func TestActivityRecordsHowCallsEnd(t *testing.T) {
 		{ctx, "run", phoneRun("phone.read()"), activityEntry{Steps: 1, Result: "ok"}},
 		{ctx, "run", map[string]any{"target": "phone", "code": "phone.read(args)", "args": map[string]any{"only_interactive": true}}, activityEntry{Steps: 1, Result: "not_sent", ErrorCode: "no_active_window"}},
 		{ctx, "run", map[string]any{"target": "phone", "code": "phone.wait(args)", "args": map[string]any{"text": "Done"}}, activityEntry{Steps: 1, Result: "not_sent", ErrorCode: "wait_timeout"}},
-		{readOnly, "run", phoneRun("phone.click(1)"), activityEntry{Result: "not_sent", ErrorCode: "type_error"}},
+		{ctx, "run", phoneRun("phone.clik(1)"), activityEntry{Result: "not_sent", ErrorCode: "type_error"}},
 		{ctx, "scripts", map[string]any{"action": "save", "target": "phone", "name": "job", "code": "phone.click('a'); phone.click('b')"},
 			activityEntry{Result: "ok", Detail: "save", Script: "job"}},
 		{ctx, "run", map[string]any{"name": "job"}, activityEntry{Result: "sent", Script: "job", Steps: 2}},
@@ -305,13 +297,10 @@ func TestActivityNameKeepsNoLinks(t *testing.T) {
 // tsfunnel gave, is recorded, whatever the call or the script says.
 func TestActivityTakesNamesAndCodesFromTheSource(t *testing.T) {
 	app, _ := newScriptApp(t, nil)
-	if _, err := app.scripts.put("job", "", "return 1", "c", true, true); err != nil {
+	if _, err := app.scripts.put("job", "", "return 1", "c"); err != nil {
 		t.Fatal(err)
 	}
 	last := func() activityEntry { return app.activity.list()[0] }
-	if _, err := app.setScriptPolicy(scriptPolicyFull, false); err != nil {
-		t.Fatal(err)
-	}
 	callScriptTool(t, app, fullCaller, "run", map[string]any{"target": "phone", "code": "return 1", "name": "job"})
 	if e := last(); e.Script != "" {
 		t.Errorf("an ad-hoc script was recorded as %q", e.Script)
@@ -325,23 +314,9 @@ func TestActivityTakesNamesAndCodesFromTheSource(t *testing.T) {
 		t.Errorf("a script's own code was recorded: %+v", e)
 	}
 
-	if _, err := app.setScriptPolicy(scriptPolicySavedOnly, false); err != nil {
-		t.Fatal(err)
-	}
-	callScriptTool(t, app, fullCaller, "scripts", map[string]any{"action": "save", "target": "phone", "name": "canary", "code": "return 2"})
+	callScriptTool(t, app, fullCaller, "scripts", map[string]any{"action": "save", "target": "phone", "name": "canary", "code": "phone.typo()"})
 	if e := last(); e.Script != "" || e.Detail != "save" {
 		t.Errorf("a save that was not allowed: %+v", e)
-	}
-	for _, c := range []struct{ kind, name, want string }{
-		{approvalSaveScript, "canary", ""}, {approvalSaveScript, "job", "job"}, {approvalDeleteScript, "job", "job"},
-	} {
-		req := app.requestApproval(approvalRequest{Kind: c.kind, ClientID: "c1", ScriptName: c.name, Code: "return 3", CodeHash: codeHash("return 3")})
-		if _, errMsg := app.decide(defaultCatalog, req, url.Values{"action": {"deny"}}); errMsg != "" {
-			t.Fatal(errMsg)
-		}
-		if e := last(); e.Kind != activityScriptDenied || e.Script != c.want {
-			t.Errorf("declined %s of %s: %+v", c.kind, c.name, e)
-		}
 	}
 }
 
@@ -351,15 +326,10 @@ func TestActivityRecordsChangesToScripts(t *testing.T) {
 	app, _, _ := newTestApp(t)
 	ctl := newControlServer(t, app)
 	hash := codeHash("return 1")
-	if _, err := app.scripts.put("job", "", "return 1", "c", false, true); err != nil {
+	if _, err := app.scripts.put("job", "", "return 1", "c"); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ path, body, want string }{
-		{"script-update", `"approved":true`, "script_approved"},
-		{"script-update", `"approved":true`, ""},
-		{"script-update", `"enabled":false`, "script_disabled"},
-		{"script-update", `"enabled":true`, "script_enabled"},
-		{"script-update", `"approved":false`, "script_withdrawn"},
 		{"script-delete", `"x":0`, "script_deleted"},
 	} {
 		if err := app.activity.clear(); err != nil {
@@ -372,17 +342,6 @@ func TestActivityRecordsChangesToScripts(t *testing.T) {
 		if strings.Join(activityKinds(got), " ") != c.want || len(got) == 1 && got[0].Script != "job" {
 			t.Errorf("%s %s: recorded %+v, want %s", c.path, c.body, got, c.want)
 		}
-	}
-
-	if _, err := app.scripts.put("job", "", "return 1", "c", true, true); err != nil {
-		t.Fatal(err)
-	}
-	req := app.requestApproval(approvalRequest{Kind: approvalDeleteScript, ClientID: "c1", ScriptName: "job", Code: "return 1", CodeHash: hash})
-	if _, errMsg := app.decide(defaultCatalog, req, url.Values{"action": {"approve_save"}}); errMsg != "" {
-		t.Fatal(errMsg)
-	}
-	if e := app.activity.list()[0]; e.Kind != activityScriptDeleted || e.Script != "job" {
-		t.Errorf("an approved delete: %+v", e)
 	}
 }
 
@@ -419,7 +378,6 @@ func TestRevokingDoesNotWaitForTheActivityLog(t *testing.T) {
 func TestRevokeAllDuringAnApproval(t *testing.T) {
 	app, _, srv := newTestApp(t)
 	id := registerClient(t, srv, testRedirect)
-	req := app.requestApproval(approvalRequest{Kind: approvalRunScript, ClientID: id, Code: "return 1", CodeHash: codeHash("return 1")})
 	code := app.pairingCode
 	app.pairingCode = func() (string, error) {
 		_, _, _ = app.revokeAll()
@@ -436,7 +394,7 @@ func TestRevokeAllDuringAnApproval(t *testing.T) {
 		t.Errorf("consent page: %d, cookie %v, %d codes", resp.StatusCode, ownerCookie(resp), len(app.authCodes))
 	}
 	w := httptest.NewRecorder()
-	if status, _ := app.ownerLogin(w, httptest.NewRequest("POST", "/approve/"+req.ID, nil), defaultCatalog, testCode); status != http.StatusUnauthorized || ownerCookie(w.Result()) != nil {
+	if status, _ := app.ownerLogin(w, httptest.NewRequest("POST", "/take/auth/code", nil), defaultCatalog, testCode); status != http.StatusUnauthorized || ownerCookie(w.Result()) != nil {
 		t.Errorf("owner page: %d, cookie %v", status, ownerCookie(w.Result()))
 	}
 	if n := app.ownerSessionCount(); n != 0 {
@@ -525,7 +483,7 @@ func TestActivityRecordsAccessChanges(t *testing.T) {
 	app.activity.add(activityEntry{Kind: activityCall, ClientID: id, ClientName: "Test Client", Tool: "status", Result: activityOK})
 	for _, c := range [][2]string{
 		{"pause", `{"paused":true}`}, {"pause", `{"paused":true}`}, {"pause", `{"paused":false}`},
-		{"pairing_unlock", `{}`}, {"script-policy", `{"policy":"saved_only"}`},
+		{"pairing_unlock", `{}`},
 		{"revoke", `{"client_id":"` + id + `"}`}, {"revoke_all", `{}`},
 	} {
 		if status, out := control(t, ctl, "secret", "POST", "/control/"+c[0], c[1]); status != http.StatusOK {
@@ -534,17 +492,17 @@ func TestActivityRecordsAccessChanges(t *testing.T) {
 	}
 
 	entries := newActivityLog(app.activity.path, app.now).list()
-	want := []string{"all_revoked", "client_revoked", "script_policy_changed", "pairing_unlocked", "resumed", "paused", "call", "paired", "pairing_failed"}
+	want := []string{"all_revoked", "client_revoked", "pairing_unlocked", "resumed", "paused", "call", "paired", "pairing_failed"}
 	if got := activityKinds(entries); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("recorded %v\nwant     %v", got, want)
 	}
 	if e := entries[1]; e.ClientName != "Test Client" || e.ClientID != id[:maxActivityIDLen] {
 		t.Errorf("revoked client: %+v", e)
 	}
-	if e := entries[7]; e.Detail != "control" || e.ClientName != "Test Client" {
+	if e := entries[6]; e.Detail != "control" || e.ClientName != "Test Client" {
 		t.Errorf("paired client: %+v", e)
 	}
-	if e := entries[8]; e.Count != 2 || e.ClientName != "" {
+	if e := entries[7]; e.Count != 2 || e.ClientName != "" {
 		t.Errorf("wrong codes: %+v", e)
 	}
 
@@ -589,36 +547,6 @@ func TestActivityIsNotFloodedByPairingGuesses(t *testing.T) {
 	}
 	if got := len(app.activity.list()); got > 4 {
 		t.Errorf("%d entries for a row of wrong codes", got)
-	}
-}
-
-func TestActivityRecordsOwnerDecisions(t *testing.T) {
-	app, _, _ := newTestApp(t)
-	cat := defaultCatalog
-	for _, c := range []struct{ action, want string }{
-		{"deny", "script_denied:"},
-		{"allow_once", "script_approved:"},
-		{"temp_full_15m", "script_approved: script_policy_changed:temp_full"},
-		{"set_policy", "script_policy_changed:saved_only"},
-	} {
-		if err := app.activity.clear(); err != nil {
-			t.Fatal(err)
-		}
-		req := app.requestApproval(approvalRequest{Kind: approvalRunScript, ClientID: "c1", ClientName: "Claude",
-			Code: "return 1 // " + c.action, CodeHash: codeHash(c.action)})
-		if _, errMsg := app.decide(cat, req, url.Values{"action": {c.action}, "policy": {"saved_only"}}); errMsg != "" {
-			t.Fatalf("%s: %s", c.action, errMsg)
-		}
-		var got []string
-		for _, e := range app.activity.list() {
-			got = append(got, e.Kind+":"+e.Detail)
-			if e.ClientName != "Claude" {
-				t.Errorf("%s: client %q", c.action, e.ClientName)
-			}
-		}
-		if strings.Join(got, " ") != c.want {
-			t.Errorf("%s: recorded %v, want %s", c.action, got, c.want)
-		}
 	}
 }
 

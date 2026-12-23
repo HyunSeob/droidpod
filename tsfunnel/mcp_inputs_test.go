@@ -168,8 +168,8 @@ func TestMalformedCallsNeverDispatch(t *testing.T) {
 			t.Errorf("%s %v: %s", tc.Name, tc.Args, text)
 		}
 	}
-	if len(b.list()) != 0 || len(app.approvals) != 0 || app.lease.snapshot(fullCaller.ClientID) != nil {
-		t.Fatalf("invalid call reached phone, approval or lease: %v", b.list())
+	if len(b.list()) != 0 || app.lease.snapshot(fullCaller.ClientID) != nil {
+		t.Fatalf("invalid call reached phone or lease: %v", b.list())
 	}
 }
 
@@ -336,8 +336,8 @@ func TestInputCorrectionsWithoutResources(t *testing.T) {
 			t.Errorf("%s %v: %s", tc.name, tc.args, msg)
 		}
 	}
-	if len(bridge.list()) != 0 || len(app.approvals) != 0 {
-		t.Fatal("invalid call requested approval or reached the phone")
+	if len(bridge.list()) != 0 {
+		t.Fatal("invalid call reached the phone")
 	}
 	msg, failed := callTool(t, app, ctx, "status", map[string]any{})
 	if failed || strings.Contains(msg, "migration") || strings.Contains(msg, "Omit unused") {

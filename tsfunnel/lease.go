@@ -32,8 +32,6 @@ const (
 type rpcCaller struct {
 	ClientID   string
 	ClientName string
-	// Scope is the scope of the token the request came with.
-	Scope string
 	// TokenHash and AuthGen say which token, issued under which Revoke All
 	// generation, the request came with, so a long request (a script, a
 	// batch) can check that it is still allowed (callerRevoked). Both are
@@ -160,7 +158,7 @@ func (l *screenLease) acquire(caller rpcCaller, tool string, use screenUse) (fun
 	return func() { finish(true) }, ttl, nil
 }
 
-// For a mixed run the screen lock is held through the nonblocking profile
+// For a mixed run the screen lock is held through the nonblocking browser reservation
 // check. A conflict commits no lease change, even for an existing reader.
 func (l *screenLease) reserve(caller rpcCaller, tool string, use screenUse, next func() bool) (func(bool), time.Duration, *leaseConflict) {
 	if use == screenNone || caller.ClientID == "" {

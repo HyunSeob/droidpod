@@ -70,15 +70,14 @@ func init() {
 // scriptFatalCodes end a script whatever it catches: they mean the phone is
 // not in a state where a script should go on acting.
 var scriptFatalCodes = map[string]bool{
-	"blocked_app":        true,
-	"protected_ui":       true,
-	"paused":             true,
-	"server_paused":      true,
-	"device_locked":      true,
-	"insufficient_scope": true,
-	"revoked":            true,
-	"owner_control":      true,
-	"task_lost":          true, "task_not_found": true, "profile_locked": true, "profile_in_use": true, "browser_not_authorized": true, "waiting_for_owner": true,
+	"blocked_app":   true,
+	"protected_ui":  true,
+	"paused":        true,
+	"server_paused": true,
+	"device_locked": true,
+	"revoked":       true,
+	"owner_control": true,
+	"task_lost":     true, "task_not_found": true, "waiting_for_owner": true,
 	"browser_unavailable": true,
 }
 
@@ -106,7 +105,6 @@ type scriptOptions struct {
 	Admission  func() bool
 	Timeout    time.Duration
 	Caller     rpcCaller
-	Control    bool
 	LeaseTTLMs int64
 	// Checked programs have already passed preflight. Browser bindings,
 	// like the phone methods, are installed afresh in this run's VM.
@@ -258,10 +256,6 @@ func (s *scriptRun) watch(parent context.Context, done chan struct{}) {
 				s.stop("paused", pausedMessage, "")
 				return
 			}
-			if s.a.scriptPolicy().Policy == scriptPolicyOff {
-				s.stop("script_policy_blocked", "scripting is switched off on this phone", "")
-				return
-			}
 			metrics.Read(sample)
 			if sample[0].Value.Kind() == metrics.KindUint64 && sample[0].Value.Uint64() > base+scriptHeapGrowth {
 				s.stop("script_memory_limit", "the script used too much memory", "")
@@ -300,8 +294,6 @@ func (s *scriptRun) checkCancellation() *scriptAbort {
 func (s *scriptRun) stopForContext(call string) {
 	if revokedContext(s.parent) {
 		s.stop("revoked", errAccessRevoked.Error(), call)
-	} else if scriptsOffContext(s.parent) {
-		s.stop("script_policy_blocked", "scripting is switched off on this phone", call)
 	} else if errors.Is(context.Cause(s.parent), errScriptPaused) {
 		s.stop("paused", pausedMessage, call)
 	} else if errors.Is(context.Cause(s.parent), errOwnerStop) {
@@ -504,7 +496,7 @@ func fitsScriptResult(out map[string]any) bool {
 // failure screen summary (neither stopped, cancelled, paused, off, nor revoked).
 func (s *scriptRun) canExposeScreen() bool {
 	return s.aborted() == nil && s.ctx.Err() == nil && !s.a.isPaused() &&
-		s.a.scriptPolicy().Policy != scriptPolicyOff && !s.a.take.blocked() &&
+		!s.a.take.blocked() &&
 		(s.opts.Admission == nil || s.opts.Admission()) &&
 		!revokedContext(s.ctx) && !s.a.callerRevoked(s.opts.Caller)
 }
@@ -870,7 +862,7 @@ func (s *scriptRun) install() error {
 	if script.target != "browser" {
 		receiver := vm.CreateObject(nil)
 		for _, op := range operations {
-			if op.receiver != "phone" || op.name == "readField" || op.control && !s.opts.Control {
+			if op.receiver != "phone" || op.name == "readField" {
 				continue
 			}
 			if err := receiver.Set(op.name, s.phoneBinding(op)); err != nil {
@@ -928,7 +920,7 @@ func (s *scriptRun) install() error {
 func (s *scriptRun) phoneBinding(o operation) func(goja.FunctionCall) goja.Value {
 	return func(c goja.FunctionCall) goja.Value {
 		name := o.name
-		if !s.preflight(name, o.control) {
+		if !s.preflight(name) {
 			return goja.Undefined()
 		}
 		switch name {
@@ -1203,9 +1195,9 @@ func (s *scriptRun) stepBudget(limit time.Duration) time.Duration {
 	return limit
 }
 
-// preflight checks abort, pause, policy, revocation, and scope
+// preflight checks cancellation, owner control, revocation and task identity
 // before evaluating arguments or sending a phone RPC.
-func (s *scriptRun) preflight(name string, mutating bool) bool {
+func (s *scriptRun) preflight(name string) bool {
 	if s.aborted() != nil {
 		return false
 	}
@@ -1215,10 +1207,6 @@ func (s *scriptRun) preflight(name string, mutating bool) bool {
 	}
 	if s.a.isPaused() {
 		s.stop("paused", pausedMessage, name)
-		return false
-	}
-	if s.a.scriptPolicy().Policy == scriptPolicyOff {
-		s.stop("script_policy_blocked", "scripting is switched off on this phone", name)
 		return false
 	}
 	// The caller's access is checked again before every step: Revoke on
@@ -1232,19 +1220,14 @@ func (s *scriptRun) preflight(name string, mutating bool) bool {
 		return false
 	}
 	if s.opts.Admission != nil && !s.opts.Admission() {
-		s.stop("script_policy_blocked", "The saved script or policy changed.", name)
+		s.stop("script_changed", "The saved script changed.", name)
 		return false
 	}
-	if strings.HasPrefix(name, "browser.") || strings.HasPrefix(name, "page.") {
-		if s.opts.Task == nil || !s.opts.Task.valid() || !storedGrants(s.opts.Caller.Scope).permits("browser", mutating) {
-			s.stop("insufficient_scope", "Browser task or scope unavailable.", name)
+	if s.opts.Task != nil || strings.HasPrefix(name, "browser.") || strings.HasPrefix(name, "page.") {
+		if s.opts.Task == nil || !s.opts.Task.valid() {
+			s.stop("task_lost", "Browser task unavailable.", name)
 			return false
 		}
-		return true
-	}
-	if mutating && !s.opts.Control {
-		s.stop("insufficient_scope", "this connection was approved for "+scopeRead+" only, so a script cannot call "+name, name)
-		return false
 	}
 	return true
 }
@@ -1255,7 +1238,7 @@ func (s *scriptRun) preflight(name string, mutating bool) bool {
 func browserRefusal(code string) bool {
 	switch code {
 	case "invalid_args", "invalid_url", "blocked_scheme", "blocked_address", "protected_ui",
-		"paused", "browser_unavailable", "browser_not_authorized", "profile_locked", "profile_in_use",
+		"paused", "browser_unavailable",
 		"busy", "tab_limit", "task_not_found", "task_lost", "page_not_found", "owner_tab",
 		"stale_ref", "ambiguous_selector", "no_match", "snapshot_required", "page_crashed",
 		"page_closed", "waiting_for_owner", "owner_control", "stale_input", "no_agent",
@@ -1269,7 +1252,7 @@ func browserRefusal(code string) bool {
 // call runs one phone action for the script. It returns nil after it has
 // stopped the script; a non-fatal failure is thrown as a JS error.
 func (s *scriptRun) call(name, action string, mutating bool, params map[string]any) map[string]any {
-	if !s.preflight(name, mutating) {
+	if !s.preflight(name) {
 		return nil
 	}
 	if !strings.HasPrefix(action, "browser_") {
@@ -1291,7 +1274,7 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		s.stop("script_timeout", "too little time remains for another phone call", name)
 		return nil
 	}
-	if !s.preflight(name, mutating) {
+	if !s.preflight(name) {
 		return nil
 	}
 	ttl := s.opts.LeaseTTLMs
@@ -1310,7 +1293,7 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 	}
 	s.lastCall = name
 	res, err := s.a.callPhoneRPCBudget(s.ctx, action, params, s.opts.Caller, ttl, left.Milliseconds())
-	s.preflight(name, mutating)
+	s.preflight(name)
 	if ab := s.aborted(); ab != nil {
 		// Stopped while the step was out: if it was an input, nobody knows
 		// whether it landed.

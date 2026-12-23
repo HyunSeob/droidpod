@@ -13,4 +13,4 @@ DroidPod 1.0 replaces the entire 0.x catalog. A `legacy_tool` response means not
 
 Other phone inputs use camelCase methods such as `phone.openApp`, `phone.globalAction` and `phone.replyNotification`. Get the exact signature from `help`. Collect images separately with `screenshot`. Remove old bare function calls. Omit unused options and never supply `undefined` as a selector. Use positive `timeout_ms` for a run deadline.
 
-A `legacy_script` stays readable through `scripts`. Get the original source, rewrite and review it, then explicitly save the checked version with its target and argument fields. For a required string named `label` use `"args_schema":{"label":{"type":"string"}}`. An omitted schema means no saved arguments. Obtain fresh approval when requested.
+A `legacy_script` stays readable through `scripts`. Get the original source, rewrite and review it, then explicitly save the checked version with its target and argument fields. For a required string named `label` use `"args_schema":{"label":{"type":"string"}}`. An omitted schema means no saved arguments. Pairing and refresh grant all tools. Omit old scope selectors and script approval IDs.

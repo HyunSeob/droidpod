@@ -39,7 +39,6 @@ const (
 
 type tsRequest struct {
 	Code, Target, APIRev string
-	Scope                string
 	Saving               bool
 	Args                 map[string]any
 	Contract             tsContract
@@ -60,7 +59,6 @@ type tsDiagnostic struct {
 
 type tsSignature struct {
 	target, apiRev string
-	grants         grants
 	argsType       [32]byte
 }
 
@@ -94,9 +92,7 @@ func newTSChecker() *tsChecker {
 	return c
 }
 
-// The caller verifies policy and supplies the authorized target. Rechecking
-// authority, reserving targets and spending an approval belong in admitAndRun,
-// including on a cache hit.
+// Recheck access and reserve the requested targets after typechecking, even on a cache hit.
 type tsPreflight func(context.Context, tsRequest, func(checkedScript) map[string]any) map[string]any
 
 func (c *tsChecker) preflight(ctx context.Context, req tsRequest, admitAndRun func(checkedScript) map[string]any) map[string]any {
@@ -125,8 +121,6 @@ func tsCanceled(ctx context.Context) map[string]any {
 	switch {
 	case revokedContext(ctx):
 		return tsFailure("revoked", errAccessRevoked.Error())
-	case scriptsOffContext(ctx):
-		return tsFailure("script_policy_blocked", errScriptsOff.Error())
 	case errors.Is(cause, errScriptPaused):
 		return tsFailure("paused", pausedMessage)
 	case errors.Is(cause, errOwnerStop):
@@ -196,19 +190,6 @@ func (c *tsChecker) check(parent context.Context, req tsRequest) (script checked
 	default:
 		return checkedScript{}, tsFailure("type_error", "Expected target phone, browser or both.")
 	}
-	g := grants{true, true, true, true}
-	if req.Scope != "" {
-		g = storedGrants(req.Scope)
-	}
-	if !g.permits(req.Target, false) {
-		return checkedScript{}, tsFailure("insufficient_scope", "Target not granted.")
-	}
-	if req.Target == "phone" {
-		g.browser, g.browserControl = false, false
-	}
-	if req.Target == "browser" {
-		g.phone, g.phoneControl = false, false
-	}
 	var shape, data string
 	var err error
 	if req.Saving {
@@ -221,7 +202,7 @@ func (c *tsChecker) check(parent context.Context, req tsRequest) (script checked
 		return checkedScript{}, tsFailure("type_error", err.Error())
 	}
 	key := tsKey{
-		tsSignature: tsSignature{grants: g, target: req.Target, apiRev: req.APIRev, argsType: sha256.Sum256([]byte(shape))},
+		tsSignature: tsSignature{target: req.Target, apiRev: req.APIRev, argsType: sha256.Sum256([]byte(shape))},
 		source:      sha256.Sum256([]byte(req.Code)),
 	}
 	script = checkedScript{c.cached(key), req.Target, data}
@@ -306,18 +287,10 @@ func (h tsHost) GetSourceFile(opts ast.SourceFileParseOptions) *ast.SourceFile {
 	return sf
 }
 
-func (c *tsChecker) host(ctx context.Context, globals, body string, selected ...grants) tsHost {
-	g := grants{phone: true, phoneControl: true}
-	if len(selected) > 0 && selected[0] != (grants{}) {
-		g = selected[0]
-	}
-	key := tsAPIPath
-	if g.scope() != scopeFull {
-		key += ":" + g.scope()
-	}
-
+func (c *tsChecker) host(ctx context.Context, globals, body string, target string) tsHost {
+	key := tsAPIPath + ":" + target
 	fs := tsFiles{iovfs.From(tsgo.Libraries, true), map[string]string{
-		tsScriptPath: tsPrefix + body + tsSuffix, tsAPIPath: apiDeclarations(g), tsGlobalsPath: globals,
+		tsScriptPath: tsPrefix + body + tsSuffix, tsAPIPath: apiDeclarations(target), tsGlobalsPath: globals,
 	}}
 	return tsHost{compiler.NewCompilerHost("/", fs, "/libs", nil, nil, nil), c.declarations, ctx, key}
 }
@@ -354,7 +327,7 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 	base := c.bases.Get(sig)
 	if base == nil {
 		base = compiler.NewProgram(compiler.ProgramOptions{
-			Host: c.host(context.Background(), globals, "", sig.grants), SingleThreaded: core.TSTrue,
+			Host: c.host(context.Background(), globals, "", sig.target), SingleThreaded: core.TSTrue,
 			Config: &tsoptions.ParsedCommandLine{ParsedConfig: &tsoptions.ParsedOptions{
 				FileNames: []string{tsAPIPath, tsGlobalsPath, tsScriptPath},
 				CompilerOptions: &core.CompilerOptions{
@@ -377,7 +350,7 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 	if ctx.Err() != nil {
 		return tsCompiled{}, tsCanceled(ctx)
 	}
-	p, _, _ := base.UpdateProgram(tsScriptPath, c.host(ctx, globals, body, sig.grants), nil)
+	p, _, _ := base.UpdateProgram(tsScriptPath, c.host(ctx, globals, body, sig.target), nil)
 	sf := p.GetSourceFile(tsScriptPath)
 	if ds := p.GetSyntacticDiagnostics(ctx, sf); len(ds) != 0 {
 		return tsCompiled{}, tsErrors(sf, ds)

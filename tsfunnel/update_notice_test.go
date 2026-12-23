@@ -30,8 +30,8 @@ func newUpdateApp(t *testing.T, notice func() any, handle func(req bridgeRequest
 	return app, clock
 }
 
-func clientContext(id, scope string) context.Context {
-	return withCaller(context.Background(), rpcCaller{ClientID: id, ClientName: id, Scope: scope})
+func clientContext(id string) context.Context {
+	return withCaller(context.Background(), rpcCaller{ClientID: id, ClientName: id})
 }
 
 func TestClientsHearAboutANewVersionOnceADay(t *testing.T) {
@@ -43,7 +43,7 @@ func TestClientsHearAboutANewVersionOnceADay(t *testing.T) {
 		}
 		return map[string]any{"apps": []any{}}
 	})
-	a, b := clientContext("a", scopeFull), clientContext("b", scopeFull)
+	a, b := clientContext("a"), clientContext("b")
 	noted := func(ctx context.Context, tool string) bool {
 		t.Helper()
 		text, _ := callTool(t, app, ctx, tool, func() map[string]any {
@@ -101,18 +101,14 @@ func TestUpdateNoticeSaysWhatTheClientCanDo(t *testing.T) {
 		return map[string]any{"current": "0.7.19", "latest": "0.8.0", "blocked_by": blocked}
 	}, func(bridgeRequest) any { return map[string]any{} })
 
-	driver, _ := callTool(t, app, clientContext("driver", scopeFull), "screenshot", phoneTarget())
+	driver, _ := callTool(t, app, clientContext("driver"), "screenshot", phoneTarget())
 	if !strings.Contains(driver, "update") {
 		t.Errorf("a client with control access is not told about update: %s", driver)
 	}
 	app.lease.clear()
-	reader, _ := callTool(t, app, clientContext("reader", scopeRead), "screenshot", phoneTarget())
-	if strings.Contains(reader, "install it with update") || !strings.Contains(reader, "can only read") {
-		t.Errorf("a read-only client is told to do what it cannot: %s", reader)
-	}
 	blocked = "update_permission_missing"
 	app.lease.clear()
-	waiting, _ := callTool(t, app, clientContext("waiting", scopeFull), "screenshot", phoneTarget())
+	waiting, _ := callTool(t, app, clientContext("waiting"), "screenshot", phoneTarget())
 	if !strings.Contains(waiting, errorHints[blocked]) {
 		t.Errorf("a missing permission is not explained: %s", waiting)
 	}
@@ -127,7 +123,7 @@ func TestUpdateToolTakesNoArguments(t *testing.T) {
 		}
 		return map[string]any{"outcome": "sent", "from": "0.7.19", "to": "0.8.0", "state": "downloading"}
 	})
-	ctx := clientContext("a", scopeFull)
+	ctx := clientContext("a")
 	for _, args := range []map[string]any{{"url": "https://example.com/x.apk"}, {"version": "0.1.0"}, {"force": true}} {
 		text, isError := callTool(t, app, ctx, "update", args)
 		if !isError || decode(t, text)["error_code"] != "invalid_args" {
@@ -145,10 +141,10 @@ func TestUpdateToolTakesNoArguments(t *testing.T) {
 
 func TestUpdateWaitsForTheClientThatUsesThePhone(t *testing.T) {
 	app := newBridgeApp(t, func(bridgeRequest) any { return map[string]any{"outcome": "sent"} })
-	if text, isError := callTool(t, app, clientContext("busy", scopeFull), "run", phoneRun(`phone.click("OK")`)); isError {
+	if text, isError := callTool(t, app, clientContext("busy"), "run", phoneRun(`phone.click("OK")`)); isError {
 		t.Fatal(text)
 	}
-	text, _ := callTool(t, app, clientContext("other", scopeFull), "update", map[string]any{})
+	text, _ := callTool(t, app, clientContext("other"), "update", map[string]any{})
 	if decode(t, text)["error_code"] != "busy" {
 		t.Errorf("an update may start while another client uses the phone: %s", text)
 	}

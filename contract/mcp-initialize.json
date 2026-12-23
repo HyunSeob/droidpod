@@ -11,7 +11,7 @@
         "listChanged": false
       }
     },
-    "instructions": "Use status for authorized targets and holds. Use help for the checked TypeScript API. Group known steps in run and return only what you need. Use phone.wait or page.wait for conditions. Keep browser task_id and page labels between runs. Inputs report `sent`, `not_sent` or `unknown`. Never replay a run blindly. Inspect fresh state after uncertainty, stale_node or owner return. Share approval_url or request_control links privately with the owner. Release finished work. If reconnection keeps failing, ask the user to open Settings → Network → Connection diagnostics in DroidPod before restarting. Suggest “Check Public Funnel” if available. They can review the report, tap “Copy diagnostics” and paste what they choose.",
+    "instructions": "Use status for device availability and owner control. Use help for the checked TypeScript API. Group known steps in run and return only what you need. Use phone.wait or page.wait for conditions. Keep browser task_id and page labels between runs. Inputs report `sent`, `not_sent` or `unknown`. Never replay a run blindly. Inspect fresh state after uncertainty, stale_node or owner return. Share request_control links privately with the owner. Release finished work. If reconnection keeps failing, ask the user to open Settings → Network → Connection diagnostics in DroidPod before restarting. Suggest “Check Public Funnel” if available. They can review the report, tap “Copy diagnostics” and paste what they choose.",
     "protocolVersion": "2025-03-26",
     "serverInfo": {
       "description": "Turn a spare Android phone into a remote MCP server. Read screens, operate apps, reply to alerts.",

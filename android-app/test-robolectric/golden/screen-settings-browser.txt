@@ -61,7 +61,7 @@ ScrollView
           Text "Off. Add a URL to push new notifications as they arrive." color=#FF9AA4B0 size=12 top=10
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           Text "Managed Browser" color=#FFF1F3F5 size=16
-          Text "A browser inside DroidPod that agents use while the phone's screen stays off. When a page asks for a password or a code, you can take over from your own browser and hand it back." color=#FF9AA4B0 size=12 top=4
+          Text "Paired clients share this browser and its signed-in sites, one task at a time. It works with the screen off. You can take control to enter passwords or codes." color=#FF9AA4B0 size=12 top=4
           LinearLayout top=14
             LinearLayout
               Text "Let agents use the browser" color=#FFF1F3F5 size=14
@@ -78,16 +78,8 @@ ScrollView
               Text "The browser runs on Cefrium (LGPL-3.0-or-later), which includes CEF and Chromium (BSD-3-Clause)." color=#FF9AA4B0 size=12 top=2
             Text "View" color=#FF56D364 size=13 pad=10,8,2,8 tappable
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
-          LinearLayout
-            Text "Scripts" color=#FFF1F3F5 size=16
-            Text "" color=#FF56D364 size=12
-          Text "AI clients can run JavaScript on the phone in one call and save scripts to run again. The policy decides what needs your approval; a request you must approve opens as a link the client gives you." color=#FF9AA4B0 size=12 top=4
-          LinearLayout top=10
-            LinearLayout
-              Text "Policy" color=#FFF1F3F5 size=14
-              Text "Unavailable while the server is starting" color=#FF9AA4B0 size=12 top=2
-            Text "Change" color=#FF56D364 size=13 pad=10,8,2,8 disabled alpha=0.4 tappable
-          Text "" color=#FF8B96A3 size=12 top=2
+          Text "Scripts" color=#FFF1F3F5 size=16
+          Text "Paired clients can run, save and delete TypeScript scripts. DroidPod checks types before each run and save. Tap a saved script to inspect or delete it." color=#FF9AA4B0 size=12 top=4
           Text "Stop all running scripts" color=#FFF0B072 size=13 pad=10,8,2,8 top=6 disabled alpha=0.4 tappable
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           Text "Updates" color=#FFF1F3F5 size=16
@@ -134,8 +126,7 @@ ScrollView
 -               Text "Off. Agents cannot open pages." color=#FF9AA4B0 size=12 top=2
 +               Text "Not in use" color=#FF9AA4B0 size=12 top=2
 > an agent opens a page
-  pref browser_client: null -> agent
-  pref browser_locked: null -> false
+  pref browser_owner_hold: null -> false
   pref browser_profile: null -> 1
   pref browser_used: null -> true
 == an agent at work (changes)
@@ -149,30 +140,28 @@ ScrollView
 +               Text "What sites have stored, sign-ins included. Clearing it stops the browser first." color=#FF9AA4B0 size=12 top=2
 +             Button "Clear" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 > tap "Stop"
-  dialog: "Stop the browser?" / "All its tabs close, the ones you opened too. Agents cannot use the browser until you allow it again or clear its data." [Cancel | Stop]
+  dialog: "Stop the browser?" / "This ends the task and closes every tab, including yours. Paired clients can start a new task. Site data stays on this phone." [Cancel | Stop]
 > dismiss the dialog ("Cancel")
 == Stop asks first (changes)
 (nothing changed)
 > tap "Stop"
-  dialog: "Stop the browser?" / "All its tabs close, the ones you opened too. Agents cannot use the browser until you allow it again or clear its data." [Cancel | Stop]
+  dialog: "Stop the browser?" / "This ends the task and closes every tab, including yours. Paired clients can start a new task. Site data stays on this phone." [Cancel | Stop]
 > confirm the dialog ("Stop")
-  pref browser_locked: false -> true
   toast: "The browser was stopped."
-== stopped and locked (changes)
+== stopped (changes)
                 Text "Status" color=#FFF1F3F5 size=14
 -               Text "An agent is using it" color=#FF56D364 size=12 top=2
 -             Button "Stop" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
-+               Text "Locked. Agents cannot use it until you allow it again or clear its data." color=#FFF0B072 size=12 top=2
++               Text "Not in use. Paired clients share saved sign-ins." color=#FF9AA4B0 size=12 top=2
 > tap "Clear"
   dialog: "Clear the browser's data?" / "All its tabs close, and its cookies and site data are deleted. Agents then have to sign in to sites again." [Cancel | Clear]
 > confirm the dialog ("Clear")
-  pref browser_locked: true -> false
   pref browser_profile: 1 -> 2
   pref browser_used: true -> false
   toast: "The browser's cookies and site data were deleted."
 == cleared (changes)
                 Text "Status" color=#FFF1F3F5 size=14
--               Text "Locked. Agents cannot use it until you allow it again or clear its data." color=#FFF0B072 size=12 top=2
+-               Text "Not in use. Paired clients share saved sign-ins." color=#FF9AA4B0 size=12 top=2
 -           LinearLayout top=14
 -             LinearLayout
 -               Text "Cookies and site data" color=#FFF1F3F5 size=14
@@ -192,7 +181,7 @@ ScrollView
 +               Text "What sites have stored, sign-ins included. Clearing it stops the browser first." color=#FF9AA4B0 size=12 top=2
 +             Button "Clear" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 > the owner takes over
-  pref browser_locked: false -> true
+  pref browser_owner_hold: false -> true
   pref take_browser_blocked: null -> true
   pref take_private_since: null -> <time>
 == the owner has control (changes)
@@ -209,6 +198,7 @@ ScrollView
 +               Text "Your viewer is disconnected. Agents are kept out of the phone until you come back or stop the browser." color=#FFF0B072 size=12 top=2
 > tap "Let agents use the browser"
   pref browser_enabled: true -> false
+  pref browser_owner_hold: true -> false
   pref take_browser_blocked: true -> false
   pref take_private_intervals: null -> [<time>,<time>]
   pref take_private_since: <time> -> null

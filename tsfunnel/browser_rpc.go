@@ -15,14 +15,12 @@ func browserError(code string) *phoneError {
 		code = "browser_unavailable"
 	}
 	msg := map[string]string{
-		"profile_locked":         "The owner ended the task. Ask the owner to authorize browser access again or clear the profile.",
-		"profile_in_use":         "Another client owns this browser. The owner must clear site data before switching clients.",
-		"browser_not_authorized": "Ask the owner to pair this client with browser control.",
-		"browser_unavailable":    "Managed browser unavailable on this phone.",
-		"snapshot_required":      "Take a new snapshot of the returned page before input.",
-		"task_not_found":         "This browser task is gone. Inspect status before starting another.",
-		"task_lost":              "No such live browser task. Inspect status before starting another.",
-		"waiting_for_owner":      "Wait for the owner's decision.",
+		"busy":                "Another browser task is active. Wait for it to finish.",
+		"browser_unavailable": "Managed browser unavailable on this phone.",
+		"snapshot_required":   "Take a new snapshot of the returned page before input.",
+		"task_not_found":      "This browser task is gone. Inspect status before starting another.",
+		"task_lost":           "No such live browser task. Inspect status before starting another.",
+		"waiting_for_owner":   "Wait for the owner's decision.",
 	}[code]
 	if msg == "" {
 		msg = "Browser request failed. Inspect status."
@@ -109,7 +107,7 @@ func (r *browserRun) observe(raw any) bool {
 	return true
 }
 
-func profileIssue(st map[string]any) *phoneError {
+func browserIssue(st map[string]any) *phoneError {
 	switch {
 	case st["available"] != true:
 		issue := browserError("browser_unavailable")
@@ -117,18 +115,40 @@ func profileIssue(st map[string]any) *phoneError {
 			issue.Msg = "The owner switched off the managed browser in DroidPod settings."
 		}
 		return issue
-	case st["take_blocked"] == true:
+	case st["take_blocked"] == true || st["state"] == "owner_active" || st["state"] == "owner_disconnected":
 		return browserError("owner_control")
-	case st["locked"] == true:
-		return browserError("profile_locked")
-	case st["authorized"] != true:
-		return browserError("browser_not_authorized")
+	case st["busy"] == true:
+		return browserError("busy")
 	case st["state"] == "waiting_for_owner":
 		return browserError("waiting_for_owner")
 	case st["state"] == "owner_tabs":
 		return browserError("busy")
 	}
 	return nil
+}
+
+// A local Stop or Clear works even while the control link is unavailable.
+// Reconcile an old cached id before rejecting a new task. Do no network I/O
+// under the phone lease lock and never disturb a concurrent run or takeover.
+func (a *App) reconcileBrowser(ctx context.Context, c rpcCaller) {
+	b := &a.browser
+	b.mu.Lock()
+	stale := b.task.started && b.task.pending.IsZero() && b.active == nil && !b.cleanup
+	revision := b.revision
+	b.mu.Unlock()
+	if !stale || a.take.blocked() {
+		return
+	}
+	st, pe := a.browserCall(ctx, c, "browser_status", nil)
+	if pe != nil || st["state"] != "idle" || st["task"] != nil || st["take_blocked"] == true {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.revision == revision && b.active == nil && !a.take.blocked() {
+		b.task = browserTask{}
+		b.revision++
+	}
 }
 
 func (a *App) browserReady(ctx context.Context, c rpcCaller, r *browserRun) *phoneError {
@@ -145,7 +165,7 @@ func (a *App) browserReady(ctx context.Context, c rpcCaller, r *browserRun) *pho
 		}
 		return pe
 	}
-	if pe = profileIssue(st); pe != nil {
+	if pe = browserIssue(st); pe != nil {
 		return pe
 	}
 	if st["task"] != nil {
@@ -166,13 +186,6 @@ func (a *App) browserReady(ctx context.Context, c rpcCaller, r *browserRun) *pho
 
 func (a *App) browserStatus(ctx context.Context, c rpcCaller) map[string]any {
 	a.expireInvitations()
-	a.mu.Lock()
-	profile := a.state.BrowserProfile
-	a.mu.Unlock()
-	if profile != "" && profile != c.ClientID {
-		issue := browserError("profile_in_use")
-		return map[string]any{"available": false, "authorized": false, "error_code": issue.Code, "hint": issue.Msg}
-	}
 	b := &a.browser
 	b.mu.Lock()
 	before := b.task
@@ -190,11 +203,11 @@ func (a *App) browserStatus(ctx context.Context, c rpcCaller) map[string]any {
 		}
 		return map[string]any{"available": false, "error_code": pe.Code}
 	}
-	result := map[string]any{"available": st["available"] == true, "authorized": st["authorized"] == true, "locked": st["locked"] == true, "state": st["state"]}
+	result := map[string]any{"available": st["available"] == true, "state": st["state"]}
 	if reason := optString(st, "reason"); reason == "android_version" || reason == "engine_failed" || reason == "disabled_by_owner" {
 		result["reason"] = reason
 	}
-	if issue := profileIssue(st); issue != nil {
+	if issue := browserIssue(st); issue != nil {
 		result["error_code"], result["hint"] = issue.Code, issue.Msg
 		if issue.Code == "waiting_for_owner" && before.client == c.ClientID && !before.pending.IsZero() {
 			result["task"] = before.summary()
@@ -202,6 +215,10 @@ func (a *App) browserStatus(ctx context.Context, c rpcCaller) map[string]any {
 		return result
 	}
 	if st["task"] != nil {
+		if before.client != "" && before.client != c.ClientID {
+			result["error_code"] = "busy"
+			return result
+		}
 		r := browserRun{browserTask: browserTask{client: c.ClientID}}
 		if before.client == c.ClientID {
 			r.browserTask = before
@@ -226,45 +243,12 @@ func (a *App) browserStatus(ctx context.Context, c rpcCaller) map[string]any {
 	return result
 }
 
-// Only a fresh, owner-approved pairing can unlock a profile. Refreshes,
-// retries and ordinary browser calls must never authorize reuse.
-func (a *App) grantBrowser(ctx context.Context, gen uint64, client, scope string) bool {
-	if !storedGrants(scope).browserControl {
-		return true
-	}
-	b := &a.browser
-	b.profileMu.Lock()
-	defer b.profileMu.Unlock()
-	a.mu.Lock()
-	_, registered := a.state.Clients[client]
-	current := a.state.BrowserProfile
-	a.mu.Unlock()
-	if !registered || gen != a.authGen.Load() || a.take.blocked() || a.isPaused() || current != "" && current != client {
-		return false
-	}
-	m, pe := a.browserCall(ctx, rpcCaller{}, "browser_authorize", map[string]any{"client_id": client})
-	return pe == nil && m["client_id"] == client && m["locked"] == false && a.bindProfile(client)
-}
-
-func (a *App) revokeBrowser(client string, consent bool) {
-	b := &a.browser
-	b.profileMu.Lock()
-	defer b.profileMu.Unlock()
-	// Re-read under profileMu so a pairing already in flight at
-	// revocation cannot leave an authorization behind.
-	a.mu.Lock()
-	profile, hold := a.state.BrowserProfile, a.state.BrowserHold
-	a.mu.Unlock()
-	if !consent && !(client == "" && hold) && (profile == "" || client != "" && profile != client) {
-		return
-	}
+func (a *App) revokeBrowser(client string) {
 	p := map[string]any{}
 	if client != "" {
 		p["client_id"] = client
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	// Android also revokes locally before informing this server. Keep the Go
-	// binding even on failure, until the owner confirms clearing site data.
 	a.browserCall(ctx, rpcCaller{}, "browser_revoke", p)
 }

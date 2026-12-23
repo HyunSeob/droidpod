@@ -3,20 +3,18 @@ package main
 import "math"
 
 // Give clients the phone-side steps while they can still reach the server.
-// Some clients expose only tool descriptions, including read-only clients.
+// Some clients expose only tool descriptions.
 const connectionHelp = "If reconnection keeps failing, ask the user to open Settings → Network → Connection diagnostics in DroidPod before restarting. " +
 	"Suggest “Check Public Funnel” if available. They can review the report, tap “Copy diagnostics” and paste what they choose."
 
 // mcpInstructions is sent once at initialize; keep it within 150 words.
-const mcpInstructions = "Use status for authorized targets and holds. Use help for the checked TypeScript API. Group known steps in run and return only what you need. Use phone.wait or page.wait for conditions. Keep browser task_id and page labels between runs. Inputs report `sent`, `not_sent` or `unknown`. Never replay a run blindly. Inspect fresh state after uncertainty, stale_node or owner return. Share approval_url or request_control links privately with the owner. Release finished work. " + connectionHelp
+const mcpInstructions = "Use status for device availability and owner control. Use help for the checked TypeScript API. Group known steps in run and return only what you need. Use phone.wait or page.wait for conditions. Keep browser task_id and page labels between runs. Inputs report `sent`, `not_sent` or `unknown`. Never replay a run blindly. Inspect fresh state after uncertainty, stale_node or owner return. Share request_control links privately with the owner. Release finished work. " + connectionHelp
 
 type toolSpec struct {
 	action   string
 	mutating bool
 	screen   screenUse
-	// Local tools run in tsfunnel. Script steps check their own scopes.
-	// An invitation requires control scope but sends no input.
-	local bool
+	local    bool
 }
 
 var toolActions = map[string]toolSpec{
@@ -320,10 +318,10 @@ func tool(name, description string, input map[string]any) map[string]any {
 }
 
 var mcpTools = []map[string]any{
-	tool("run", "Checked synchronous TypeScript body with target, or saved name. Use return. Continue browser work with task_id. On approval_url ask the owner, then retry with approval_id. Never repeat sent or uncertain steps.", schema(nil, map[string]any{
-		"code": scriptCodeProp, "name": scriptNameProp, "target": runTargetProp, "task_id": taskProp, "args": scriptArgsProp, "timeout_ms": scriptTimeoutProp, "approval_id": nonblank(""),
+	tool("run", "Checked synchronous TypeScript body with target, or saved name. Use return. Continue browser work with task_id. Never repeat sent or uncertain steps.", schema(nil, map[string]any{
+		"code": scriptCodeProp, "name": scriptNameProp, "target": runTargetProp, "task_id": taskProp, "args": scriptArgsProp, "timeout_ms": scriptTimeoutProp,
 	})),
-	tool("help", "List authorized namespaces or inspect a topic such as phone.click or page.wait. No lease.", schema(nil, map[string]any{"topic": nonblank("")})),
+	tool("help", "List namespaces or inspect a topic such as phone.click or page.wait. No lease.", schema(nil, map[string]any{"topic": nonblank("")})),
 	tool("screenshot", "One image. For browser supply task_id and page. Grid, zoom, crop and image coordinates are phone only.", schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp, "page": pageProp,
 		"max_width":     integer(240, 1080, "Phone default 720."),
 		"quality":       integer(30, 95, "Phone default 75."),
@@ -349,18 +347,17 @@ var mcpTools = []map[string]any{
 			},
 		},
 	})),
-	tool("status", "Check API, grants, script policy, device availability and owner return before resuming.", schema(nil, map[string]any{})),
-	tool("scripts", "Manage named TypeScript. Save with target and optional args_schema (field name to {type, optional?, properties?, items?}, empty if omitted). Save/delete require target control and owner policy.", schema([]string{"action"}, map[string]any{
+	tool("status", "Check API version, device availability and owner return before resuming.", schema(nil, map[string]any{})),
+	tool("scripts", "Manage named TypeScript. Save with target and optional args_schema (field name to {type, optional?, properties?, items?}, empty if omitted). Saves are typechecked. Changes apply immediately to all paired clients.", schema([]string{"action"}, map[string]any{
 		"target": runTargetProp, "args_schema": contractSchema(),
 		"action":      enumProp("", "list", "get", "save", "delete"),
 		"name":        scriptNameProp,
 		"description": map[string]any{"type": "string", "maxLength": maxScriptDescRunes, "description": "Omitted or blank uses the leading // comment."},
 		"code":        scriptCodeProp,
-		"approval_id": nonblank(""),
 	})),
 	tool("request_control", "Invite the owner for a manual step. Share the link and wait for explicit return via status.", schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp, "page": pageProp})),
 	tool("release", "Give up your phone lease or finish a browser task by task_id. Cannot end owner control.", schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp})),
-	tool("files", "Client-bound Android files. Inline up to 700 KiB, POST/GET /files up to 8 MiB. Reuse operation_id for retries. Requires phone:control.", schema([]string{"action"}, map[string]any{
+	tool("files", "Client-bound Android files. Inline up to 700 KiB, POST/GET /files up to 8 MiB. Reuse operation_id for retries.", schema([]string{"action"}, map[string]any{
 		"action":       enumProp("Operation: copy, write, list, or get.", "copy", "write", "list", "get"),
 		"source":       fileIDProp,
 		"destination":  enumProp("For copy/write: gallery (Pictures/DroidPod, images only) or downloads (Download/DroidPod).", "gallery", "downloads"),

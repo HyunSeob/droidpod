@@ -54,7 +54,6 @@ var errorHints = map[string]string{
 	"notification_listener_disabled": "Ask the user to enable notification access for DroidPod.",
 	"notification_listener_unbound":  "Notification access is granted but Android has not connected the listener. Try again in a few seconds; if it stays, ask the user to turn notification access for DroidPod off and on again.",
 	"bridge_unreachable":             "Nothing was sent. The phone app is restarting; retry in a few seconds.",
-	"insufficient_scope":             "Nothing was sent. Ask the owner to authorize the required target and permission.",
 	"bridge_unverified":              "Nothing was sent. The phone app is restarting; retry in a few seconds. If it keeps failing, ask the user to open the DroidPod app.",
 	"blocked_app":                    "This app is protected by Sensitive App Guard in the DroidPod settings on the phone, so its screen is neither read nor touched. Leave it with phone.globalAction home or phone.openApp; only the user can change the setting.",
 	"operation_id_conflict":          "Nothing was sent. This operation_id was already used for a different request. Use a new operation_id for each new operation, and repeat an id only to retry the very same call.",

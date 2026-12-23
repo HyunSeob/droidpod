@@ -140,9 +140,8 @@ final class RpcDispatcher {
 
     private JSONObject dispatchAgent(String action, JSONObject p, long deadline, String callerName, long leaseTtlMs) {
         boolean mutating = MUTATING.contains(action);
-        // phone_files list/get stay behind phone:control (MUTATING contract), but read
-        // files without touching the screen so they never block screen inputs or evict
-        // the 5-entry input journal.
+        // File listing and reads never touch the screen, so they should not
+        // block screen input or evict entries from the five-entry input journal.
         boolean serializeInput = mutating && !isReadOnlyFilesCall(action, p);
         boolean showOverlay = OVERLAY_ACTIONS.contains(action);
         PhoneAccessibilityService ax = showOverlay ? PhoneAccessibilityService.instance : null;

@@ -20,24 +20,15 @@ type PersistedState struct {
 	// Pairing is the wrong-code count and lockout, kept so that a restart
 	// does not hand a guesser a fresh set of attempts.
 	Pairing *pairingState `json:"pairing,omitempty"`
-	// ScriptPolicy is what scripted automation may do (see script_policy.go).
-	// Empty means the default, scriptPolicyDefault.
-	ScriptPolicy string `json:"script_policy,omitempty"`
-	// TempScriptPolicy is a temporary elevation the owner granted from the
-	// approval page; it applies until TempScriptPolicyUntil (Unix ms) and is
-	// ignored afterwards.
-	TempScriptPolicy      string `json:"temp_script_policy,omitempty"`
-	TempScriptPolicyUntil int64  `json:"temp_script_policy_until,omitempty"`
-	// OwnerSessions are the owner's browser sessions for /approve, filed under
+	// OwnerSessions are the owner's browser sessions for /take, filed under
 	// tokenHash of the cookie value. The cookie itself is never stored.
 	OwnerSessions map[string]OwnerSessionRecord `json:"owner_sessions,omitempty"`
 	// Only the public half of owner passkeys is kept here. Pending
 	// challenges live only in memory and do not survive a restart.
 	Passkeys *passkeyOwner `json:"passkeys,omitempty"`
 	// Losing the connection to the owner must never restore agent access.
-	BrowserHold    bool   `json:"browser_hold,omitempty"`
-	BrowserProfile string `json:"browser_profile,omitempty"`
-	TakeBlocked    bool   `json:"take_blocked,omitempty"`
+	BrowserHold bool `json:"browser_hold,omitempty"`
+	TakeBlocked bool `json:"take_blocked,omitempty"`
 }
 
 type OAuthClient struct {
@@ -64,9 +55,7 @@ type OAuthClient struct {
 // token and holds the hash of the refresh token (see tokenHash). Times are
 // Unix milliseconds.
 type TokenRecord struct {
-	BrowserConsent bool   `json:"browser_consent,omitempty"`
-	ClientID       string `json:"client_id"`
-	Scope          string `json:"scope"`
+	ClientID string `json:"client_id"`
 	// RefreshToken is only read from state files written before tokens were
 	// hashed. Loading moves it to RefreshHash.
 	RefreshToken string `json:"refresh_token,omitempty"`
@@ -95,7 +84,6 @@ func (a *App) loadState() {
 	if a.state.OwnerSessions == nil {
 		a.state.OwnerSessions = make(map[string]OwnerSessionRecord)
 	}
-	a.normalizeScriptPolicyLocked()
 	a.purgeOwnerSessionsLocked(a.now())
 	a.hashStoredSecretsLocked()
 	a.restorePairingLocked()

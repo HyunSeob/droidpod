@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strconv"
 	"time"
 )
@@ -101,7 +102,7 @@ func (a *App) inviteBrowser(ctx context.Context, id any, c rpcCaller, r *browser
 	return result
 }
 
-// An owner-only profile can have tabs but no page in view. Only use
+// An owner-only browser can have tabs but no page in view. Only use
 // metadata for the selected label, and keep origins out of agent tab lists.
 func ownerPageOrigin(st map[string]any, page string) string {
 	if optString(st, "page") == page {
@@ -197,19 +198,19 @@ func (a *App) prepareBrowser(ctx context.Context, owner string) (any, string) {
 			code = "disconnected"
 			return nil
 		}
-		profile, id := optString(st, "client_id"), optString(st, "task_id")
+		taskClient, id := optString(st, "client_id"), optString(st, "task_id")
 		var c rpcCaller
 		if id != "" {
 			a.mu.Lock()
-			name := a.state.Clients[profile].ClientName
+			name := a.state.Clients[taskClient].ClientName
 			a.mu.Unlock()
-			c = rpcCaller{ClientID: profile, ClientName: name}
+			c = rpcCaller{ClientID: taskClient, ClientName: name}
 		}
-		req := takeRequest{client: c, profile: profile, task: id, prepare: optString(st, "prepare_token"), page: page, browser: true, generation: a.authGen.Load(), expiry: a.now().Add(takeRequestTTL)}
+		req := takeRequest{client: c, taskClient: taskClient, task: id, prepare: optString(st, "prepare_token"), page: page, browser: true, generation: a.authGen.Load(), expiry: a.now().Add(takeRequestTTL)}
 		if state == "owner_tabs" {
 			req.origin = ownerPageOrigin(st, page)
 		}
-		r := browserRun{browserTask: browserTask{client: profile, id: id, started: id != "", pending: req.expiry}}
+		r := browserRun{browserTask: browserTask{client: taskClient, id: id, started: id != "", pending: req.expiry}}
 		if !r.updateTabs(st["tabs"], true) {
 			code = "bridge_bad_response"
 			return nil
@@ -259,7 +260,7 @@ func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[stri
 	}
 	// Keep the confirmation on the server. A late status reply must
 	// never overwrite the preparation for a later turn.
-	if req.browser && (req.task != optString(st, "task_id") || req.profile != optString(st, "client_id")) {
+	if req.browser && (req.task != optString(st, "task_id") || req.taskClient != optString(st, "client_id")) {
 		if info["state"] == "pending" {
 			return nil, "request_expired"
 		}
@@ -286,7 +287,7 @@ func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[stri
 			if !t.bound.browser {
 				t.bound.browser = true
 				t.bound.task = optString(st, "task_id")
-				t.bound.profile = optString(st, "client_id")
+				t.bound.taskClient = optString(st, "client_id")
 			}
 			t.bound.prepare = token
 		}
@@ -373,7 +374,6 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 	case "end":
 		action = "end"
 		args = viewerArgs(m.Session, bound.takeover)
-		args["allow_reuse"] = false
 	case "frame":
 		action = "frame"
 		args["after"], args["wait_ms"] = m.After, 100
@@ -460,7 +460,7 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 	}
 	if op == "claim" {
 		frame.takeover = result.Takeover
-		mismatch := bound.task != "" && bound.task != result.Task || bound.profile != "" && bound.profile != result.Client ||
+		mismatch := bound.task != "" && bound.task != result.Task || bound.taskClient != "" && bound.taskClient != result.Client ||
 			bound.page != "" && bound.page != frame.Page
 		if mismatch || frame.Origin != m.Origin {
 			a.disconnectBrowser(m.Session, result.Takeover)
@@ -474,10 +474,56 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 		}
 	}
 	if op == "release" {
-		if result.State != "ready" || result.Task != bound.task || result.Client != bound.profile || result.Locked == nil || *result.Locked {
+		if result.State != "ready" || result.Task != bound.task || result.Client != bound.taskClient || result.Locked == nil || *result.Locked {
 			return nil, "task_lost"
 		}
 		frame.Page = m.Page // Android clears the viewed page on return.
 	}
 	return &frame, ""
+}
+
+// Only an explicit local Stop, Clear or disable sends this sealed notification.
+// Verify the browser is still idle before retiring a viewer. In particular,
+// an idle status during recovery must never release a hold by itself.
+func (a *App) controlBrowserEnded(w http.ResponseWriter, r *http.Request) {
+	if !readControlBody(w, r, &struct{}{}) {
+		return
+	}
+	t, b := &a.take, &a.browser
+	t.op.Lock()
+	defer t.op.Unlock()
+	b.mu.Lock()
+	revision := b.revision
+	b.mu.Unlock()
+	st, pe := a.browserCall(r.Context(), rpcCaller{}, "browser_owner_status", nil)
+	if pe != nil || st["state"] != "idle" || st["locked"] != false {
+		writeControlJSON(w, 409, map[string]bool{"ok": false})
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	b.mu.Lock()
+	if revision != b.revision {
+		b.mu.Unlock()
+		writeControlJSON(w, 409, map[string]bool{"ok": false})
+		return
+	}
+	b.revision++
+	b.task, b.active = browserTask{}, nil
+	b.mu.Unlock()
+	for key, p := range t.pending {
+		if p.browser {
+			delete(t.pending, key)
+		}
+	}
+	if t.blocked() && t.browser {
+		// Android already ended the viewer. Do not send a delayed disconnect.
+		t.disconnect = nil
+		if a.finishTakeLocked(nil) != "" {
+			t.freezeLocked()
+			writeControlJSON(w, 500, map[string]bool{"ok": false})
+			return
+		}
+	}
+	writeControlJSON(w, 200, map[string]bool{"ok": true})
 }

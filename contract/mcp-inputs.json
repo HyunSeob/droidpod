@@ -2,7 +2,7 @@
   "valid": {
     "run": [
       {"target":"phone","code":"return phone.read()"},
-      {"target":"both","code":"return browser.tabs()","task_id":"t7","timeout_ms":5000,"args":{"key":null},"approval_id":"a"},
+      {"target":"both","code":"return browser.tabs()","task_id":"t7","timeout_ms":5000,"args":{"key":null}},
       {"name":"job"}
     ],
     "help": [
@@ -21,7 +21,7 @@
     "scripts": [
       {"action":"list"},
       {"action":"get","name":"job"},
-      {"target":"phone","action":"save","name":"job","code":"return args.text","args_schema":{"text":{"type":"string"}},"description":"Example","approval_id":"a"},
+      {"target":"phone","action":"save","name":"job","code":"return args.text","args_schema":{"text":{"type":"string"}},"description":"Example"},
       {"action":"delete","name":"job"}
     ],
     "request_control": [
@@ -43,6 +43,8 @@
     ]
   },
   "invalid": [
+    {"name":"scripts","args":{"action":"delete","name":"job","approval_id":"old"}},
+    {"name":"run","args":{"target":"phone","code":"return 1","approval_id":"old"}},
     {"name":"run","args":{}},
     {"name":"run","args":{"code":"abc"}},
     {"name":"run","args":{"name":"job","code":"abc","target":"phone"}},

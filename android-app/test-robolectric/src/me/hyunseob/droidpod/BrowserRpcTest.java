@@ -9,7 +9,6 @@ import static org.robolectric.Shadows.shadowOf;
 import android.content.Context;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import java.io.File;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -104,7 +103,6 @@ public class BrowserRpcTest {
     }
 
     private FakeTab open() throws Exception {
-        owner("browser_authorize", "{'client_id':'agent'}");
         task = ok(agent("browser_open", "{'url':'" + URL + "'}")).getJSONObject("task").getString("task_id");
         return engine.last();
     }
@@ -115,11 +113,11 @@ public class BrowserRpcTest {
 
     @Test
     public void whatAnAgentIsAnswered() throws Exception {
-        same("{'ok':true,'available':true,'authorized':false,'locked':false,'state':'idle'}",
+        same("{'ok':true,'available':true,'busy':false,'state':'idle'}",
                 agent("browser_status", "{}"));
         FakeTab tab = open();
         String ready = "'task':{'task_id':'" + task + "','state':'ready','tabs':[{'label':'p1','openedBy':'agent'}]}";
-        same("{'ok':true,'available':true,'authorized':true,'locked':false,'state':'ready'," + ready + "}",
+        same("{'ok':true,'available':true,'busy':false,'state':'ready'," + ready + "}",
                 agent("browser_status", "{}"));
         same("{'ok':true,'page':'p1','nodes':[{'role':'heading','name':'Title'},{'role':'button','name':'Buy','ref':'@1'},"
                         + "{'role':'textbox','name':'Search','ref':'@2'}],'truncated':false," + ready + "}",
@@ -208,7 +206,7 @@ public class BrowserRpcTest {
         open();
         for (String action : new String[] {"browser_owner_status", "browser_owner_invite", "browser_invite_end",
                 "browser_owner_begin", "browser_owner_frame", "browser_owner_input", "browser_owner_tab",
-                "browser_owner_disconnect", "browser_owner_return", "browser_owner_end", "browser_authorize",
+                "browser_owner_disconnect", "browser_owner_return", "browser_owner_end",
                 "browser_revoke", "browser_clear_profile", "browser_nothing"}) {
             refused(agent(action, "{'session':'viewer','client_id':'agent'}"), "owner_control");
         }
@@ -216,7 +214,7 @@ public class BrowserRpcTest {
             refused(call("", action, "{'task_id':'$T','page':'p1'}"), "owner_control");
         }
         refused(call("other", "browser_snapshot", "{'task_id':'$T','page':'p1'}"), "task_not_found");
-        refused(call("other", "browser_open", "{'url':'https://a.example/'}"), "browser_not_authorized");
+        refused(call("other", "browser_open", "{'url':'https://a.example/'}"), "busy");
         assertEquals("ready", owner("browser_owner_status", "{}").getString("state"));
     }
 
@@ -244,7 +242,6 @@ public class BrowserRpcTest {
             refused(agent(parts[0], parts[1]), "paused");
         }
         refused(call("", "browser_owner_begin", "{'session':'viewer'}"), "paused");
-        refused(call("", "browser_authorize", "{'client_id':'agent'}"), "paused");
         assertFalse(TakeControl.blocked(ctx));
         assertEquals("[load]", engine.last().done.toString());
         BridgeService.setPaused(ctx, false);
@@ -267,7 +264,7 @@ public class BrowserRpcTest {
         }
         same("{'take_blocked':true}", agent("status", "{}"));
         refused(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"), "owner_control");
-        same("{'ok':true,'available':true,'authorized':false,'locked':true,'state':'owner_active','take_blocked':true}",
+        same("{'ok':true,'available':true,'busy':false,'state':'owner_active','take_blocked':true}",
                 agent("browser_status", "{}"));
 
         tab.picture("shown");
@@ -310,20 +307,16 @@ public class BrowserRpcTest {
     }
 
     @Test
-    public void anEndedHandoffLocksTheProfileForGood() throws Exception {
+    public void endClosesTabsAndAllowsAnotherPairedClient() throws Exception {
         open();
         owner("browser_owner_begin", "{'session':'viewer'}");
         JSONObject ended = owner("browser_owner_end", "{'session':'viewer'}");
-        assertTrue(ended.getBoolean("locked"));
-        assertFalse("the phone is free again", TakeControl.blocked(ctx));
-        refused(agent("browser_open", "{'url':'https://a.example/'}"), "profile_locked");
+        assertFalse(ended.getBoolean("locked"));
+        assertFalse(TakeControl.blocked(ctx));
+        refused(agent("browser_tabs", "{'task_id':'$T'}"), "task_not_found");
         newProcess();
-        refused(agent("browser_open", "{'url':'https://a.example/'}"), "profile_locked");
-        refused(call("", "browser_authorize", "{'client_id':'other'}"), "profile_in_use");
-        owner("browser_authorize", "{'client_id':'agent'}");
-        task = ok(agent("browser_open", "{'url':'https://a.example/'}")).getJSONObject("task").getString("task_id");
-        owner("browser_owner_end", "{}");
-        owner("browser_clear_profile", "{}");
+        ok(call("other", "browser_open", "{'url':'https://a.example/'}"));
+        BrowserRpc.clearProfile(ctx, SystemClock.uptimeMillis() + 5_000);
         assertEquals("[managed-1]", engine.deleted.toString());
         assertEquals("the settings hold no address", 0,
                 TestApp.prefs().getAll().values().stream().filter(v -> v.toString().contains("example")).count());
@@ -340,7 +333,7 @@ public class BrowserRpcTest {
         // The owner ends it on the phone, where no viewer is left to name.
         ok(call("", "take_end", "{}"));
         assertFalse(TakeControl.blocked(ctx));
-        refused(agent("browser_open", "{'url':'https://a.example/'}"), "profile_locked");
+        ok(agent("browser_open", "{'url':'https://a.example/'}"));
     }
 
     @Test
@@ -427,7 +420,7 @@ public class BrowserRpcTest {
         long first = owner("browser_owner_begin", "{'session':'first'}").getLong("takeover");
         owner("browser_owner_disconnect", "{'session':'first','takeover':" + first + "}");
         String[] late = {"browser_owner_return {'session':'first','page':'p1'}",
-                "browser_owner_end {'session':'first','allow_reuse':true}", "browser_owner_disconnect {'session':'first'}"};
+                "browser_owner_end {'session':'first'}", "browser_owner_disconnect {'session':'first'}"};
         for (String each : late) refused(call("", each.split(" ", 2)[0], each.split(" ", 2)[1]), "owner_control");
         assertTrue(TakeControl.blocked(ctx));
         // The same connection comes back; what it had sent before does not count for its new turn.
@@ -438,7 +431,7 @@ public class BrowserRpcTest {
         }
         assertTrue(TakeControl.blocked(ctx));
         assertEquals("owner_active", owner("browser_owner_status", "{}").getString("state"));
-        JSONObject ended = owner("browser_owner_end", "{'session':'first','allow_reuse':true,'takeover':" + second + "}");
+        JSONObject ended = owner("browser_owner_end", "{'session':'first','takeover':" + second + "}");
         assertFalse(ended.getBoolean("locked"));
         assertFalse(TakeControl.blocked(ctx));
         assertFalse(ended.has("takeover") || ended.has("prepare_token"));
@@ -446,11 +439,11 @@ public class BrowserRpcTest {
         // Once it is over, or after a restart, no name opens the profile either.
         open();
         owner("browser_owner_begin", "{'session':'first'}");
-        assertTrue("no session, no reuse", owner("browser_owner_end", "{'allow_reuse':true}").getBoolean("locked"));
-        refused(call("", "browser_owner_end", "{'session':'first','allow_reuse':true}"), "owner_control");
+        assertFalse("local owner ended the task", owner("browser_owner_end", "{}").getBoolean("locked"));
+        refused(call("", "browser_owner_end", "{'session':'first'}"), "owner_control");
         newProcess();
-        refused(call("", "browser_owner_end", "{'session':'first','allow_reuse':true}"), "owner_control");
-        assertTrue(owner("browser_owner_status", "{}").getBoolean("locked"));
+        refused(call("", "browser_owner_end", "{'session':'first'}"), "owner_control");
+        assertFalse(owner("browser_owner_status", "{}").getBoolean("locked"));
     }
 
     @Test
@@ -516,14 +509,13 @@ public class BrowserRpcTest {
                             // Ends it all now and then, and lets the agent start anew.
                             Thread.sleep(random.nextInt(8));
                             if (random.nextInt(4) == 0) call("", random.nextBoolean() ? "browser_owner_end" : "take_end", "{}");
-                            call("", "browser_authorize", "{'client_id':'agent'}");
                             call("agent", "browser_open", "{'url':'https://a.example/'}");
                             continue;
                         }
                         if (call("", "browser_owner_begin", session + "}").has("takeover")) turns.incrementAndGet();
                         switch (random.nextInt(4)) {
                             case 0 -> call("", "browser_owner_disconnect", session + "}");
-                            case 1 -> call("", "browser_owner_end", session + ",'allow_reuse':true}");
+                            case 1 -> call("", "browser_owner_end", session + "}");
                             default -> call("", "browser_owner_return", session + ",'page':'p1'}");
                         }
                     } catch (Exception | AssertionError e) {
@@ -568,7 +560,6 @@ public class BrowserRpcTest {
         assertTrue(turns + " turns, " + checks + " checks", turns.get() > 50 && checks.get() > 50);
         owner("browser_owner_end", "{}");
         assertFalse(TakeControl.blocked(ctx));
-        owner("browser_authorize", "{'client_id':'agent'}");
         open();
     }
 
@@ -585,7 +576,7 @@ public class BrowserRpcTest {
         BrowserRpc.setEnabled(ctx, false, SystemClock.uptimeMillis() + 5_000);
         assertTrue(tab.closed);
         assertFalse("the phone is free again", TakeControl.blocked(ctx));
-        same("{'ok':true,'available':false,'authorized':false,'locked':true,'reason':'disabled_by_owner','state':'idle'}",
+        same("{'ok':true,'available':false,'busy':false,'reason':'disabled_by_owner','state':'idle'}",
                 agent("browser_status", "{}"));
         refused(agent("browser_open", "{'url':'https://a.example/'}"), "browser_unavailable");
         refused(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"), "browser_unavailable");
@@ -598,9 +589,9 @@ public class BrowserRpcTest {
             refused(call("", action, "{}"), "owner_control");
         }
         BrowserRpc.setEnabled(ctx, true, SystemClock.uptimeMillis() + 5_000);
-        refused(agent("browser_open", "{'url':'https://a.example/'}"), "profile_locked");
+        ok(agent("browser_open", "{'url':'https://a.example/'}"));
         BrowserRpc.setEnabled(ctx, false, SystemClock.uptimeMillis() + 5_000);
-        owner("browser_clear_profile", "{}");
+        BrowserRpc.clearProfile(ctx, SystemClock.uptimeMillis() + 5_000);
         BrowserRpc.setEnabled(ctx, true, SystemClock.uptimeMillis() + 5_000);
         open();
     }
@@ -612,8 +603,8 @@ public class BrowserRpcTest {
                 BrowserRpc.glance(ctx));
         BrowserRpc.endAll(ctx, SystemClock.uptimeMillis() + 5_000);
         assertTrue(tab.closed);
-        assertTrue(BrowserRpc.glance(ctx).locked());
-        refused(agent("browser_open", "{'url':'https://a.example/'}"), "profile_locked");
+        assertFalse(BrowserRpc.glance(ctx).locked());
+        ok(agent("browser_open", "{'url':'https://a.example/'}"));
         BrowserRpc.clearProfile(ctx, SystemClock.uptimeMillis() + 5_000);
         assertEquals("[managed-1]", engine.deleted.toString());
         tab = open();
@@ -626,22 +617,14 @@ public class BrowserRpcTest {
         assertEquals("[managed-1, managed-2]", engine.deleted.toString());
     }
 
-    /** A revocation that cannot be written counts until the process ends, and says so. */
     @Test
-    public void aRevocationThatIsNotSavedIsReported() throws Exception {
-        open();
-        File folder = new File(ctx.getDataDir(), "shared_prefs");
-        assertTrue(folder.setWritable(false));
-        try {
-            refused(call("", "browser_revoke", "{'client_id':'agent'}"), "storage_error");
-            refused(agent("browser_open", "{'url':'https://a.example/'}"), "browser_not_authorized");
-            refused(call("", "browser_authorize", "{'client_id':'agent'}"), "profile_in_use");
-        } finally {
-            assertTrue(folder.setWritable(true));
-        }
-        owner("browser_revoke", "{'client_id':'agent'}");
+    public void oldClientBindingDoesNotSurviveUpgrade() throws Exception {
+        TestApp.prefs().edit().putString("browser_client", "revoked").putBoolean("browser_locked", true)
+                .putBoolean("browser_used", true).commit();
         newProcess();
-        refused(agent("browser_open", "{'url':'https://a.example/'}"), "browser_not_authorized");
+        ok(call("other", "browser_open", "{'url':'https://a.example/'}"));
+        assertTrue(agent("browser_status", "{}").getBoolean("busy"));
+        assertFalse(agent("browser_status", "{}").has("task"));
     }
 
     @Test
@@ -655,9 +638,7 @@ public class BrowserRpcTest {
         }
         assertTrue(tab.closed);
         refused(agent("browser_tabs", "{'task_id':'$T'}"), "task_not_found");
-        refused(agent("browser_open", "{'url':'https://a.example/'}"), "browser_not_authorized");
-        refused(call("", "browser_authorize", "{'client_id':'agent'}"), "profile_in_use");
-        owner("browser_clear_profile", "{}");
+        BrowserRpc.clearProfile(ctx, SystemClock.uptimeMillis() + 5_000);
         tab = open();
         try {
             ControlClient.revokeAll(ctx);
@@ -665,8 +646,7 @@ public class BrowserRpcTest {
             // No tsfunnel.
         }
         assertTrue(tab.closed);
-        refused(agent("browser_open", "{'url':'https://a.example/'}"), "browser_not_authorized");
-        owner("browser_clear_profile", "{}");
+        BrowserRpc.clearProfile(ctx, SystemClock.uptimeMillis() + 5_000);
         tab = open();
         owner("browser_revoke", "{'client_id':'agent'}");
         assertTrue(tab.closed);
@@ -676,9 +656,8 @@ public class BrowserRpcTest {
     @Config(sdk = 28)
     public void android9HasNoBrowserAndEverythingElse() throws Exception {
         BrowserRpc.replace(null);
-        same("{'ok':true,'available':false,'authorized':false,'locked':false,'reason':'android_version','state':'idle'}",
+        same("{'ok':true,'available':false,'busy':false,'reason':'android_version','state':'idle'}",
                 agent("browser_status", "{}"));
-        owner("browser_authorize", "{'client_id':'agent'}");
         JSONObject refusal = agent("browser_open", "{'url':'https://a.example/'}");
         refused(refusal, "browser_unavailable");
         assertTrue(refusal.toString(), refusal.getString("error").contains("Android 10"));

@@ -150,8 +150,8 @@ func argumentRules(action string, props map[string]any) []argumentRule {
 	case "scripts":
 		operation("list", nil)
 		operation("get", []string{"name"})
-		operation("save", []string{"name", "code", "target"}, "description", "approval_id", "args_schema")
-		operation("delete", []string{"name"}, "approval_id")
+		operation("save", []string{"name", "code", "target"}, "description", "args_schema")
+		operation("delete", []string{"name"})
 	case "files":
 		operation("copy", []string{"source", "destination"}, "filename", "operation_id")
 		operation("write", []string{"filename", "destination", "mime_type", "data_base64", "operation_id"}, "sha256")

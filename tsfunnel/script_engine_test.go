@@ -67,8 +67,8 @@ func newScriptApp(t *testing.T, answer func(req bridgeRequest) any) (*App, *scri
 }
 
 var (
-	fullCaller = rpcCaller{ClientID: "client_full", ClientName: "Driver", Scope: scopeFull}
-	readCaller = rpcCaller{ClientID: "client_read", ClientName: "Reader", Scope: scopeRead}
+	fullCaller = rpcCaller{ClientID: "client_full", ClientName: "Driver"}
+	readCaller = rpcCaller{ClientID: "client_read", ClientName: "Reader"}
 )
 
 func runTestScript(t *testing.T, app *App, caller rpcCaller, code string, args map[string]any) map[string]any {
@@ -360,16 +360,6 @@ func TestOwnerStopsOnlyRunningScripts(t *testing.T) {
 	}
 }
 
-func TestScriptReadOnlyScopeCannotSendInputs(t *testing.T) {
-	app, b := newScriptApp(t, nil)
-	for _, expr := range []string{`click("x")`, `type("x")`, `scroll("down")`, `globalAction("home")`, `openApp("Chrome")`, `openUrl("https://example.com")`, `replyNotification({reply_key:"k",message:"m"})`, `readList()`, `clipboard("read")`, `key("enter")`} {
-		out, _ := callScriptTool(t, app, readCaller, "run", map[string]any{"target": "phone", "code": "phone.read(); phone." + expr})
-		if out["error_code"] != "type_error" || len(b.list()) != 0 {
-			t.Fatal(expr, out, b.list())
-		}
-	}
-}
-
 func TestScriptSandboxHasNoHostAccess(t *testing.T) {
 	app, _ := newScriptApp(t, nil)
 	out := runTestScript(t, app, fullCaller, `
@@ -408,7 +398,7 @@ func TestScriptHoldsTheScreenLease(t *testing.T) {
 		done <- runTestScript(t, app, fullCaller, `click("a"); sleep(50); click("b"); return 1;`, nil)
 	}()
 	<-inClick
-	other := rpcCaller{ClientID: "client_other", ClientName: "Other", Scope: scopeFull}
+	other := rpcCaller{ClientID: "client_other", ClientName: "Other"}
 	text, isError := callTool(t, app, withCaller(context.Background(), other), "run", phoneRun(`phone.click("x")`))
 	if out := decode(t, text); !isError || out["error_code"] != "busy" {
 		t.Errorf("another client during a script = %v", out)

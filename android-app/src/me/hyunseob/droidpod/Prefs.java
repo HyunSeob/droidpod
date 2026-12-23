@@ -59,11 +59,10 @@ final class Prefs {
     static final String KEY_UPDATE_NOTIFIED = "update_notified";
     /** The version that handed an update to Android's installer, so the next start can say that it worked. */
     static final String KEY_UPDATE_FROM = "update_from";
-    /** The managed browser: the one client it is for, the number of its profile, and whether that is in use or locked. */
-    private static final String KEY_BROWSER_CLIENT = "browser_client";
+    /** The managed browser: site data and owner takeover state, independent of OAuth clients. */
     private static final String KEY_BROWSER_PROFILE = "browser_profile";
     private static final String KEY_BROWSER_USED = "browser_used";
-    private static final String KEY_BROWSER_LOCKED = "browser_locked";
+    private static final String KEY_BROWSER_LOCKED = "browser_owner_hold";
     /** The owner's switch for the managed browser, changed on the phone only. */
     private static final String KEY_BROWSER_ENABLED = "browser_enabled";
     private static volatile Pattern pairingCodePattern;
@@ -144,15 +143,15 @@ final class Prefs {
 
     static BrowserSessionManager.Saved browser(Context ctx) {
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        return new BrowserSessionManager.Saved(sp.getString(KEY_BROWSER_CLIENT, ""),
+        return new BrowserSessionManager.Saved(
                 Math.max(1, sp.getInt(KEY_BROWSER_PROFILE, 1)), sp.getBoolean(KEY_BROWSER_USED, false),
-                sp.getBoolean(KEY_BROWSER_LOCKED, false));
+                sp.getBoolean(KEY_BROWSER_LOCKED, TakeControl.browserHeld(ctx)));
     }
 
     /** Written before it counts: a lock must not get lost with the process. */
     static boolean saveBrowser(Context ctx, BrowserSessionManager.Saved saved) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString(KEY_BROWSER_CLIENT, saved.client())
+                .remove("browser_client").remove("browser_locked")
                 .putInt(KEY_BROWSER_PROFILE, saved.generation())
                 .putBoolean(KEY_BROWSER_USED, saved.used())
                 .putBoolean(KEY_BROWSER_LOCKED, saved.locked())

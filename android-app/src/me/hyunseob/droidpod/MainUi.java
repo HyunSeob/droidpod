@@ -559,7 +559,7 @@ final class MainUi {
         browserSupported = in.sdk >= ManagedBrowserEngine.MIN_ANDROID_API;
         browserOn = browserSupported && in.browserOn;
         boolean active = in.browserState != BrowserSessionManager.State.IDLE;
-        browserCanStop = browserSupported && active;
+        browserCanStop = browserSupported && (active || in.browserLocked);
         browserCanClear = browserSupported && (active || in.browserLocked || in.browserUsed);
         browserStatusTone = active ? Tone.AMBER : Tone.DIM;
         UiStrings.Key status;

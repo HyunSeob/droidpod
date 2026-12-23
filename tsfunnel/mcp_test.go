@@ -146,7 +146,7 @@ func TestNewToolsReachTheirBridgeActions(t *testing.T) {
 
 func TestExactSchemaExposedOnWaitAndScroll(t *testing.T) {
 	for _, name := range []string{"wait", "scroll"} {
-		if !strings.Contains(scriptGuide(storedGrants(scopeFull), "phone."+name), "exact?: boolean") {
+		if !strings.Contains(scriptGuide("phone."+name), "exact?: boolean") {
 			t.Fatal(name)
 		}
 	}
@@ -963,17 +963,13 @@ func TestScriptCannotRequestImageInsideClick(t *testing.T) {
 	}
 }
 
-func TestPhoneKeyRequiresControlScope(t *testing.T) {
+func TestPhoneKeyFromRun(t *testing.T) {
 	b := &scriptBridge{}
 	app := newBridgeApp(t, func(req bridgeRequest) any {
 		b.record(req)
 		return map[string]any{"outcome": outcomeSent, "key": req.Params["key"], "method": "ime_key", "sent_count": 1}
 	})
-	body, isErr := callTool(t, app, withCaller(context.Background(), readCaller), "run", phoneRun(`phone.key("enter")`))
-	if !isErr || !strings.Contains(body, "type_error") || len(b.list()) != 0 {
-		t.Fatalf("read-only phone_key: err=%v body=%s calls=%v", isErr, body, b.list())
-	}
-	body, isErr = callTool(t, app, withCaller(context.Background(), fullCaller), "run", phoneRun(`phone.key("backspace",{repeat:3})`))
+	body, isErr := callTool(t, app, withCaller(context.Background(), fullCaller), "run", phoneRun(`phone.key("backspace",{repeat:3})`))
 	if isErr || b.count("key") != 1 || !strings.Contains(body, `"outcome":"sent"`) {
 		t.Fatalf("control phone_key: err=%v body=%s calls=%v", isErr, body, b.list())
 	}

@@ -55,7 +55,7 @@ owner's are still open).
 
 | Action | Arguments (`?` optional, `=` default) | Adds to the answer |
 | --- | --- | --- |
-| `browser_status` | | `available`, `reason?`, `authorized`, `locked`, `state`, `take_blocked?`, `task?` |
+| `browser_status` | | `available`, `reason?`, `busy`, `state`, `take_blocked?`, `task?` |
 | `browser_open` | `url`, `mode?="desktop"`, `task_id?` | `page` |
 | `browser_tabs` | `task_id` | `tabs` |
 | `browser_goto` | `task_id`, `page`, `url` | |
@@ -104,10 +104,8 @@ Arguments are taken literally: an unknown name or a wrong type is
 | `browser_owner_tab` | `session`, `op`, ... | `select`, `back`, `reload` or `close` with `page`; `goto` with `page`, `url`; `resize` with `page`, `mode`; `open` with `url`, `mode?="mobile"`. |
 | `browser_owner_disconnect` | `session` | Nobody has the browser until the owner comes back or ends the task. |
 | `browser_owner_return` | `session`, `page` | Gives the task back. The client has to take a snapshot before it acts. |
-| `browser_owner_end` | `session?`, `allow_reuse?=false` | Closes every tab and locks the profile, unless `allow_reuse`. |
-| `browser_authorize` | `client_id` | Gives a client the profile, or lets it back in after `browser_owner_end`. |
-| `browser_revoke` | `client_id?` | Ends a client's task; without an id, whoever has it. |
-| `browser_clear_profile` | | Deletes cookies and site data, so that another client can be given the browser. |
+| `browser_owner_end` | `session?`, `takeover?` | Ends the task, closes all tabs and preserves site data. Any paired client may start a new task. |
+| `browser_revoke` | `client_id?` | Detaches that client, or all clients when omitted. A claimed owner hold survives revocation. |
 
 All but `browser_owner_frame` and `browser_owner_input` answer with
 `available`, `reason?`, `state`, `client_id`, `task_id?`, `locked`, `used`,
@@ -141,10 +139,16 @@ arrive when a page has only changed its own address.
   `owner_control`, as during a Take Control of the phone. The two handoffs begin
   and end separately. `take_end` without a `session`, the way out on the phone,
   ends both.
-- The profile is locked and saved as locked before the owner sees the first
-  picture, and unlocked only by `browser_owner_return`, `browser_authorize`,
-  `browser_owner_end` with `allow_reuse`, or `browser_clear_profile`. A crash or
-  a restart therefore never gives an agent what the owner left open.
+- All paired clients share Chromium site data. Pairing and token refresh never
+  depend on browser availability. The agent handles user permissions.
+  A live task requires the matching `caller_id` and `task_id`. Other clients
+  see `busy` without any task details. A client ID is never saved with the profile.
+- `locked` records an owner hold before the first frame. A disconnect or restart
+  never returns control. Explicit return requires a fresh snapshot. Ending the
+  task retires its ID. **Clear site data** on the phone also wipes cookies and
+  site storage. After Stop, Clear or disabling the browser, the app sends a
+  sealed `POST /control/browser-ended`. Go checks for an idle browser with no
+  owner hold before discarding its cached task and browser invitations.
 - A pause refuses every agent action and `browser_owner_begin`, and
   disconnects the owner. What was running does not go on after a resume.
 - Nothing here uses the screen lease or the input lock, or wakes, shows
@@ -161,8 +165,7 @@ arrive when a page has only changed its own address.
 ## Error codes
 
 Refusals: `invalid_args`, `invalid_url`, `blocked_scheme`, `blocked_address`,
-`protected_ui`, `paused`, `browser_unavailable`, `browser_not_authorized`,
-`profile_locked`, `profile_in_use`, `busy`, `tab_limit`, `task_not_found`,
+`protected_ui`, `paused`, `browser_unavailable`, `busy`, `tab_limit`, `task_not_found`,
 `page_not_found`, `owner_tab`, `stale_ref`, `ambiguous_selector`, `no_match`,
 `snapshot_required`, `page_crashed`, `page_closed`, `waiting_for_owner`,
 `owner_control`, `stale_input`, `no_agent`, `node_disabled`, `not_editable`,

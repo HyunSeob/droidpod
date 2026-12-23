@@ -112,7 +112,7 @@ func TestPhoneFilesMCPValidation(t *testing.T) {
 	app := newBridgeApp(t, func(req bridgeRequest) any {
 		return map[string]any{"outcome": outcomeSent, "action": req.Params["action"]}
 	})
-	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Agent", Scope: scopeFull})
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "c1", ClientName: "Agent"})
 
 	validWrite := map[string]any{
 		"action":       "write",
@@ -286,9 +286,8 @@ func TestHTTPFileUploadAndDownload(t *testing.T) {
 	app.link = link
 
 	// Pair one control client and one read-only client.
-	controlTok := seedToken(app, "client_ctrl", "Controller", scopeFull)
-	readTok := seedToken(app, "client_ro", "Reader", scopeRead)
-	otherTok := seedToken(app, "client_other", "Other", scopeFull)
+	controlTok := seedToken(app, "client_ctrl", "Controller")
+	otherTok := seedToken(app, "client_other", "Other")
 
 	// 1. Unauthenticated upload/download -> 401.
 	resp, err := http.Post(srv.URL+"/files", "image/png", bytes.NewReader(testPNG1x1))
@@ -300,22 +299,9 @@ func TestHTTPFileUploadAndDownload(t *testing.T) {
 		t.Fatalf("unauth upload status = %d, want 401", resp.StatusCode)
 	}
 
-	// 2. Read-only token -> 403 insufficient_scope.
-	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/files", bytes.NewReader(testPNG1x1))
-	req.Header.Set("Authorization", "Bearer "+readTok)
-	req.Header.Set("Content-Type", "image/png")
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("read-only upload status = %d, want 403", resp.StatusCode)
-	}
-
 	// 3. Paused -> 503 server_paused.
 	app.setPaused(true)
-	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/files", bytes.NewReader(testPNG1x1))
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/files", bytes.NewReader(testPNG1x1))
 	req.Header.Set("Authorization", "Bearer "+controlTok)
 	req.Header.Set("Content-Type", "image/png")
 	resp, err = http.DefaultClient.Do(req)
@@ -474,11 +460,11 @@ func TestHTTPFileUploadAndDownload(t *testing.T) {
 	}
 }
 
-func seedToken(app *App, clientID, clientName, scope string) string {
+func seedToken(app *App, clientID, clientName string) string {
 	tok := "tok_" + clientID
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	app.state.Clients[clientID] = OAuthClient{ClientID: clientID, ClientName: clientName}
-	app.state.Tokens[tokenHash(tok)] = TokenRecord{ClientID: clientID, Scope: scope}
+	app.state.Tokens[tokenHash(tok)] = TokenRecord{ClientID: clientID}
 	return tok
 }

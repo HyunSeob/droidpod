@@ -37,7 +37,7 @@ final class Diagnostics {
             "browser_release", "browser_invite", "browser_invite_end", "browser_owner_status",
             "browser_owner_invite", "browser_owner_begin", "browser_owner_frame", "browser_owner_input",
             "browser_owner_tab", "browser_owner_disconnect", "browser_owner_return", "browser_owner_end",
-            "browser_authorize", "browser_revoke", "browser_clear_profile")));
+            "browser_revoke")));
     private static final Set<String> KNOWN_PHASES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "none", "steady", "capture", "status")));
     private static final AtomicInteger rpcInFlight = new AtomicInteger();

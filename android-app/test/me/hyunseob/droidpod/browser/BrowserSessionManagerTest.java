@@ -163,7 +163,13 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().ownerLifecycle();
         new BrowserSessionManagerTest().lifecycle();
         new BrowserSessionManagerTest().otherClients();
-        new BrowserSessionManagerTest().threeTabs();
+        new BrowserSessionManagerTest().sleepingTabs();
+        new BrowserSessionManagerTest().tabCeiling();
+        new BrowserSessionManagerTest().historyBudget();
+        new BrowserSessionManagerTest().sleepingOwners();
+        new BrowserSessionManagerTest().popupBurst();
+        new BrowserSessionManagerTest().sleepingPopup();
+        new BrowserSessionManagerTest().wakeInterrupted();
         new BrowserSessionManagerTest().popups();
         new BrowserSessionManagerTest().labels();
         new BrowserSessionManagerTest().references();
@@ -235,7 +241,8 @@ public final class BrowserSessionManagerTest {
         FakeTab owned = engine.last();
         eq(Mode.MOBILE, owned.mode, "owner opens mobile");
         that(!m.ownerStatus().tabs().get(2).agentUsed(), "new tab has no inherited warning");
-        refused("tab_limit", () -> m.localBlank(turns, host, soon()), "same three slots");
+        m.localBlank(turns, host, soon());
+        m.ownerClose(session, "p4", soon());
         m.ownerClose(session, "p2", soon());
         that(popup.closed, "native popup closed");
         m.ownerGoTo(session, "p3", "https://shop.example/profile", soon());
@@ -405,7 +412,7 @@ public final class BrowserSessionManagerTest {
         that(task.length() >= 10 && !task.equals("t1"), "the task id cannot be guessed");
         eq(Mode.MOBILE, engine.last().mode, "mode");
         eq("managed-1", engine.profiles.get(0), "profile");
-        eq(new Summary(task, State.READY, List.of(new TabInfo("p1", OpenedBy.AGENT, null, "", true)), List.of(), 0, null),
+        eq(new Summary(task, State.READY, List.of(new TabInfo("p1", OpenedBy.AGENT, null, "", true)), List.of(), 0, null, 1),
                 m.summary(call()), "summary");
         refused("busy", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "one task at a time");
         eq(task, m.status("agent").task().task(), "a client that lost its task id can ask for it");
@@ -448,28 +455,157 @@ public final class BrowserSessionManagerTest {
         eq(null, m.status("other").task(), "and the status tells nothing");
     }
 
-    private void threeTabs() throws Exception {
+    private void sleepingTabs() throws Exception {
         FakeTab first = open();
+        m.goTo(call(), "p1", URL + "/detail");
+        first.title = "Orders";
+        FakeTab second = open();
         open();
         open();
-        eq(List.of("p1", "p2", "p3"), labels(m.tabs(call())), "three tabs");
-        refused("tab_limit", this::open, "a fourth is refused");
-        eq(3, engine.tabs.size(), "and never opened");
+        PageView seen = m.snapshot(call(), "p1");
+        open();
+        that(second.closed && !first.closed, "the least recently used inactive renderer sleeps");
+        for (int i = 5; i < 62; i++) open();
+        eq(4, engine.peakLive, "never a fifth renderer");
+        eq(62, m.tabs(call()).size(), "all labels survive");
+        that(first.closed && first.serialized == 1 && first.flushes == 1, "flush and save before close");
+        eq("Orders", m.ownerStatus().tabs().get(0).title(), "owner still sees title");
+        FakeTab active = engine.last();
+        m.trimMemory();
+        that(!active.closed && engine.liveCount() == 1, "pressure spares the active tab");
+        eq(URL + "/detail", m.snapshot(call(), "p1").location().url(), "transparent wake");
+        eq(1, engine.last().restored, "restored the blob");
+        eq(Mode.DESKTOP, engine.last().mode, "same viewport");
+        stale(seen, "discard invalidated the old refs");
+        m.back(call(), "p1");
+        eq(URL, engine.last().url, "history went back");
+        Summary summary = m.summary(call());
+        eq(62, summary.tabCount(), "full count");
+        eq(50, summary.tabs().size(), "bounded summary");
+        eq("p1", summary.tabs().get(0).label(), "active old page included");
+        int created = engine.tabs.size();
+        m.close(call(), "p2");
+        eq(created, engine.tabs.size(), "closing a sleeper does not wake it");
+        m.release(call());
+        eq(0, engine.liveCount(), "release closes only live tabs");
+    }
 
+    private void tabCeiling() throws Exception {
+        for (int i = 0; i < 10_000; i++) open();
+        eq(10_000, m.summary(call()).tabCount(), "up to ten thousand tabs");
+        refused("tab_limit", this::open, "the next open is refused");
+        eq(4, engine.peakLive, "renderer pool remains bounded at the ceiling");
+        m.close(call(), "p1");
+        open();
+        eq("p10001", m.localView().page(), "a free slot gets a new label");
+        m.release(call());
+    }
+
+    private void historyBudget() throws Exception {
+        m = new BrowserSessionManager(engine, world, 2, 256);
+        for (int i = 0; i < 5; i++) open();
+        m.snapshot(call(), "p3");
+        eq(1, engine.last().restored, "newer history kept even when waking needs space");
+        m.snapshot(call(), "p1");
+        eq(0, engine.last().restored, "oldest history dropped");
+        eq(URL, engine.last().url, "fallback by URL");
+        engine.rejectRestore = true;
+        m.snapshot(call(), "p5");
+        that(engine.last().restored == 1 && engine.last().done.contains("load"), "rejected blob falls back");
+        engine.historySize = BrowserSessionManager.MAX_NAV_STATE + 1;
+        m.trimMemory();
+        m.snapshot(call(), "p1");
+        eq(0, engine.last().restored, "oversized blob discarded");
+        engine.last().url = "https://phone.tail1.ts.net/take";
+        open();
+        open();
+        int created = engine.tabs.size();
+        refused("protected_ui", () -> m.snapshot(call(), "p1"), "wake checks the saved address");
+        eq(created, engine.tabs.size(), "no renderer opened for a forbidden address");
+        eq(2, engine.peakLive, "test pool size honored");
+        engine.last().url = "file:///blocked";
+        open();
+        open();
+        refused("blocked_scheme", () -> m.snapshot(call(), "p7"), "blocked schemes stay blocked on wake");
+    }
+
+    private void sleepingOwners() throws Exception {
+        for (int i = 0; i < 8; i++) open();
+        begin("viewer", "p1");
+        eq(1, engine.last().restored, "remote takeover wakes selected tab");
+        m.ownerSelect("viewer", "p2", soon());
+        FakeTab active = engine.last();
+        eq(1, active.restored, "remote selection restores");
+        m.ownerGoTo("viewer", "p3", URL + "/next", soon());
+        that(!active.closed, "background navigation protects selected page");
+        eq(URL + "/next", engine.last().url, "owner navigation on a sleeper");
+        m.ownerDisconnect("viewer");
+        begin(BrowserSessionManager.LOCAL, "p4");
+        m.mount(turns, "p4", () -> true, soon());
+        that(engine.last().surface() && engine.last().restored == 1, "local wake directly on a native surface");
+        eq(4, engine.peakLive, "no extra renderer for owner");
+        m.prepareReturn(turns, "p4", soon());
+        m.ownerReturn(BrowserSessionManager.localSession(turns), "p4", turns, soon());
+        refused("snapshot_required", () -> m.reload(call(), "p5"), "sleepers keep the owner handoff guard");
+    }
+
+    private void wakeInterrupted() throws Exception {
+        FakeTab first = open();
+        for (int i = 0; i < 4; i++) open();
+        that(first.closed, "sleep before interruption");
+        engine.duringOpen = m::interruptAgent;
+        that(failure(() -> m.snapshot(call(), "p1")) != null, "interrupted wake is not published");
+        that(engine.last().closed, "partially created renderer is closed");
+        eq(5, m.tabs(call()).size(), "interruption preserves label");
+        m.snapshot(call(), "p1");
+        eq(1, engine.last().restored, "retry still has the history");
+        engine.last().before = m::trimMemory;
+        m.snapshot(call(), "p1");
+        that(!engine.last().closed, "memory pressure cannot interrupt the operation");
+    }
+
+    private void sleepingPopup() throws Exception {
+        FakeTab first = open();
+        begin(BrowserSessionManager.LOCAL, "p1");
+        m.mount(turns, "p1", () -> true, soon());
+        String session = BrowserSessionManager.localSession(turns);
+        FakeTab opener = engine.last();
+        FakeTab popup = opener.popup(URL);
+        opener.popup(URL);
+        opener.popup(URL);
+        that(opener.popup(URL) == null && opener.tabLimits == 1, "native popup feedback");
+        m.localBlank(turns, () -> true, soon());
+        m.localBlank(turns, () -> true, soon());
+        that(first.closed && popup.closed, "surface popup slept");
+        m.ownerSelect(session, "p2", soon());
+        m.mount(turns, "p2", () -> true, soon());
+        TabInfo info = m.ownerStatus().tabs().get(1);
+        that(info.agentUsed() && info.openedBy() == OpenedBy.SITE && info.opener().equals("p1"),
+                "popup opener and warning survive");
+        m.ownerClose(session, "p2", soon());
+        m.mount(turns, "p1", () -> true, soon());
+        eq("p1", m.localView().page(), "wake the sleeping opener");
+        that(engine.last().surface() && engine.last().restored == 1, "restored opener history");
+    }
+
+    private void popupBurst() throws Exception {
+        FakeTab first = open();
+        for (int i = 0; i < 3; i++) open();
         first.after = () -> {
-            for (int i = 0; i < 3; i++) {
-                that(first.popup("https://pay.example/") == null, "another window is not kept");
+            for (int i = 0; i < 6; i++) {
+                that((first.popup("https://pay.example/") != null) == (i < 3), "burst cut off after three");
             }
         };
         Receipt receipt = m.click(call(), "p1", BUY);
-        eq(3, receipt.blockedPopups(), "the input counts every blocked window");
-        that(receipt.popups().isEmpty(), "and lists none");
+        eq(3, receipt.blockedPopups(), "the input counts blocked windows");
+        eq(3, receipt.popups().size(), "OAuth windows fit a full pool");
         eq(3, m.summary(call()).blockedPopups(), "so does the task");
         eq(0, m.summary(call()).blockedPopups(), "once");
-        eq(3, m.tabs(call()).size(), "still three");
-        m.close(call(), "p2");
-        that(first.popup("https://pay.example/") != null, "room again");
-        eq(List.of("p1", "p3", "p4"), labels(m.tabs(call())), "with a label of its own");
+        that(!first.closed && engine.liveCount() == 4, "do not evict the executing opener");
+        open();
+        eq(8, m.tabs(call()).size(), "a manual open ignores the burst");
+        world.offset += 5001;
+        that(engine.last().popup(URL) != null, "window expires");
     }
 
     private void popups() throws Exception {
@@ -902,7 +1038,8 @@ public final class BrowserSessionManagerTest {
         eq("back", new String(m.ownerFrame("viewer", frame.id(), soon()).image().bytes()), "which is drawn again");
         m.ownerOpen("viewer", URL, Mode.DESKTOP, soon());
         m.ownerOpen("viewer", URL, Mode.DESKTOP, soon());
-        refused("tab_limit", () -> m.ownerOpen("viewer", URL, Mode.DESKTOP, soon()), "three for the owner too");
+        m.ownerOpen("viewer", URL, Mode.DESKTOP, soon());
+        m.ownerClose("viewer", "p5", soon());
         refused("protected_ui", () -> m.ownerGoTo("viewer", "p1", "https://phone.tail1.ts.net/manage", soon()),
                 "the owner's pages have no place here either");
         m.ownerGoTo("viewer", "p1", "https://shop.example/x", soon());
@@ -1483,11 +1620,8 @@ public final class BrowserSessionManagerTest {
             over.set(true);
             for (Thread site : sites) site.join();
             List<TabInfo> tabs = t.m.ownerStatus().tabs();
-            if (tabs.size() != BrowserSessionManager.MAX_TABS) {
-                eq(BrowserSessionManager.MAX_TABS, tabs.size(), "tabs in round " + round);
-                return;
-            }
-            that(tabs.get(2).openedBy() == OpenedBy.OWNER, "the place that was kept is the owner's");
+            that(tabs.size() <= 5, "at most three popups per task window");
+            that(tabs.stream().anyMatch(tab -> tab.openedBy() == OpenedBy.OWNER), "owner keeps the reserved slot");
         }
         open();
         begin("viewer", "");

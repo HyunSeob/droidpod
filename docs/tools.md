@@ -37,6 +37,16 @@ if (popup) return browser.page(popup.label).snapshot()
 return page.snapshot()
 ```
 
+A task holds up to 10,000 tabs. The task summary includes up to 50. When
+`tab_count` appears, the first label is the active page and the rest are recent
+pages. Use `browser.tabs()` for the full list. Filter it inside the script before
+returning a large result. Sites can open three popups per five seconds per task.
+Check `blockedPopups` on the input receipt.
+
+Four tabs can stay live. A call to a sleeping tab wakes it automatically.
+DroidPod tries to restore history and can reload the last URL. Unsaved edits
+and in-page state may be lost. Take a new snapshot before reusing old refs.
+
 Use `browser.tabs()` to find delayed popups. A label continues to identify the same tab across navigation. Use a current ref, `{role,name}` or `{css}`. On `stale_ref` or `ambiguous_selector` observe again and pick a unique target. Browser screenshots are display-only. No page input accepts screenshot coordinates. Browser-only work takes no phone lease. Reading the clipboard for a paste can briefly move phone focus. A mixed run reserves the browser first. The phone lease begins at the first phone RPC. A later phone conflict can follow a successful browser action.
 
 `page.goto(url)` returns the final `url` and `title`. Catch `navigation_failed` to inspect the Chromium error and choose another destination. A snapshot includes the URL, title and nodes with optional `checked`, `disabled`, `href` and ordinary field `value`. Sensitive field values are omitted. Inline `args` can carry short refs like `@21` and labels like `p1`.

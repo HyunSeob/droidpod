@@ -67,7 +67,7 @@
   "take_browser_privacy": "Controlarás %s. Los agentes y los webhooks de notificaciones se pausarán hasta que devuelvas el control. Los scripts ejecutados antes en una pestaña pueden seguir viendo lo que escribes. Abre una pestaña nueva antes de introducir contraseñas o códigos confidenciales.",
   "take_signout": "Cerrar sesión",
   "take_browser_close": "Cerrar la pestaña actual",
-  "take_browser_limit": "Hay tres pestañas abiertas. Cierra una para abrir otra.",
+  "take_browser_limit": "Has alcanzado el límite de pestañas. Cierra una para abrir otra.",
   "take_browser_no_history": "No hay ninguna página anterior en esta pestaña.",
   "take_browser_blocked": "La dirección está bloqueada o no es válida.",
   "take_browser_text": "Escribe directamente en el campo seleccionado. El texto se envía al escribir.",

@@ -144,6 +144,11 @@ final class BrowserRpc {
         shared = next;
     }
 
+    static void trimMemory() {
+        BrowserRpc rpc = existing();
+        if (rpc != null) new Thread(rpc.manager::trimMemory, "DroidPod-browser-trim").start();
+    }
+
     private static synchronized BrowserRpc existing() {
         return shared;
     }
@@ -872,6 +877,7 @@ final class BrowserRpc {
 
     private static JSONObject summary(Summary s) throws JSONException {
         JSONObject o = new JSONObject().put("task_id", s.task()).put("state", s.state().id).put("tabs", tabs(s.tabs()));
+        if (s.tabCount() > s.tabs().size()) o.put("tab_count", s.tabCount());
         if (!s.newPages().isEmpty()) o.put("newPages", new JSONArray(s.newPages()));
         if (s.blockedPopups() > 0) o.put("blockedPopups", s.blockedPopups());
         if (s.returnedPage() != null) o.put("returnedPage", s.returnedPage());
@@ -882,7 +888,13 @@ final class BrowserRpc {
         JSONArray out = new JSONArray();
         for (TabInfo tab : tabs) {
             JSONObject o = new JSONObject().put("label", tab.label()).put("openedBy", tab.openedBy().id);
-            if (!tab.title().isEmpty()) o.put("title", tab.title());
+            // /take displays at most 32 code points. Even a full inventory of
+            // adversarial titles must fit in a frame on the sealed link.
+            String title = tab.title();
+            if (tabs.size() > BrowserSessionManager.SUMMARY_TABS && title.length() > 32) {
+                title = title.substring(0, title.offsetByCodePoints(0, Math.min(32, title.codePointCount(0, title.length()))));
+            }
+            if (!title.isEmpty()) o.put("title", title);
             if (tab.opener() != null) o.put("opener", tab.opener());
             out.put(o);
         }

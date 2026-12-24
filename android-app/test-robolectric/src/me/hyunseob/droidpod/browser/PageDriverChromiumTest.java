@@ -436,6 +436,31 @@ public class PageDriverChromiumTest {
     }
 
     @Test
+    public void reloadOfRestoredHistoryEntryPreservesBackAndForward() throws Exception {
+        // Desktop Chromium exposes navigation entries over CDP. The opaque
+        // Cefrium byte[] API itself is Android-only.
+        bootstrapHistory();
+        page.show("<p id=original>First</p>");
+        page.eval("history.pushState({}, '', '#second'); history.pushState({}, '', '#third')");
+        var entries = historyAt(3).getJSONArray("entries");
+        int saved = entries.getJSONObject(2).getInt("id");
+        page.need("Page.navigateToHistoryEntry", new JSONObject().put("entryId", saved).toString());
+        historyAt(2);
+        page.need("Page.reload", "{}");
+        page.need("Runtime.evaluate", PageDriver.SHOWN);
+        assertEquals("#second", page.eval("location.hash"));
+        page.eval("history.back()");
+        historyAt(1);
+        assertEquals("", page.eval("location.hash"));
+        page.eval("history.forward()");
+        historyAt(2);
+        assertEquals("#second", page.eval("location.hash"));
+        page.eval("history.forward()");
+        historyAt(3);
+        assertEquals("#third", page.eval("location.hash"));
+    }
+
+    @Test
     public void scriptBackFromFirstPageRecoversWithoutErasingForwardHistory() throws Exception {
         var history = bootstrapHistory();
         page.show("<p id=first>First</p>");

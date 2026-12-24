@@ -67,7 +67,7 @@
   "take_browser_privacy": "你将控制 %s。在你交还控制权之前，代理访问和通知 Webhook 将保持暂停。 现有标签页中先前运行的脚本仍可能监视你的输入。输入密码或敏感验证码前，请先打开新标签页。",
   "take_signout": "退出登录",
   "take_browser_close": "关闭当前标签页",
-  "take_browser_limit": "已打开三个标签页。请先关闭一个再打开新标签页。",
+  "take_browser_limit": "已达到标签页上限。请先关闭一个再打开新标签页。",
   "take_browser_no_history": "此标签页没有上一页。",
   "take_browser_blocked": "此地址已被屏蔽或无效。",
   "take_browser_text": "直接在所选字段中输入，文字会实时发送。",

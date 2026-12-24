@@ -231,6 +231,12 @@ public interface ManagedBrowserEngine {
         default void tabLimit() {}
         default void flush(Op op) throws BrowserException { op.check(); }
 
+        /** Opaque, process-local history. A missing or rejected state falls back to load(). */
+        default byte[] serializeNavigationState(Op op) throws BrowserException { return null; }
+        default boolean restoreNavigationState(byte[] state, String url, Op op) throws BrowserException {
+            return false;
+        }
+
         /** UI thread only. The platform container stays opaque to the plain Java session. */
         default Object present(SurfaceHost host) { return null; }
         default void hide(SurfaceHost host, boolean destroy) {}

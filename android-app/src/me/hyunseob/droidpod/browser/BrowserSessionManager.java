@@ -2,7 +2,10 @@ package me.hyunseob.droidpod.browser;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.TreeMap;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -38,7 +41,13 @@ import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Tab;
  * <p>Nothing here depends on Android or on a real engine.
  */
 public final class BrowserSessionManager {
-    public static final int MAX_TABS = 3;
+    public static final int MAX_TABS = 10_000;
+    static final int MAX_LIVE_TABS = 4;
+    static final int MAX_NAV_STATE = 64 * 1024;
+    static final int MAX_NAV_BYTES = 8 * 1024 * 1024;
+    static final int MAX_POPUPS_PER_BURST = 3;
+    private static final long POPUP_WINDOW_MS = 5000;
+    public static final int SUMMARY_TABS = 50;
     /** Reserved for the non-exported activity. Never accepted from an RPC. */
     public static final String LOCAL = "local-phone";
     static final int MAX_NODES = 400;
@@ -117,6 +126,8 @@ public final class BrowserSessionManager {
 
         default void schedule(Runnable work, long delayMs) {}
 
+        default void background(Runnable work) { new Thread(work, "DroidPod-browser").start(); }
+
         default void pointer(String page, long document, int x, int y, int scroll) {}
     }
 
@@ -147,7 +158,7 @@ public final class BrowserSessionManager {
 
     /** What an agent is told about its task beside every result. */
     public record Summary(String task, State state, List<TabInfo> tabs, List<String> newPages, int blockedPopups,
-            String returnedPage) {
+            String returnedPage, int tabCount) {
     }
 
     public record SeenNode(String role, String name, String ref, Boolean checked, Boolean disabled,
@@ -194,7 +205,13 @@ public final class BrowserSessionManager {
         final String label;
         final OpenedBy openedBy;
         final String opener;
-        Tab tab;
+        Tab tab; // null while asleep
+        String url = "", title = "";
+        boolean addressTooLong;
+        Mode mode;
+        byte[] navState;
+        long lastUsed;
+        int row;
         /** A replacement can be parked while Chromium still shows its bootstrap document. */
         String pendingUrl;
         /** Changes with every document, size and owner; references and owner input are tied to it. */
@@ -224,7 +241,12 @@ public final class BrowserSessionManager {
             return new TabInfo(label, openedBy, opener, "", agentUsed);
         }
 
+        String title() { return tab == null ? title : tab.title(); }
+        Mode mode() { return tab == null ? mode : tab.mode(); }
+        boolean surface() { return tab != null && tab.surface(); }
+
         String restoreUrl() {
+            if (tab == null) return url;
             String current = tab.url();
             return pendingUrl != null && blank(current) ? pendingUrl : current;
         }
@@ -375,13 +397,23 @@ public final class BrowserSessionManager {
     /** The agent's task, or null once the agent is done with it. */
     private String task;
     private final Map<String, Page> pages = new LinkedHashMap<>();
-    /** Tabs that are being opened and count toward the limit already. */
+    private final int liveLimit, historyLimit;
+    private final LinkedHashSet<Page> live = new LinkedHashSet<>();
+    private final TreeMap<Long, Page> recent = new TreeMap<>();
+    private final LinkedHashSet<Page> histories = new LinkedHashSet<>();
+    private final ArrayDeque<Long> popups = new ArrayDeque<>();
+    private int historyBytes;
+    private long sequence;
+    private Page executing;
+    private List<TabInfo> ownerList;
+    /** Renderer reservations, including replacements, that popups must not take. */
     private int opening;
     private int lastLabel;
     private int lastRef;
     private long lastDocument;
     private final Map<Integer, Ref> refs = new LinkedHashMap<>();
     private final List<String> newPages = new ArrayList<>();
+    private long nextPopupHint;
     private int blockedPopups;
     // Unlike the summary counter, a concurrent status read cannot reset this one.
     private int totalBlockedPopups;
@@ -447,9 +479,21 @@ public final class BrowserSessionManager {
                     next = page.opener == null ? null : pages.get(page.opener);
                     if (next == null) next = firstPage();
                     viewed = next;
+                    if (next != null) used(next);
                 }
             }
-            if (next != null) show(null, next);
+            if (next != null) {
+                Page selected = next;
+                synchronized (BrowserSessionManager.this) {
+                    if (next.tab == null && !localOwner()) {
+                        String session = viewer;
+                        long at = epoch;
+                        host.background(() -> resumeOpener(selected, session, at));
+                        return;
+                    }
+                }
+                show(null, next);
+            }
         }
 
         @Override
@@ -464,6 +508,13 @@ public final class BrowserSessionManager {
     };
 
     public BrowserSessionManager(ManagedBrowserEngine engine, Host host) {
+        this(engine, host, MAX_LIVE_TABS, MAX_NAV_BYTES);
+    }
+
+    BrowserSessionManager(ManagedBrowserEngine engine, Host host, int liveLimit, int historyLimit) {
+        if (liveLimit < 2 || historyLimit < 0) throw new IllegalArgumentException();
+        this.liveLimit = liveLimit;
+        this.historyLimit = historyLimit;
         this.engine = Objects.requireNonNull(engine);
         this.host = Objects.requireNonNull(host);
         saved = host.load();
@@ -496,7 +547,19 @@ public final class BrowserSessionManager {
     }
 
     private Summary takeSummary() {
-        Summary s = new Summary(task, state, tabInfos(), List.copyOf(newPages), blockedPopups, returnedPage);
+        List<TabInfo> tabs;
+        if (pages.size() <= SUMMARY_TABS) tabs = tabInfos();
+        else {
+            List<TabInfo> selected = new ArrayList<>(SUMMARY_TABS);
+            Page active = localPage();
+            selected.add(active.info());
+            for (Page page : recent.descendingMap().values()) {
+                if (page != active) selected.add(page.info());
+                if (selected.size() == SUMMARY_TABS) break;
+            }
+            tabs = List.copyOf(selected);
+        }
+        Summary s = new Summary(task, state, tabs, List.copyOf(newPages), blockedPopups, returnedPage, pages.size());
         newPages.clear();
         blockedPopups = 0;
         return s;
@@ -557,11 +620,12 @@ public final class BrowserSessionManager {
             try {
                 engine.start(profile, this::refusal, ticket);
                 ticket.check();
+                sleepExcessTabs(liveLimit - 1, ticket, null);
                 tab = engine.openTab(profile, mode, tabListener, ticket);
                 synchronized (this) {
                     if (ticket.began != epoch) throw interrupted();
                     page = add(tab, OpenedBy.AGENT, null);
-                    watched = page;
+                    executing = watched = page;
                     opening--;
                 }
                 tab.load(url, ticket);
@@ -580,7 +644,7 @@ public final class BrowserSessionManager {
                 throw e;
             }
         } finally {
-            ops.unlock();
+            unlockOps();
         }
     }
 
@@ -632,15 +696,18 @@ public final class BrowserSessionManager {
 
     /** Closes a tab of the agent's or the site's. A tab the owner opened is the owner's to close. */
     public void close(Call call, String label) throws BrowserException {
-        act(call, label, (page, ticket) -> {
-            if (page.ownerTab) {
-                throw BrowserException.notSent("owner_tab", "The owner opened this tab; only the owner closes it.");
-            }
+        agent(call, ticket -> {
+            Page page;
             synchronized (this) {
+                page = page(label);
+                if (page.unseen && !page.crashed) throw snapshotRequired();
+                if (page.ownerTab) {
+                    throw BrowserException.notSent("owner_tab", "The owner opened this tab; only the owner closes it.");
+                }
                 ticket.stillWanted();
                 forget(page);
             }
-            page.tab.close();
+            if (page.tab != null) page.tab.close();
             return null;
         });
     }
@@ -881,18 +948,34 @@ public final class BrowserSessionManager {
     public synchronized OwnerStatus ownerStatus() {
         ManagedBrowserEngine.Availability a = availability();
         Page selected = state == State.OWNER_TABS && viewed == null ? firstPage() : viewed;
-        List<TabInfo> ownerTabs = new ArrayList<>();
-        for (Page page : pages.values()) {
-            ownerTabs.add(new TabInfo(page.label, page.openedBy, page.opener, page.tab.title(), page.agentUsed));
+        // Activity polls this view even while the sheet is closed. Only the live
+        // renderers can change a title without a change to the tab list.
+        if (ownerList != null) {
+            for (Page page : live) {
+                TabInfo row = ownerList.get(page.row);
+                if (!row.title().equals(page.title()) || row.agentUsed() != page.agentUsed) {
+                    ownerList = null;
+                    break;
+                }
+            }
+        }
+        if (ownerList == null) {
+            List<TabInfo> rows = new ArrayList<>(pages.size());
+            for (Page page : pages.values()) {
+                page.row = rows.size();
+                rows.add(new TabInfo(page.label, page.openedBy, page.opener, page.title(), page.agentUsed));
+            }
+            ownerList = Collections.unmodifiableList(rows);
         }
         return new OwnerStatus(a.available(), a.reason(), state, taskClient, task == null ? "" : task,
                 saved.locked(), saved.used(), selected == null ? "" : selected.label,
-                selected == null ? "" : BrowserUrls.origin(selected.tab.url()), ownerTabs, prepare, takeover);
+                selected == null ? "" : BrowserUrls.origin(selected.restoreUrl()), ownerList, prepare, takeover);
     }
 
     /** Phone-only metadata. Unlike an agent observation, this consumes nothing and renews no lease. */
     public record LocalView(OwnerStatus status, boolean controlling, String page, long document,
-                            long loaded, String url, Mode mode, boolean surface, boolean back, boolean forward, int progress) {
+                            long loaded, String url, Mode mode, boolean surface, boolean back, boolean forward,
+                            int progress, boolean agentUsed) {
         @Override public String toString() { return "LocalView[" + status.state() + "]"; }
     }
 
@@ -912,19 +995,21 @@ public final class BrowserSessionManager {
 
     public synchronized LocalView localView() {
         Page p = localPage();
+        Tab current = p == null ? null : p.tab;
         return new LocalView(ownerStatus(), localOwner(), p == null ? "" : p.label,
                 p == null ? 0 : p.document, p == null ? 0 : p.loaded, p == null ? "" : p.restoreUrl(),
-                p == null ? Mode.MOBILE : p.tab.mode(), p != null && p.tab.surface() && !p.tab.parked(),
-                p != null && p.tab.canGoBack(), p != null && p.tab.canGoForward(), p == null ? 100 : p.tab.progress());
+                p == null ? Mode.MOBILE : p.mode(), p != null && p.surface() && !current.parked(),
+                current != null && current.canGoBack(), current != null && current.canGoForward(),
+                p == null ? 100 : current == null ? 1 : current.progress(), p != null && p.agentUsed);
     }
 
     public synchronized void configureSurfaces() {
-        for (Page page : pages.values()) if (page.tab.surface() && !page.tab.parked()) page.tab.configurationChanged();
+        for (Page page : live) if (page.surface() && !page.tab.parked()) page.tab.configurationChanged();
     }
 
     public synchronized void surfaceAction(LocalView seen, boolean fullscreen) {
         if (!localOwner() || host.paused() || host.disabled() || takeover != seen.status().takeover()
-                || viewed == null || !viewed.label.equals(seen.page()) || !viewed.tab.surface() || viewed.tab.parked()) return;
+                || viewed == null || !viewed.label.equals(seen.page()) || !viewed.surface() || viewed.tab.parked()) return;
         if (fullscreen) viewed.tab.exitFullscreen();
         else viewed.tab.stop();
     }
@@ -937,7 +1022,7 @@ public final class BrowserSessionManager {
 
     public synchronized Object present(SurfaceHost surface, LocalView seen) {
         if (!surface.active() || !localOwner() || host.paused() || host.disabled() || takeover != seen.status().takeover()
-                || viewed == null || !viewed.label.equals(seen.page()) || !viewed.tab.surface()) return null;
+                || viewed == null || !viewed.label.equals(seen.page()) || !viewed.surface()) return null;
         for (Tab tab : allTabs()) if (tab != viewed.tab) tab.hide(surface, false);
         return viewed.tab.present(surface);
     }
@@ -955,9 +1040,10 @@ public final class BrowserSessionManager {
             synchronized (this) {
                 page = page(label);
                 if (page != viewed || !surface.active()) throw notInControl();
-                if (page.tab.surface() && !page.tab.parked()) return null;
+                if (page.surface() && !page.tab.parked()) return null;
             }
-            replace(page, surface, ticket, false);
+            if (page.tab == null) ensureAwake(page, surface, ticket);
+            else replace(page, surface, ticket, false);
             return null;
         });
     }
@@ -979,13 +1065,13 @@ public final class BrowserSessionManager {
 
     private void offscreen(Ticket ticket, Page returning) throws BrowserException {
         List<Page> restoring;
-        synchronized (this) { restoring = new ArrayList<>(pages.values()); }
-        if (returning != null && returning.tab.surface()) replace(returning, null, ticket, false);
+        synchronized (this) { restoring = new ArrayList<>(live); }
+        if (returning != null && returning.surface()) replace(returning, null, ticket, false);
         for (Page page : restoring) {
-            if (page != returning && page.tab.surface()) replace(page, null, ticket, returning != null);
+            if (page != returning && page.surface()) replace(page, null, ticket, returning != null);
         }
         synchronized (this) {
-            for (Page page : pages.values()) if (page.tab.surface()) throw pageChanged();
+            for (Page page : live) if (page.surface()) throw pageChanged();
         }
     }
 
@@ -994,7 +1080,12 @@ public final class BrowserSessionManager {
     }
 
     private void replace(Page page, SurfaceHost surface, Ticket ticket, boolean background) throws BrowserException {
-        Tab old = page.tab;
+        Tab old;
+        synchronized (this) {
+            if (page.tab == null) return;
+            executing = page;
+            old = page.tab;
+        }
         String profile;
         synchronized (this) { profile = saved.profile(); }
         old.flush(ticket);
@@ -1005,6 +1096,17 @@ public final class BrowserSessionManager {
         String code = blank(url) ? null : refusal(url, true);
         if (code != null && !background) throw BrowserUrls.refused(code);
         boolean navigate = code == null && !blank(url);
+        synchronized (this) { opening++; }
+        try {
+            sleepExcessTabs(liveLimit - 1, ticket, page);
+            swap(page, surface, ticket, background, old, profile, url, navigate);
+        } finally {
+            synchronized (this) { opening--; }
+        }
+    }
+
+    private void swap(Page page, SurfaceHost surface, Ticket ticket, boolean background, Tab old,
+            String profile, String url, boolean navigate) throws BrowserException {
         Tab next = surface == null ? engine.openTab(profile, old.mode(), tabListener, ticket)
                 : engine.openSurface(surface, profile, old.mode(), tabListener, ticket);
         boolean installed = false;
@@ -1065,9 +1167,10 @@ public final class BrowserSessionManager {
     }
 
     private void display(ManagedBrowserEngine.LocalFrameListener next) {
-        Page p = next == null ? null : localPage();
+        Page selected = next == null ? null : localPage();
+        Page p = selected == null || selected.tab == null ? null : selected;
         if (display == next && displayed == p && (p == null || displayedDocument == p.document)) return;
-        if (displayed != null) displayed.tab.setLocalListener(null);
+        if (displayed != null && displayed.tab != null) displayed.tab.setLocalListener(null);
         display = next;
         displayed = p;
         if (p == null) return;
@@ -1149,9 +1252,16 @@ public final class BrowserSessionManager {
                 ticket.check();
                 tab.drain(ticket);
             }
-            if (!LOCAL.equals(session)) offscreen(ticket, null);
+            if (!LOCAL.equals(session)) {
+                offscreen(ticket, null);
+                Page next;
+                synchronized (this) {
+                    next = label.isEmpty() ? (viewed == null ? firstPage() : viewed) : page(label);
+                }
+                if (next != null) ensureAwake(next, null, ticket);
+            }
         } finally {
-            ops.unlock();
+            unlockOps();
         }
         return prepared;
     }
@@ -1231,13 +1341,14 @@ public final class BrowserSessionManager {
                 prepare = token();
                 lastInput = 0;
                 viewed = next;
+                if (next != null) used(next);
                 frame = null;
                 notifyAll();
             }
             show(before, next);
             return ownerStatus();
         } finally {
-            ops.unlock();
+            unlockOps();
         }
     }
 
@@ -1283,6 +1394,8 @@ public final class BrowserSessionManager {
                 current.check();
                 ticket.guard = current;
             }
+            ensureAwake(page, null, ticket);
+            ticket.stillBound();
             page.tab.input(input, ticket);
             return null;
         });
@@ -1296,8 +1409,15 @@ public final class BrowserSessionManager {
             synchronized (this) {
                 requireViewer(session);
                 next = page(label);
+            }
+            // A local selection is mounted by the activity, directly on its native surface.
+            if (!localOwner()) ensureAwake(next, null, ticket);
+            synchronized (this) {
+                ticket.check();
+                if (page(label) != next) throw pageChanged();
                 before = viewed;
                 viewed = next;
+                used(next);
                 frame = null;
             }
             show(before, next);
@@ -1335,6 +1455,7 @@ public final class BrowserSessionManager {
             Tab tab = null;
             try {
                 if (session.startsWith(LOCAL + ":")) engine.start(profile, this::refusal, ticket);
+                sleepExcessTabs(liveLimit - 1, ticket, null);
                 tab = surface == null ? engine.openTab(profile, mode, tabListener, ticket)
                         : engine.openSurface(surface, profile, mode, tabListener, ticket);
                 synchronized (this) {
@@ -1343,7 +1464,7 @@ public final class BrowserSessionManager {
                     opening--;
                     page = add(tab, OpenedBy.OWNER, null);
                     before = viewed;
-                    viewed = page;
+                    executing = viewed = page;
                     frame = null;
                 }
             } catch (BrowserException | RuntimeException e) {
@@ -1402,6 +1523,9 @@ public final class BrowserSessionManager {
             synchronized (this) {
                 requireViewer(session);
                 page = page(label);
+            }
+            ensureAwake(page, null, ticket);
+            synchronized (this) {
                 changed(page, true);
             }
             work.run(page, ticket);
@@ -1423,10 +1547,14 @@ public final class BrowserSessionManager {
                     next = page.opener == null ? null : pages.get(page.opener);
                     if (next == null) next = firstPage();
                     viewed = next;
+                    if (next != null) used(next);
                 }
             }
-            page.tab.close();
-            if (next != null) show(null, next);
+            if (page.tab != null) page.tab.close();
+            if (next != null) {
+                if (!localOwner()) ensureAwake(next, null, ticket);
+                show(null, next);
+            }
             return ownerStatus();
         });
     }
@@ -1447,15 +1575,23 @@ public final class BrowserSessionManager {
     public OwnerStatus ownerReturn(String session, String label, long number, long deadline) throws BrowserException {
         lockOps(Math.max(0, deadline - host.now()));
         try {
-            Page shown;
+            Page shown, page;
+            Ticket ticket;
             synchronized (this) {
                 requireTurn(session, number);
                 if (task == null || taskClient.isEmpty()) {
                     throw BrowserException.notSent("no_agent", "The client's task has ended; it cannot be returned.");
                 }
-                Page page = page(label);
-                for (Page each : pages.values()) if (each.tab.surface()) throw pageChanged();
+                page = page(label);
                 if (localOwner() && page != viewed) throw pageChanged();
+                ticket = new Ticket(epoch, deadline, () -> false);
+            }
+            ensureAwake(page, null, ticket);
+            synchronized (this) {
+                ticket.check();
+                requireTurn(session, number);
+                if (task == null || page(label) != page || localOwner() && page != viewed) throw pageChanged();
+                for (Page each : live) if (each.surface()) throw pageChanged();
                 store(new Saved(saved.generation(), saved.used(), false));
                 epoch++;
                 refs.clear();
@@ -1475,7 +1611,7 @@ public final class BrowserSessionManager {
             show(shown, null);
             return ownerStatus();
         } finally {
-            ops.unlock();
+            unlockOps();
         }
     }
 
@@ -1601,7 +1737,7 @@ public final class BrowserSessionManager {
             ticket.check();
             return finished(ticket, work);
         } finally {
-            ops.unlock();
+            unlockOps();
         }
     }
 
@@ -1616,7 +1752,7 @@ public final class BrowserSessionManager {
             ticket.check();
             return finished(ticket, work);
         } finally {
-            ops.unlock();
+            unlockOps();
         }
     }
 
@@ -1633,26 +1769,30 @@ public final class BrowserSessionManager {
     }
 
     private <T> T onPage(Call call, String label, PageWork<T> work) throws BrowserException {
-        return agent(call, ticket -> {
-            Page page;
-            synchronized (this) {
-                page = page(label);
-                if (page.crashed) throw crashed();
-                page.agentUsed = true;
-                watched = page;
-            }
-            return work.run(page, ticket);
-        });
+        return usePage(call, label, false, work);
     }
 
     /** Anything that changes a page: not before the agent has seen what the owner left. */
     private <T> T act(Call call, String label, PageWork<T> work) throws BrowserException {
+        return usePage(call, label, true, work);
+    }
+
+    private <T> T usePage(Call call, String label, boolean input, PageWork<T> work) throws BrowserException {
         return agent(call, ticket -> {
             Page page;
             synchronized (this) {
                 page = page(label);
-                if (page.unseen && !page.crashed) throw snapshotRequired();
-                page.agentUsed = true;
+                if (!input && page.crashed) throw crashed();
+                if (input && page.unseen && !page.crashed) throw snapshotRequired();
+                if (!page.agentUsed) {
+                    page.agentUsed = true;
+                    ownerList = null;
+                }
+            }
+            ensureAwake(page, null, ticket);
+            synchronized (this) {
+                ticket.check();
+                if (pages.get(label) != page) throw pageChanged();
                 watched = page;
             }
             return work.run(page, ticket);
@@ -1755,6 +1895,11 @@ public final class BrowserSessionManager {
         return BrowserUrls.refusal(url, document, host::isOwnHost);
     }
 
+    private void unlockOps() {
+        synchronized (this) { executing = null; }
+        ops.unlock();
+    }
+
     private void lockOps(long waitMs) throws BrowserException {
         try {
             if (waitMs <= 0 ? ops.tryLock() : ops.tryLock(waitMs, TimeUnit.MILLISECONDS)) return;
@@ -1782,23 +1927,187 @@ public final class BrowserSessionManager {
         changed(page, true);
     }
 
-    private synchronized boolean addPopup(Tab opener, Tab popup) {
-        Page from = pageOf(opener);
-        if (from == null || popup.surface() && (!localOwner() || opener.parked() || host.paused() || host.disabled())) return false;
-        if (pages.size() + opening >= MAX_TABS) {
-            if (opener.surface()) opener.tabLimit();
-            blockedPopups++;
-            totalBlockedPopups++;
-            notifyAll();
-            return false;
+    // ---- Renderer lifetime ---------------------------------------------------------------
+
+    private void used(Page page) {
+        recent.remove(page.lastUsed);
+        recent.put(page.lastUsed = ++sequence, page);
+    }
+
+    private void dropHistory(Page page) {
+        if (histories.remove(page)) historyBytes -= page.navState.length;
+        page.navState = null;
+    }
+
+    private boolean eligible(Page page, Page keep) {
+        return page != keep && page != executing && page != localPage() && page != displayed;
+    }
+
+    /** Capture on the engine thread without holding the monitor. A popup can
+     * arrive during a call, so recheck both the victim and document before detaching. */
+    private void sleepExcessTabs(int target, Ticket ticket, Page keep) throws BrowserException {
+        while (true) {
+            Page victim = null;
+            Tab old;
+            long document;
+            synchronized (this) {
+                ticket.check();
+                if (live.size() <= target) return;
+                for (Page candidate : live) {
+                    if (eligible(candidate, keep) && (victim == null || candidate.lastUsed < victim.lastUsed)) {
+                        victim = candidate;
+                    }
+                }
+                if (victim == null) throw busy("All browser tabs are in use.");
+                old = victim.tab;
+                document = victim.document;
+            }
+            old.flush(ticket);
+            byte[] history = old.parked() ? null : old.serializeNavigationState(ticket);
+            synchronized (this) {
+                ticket.check();
+                if (live.size() <= target) return;
+                if (pageOf(old) != victim || victim.document != document || !eligible(victim, keep)) continue;
+                String url = victim.restoreUrl();
+                // Never truncate a URL into a different destination. Chromium
+                // can follow redirects beyond the typed address limit.
+                victim.addressTooLong = url.length() > BrowserUrls.MAX_LENGTH;
+                victim.url = victim.addressTooLong ? "" : url;
+                victim.title = old.title();
+                victim.mode = old.mode();
+                if (!blank(victim.url) && history != null && history.length > 0
+                        && history.length <= Math.min(MAX_NAV_STATE, historyLimit)) {
+                    while (historyBytes + history.length > historyLimit) dropHistory(histories.iterator().next());
+                    victim.navState = history;
+                    histories.add(victim);
+                    historyBytes += history.length;
+                }
+                live.remove(victim);
+                victim.tab = null;
+                victim.pendingUrl = null;
+                ownerList = null;
+                changed(victim, true);
+            }
+            old.close();
         }
-        Page child = add(popup, OpenedBy.SITE, from.label);
-        child.agentUsed = from.agentUsed;
-        child.ownerTab = localOwner() && popup.surface();
-        if (popup.surface() && viewed == from) viewed = child;
-        newPages.add(child.label);
+    }
+
+    /** Called off the UI thread. A call or handoff in progress takes priority. */
+    public void trimMemory() {
+        if (ops.isHeldByCurrentThread() || !ops.tryLock()) return;
+        try {
+            Ticket ticket;
+            synchronized (this) { ticket = new Ticket(epoch, host.now() + 3000, () -> false); }
+            sleepExcessTabs(1, ticket, null);
+        } catch (BrowserException ignored) {
+            // The task or document changed, or a second visible tab is still pinned.
+        } finally {
+            unlockOps();
+        }
+    }
+
+    private void ensureAwake(Page page, SurfaceHost surface, Ticket ticket) throws BrowserException {
+        String url, profile;
+        Mode mode;
+        byte[] history;
+        synchronized (this) {
+            ticket.check();
+            if (page(page.label) != page) throw pageChanged();
+            executing = page;
+            if (page.tab != null) {
+                used(page);
+                return;
+            }
+            if (page.addressTooLong) throw BrowserUrls.refused("invalid_url");
+            url = page.url;
+            mode = page.mode;
+            profile = saved.profile();
+            history = page.navState;
+            opening++;
+        }
+        Tab next = null;
+        boolean installed = false;
+        try {
+            String code = blank(url) ? null : refusal(url, true);
+            if (code != null) throw BrowserUrls.refused(code);
+            sleepExcessTabs(liveLimit - 1, ticket, page);
+            next = surface == null ? engine.openTab(profile, mode, tabListener, ticket)
+                    : engine.openSurface(surface, profile, mode, tabListener, ticket);
+            if (!blank(url)) {
+                code = refusal(url, true);
+                if (code != null) throw BrowserUrls.refused(code);
+                if (history == null || !next.restoreNavigationState(history, url, ticket)) {
+                    ticket.check();
+                    if (surface == null) loadOffscreen(next, url, ticket, false);
+                    else next.load(url, ticket);
+                }
+            }
+            synchronized (this) {
+                ticket.check();
+                if (page(page.label) != page || surface != null && (!surface.active() || viewed != page)) {
+                    throw pageChanged();
+                }
+                page.tab = next;
+                page.pendingUrl = !blank(url) && blank(next.url()) ? url : null;
+                page.url = page.title = "";
+                dropHistory(page);
+                live.add(page);
+                used(page);
+                changed(page, true);
+                installed = true;
+            }
+        } finally {
+            synchronized (this) { opening--; }
+            if (!installed && next != null) next.close();
+        }
+    }
+
+    private boolean blockPopup(Tab opener) {
+        if (opener.surface() && host.now() >= nextPopupHint) {
+            nextPopupHint = host.now() + POPUP_WINDOW_MS;
+            opener.tabLimit();
+        }
+        blockedPopups++;
+        totalBlockedPopups++;
         notifyAll();
-        return true;
+        return false;
+    }
+
+    private boolean addPopup(Tab opener, Tab popup) {
+        Page from;
+        Ticket ticket;
+        synchronized (this) {
+            from = pageOf(opener);
+            if (from == null || host.paused() || host.disabled()
+                    || popup.surface() && (!localOwner() || opener.parked())) return false;
+            long now = host.now();
+            while (!popups.isEmpty() && now - popups.peekFirst() >= POPUP_WINDOW_MS) popups.removeFirst();
+            if (pages.size() + opening >= MAX_TABS || popups.size() >= MAX_POPUPS_PER_BURST
+                    || opening > 0 && live.size() + opening >= liveLimit) return blockPopup(opener);
+            popups.addLast(now);
+            ticket = new Ticket(epoch, now + 1000, () -> false);
+            opening++;
+        }
+        try {
+            // The callback already runs on the engine thread. Never wait for ops here.
+            sleepExcessTabs(liveLimit - 1, ticket, from);
+            synchronized (this) {
+                ticket.check();
+                if (pageOf(opener) != from || live.size() + opening > liveLimit) return blockPopup(opener);
+                Page child = add(popup, OpenedBy.SITE, from.label);
+                child.agentUsed = from.agentUsed;
+                child.ownerTab = localOwner() && popup.surface();
+                if (popup.surface() && viewed == from) viewed = child;
+                if (newPages.size() == SUMMARY_TABS) newPages.remove(0);
+                newPages.add(child.label);
+                notifyAll();
+                return true;
+            }
+        } catch (BrowserException interrupted) {
+            synchronized (this) { return ticket.began == epoch && blockPopup(opener); }
+        } finally {
+            synchronized (this) { opening--; }
+        }
     }
 
     // ---- With the monitor held ---------------------------------------------------------------
@@ -1806,6 +2115,9 @@ public final class BrowserSessionManager {
     private Page add(Tab tab, OpenedBy openedBy, String opener) {
         Page page = new Page("p" + ++lastLabel, openedBy, opener, tab, ++lastDocument);
         pages.put(page.label, page);
+        live.add(page);
+        used(page);
+        ownerList = null;
         return page;
     }
 
@@ -1814,7 +2126,7 @@ public final class BrowserSessionManager {
     }
 
     private Page pageOf(Tab tab) {
-        for (Page page : pages.values()) {
+        for (Page page : live) {
             if (page.tab == tab) return page;
         }
         return null;
@@ -1839,8 +2151,8 @@ public final class BrowserSessionManager {
     }
 
     private List<Tab> allTabs() {
-        List<Tab> out = new ArrayList<>(pages.size());
-        for (Page page : pages.values()) out.add(page.tab);
+        List<Tab> out = new ArrayList<>(live.size());
+        for (Page page : live) out.add(page.tab);
         return out;
     }
 
@@ -1853,8 +2165,12 @@ public final class BrowserSessionManager {
     }
 
     private void forget(Page page) {
-        pages.remove(page.label);
-        if (watched == page) watched = null;
+        if (!pages.remove(page.label, page)) return;
+        live.remove(page);
+        recent.remove(page.lastUsed);
+        dropHistory(page);
+        ownerList = null;
+        if (watched == page) watched = recent.isEmpty() ? null : recent.lastEntry().getValue();
         newPages.remove(page.label);
         refs.values().removeIf(ref -> ref.page == page);
         if (page == viewed) {
@@ -1901,6 +2217,13 @@ public final class BrowserSessionManager {
         task = null;
         taskClient = "";
         pages.clear();
+        live.clear();
+        recent.clear();
+        histories.clear();
+        historyBytes = 0;
+        popups.clear();
+        nextPopupHint = 0;
+        ownerList = null;
         watched = null;
         refs.clear();
         newPages.clear();
@@ -1920,9 +2243,9 @@ public final class BrowserSessionManager {
         if (solo()) return;
         epoch++;
         state = State.DISCONNECTED;
-        for (Page page : pages.values()) if (page.tab.surface()) page.tab.close();
+        for (Page page : live) if (page.surface()) page.tab.close();
         leaveOwner();
-        if (viewed != null) viewed.tab.setFrameListener(null);
+        if (viewed != null && viewed.tab != null) viewed.tab.setFrameListener(null);
         notifyAll();
     }
 
@@ -1960,17 +2283,34 @@ public final class BrowserSessionManager {
         if (!a.available()) throw unavailable(a.reason());
     }
 
+    private void resumeOpener(Page page, String session, long at) {
+        try {
+            owner(session, host.now() + 30000, ticket -> {
+                synchronized (this) {
+                    if (epoch != at || page != viewed) return null;
+                }
+                ensureAwake(page, null, ticket);
+                show(null, page);
+                return null;
+            });
+        } catch (BrowserException ignored) {
+            // An explicit selection can retry. Never give up the owner hold.
+        }
+    }
+
     /** Moves the owner's picture from one tab to another. Not with the monitor held: the engine may answer at once. */
     private void show(Page before, Page next) {
-        if (before != null && before != next) before.tab.setFrameListener(null);
-        if (next == null) return;
+        Tab old, current;
         synchronized (this) {
-            if (localOwner()) return; // No JPEG stream for an on-device turn.
+            old = before == null || before == next ? null : before.tab;
+            current = next == null || localOwner() ? null : next.tab;
         }
-        next.tab.setFrameListener(new ManagedBrowserEngine.FrameListener() {
+        if (old != null) old.setFrameListener(null);
+        if (current == null) return;
+        current.setFrameListener(new ManagedBrowserEngine.FrameListener() {
             @Override
             public Object onCapture() {
-                return capture(next);
+                return capture(next, current);
             }
 
             @Override
@@ -1980,8 +2320,8 @@ public final class BrowserSessionManager {
         });
     }
 
-    private synchronized Capture capture(Page page) {
-        if (state != State.OWNER || page != viewed) return null;
+    private synchronized Capture capture(Page page, Tab source) {
+        if (state != State.OWNER || page != viewed || page.tab != source) return null;
         return new Capture(page, page.document, turn, BrowserUrls.origin(page.tab.url()));
     }
 
@@ -1996,7 +2336,7 @@ public final class BrowserSessionManager {
     }
 
     private static void close(List<Page> closed) {
-        for (Page page : closed) page.tab.close();
+        for (Page page : closed) if (page.tab != null) page.tab.close();
     }
 
     /** Not with the monitor held, like every other call to the engine. */

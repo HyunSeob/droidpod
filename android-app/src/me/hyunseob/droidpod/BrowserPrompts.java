@@ -285,7 +285,7 @@ public final class BrowserPrompts {
         }));
     }
 
-    public void tabLimit() { activity.hint(R.string.browser_limit); }
+    public void tabLimit() { activity.hint(R.string.browser_popups_blocked); }
     private static boolean memoryUrl(String url) {
         return url != null && (url.startsWith("blob:") || url.startsWith("data:"));
     }

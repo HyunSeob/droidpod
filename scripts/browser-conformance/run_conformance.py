@@ -233,10 +233,41 @@ class Phone:
             time.sleep(1.75)
             self.web(control)
             if not result.result():
-                require(control == "isp", "Missing download feedback for " + control)
+                require(control == "isp", "Missing feedback for " + control)
                 # A device with a registered handler must offer confirmation instead.
                 self.native("browser_open_external")
                 self.back()
+
+    def tab_control(self, labels):
+        self.tap(self.toolbar("tabs"))
+        nodes = self.xml()
+        node = next(n for n in nodes if n.get("text") in labels)
+        self.tap(tuple(map(int, re.findall(r"\d+", node["bounds"]))))
+
+    def tab_sleep(self):
+        # A second document distinguishes a restored navigation stack from a
+        # URL-only reload. Four new blank tabs must evict this first renderer.
+        before = self.event(self.web("next"), route="next", type="tick")
+        for _ in range(4):
+            self.tab_control({"+ " + label for label in LABELS["browser_new"]})
+            time.sleep(.35)
+            self.back()  # hide the keyboard
+        self.tab_control({"DroidPod fixture"})
+        after = self.event(time.monotonic(), route="next", type="tick")
+        require(after["iid"] != before["iid"], "Expected a new renderer after discard")
+        self.back()
+        self.event(time.monotonic(), route="", type="tick")
+        # Close only the four blanks created above. The first row is the fixture.
+        for _ in range(4):
+            self.tap(self.toolbar("tabs"))
+            nodes = self.xml()
+            blank = next(n for n in nodes if n.get("text") in LABELS["browser_new"])
+            _, top, _, bottom = map(int, re.findall(r"\d+", blank["bounds"]))
+            buttons = [tuple(map(int, re.findall(r"\d+", n["bounds"]))) for n in nodes
+                       if n.get("content-desc") in LABELS["browser_close_tab"]]
+            self.tap(next(rect for rect in buttons if rect[1] <= (top + bottom) / 2 <= rect[3]))
+            time.sleep(.35)
+        self.passed("Five tabs, discard, restore and Back to previous document")
 
     def complete_load(self):
         start = self.web("slow")
@@ -283,7 +314,8 @@ class Phone:
         initial = self.xml()
         require(not any(n.get("text") in LABELS["browser_recover"] for n in initial),
                 "A previous owner hold is active. The runner never ends a hold.")
-        require(any(n.get("text") == "0" or re.search(r"\b0\s*/\s*3\b", n.get("content-desc", ""))
+        empty = {label.replace("%1$d", "0") for label in LABELS["browser_tabs"]}
+        require(any(n.get("text") == "0" or n.get("content-desc") in empty
                     for n in initial), "Start with zero tabs on a dedicated test device")
         require(any(n.get("class", "").endswith("EditText") and n.get("focused") == "true"
                     and n.get("enabled") == "true"
@@ -351,6 +383,14 @@ class Phone:
         self.back()
         self.event(time.monotonic(), route="", iid=original["iid"])
         self.passed("Popup Back selects opener")
+        self.tab_sleep()
+        start = time.monotonic()
+        self.feedback("burst", "browser_popups_blocked")
+        self.event(time.monotonic(), route="", type="tick")
+        accepted = sum(e.get("type") == "request" and e.get("route") == "burst"
+                       for e in self.site.since(start))
+        require(1 <= accepted <= 3, "Popup flood reached too many pages or none")
+        self.passed("Popup burst blocked, opener still usable")
         self.web("tel")
         self.native("browser_open_external")
         self.back()
@@ -378,7 +418,7 @@ class Phone:
         require(self.bounds("ProgressBar"), "No progress on repeated navigation")
         stop = self.native("browser_stop_loading")
         self.tap(self.toolbar("tabs"))
-        wait(lambda: self.bounds("ScrollView"), "Tab sheet blocked during load", 2)
+        wait(lambda: self.bounds("ListView"), "Tab sheet blocked during load", 2)
         self.back()
         self.tap(self.toolbar("menu"))
         wait(lambda: self.bounds("ScrollView"), "Overflow blocked during load", 2)
@@ -411,7 +451,7 @@ def main():
             if args.cleanup:
                 phone.cleanup()
         except (AssertionError, KeyError, IndexError, StopIteration, ET.ParseError, subprocess.SubprocessError) as exc:
-            print(f"FAIL after {phone.count}/20: {exc or type(exc).__name__}", file=sys.stderr)
+            print(f"FAIL after {phone.count}/22: {exc or type(exc).__name__}", file=sys.stderr)
             return 1
         finally:
             site.shutdown()

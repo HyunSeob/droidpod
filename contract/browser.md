@@ -45,6 +45,12 @@ also answers with the task as it is by now:
          "newPages": ["p2"], "blockedPopups": 1, "returnedPage": "p1"}
 ```
 
+For more than 50 tabs, `task.tab_count` gives the total and `task.tabs` lists
+the active page first and then the most recently used pages, up to 50 in all.
+The separate `browser_tabs` inventory includes every label. Owner views include
+all tabs. For large lists the remote owner sees up to 32 code points per title.
+`newPages` keeps the latest 50 popup labels.
+
 `newPages` and `blockedPopups` are told once and left out when there is nothing
 to tell. `returnedPage` stays until the client has taken a snapshot of that
 page. An input that was sent and interrupted right after has no `task`.
@@ -123,8 +129,19 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   and sensitive editors (`sensitive_field`). Off permits both for paste.
   DroidPod secrets and Tailscale keys stay blocked. The site receives the text.
   Neither the text nor its length crosses the sealed link or enters logs.
-- At most three tabs, windows opened by sites included. Labels are not reused
-  within a task.
+- A task holds up to 10,000 tabs including site windows. Labels are never
+  reused within a task. Sites may open three popups per rolling five seconds
+  across the task. User and agent opens do not consume this allowance.
+- At most four renderers stay live. Before opening or waking a tab, the
+  manager flushes cookies and discards the least recently used inactive
+  renderer if needed. The viewed and executing pages stay live. Android
+  memory pressure can trim the pool to one. A discard invalidates refs and
+  frames. The label, opener, ownership, agent-use warning and mode survive.
+- Navigation state stays in memory only, up to 64 KiB per tab and 8 MiB in
+  total. Older state falls back to the last URL. A wake checks that address
+  against the current URL policy and uses the same profile. A missing or
+  rejected history reloads the checked URL. Closing or listing a sleeping
+  tab never wakes it. Session history, form edits and page scripts can be lost.
 - An agent cannot close a tab the owner opened, and leaves it open on release.
 
 Arguments are taken literally: an unknown name or a wrong type is
@@ -259,7 +276,7 @@ locked session with no tabs can be ended explicitly from the start screen.
 The watch canvas supports inspection gestures only. **Take control** on an
 agent task persists the hold before showing a local surface. A remote viewer
 keeps off-screen rendering and the phone viewer stays read-only. All renderers
-share a Chromium profile, three tab slots and URL checks. Only the active,
+share a Chromium profile, a renderer pool and URL checks. Only the active,
 unlocked local surface offers page dialogs, file selection, context menus,
 fullscreen or confirmed external app links. A missing app can fall back to
 a checked web URL. A dialog shows the calling frame’s verified origin or a
@@ -270,7 +287,7 @@ Completed HTTP and HTTPS downloads appear in Android Downloads. Downloads
 from `blob:` and `data:` URLs are unsupported.
 
 Native navigation returns once dispatched. Off-screen calls still wait for
-navigation. Home, switching apps and root Back leave live renderers intact.
+navigation. Home, switching apps and root Back keep the current tab.
 Back exits transient UI first, then follows history or closes a popup and
 selects its opener. **Close all tabs** requires confirmation. Agent release
 keeps owner-opened tabs and local popups. Process death can lose live tabs.

@@ -440,7 +440,7 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 		return nil, "unknown"
 	}
 	frame := result.takeFrame
-	if op != "input" && (frame.Tabs == nil || len(*frame.Tabs) > 3) {
+	if op != "input" && (frame.Tabs == nil || len(*frame.Tabs) > maxBrowserTabs) {
 		return nil, "bridge_bad_response"
 	}
 	if op == "end" && result.State != "idle" {

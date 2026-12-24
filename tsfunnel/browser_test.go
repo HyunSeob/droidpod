@@ -8,12 +8,45 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+func TestBrowserLargeInventoryAndSummary(t *testing.T) {
+	rows := make([]any, maxBrowserTabs)
+	for i := range rows {
+		rows[i] = map[string]any{"label": "p" + strconv.Itoa(i+1), "openedBy": "agent", "title": "private"}
+	}
+	task := map[string]any{"task_id": "task1234567890", "state": "ready", "tabs": rows[:maxSummaryTabs], "tab_count": float64(len(rows))}
+	var run browserRun
+	if !run.observe(task) || !run.updateTabs(rows, true) {
+		t.Fatal("large inventory rejected")
+	}
+	if _, ok := run.tab("p9876"); !ok || rows[9875].(map[string]any)["title"] != nil {
+		t.Fatal("all labels, no owner titles")
+	}
+	out := run.summary()
+	tabs := out["tabs"].([]browserTab)
+	if len(tabs) != maxSummaryTabs || out["tab_count"] != maxBrowserTabs || tabs[0].Label != "p1" || tabs[0].Title != "" {
+		t.Fatal("explicit inventory leaked into summary")
+	}
+	if run.updateTabs(append(rows, rows[0]), true) {
+		t.Fatal("over limit inventory accepted")
+	}
+	task["tab_count"] = float64(maxBrowserTabs + 1)
+	if run.observe(task) {
+		t.Fatal("over limit count accepted")
+	}
+	task["tab_count"] = 500.0
+	task["tabs"] = rows[:maxSummaryTabs+1]
+	if run.observe(task) {
+		t.Fatal("unbounded summary accepted")
+	}
+}
 
 const testOrigin = "https://shop.example.org"
 

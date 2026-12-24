@@ -577,7 +577,7 @@
     <string name="browser_new">새 탭</string>
     <string name="browser_end_short">종료</string>
     <string name="browser_menu">더보기</string>
-    <string name="browser_tabs">열린 탭 (%1$d / %2$d)</string>
+    <string name="browser_tabs">열린 탭 (%1$d)</string>
     <string name="browser_clean">에이전트 미사용</string>
     <string name="browser_used">에이전트 사용</string>
     <string name="browser_desktop_view">데스크톱 사이트</string>
@@ -604,7 +604,8 @@
     <string name="browser_downloading">다운로드 중…</string>
     <string name="browser_saved">다운로드 폴더에 저장했습니다</string>
     <string name="browser_download_failed">다운로드하지 못했습니다</string>
-    <string name="browser_limit">탭이 3개 열려 있습니다. 하나를 닫고 새 탭을 여세요.</string>
+    <string name="browser_limit">탭 수가 한도에 도달했습니다. 하나를 닫고 새 탭을 여세요.</string>
+    <string name="browser_popups_blocked">팝업이 너무 많습니다. 잠시 후 다시 시도하세요.</string>
     <string name="browser_embedded">이 페이지에 삽입된 콘텐츠</string>
     <string name="browser_stop_dialogs">이 페이지의 대화상자 차단</string>
     <string name="browser_memory_download">아직 blob 및 data URL 다운로드를 지원하지 않습니다.</string>

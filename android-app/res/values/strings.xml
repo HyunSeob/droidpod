@@ -601,7 +601,7 @@
     <string name="browser_new">New tab</string>
     <string name="browser_end_short">End</string>
     <string name="browser_menu">More options</string>
-    <string name="browser_tabs">Tabs (%1$d / %2$d)</string>
+    <string name="browser_tabs">Tabs (%1$d)</string>
     <string name="browser_clean">New · no agent access yet</string>
     <string name="browser_used">Used by agent</string>
     <string name="browser_desktop_view">Desktop site</string>
@@ -628,7 +628,8 @@
     <string name="browser_downloading">Downloading…</string>
     <string name="browser_saved">Saved to Downloads</string>
     <string name="browser_download_failed">Download failed</string>
-    <string name="browser_limit">Three tabs are open. Close one to open another.</string>
+    <string name="browser_limit">Tab limit reached. Close one to open another.</string>
+    <string name="browser_popups_blocked">Too many pop-ups. Try again in a few seconds.</string>
     <string name="browser_embedded">Embedded content on this page</string>
     <string name="browser_stop_dialogs">Stop dialogs from this page</string>
     <string name="browser_memory_download">Blob and data URL downloads are not supported yet.</string>

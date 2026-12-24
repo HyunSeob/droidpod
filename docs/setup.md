@@ -163,9 +163,16 @@ in page fields. Use the tab count to switch or close tabs and
 site or left scripts running. Use **New tab** and open the site yourself for
 passwords or codes. All tabs share signed-in sites.
 
+You can open up to 10,000 tabs. Above 99, the badge shows **99+**.
+Tap it to see the exact count. Up to four pages run at once. Older tabs
+sleep automatically and reopen when selected. Under memory pressure Android
+can leave just the current tab running. Save drafts before switching tabs.
+A page may reload without its history or unsent edits. Sites can open
+three popups in five seconds. You can still use **New tab**.
+
 Back dismisses open controls, leaves fullscreen, follows page history and
 returns from popups. At the root it backgrounds the browser. Home and app
-switching preserve live pages while the process runs. Leaving the viewer
+switching preserve the current page while the process runs. Leaving the viewer
 or locking the phone during a takeover keeps your turn. Only **Return to agent**
 gives the agent its task back. Switching between agent and local control
 reloads the page and can lose unsent text. **End task** closes all tabs and

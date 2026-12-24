@@ -22,6 +22,16 @@ public final class DroidPodApplication extends Application {
         if (Build.VERSION.SDK_INT >= ManagedBrowserEngine.MIN_ANDROID_API) CefriumBrowserEngine.prepare(this);
     }
 
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (getProcessName().indexOf(':') < 0 && (level >= TRIM_MEMORY_BACKGROUND
+                || level >= TRIM_MEMORY_RUNNING_LOW && level <= TRIM_MEMORY_RUNNING_CRITICAL)) {
+            BrowserRpc.trimMemory();
+        }
+    }
+
     static void initializeGuard(SharedPreferences prefs) {
         String marker = "guard_owner_rules_v1";
         if (prefs.getBoolean(marker, false)) return;

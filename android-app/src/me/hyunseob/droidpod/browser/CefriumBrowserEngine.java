@@ -275,6 +275,12 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
     /** Runs work on the engine's thread, unless the operation has ended before its turn. */
     private <T> T onMain(Op op, Work<T> work) throws BrowserException {
+        // Window creation must be accepted synchronously on this thread. Making
+        // room for a popup cannot post a cookie flush back to the same queue.
+        if (Looper.myLooper() == main.getLooper()) {
+            op.check();
+            return work.run();
+        }
         CompletableFuture<T> done = new CompletableFuture<>();
         AtomicBoolean given = new AtomicBoolean();
         main.post(() -> {
@@ -677,6 +683,59 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 browser.flushCookies();
                 return null;
             });
+        }
+
+        @Override public byte[] serializeNavigationState(Op op) throws BrowserException {
+            return use(op, () -> {
+                if (initializing || loading || crashed) return null;
+                try {
+                    // Only pair a blob with the address checked again at wake.
+                    for (var entry : browser.getNavigationEntries()) {
+                        if (entry.current && url.equals(entry.url)) return browser.serializeNavigationState();
+                    }
+                } catch (RuntimeException ignored) {
+                    // A page without serializable history can still reopen by URL.
+                }
+                return null;
+            });
+        }
+
+        @Override public boolean restoreNavigationState(byte[] state, String target, Op op) throws BrowserException {
+            boolean accepted = use(op, () -> {
+                String reason = policy.refusal(target, true);
+                if (reason != null) throw BrowserUrls.refused(reason);
+                try {
+                    browser.restoreNavigationState(state);
+                    List<CefriumBrowser.NavigationEntry> entries = browser.getNavigationEntries();
+                    for (var entry : entries) {
+                        if (!entry.current || !target.equals(entry.url)) continue;
+                        if ("about:blank".equals(entries.get(0).url)) history.installed();
+                        if (surface) {
+                            progress = 1;
+                            long attempt = navigation;
+                            main.postDelayed(() -> {
+                                // A disconnected surface can accept the history without
+                                // starting its first load. Stop or newer navigation wins.
+                                if (!closed && shown && navigation == attempt && loaded == 0 && !loading) {
+                                    navigateSurface(target);
+                                }
+                            }, NO_EFFECT_MS);
+                        }
+                        return true;
+                    }
+                } catch (RuntimeException ignored) {
+                    // Native restoration is best effort. Never log a URL or the blob.
+                }
+                return false;
+            });
+            if (!accepted || surface) return accepted;
+            // A surface loads the restored entry when WebContents connects.
+            // OSR needs an explicit load. Wait for Chromium before allowing input.
+            navigate(op, () -> {
+                synchronized (load) { requested = target; }
+                browser.reload();
+            }, true);
+            return loaded != 0 && !url.isEmpty() && !url.startsWith("about:");
         }
 
         @Override public Object present(SurfaceHost host) {

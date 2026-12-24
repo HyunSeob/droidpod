@@ -11,6 +11,13 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
     public final List<String> profiles = new ArrayList<>();
     public final List<String> deleted = new ArrayList<>();
     public int starts;
+    public int historySize = 128;
+    public boolean rejectRestore;
+    public int peakLive;
+
+    public int liveCount() {
+        return (int) tabs.stream().filter(tab -> !tab.closed).count();
+    }
     public java.util.function.Function<SurfaceHost, Object> container = host -> null;
     public UrlPolicy policy;
     /** Thrown once by the next load. */
@@ -40,6 +47,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         duringOpen = null;
         if (hook != null) hook.run();
         tabs.add(tab);
+        peakLive = Math.max(peakLive, liveCount());
         profiles.add(profile);
         return tab;
     }
@@ -78,6 +86,29 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         @Override public boolean canGoBack() { return back; }
         @Override public boolean canGoForward() { return forward; }
         @Override public void flush(Op op) throws BrowserException { op.check(); flushes++; }
+        public int serialized, restored;
+        public String previous = "";
+
+        @Override public byte[] serializeNavigationState(Op op) throws BrowserException {
+            op.check();
+            serialized++;
+            if (flushes == 0) throw new AssertionError("cookies not flushed");
+            byte[] data = (url + "\n" + previous).getBytes(StandardCharsets.UTF_8);
+            return java.util.Arrays.copyOf(data, Math.max(historySize, data.length));
+        }
+
+        @Override public boolean restoreNavigationState(byte[] state, String target, Op op) throws BrowserException {
+            op.check();
+            restored++;
+            if (rejectRestore) return false;
+            String[] entries = new String(state, StandardCharsets.UTF_8).trim().split("\n", 2);
+            if (!target.equals(entries[0])) throw new AssertionError("history for another page");
+            url = entries[0];
+            previous = entries.length > 1 ? entries[1] : "";
+            listener.onDocument(this, true);
+            return true;
+        }
+
         @Override public Object present(SurfaceHost host) {
             if (this.host != host || view == null) view = container.apply(host);
             this.host = host;
@@ -195,6 +226,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
             failLoad = null;
             if (fail != null) throw fail;
             op.check();
+            previous = url;
             url = target;
             done.add("load");
             listener.onDocument(this, true);
@@ -204,6 +236,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public void back(Op op) throws BrowserException {
             enter(op);
             done.add("back");
+            if (!previous.isEmpty()) url = previous;
             if (noHistory) throw BrowserException.notSent("no_history", "Nothing to go back to.");
             listener.onDocument(this, true);
         }

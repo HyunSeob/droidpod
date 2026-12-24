@@ -117,6 +117,22 @@ public class BrowserRpcTest {
     }
 
     @Test
+    public void largeTasksBoundReceiptsAndKeepAnExplicitInventory() throws Exception {
+        open();
+        for (int i = 1; i < 500; i++) {
+            ok(agent("browser_open", "{'task_id':'$T','url':'https://example.org/'}"));
+        }
+        ok(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"));
+        JSONObject status = ok(agent("browser_status", "{}")).getJSONObject("task");
+        assertEquals(500, status.getInt("tab_count"));
+        assertEquals(50, status.getJSONArray("tabs").length());
+        assertEquals("p1", status.getJSONArray("tabs").getJSONObject(0).getString("label"));
+        assertFalse(status.toString().contains("url-secret"));
+        assertEquals(500, ok(agent("browser_tabs", "{'task_id':'$T'}")).getJSONArray("tabs").length());
+        assertEquals(4, engine.peakLive);
+    }
+
+    @Test
     public void mobileDefaultAndExplicitDesktop() throws Exception {
         assertEquals("mobile", open().mode.id);
         ok(agent("browser_open", "{'task_id':'$T','url':'https://example.org/','mode':'desktop'}"));

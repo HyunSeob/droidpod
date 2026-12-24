@@ -81,8 +81,27 @@ func (r *browserRun) observe(raw any) bool {
 	if !ok || !browserID.MatchString(id) || r.id != "" && r.id != id || task["state"] != "ready" {
 		return false
 	}
+	rows, ok := task["tabs"].([]any)
+	if !ok || len(rows) > maxSummaryTabs {
+		return false
+	}
+	count := 0
+	if rawCount, exists := task["tab_count"]; exists {
+		n, valid := wholeNumber(rawCount)
+		if !valid || n <= maxSummaryTabs || n > maxBrowserTabs || len(rows) != maxSummaryTabs {
+			return false
+		}
+		count = int(n)
+	}
 	if !r.updateTabs(task["tabs"], true) {
 		return false
+	}
+	r.tabCount, r.recent = count, nil
+	if count != 0 {
+		r.recent = slices.Clone(r.tabs)
+		if !r.fresh {
+			r.page = r.tabs[0].Label
+		}
 	}
 	r.id, r.started = id, true
 	if page := optString(task, "returnedPage"); page != "" {
@@ -101,6 +120,9 @@ func (r *browserRun) observe(raw any) bool {
 				return false
 			}
 			if !slices.Contains(r.newPages, page) {
+				if len(r.newPages) == maxSummaryTabs {
+					r.newPages = r.newPages[1:]
+				}
 				r.newPages = append(r.newPages, page)
 			}
 		}

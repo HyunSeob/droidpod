@@ -583,7 +583,7 @@
     <string name="browser_new">Nueva pestaña</string>
     <string name="browser_end_short">Finalizar</string>
     <string name="browser_menu">Más opciones</string>
-    <string name="browser_tabs">Pestañas (%1$d / %2$d)</string>
+    <string name="browser_tabs">Pestañas (%1$d)</string>
     <string name="browser_clean">Sin uso del agente</string>
     <string name="browser_used">Usada por el agente</string>
     <string name="browser_desktop_view">Sitio para ordenador</string>
@@ -610,7 +610,8 @@
     <string name="browser_downloading">Descargando…</string>
     <string name="browser_saved">Guardado en Descargas</string>
     <string name="browser_download_failed">Error de descarga</string>
-    <string name="browser_limit">Ya hay tres pestañas abiertas. Cierra una para abrir otra.</string>
+    <string name="browser_limit">Has alcanzado el límite de pestañas. Cierra una para abrir otra.</string>
+    <string name="browser_popups_blocked">Demasiadas ventanas emergentes. Inténtalo de nuevo en unos segundos.</string>
     <string name="browser_embedded">Contenido insertado en esta página</string>
     <string name="browser_stop_dialogs">Bloquear los diálogos de esta página</string>
     <string name="browser_memory_download">Aún no se pueden descargar archivos desde URL de tipo blob o data.</string>

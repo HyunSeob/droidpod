@@ -40,10 +40,11 @@ services. Allow time for rebinding before running MCP tests.
 | 5–7 | Fixed bottom control, desktop corner touches, Home and root Back preserve the document and form |
 | 8–10 | Alert, confirm, prompt, cross-origin frame attribution and repeat suppression |
 | 11–13 | Picker cancellation, image and link actions, fullscreen and Back |
-| 14–17 | SPA history, popup opener, external confirmation, standard, empty, Kakao SDK and ISP intent fallbacks, direct ISP link |
-| 18–20 | Blob and data download feedback, CSV download, 16 s progress, Back, address changes, sheets, Stop and cancel Close all |
+| 14–17 | SPA history, popup opener, five-tab discard and Back after restore, popup burst feedback |
+| 18–19 | External confirmation, standard, empty, Kakao SDK and ISP intent fallbacks, direct ISP link |
+| 20–22 | Blob and data download feedback, CSV download, 16 s progress, Back, address changes, sheets, Stop and cancel Close all |
 
-Exit 0 means all 20 checks passed. The first failed assertion returns 1 with
+Exit 0 means all 22 checks passed. The first failed assertion returns 1 with
 the number completed. A pre-existing hold stops the run before any page
 input. The runner never unlocks, ends a hold, approves an external action,
 selects a file, force-stops or clears app data. By default it leaves the

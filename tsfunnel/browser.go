@@ -21,6 +21,11 @@ var cdpMethod = regexp.MustCompile(`^[A-Z][A-Za-z]{0,49}\.[a-z][A-Za-z]{0,79}$`)
 // Android measures the script, its argument and DevTools parameters too.
 const maxPageScriptBytes = 64 << 10
 
+// Match BrowserSessionManager. Only an explicit inventory or owner view
+// carries all labels. Repeated task receipts stay small.
+const maxBrowserTabs = 10_000
+const maxSummaryTabs = 50
+
 type browserTab struct {
 	Label    string `json:"label"`
 	OpenedBy string `json:"openedBy"`
@@ -42,6 +47,8 @@ type browserCoordinator struct {
 type browserTask struct {
 	client, id, page string
 	tabs             []browserTab
+	recent           []browserTab // bounded Android summary, even after browser.tabs()
+	tabCount         int          // nonzero when Android truncated the summary
 	pending          time.Time
 	fresh            bool
 	started          bool
@@ -115,11 +122,26 @@ func (t browserTask) summary() map[string]any {
 		state = "pending"
 	}
 	// Owner receipts include titles, even for a pending direct takeover.
-	tabs := slices.Clone(t.tabs)
+	rows := t.tabs
+	if t.tabCount > 0 {
+		rows = t.recent
+	}
+	count := max(t.tabCount, len(rows))
+	if len(rows) > maxSummaryTabs {
+		rows = rows[len(rows)-maxSummaryTabs:]
+	}
+	tabs := slices.Clone(rows)
+	if active, ok := t.tab(t.page); ok && count > len(tabs) && len(tabs) > 0 &&
+		!slices.ContainsFunc(tabs, func(tab browserTab) bool { return tab.Label == active.Label }) {
+		tabs[len(tabs)-1] = active
+	}
 	for i := range tabs {
 		tabs[i].Title = ""
 	}
 	m := map[string]any{"task_id": t.id, "state": state, "tabs": tabs}
+	if count > len(tabs) {
+		m["tab_count"] = count
+	}
 	if t.page != "" {
 		m["page"] = t.page
 	}
@@ -315,12 +337,11 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 	if r.fresh && o.control {
 		fail("snapshot_required", "Snapshot the returned page before input.")
 	}
-	if o.name == "open" && len(r.tabs) >= 3 {
-		fail("tab_limit", "At most three tabs per task.")
-	}
 	if label != "" {
 		tab, ok := r.tab(label)
-		if !ok {
+		// An older handle can fall out of the recent list. Android still
+		// checks the exact task, label and owner-only close restriction.
+		if !ok && r.tabCount == 0 {
 			fail("page_closed", "Resolve a surviving page using browser.tabs().")
 		}
 		if o.name == "close" && tab.OpenedBy == "owner" {
@@ -538,30 +559,44 @@ func (s *scriptRun) pageCode(name string, p map[string]any, v goja.Value) string
 
 func (r *browserRun) updateTabs(raw any, replace bool) bool {
 	rows, ok := raw.([]any)
-	if !ok || len(rows) > 3 {
+	if !ok || len(rows) > maxBrowserTabs {
 		return false
 	}
 	var tabs []browserTab
 	data, err := json.Marshal(raw)
-	if err != nil || json.Unmarshal(data, &tabs) != nil || tabs == nil || len(tabs) > 3 {
+	if err != nil || json.Unmarshal(data, &tabs) != nil || tabs == nil {
 		return false
 	}
-	next := slices.Clone(r.tabs)
-	if replace {
-		next = []browserTab{}
+	// Validate and merge in linear time even for the full inventory.
+	previous := make(map[string]string, len(r.tabs))
+	for _, t := range r.tabs {
+		previous[t.Label] = t.OpenedBy
+	}
+	next := make([]browserTab, 0, len(tabs))
+	seen := make(map[string]bool, len(tabs))
+	if !replace {
+		next = append(next, r.tabs...)
+		for _, t := range next {
+			seen[t.Label] = true
+		}
 	}
 	for _, t := range tabs {
 		if !pageLabel.MatchString(t.Label) || t.Opener != "" && !pageLabel.MatchString(t.Opener) || t.OpenedBy != "site" && t.OpenedBy != "agent" && t.OpenedBy != "owner" {
 			return false
 		}
-		if prev, ok := r.tab(t.Label); ok && prev.OpenedBy != t.OpenedBy {
+		if prev, ok := previous[t.Label]; ok && prev != t.OpenedBy {
 			return false
 		}
-		if !slices.ContainsFunc(next, func(other browserTab) bool { return other.Label == t.Label }) {
-			next = append(next, t)
+		if seen[t.Label] {
+			if replace {
+				return false
+			}
+			continue
 		}
+		seen[t.Label] = true
+		next = append(next, t)
 	}
-	if len(next) > 3 {
+	if len(next) > maxBrowserTabs {
 		return false
 	}
 	// Expose only documented tab fields to the VM.
@@ -598,13 +633,27 @@ func (a *App) browserTool(ctx context.Context, id any, name string, args map[str
 	defer r.finish()
 	page := optString(args, "page")
 	if name != "release" {
-		if _, ok := r.tab(page); !ok && !(r.fresh && page == r.page) {
+		if _, ok := r.tab(page); !ok && r.tabCount == 0 && !(r.fresh && page == r.page) {
 			return refused(id, "page_closed", "Choose a live page from browser.tabs().")
 		}
 	}
 	if name == "request_control" {
 		if pe := a.browserReady(ctx, c, r); pe != nil {
 			return errorResult(id, true, pe)
+		}
+		// The pending invitation must carry a confirmed label, including
+		// when it points outside the latest Android summary.
+		if _, ok := r.tab(page); !ok && r.tabCount > 0 {
+			all, err := a.browserCall(ctx, c, "browser_tabs", r.params(""))
+			if err != nil {
+				return errorResult(id, true, err)
+			}
+			if !r.valid() || !r.updateTabs(all["tabs"], true) {
+				return refused(id, "bridge_bad_response", "Invalid tab inventory.")
+			}
+			if _, ok := r.tab(page); !ok {
+				return refused(id, "page_closed", "Choose a live page from browser.tabs().")
+			}
 		}
 		return a.inviteBrowser(ctx, id, c, r, page)
 	}

@@ -578,7 +578,7 @@
     <string name="browser_new">新建标签页</string>
     <string name="browser_end_short">结束</string>
     <string name="browser_menu">更多选项</string>
-    <string name="browser_tabs">标签页 (%1$d / %2$d)</string>
+    <string name="browser_tabs">标签页 (%1$d)</string>
     <string name="browser_clean">智能体未使用</string>
     <string name="browser_used">智能体使用过</string>
     <string name="browser_desktop_view">桌面版网站</string>
@@ -605,7 +605,8 @@
     <string name="browser_downloading">正在下载…</string>
     <string name="browser_saved">已保存到下载目录</string>
     <string name="browser_download_failed">下载失败</string>
-    <string name="browser_limit">已打开三个标签页。请先关闭一个。</string>
+    <string name="browser_limit">已达到标签页上限。请先关闭一个再打开新标签页。</string>
+    <string name="browser_popups_blocked">弹出窗口过多。请稍后再试。</string>
     <string name="browser_embedded">此页面中的嵌入内容</string>
     <string name="browser_stop_dialogs">阻止此页面继续显示对话框</string>
     <string name="browser_memory_download">暂不支持从 blob 或 data 网址下载文件。</string>

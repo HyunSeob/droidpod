@@ -296,6 +296,8 @@ function warn(text) {
   $('warning').hidden = !text;
 }
 
+const maxBrowserTabs = 10_000;
+
 function controls() {
   const ready = live && live.frame && !live.sending && !live.tapOnly;
   document.querySelectorAll('[data-action], #keyboard, #zoom, #send').forEach(b => b.disabled = !ready);
@@ -303,8 +305,8 @@ function controls() {
     $('giveBack').disabled = !ready;
     $('endTask').disabled = !!live.sending;
     $('closeTab').disabled = $('tabs').disabled = $('webBack').disabled = $('reload').disabled = !ready;
-    $('newTab').disabled = live.sending || live.tabCount >= 3;
-    $('newTab').title = live.tabCount >= 3 ? labels.take_browser_limit : labels.take_browser_open;
+    $('newTab').disabled = live.sending || live.tabCount >= maxBrowserTabs;
+    $('newTab').title = live.tabCount >= maxBrowserTabs ? labels.take_browser_limit : labels.take_browser_open;
     $('zoom').disabled = $('keyboard').disabled = !live.frame;
   }
   $('release').disabled = !!live?.sending;

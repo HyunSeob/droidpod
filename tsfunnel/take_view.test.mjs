@@ -1281,6 +1281,13 @@ test('tab controls show titles and limits, close the selection and normalize hos
   push({...webFrame,id:2,tabs:[{label:'p1',title:'  Example  '},{label:'p2'},{label:'p3'}]});
   await flush();
   assert.equal(el.tabs.children[0].textContent,'p1 · Example');
+  assert.equal(el.newTab.disabled, false);
+  push({...webFrame,id:3,tabs:Array.from({length:500}, (_,i) => ({label:'p'+(i+1)}))});
+  await flush();
+  assert.equal(el.tabs.children.length,500);
+  assert.equal(el.newTab.disabled,false);
+  push({...webFrame,id:4,tabs:Array.from({length:10000}, (_,i) => ({label:'p'+(i+1)}))});
+  await flush();
   assert.ok(el.newTab.disabled);
   assert.match(el.newTab.title,/Close one/);
   api.tab = {...webFrame, version:1};

@@ -22,11 +22,14 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.autofill.AutofillManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.BaseAdapter;
+import android.widget.ListView;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -57,7 +60,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> new Thread(r, "browser-phone"));
     private final List<CountDownLatch> closing = new ArrayList<>();
-    private final List<TextView> tabTitles = new ArrayList<>(), tabDetails = new ArrayList<>();
+    private ListView tabRows;
     private final BrowserPrompts prompts = new BrowserPrompts(this);
     private ActionMode selection;
     private int autoTicket = -1;
@@ -325,6 +328,9 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         FrameLayout tabs = new FrameLayout(this);
         count = label(13, TEXT);
         count.setGravity(Gravity.CENTER);
+        count.setIncludeFontPadding(false);
+        count.setHorizontallyScrolling(false); // Auto-size against the actual square even in single-line mode.
+        count.setAutoSizeTextTypeUniformWithConfiguration(7, 13, 1, TypedValue.COMPLEX_UNIT_DIP);
         count.setTypeface(Typeface.DEFAULT_BOLD);
         count.setBackground(round(0, 6, TEXT, 2));
         tabs.addView(count, new FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER));
@@ -521,13 +527,13 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         syncOverlay(s);
         primary.setEnabled(!busy);
         end.setEnabled(!busy);
-        String n = Integer.toString(s.tabs().size());
-        if (!n.contentEquals(count.getText())) {
-            count.setText(n);
-            ((View) count.getParent()).setContentDescription(getString(R.string.browser_tabs, s.tabs().size(), BrowserSessionManager.MAX_TABS));
-        }
-        notice = owner && !noticeKey().equals(dismissed) &&
-                s.tabs().stream().anyMatch(t -> t.label().equals(next.page()) && t.agentUsed());
+        int total = s.tabs().size();
+        String n = total > 99 ? "99+" : Integer.toString(total);
+        if (!n.contentEquals(count.getText())) count.setText(n);
+        View badge = (View) count.getParent();
+        String description = getString(R.string.browser_tabs, total);
+        if (!TextUtils.equals(description, badge.getContentDescription())) badge.setContentDescription(description);
+        notice = owner && !noticeKey().equals(dismissed) && next.agentUsed();
         fitControls();
         if (!address.isFocused()) displayAddress();
         visible(canvas, !owner && tab);
@@ -760,11 +766,15 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         grab.gravity = Gravity.CENTER_HORIZONTAL;
         grab.bottomMargin = dp(8);
         panel.addView(handle, grab);
+        View content = panel;
         if (tabs) tabList(panel);
-        else menu(panel);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(panel);
-        sheet.addView(scroll, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        else {
+            menu(panel);
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(panel);
+            content = scroll;
+        }
+        sheet.addView(content, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         root.addView(sheet, new FrameLayout.LayoutParams(-1, -1));
         panel.setTranslationY(dp(48));
         panel.animate().translationY(0).setDuration(170).start();
@@ -776,18 +786,67 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             dismissSheet();
             return;
         }
-        for (int i = 0; i < after.size(); i++) {
-            TabInfo old = before.get(i), tab = after.get(i);
-            if (!old.label().equals(tab.label()) || old.agentUsed() != tab.agentUsed()) {
+        if (tabRows == null) return;
+        TabAdapter adapter = (TabAdapter) tabRows.getAdapter();
+        adapter.tabs = after;
+        // The title or origin of a visible page may have changed in place.
+        for (int i = 0; i < tabRows.getChildCount(); i++) {
+            int position = tabRows.getFirstVisiblePosition() + i;
+            TabInfo tab = after.get(position);
+            if (!before.get(position).label().equals(tab.label())) {
                 dismissSheet();
                 return;
             }
-            if (!tabTitles.isEmpty()) {
-                String host = BrowserAddress.display(rpc.tabOrigin(tab.label()));
-                String title = tabTitle(tab, host), detail = tabDetail(tab, host);
-                if (!title.contentEquals(tabTitles.get(i).getText())) tabTitles.get(i).setText(title);
-                if (!detail.contentEquals(tabDetails.get(i).getText())) tabDetails.get(i).setText(detail);
+            adapter.bind((LinearLayout) tabRows.getChildAt(i), tab);
+        }
+    }
+
+    private final class TabAdapter extends BaseAdapter {
+        private List<TabInfo> tabs;
+        private final boolean edit;
+
+        TabAdapter(List<TabInfo> tabs, boolean edit) {
+            this.tabs = tabs;
+            this.edit = edit;
+        }
+
+        @Override public int getCount() { return tabs.size(); }
+        @Override public TabInfo getItem(int position) { return tabs.get(position); }
+        @Override public long getItemId(int position) { return position; }
+
+        @Override public View getView(int position, View recycled, ViewGroup parent) {
+            LinearLayout row = (LinearLayout) recycled;
+            if (row == null) {
+                row = row();
+                LinearLayout lines = column();
+                lines.setPadding(dp(14), dp(10), dp(6), dp(10));
+                lines.addView(label(15, TEXT));
+                lines.addView(label(12, GREEN));
+                row.addView(lines, flex());
+                if (edit) {
+                    LinearLayout target = row;
+                    row.setOnClickListener(v -> navigate(Navigation.SELECT, (String) v.getTag()));
+                    button(row, "×", R.string.browser_close_tab,
+                            () -> navigate(Navigation.CLOSE, (String) target.getTag())).setTextSize(22);
+                }
             }
+            bind(row, getItem(position));
+            return row;
+        }
+
+        private void bind(LinearLayout row, TabInfo tab) {
+            if (!tab.label().equals(row.getTag())) {
+                row.setTag(tab.label());
+                boolean selected = tab.label().equals(view.page());
+                row.setBackground(round(selected ? 0xff20344c : 0xff232932, 15, selected ? 0x885ab4ff : 0, 1));
+            }
+            LinearLayout lines = (LinearLayout) row.getChildAt(0);
+            TextView name = (TextView) lines.getChildAt(0), detail = (TextView) lines.getChildAt(1);
+            String host = BrowserAddress.display(rpc.tabOrigin(tab.label()));
+            String title = tabTitle(tab, host), description = tabDetail(tab, host);
+            if (!title.contentEquals(name.getText())) name.setText(title);
+            if (!description.contentEquals(detail.getText())) detail.setText(description);
+            detail.setTextColor(tab.agentUsed() ? 0xfffde68a : GREEN);
         }
     }
 
@@ -807,12 +866,12 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         boolean full = tabs.size() >= BrowserSessionManager.MAX_TABS;
         LinearLayout header = row();
         TextView title = label(18, TEXT);
-        title.setText(getString(R.string.browser_tabs, tabs.size(), BrowserSessionManager.MAX_TABS));
+        title.setText(getString(R.string.browser_tabs, tabs.size()));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         header.addView(title, flex());
         TextView add = button(header, "+ " + getString(R.string.browser_new), 0, this::newTab);
         add.setTextColor(BLUE);
-        enabled(add, edit);
+        enabled(add, edit && !full);
         panel.addView(header);
         if (full || !view.controlling() && !idle()) {
             TextView help = label(12, DIM);
@@ -821,30 +880,12 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             help.setPadding(0, 0, 0, dp(10));
             panel.addView(help);
         }
-        for (TabInfo tab : tabs) {
-            LinearLayout row = row();
-            boolean selected = tab.label().equals(view.page());
-            row.setBackground(round(selected ? 0xff20344c : 0xff232932, 15, selected ? 0x885ab4ff : 0, 1));
-            LinearLayout lines = column();
-            lines.setPadding(dp(14), dp(10), dp(6), dp(10));
-            TextView name = label(15, TEXT);
-            String host = BrowserAddress.display(rpc.tabOrigin(tab.label()));
-            name.setText(tabTitle(tab, host));
-            tabTitles.add(name);
-            lines.addView(name);
-            TextView detail = label(12, tab.agentUsed() ? 0xfffde68a : GREEN);
-            detail.setText(tabDetail(tab, host));
-            tabDetails.add(detail);
-            lines.addView(detail);
-            row.addView(lines, flex());
-            if (edit) {
-                row.setOnClickListener(v -> navigate(Navigation.SELECT, tab.label()));
-                button(row, "×", R.string.browser_close_tab, () -> navigate(Navigation.CLOSE, tab.label())).setTextSize(22);
-            }
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.bottomMargin = dp(8);
-            panel.addView(row, lp);
-        }
+        tabRows = new ListView(this);
+        tabRows.setDivider(null);
+        tabRows.setDividerHeight(dp(8));
+        tabRows.setAdapter(new TabAdapter(tabs, edit));
+        // Give space back to the fixed header and navigation row on short screens.
+        panel.addView(tabRows, new LinearLayout.LayoutParams(-1, -2, 1));
         if (view.controlling()) {
             LinearLayout quick = row();
             action(quick, Navigation.BACK, "←", R.string.browser_back, edit && view.back());
@@ -900,8 +941,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         if (sheet == null) return;
         root.removeView(sheet);
         sheet = null;
-        tabTitles.clear();
-        tabDetails.clear();
+        tabRows = null;
         fitControls();
     }
 

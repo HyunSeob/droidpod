@@ -315,6 +315,7 @@ func (a *App) finishTakeLocked(returned *takeFrame) string {
 			b.task.pending = time.Time{}
 			b.task.page = returned.Page
 			b.task.tabs = *returned.Tabs
+			b.task.recent, b.task.tabCount = nil, 0
 			for i := range b.task.tabs {
 				b.task.tabs[i].Title = ""
 			}

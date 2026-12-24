@@ -16,11 +16,12 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
-import android.widget.LinearLayout;
 import android.view.WindowManager;
 import android.view.autofill.AutofillManager;
 import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.TextView;
 import java.nio.ByteBuffer;
 import java.time.Duration;
@@ -631,7 +632,8 @@ public class BrowserActivityTest {
         assertTrue(engine.last().done.contains("forward"));
         assertTrue(Prefs.browser(ctx).used());
         for (int i = 0; i < 2; i++) rpc.newTab(rpc.localView(), manual, until());
-        assertThrows(BrowserException.class, () -> rpc.newTab(rpc.localView(), manual, until()));
+        rpc.newTab(rpc.localView(), manual, until());
+        assertEquals(4, rpc.localView().status().tabs().size());
         assertThrows(BrowserException.class, () -> rpc.localFinish(rpc.localView(), true, until()));
         InputPauseGuard.setPaused(ctx, true);
         TakeControl.freeze();
@@ -907,32 +909,25 @@ public class BrowserActivityTest {
         assertEquals(View.VISIBLE, canvas.getVisibility());
     }
 
-    @Test public void sheetNewTabLimitAndSystemBack() throws Exception {
+    @Test public void sheetNewTabPastThreeAndSystemBack() throws Exception {
         BrowserActivity manual = show(false);
         settle();
         TextView count = ReflectionHelpers.getField(manual, "count");
-        for (int n = 0; n <= 3; n++) {
+        for (int n = 0; n < 5; n++) {
             assertEquals(n > 0, rpc.localOwner());
             assertFalse(TakeControl.blocked(ctx));
             assertEquals(Integer.toString(n), count.getText().toString());
             ((View) count.getParent()).performClick();
             ViewGroup sheet = ReflectionHelpers.getField(manual, "sheet");
-            ViewGroup panel = (ViewGroup) ((ViewGroup) sheet.getChildAt(0)).getChildAt(0);
+            ViewGroup panel = (ViewGroup) sheet.getChildAt(0);
             View add = ((ViewGroup) panel.getChildAt(1)).getChildAt(1);
             assertTrue(add.isEnabled());
-            if (n < 3) {
-                add.performClick();
-                settle();
-                assertFalse(rpc.localView().status().tabs().get(n).agentUsed());
-            } else {
-                assertEquals(manual.getString(R.string.browser_limit), ((TextView) panel.getChildAt(2)).getText());
-                add.performClick();
-                assertEquals(manual.getString(R.string.browser_limit), org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
-                assertNull(engine.last().popup("https://example.net/"));
-                assertEquals(1, engine.last().tabLimits);
-            }
+            add.performClick();
+            settle();
+            assertFalse(rpc.localView().status().tabs().get(n).agentUsed());
             assertNull(ReflectionHelpers.getField(manual, "sheet"));
         }
+        manual.onBackPressed(); // Leave the new tab's focused address bar first.
         engine.last().back = true;
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
         manual.onBackPressed();
@@ -1285,6 +1280,52 @@ public class BrowserActivityTest {
         assertEquals("https://next.example", engine.last().url);
     }
 
+    @Test @SuppressWarnings("deprecation")
+    public void trimMemoryKeepsTheForegroundSurfaceAndAllLabels() throws Exception {
+        BrowserActivity viewer = show(false);
+        submit(viewer, "example.org");
+        for (int level : new int[] { android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+                android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND }) {
+            for (int i = 0; i < 3; i++) rpc.newTab(rpc.localView(), viewer, until());
+            var active = engine.last();
+            var before = rpc.localView();
+            assertEquals(4, engine.liveCount());
+            TestApp.app().onTrimMemory(level);
+            for (int i = 0; i < 200 && engine.liveCount() > 1; i++) Thread.sleep(5);
+            assertEquals(1, engine.liveCount());
+            assertFalse(active.closed);
+            assertEquals(before.status().tabs(), rpc.localView().status().tabs());
+        }
+    }
+
+    @Test public void largeSheetRecyclesRowsAndWakesTheSelectedTab() throws Exception {
+        BrowserActivity viewer = show(false);
+        submit(viewer, "example.org");
+        var first = engine.last();
+        for (int i = 1; i < 101; i++) rpc.newTab(rpc.localView(), viewer, until());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        assertTrue(first.closed);
+        TextView count = ReflectionHelpers.getField(viewer, "count");
+        assertEquals("99+", count.getText().toString());
+        assertEquals(TextView.AUTO_SIZE_TEXT_TYPE_UNIFORM, count.getAutoSizeTextType());
+        assertEquals(count.getLayoutParams().height, count.getLayoutParams().width);
+        View badge = (View) count.getParent();
+        assertEquals(viewer.getString(R.string.browser_tabs, 101), badge.getContentDescription());
+        badge.performClick();
+        ListView list = ReflectionHelpers.getField(viewer, "tabRows");
+        assertEquals(101, list.getCount());
+        assertTrue(list.getChildCount() < list.getCount());
+        View row = list.getAdapter().getView(100, null, list);
+        assertSame(row, list.getAdapter().getView(0, row, list));
+        row.performClick();
+        settle();
+        assertEquals("p1", rpc.localView().page());
+        assertTrue(engine.last().surface());
+        assertEquals(1, engine.last().restored);
+        assertEquals(first.url, engine.last().url);
+        assertEquals(4, engine.peakLive);
+    }
+
     @Test public void tabTitleRefreshKeepsTheOpenSheet() throws Exception {
         open();
         BrowserActivity viewer = show(true);
@@ -1292,15 +1333,17 @@ public class BrowserActivityTest {
         ((View) count.getParent()).performClick();
         View sheet = ReflectionHelpers.getField(viewer, "sheet");
         assertNotNull(sheet);
-        List<TextView> titles = ReflectionHelpers.getField(viewer, "tabTitles");
-        TextView title = titles.get(0);
+        ListView list = ReflectionHelpers.getField(viewer, "tabRows");
+        list.measure(View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY));
+        list.layout(0, 0, 800, 400);
         engine.last().url = "https://other.example.org/changed";
         engine.last().title = "New title";
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
         assertSame(sheet, ReflectionHelpers.getField(viewer, "sheet"));
-        assertEquals("New title", title.getText().toString());
-        List<TextView> details = ReflectionHelpers.getField(viewer, "tabDetails");
-        assertTrue(details.get(0).getText().toString().contains("other.example.org"));
+        ViewGroup lines = (ViewGroup) ((ViewGroup) list.getChildAt(0)).getChildAt(0);
+        assertEquals("New title", ((TextView) lines.getChildAt(0)).getText().toString());
+        assertTrue(((TextView) lines.getChildAt(1)).getText().toString().contains("other.example.org"));
         engine.last().popup("https://example.org/second");
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
         assertNull(ReflectionHelpers.getField(viewer, "sheet"));

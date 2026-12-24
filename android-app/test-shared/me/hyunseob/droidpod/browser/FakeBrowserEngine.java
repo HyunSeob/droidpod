@@ -26,6 +26,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
     public Runnable duringOpen;
     /** Runs once inside the next load. */
     public Runnable duringLoad;
+    public long loadDeadline;
 
     @Override
     public Availability availability() {
@@ -82,10 +83,17 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
 
         @Override public Mode mode() { return mode; }
         @Override public boolean surface() { return host != null; }
+        @Override public boolean closed() { return closed; }
         @Override public boolean parked() { return surface() && closed; }
         @Override public boolean canGoBack() { return back; }
         @Override public boolean canGoForward() { return forward; }
-        @Override public void flush(Op op) throws BrowserException { op.check(); flushes++; }
+        public Runnable whileFlushing;
+        @Override public void flush(Op op) throws BrowserException {
+            op.check();
+            if (whileFlushing != null) whileFlushing.run();
+            if (closed && !parked()) throw BrowserException.notSent("page_closed", "closed");
+            flushes++;
+        }
         public int serialized, restored;
         public String previous = "";
 
@@ -173,10 +181,14 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
 
         /** The page opens a window; null when it was not kept. */
         public FakeTab popup(String target) {
+            return popup(target, false, true);
+        }
+
+        public FakeTab popup(String target, boolean gesture, boolean committed) {
             FakeTab popup = new FakeTab(mode, listener);
-            popup.url = target;
+            popup.url = committed ? target : "about:blank";
             popup.host = host;
-            if (!listener.onPopup(this, popup)) return null;
+            if (!listener.onPopup(this, popup, target, gesture)) return null;
             tabs.add(popup);
             return popup;
         }
@@ -219,6 +231,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         @Override
         public void load(String target, Op op) throws BrowserException {
             enter(op);
+            loadDeadline = op.deadline();
             Runnable hook = duringLoad;
             duringLoad = null;
             if (hook != null) hook.run();

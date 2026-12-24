@@ -75,7 +75,7 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 		"wait": "task_id page target state timeout_ms", "screenshot": "task_id page format", "release": "task_id",
 		"evaluate": "task_id page script arg", "cdp": "task_id page method params",
 		"invite": "task_id page", "owner_status": "", "owner_invite": "page", "invite_end": "", "owner_begin": "session page task_id prepare_token",
-		"owner_frame": "session after wait_ms", "owner_input": "session page document seq kind phase pointer x y dx dy key text",
+		"owner_frame": "session after wait_ms", "owner_tabs": "session offset", "owner_input": "session page document seq kind phase pointer x y dx dy key text",
 		"owner_tab": "session page op mode url", "owner_disconnect": "session takeover", "owner_return": "session page takeover",
 		"owner_end": "session takeover", "revoke": "client_id",
 	}[action]
@@ -193,8 +193,16 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 			f.tabs = append(f.tabs, browserTab{Label: "p2", OpenedBy: "owner"})
 			f.page = "p2"
 		}
+	case "owner_tabs":
+		offset := int(p["offset"].(float64))
+		if offset < 0 || offset >= len(f.tabs) {
+			offset = max(0, slices.IndexFunc(f.tabs, func(t browserTab) bool { return t.Label == f.page })) / 200 * 200
+		}
+		m["tabs_version"], m["offset"], m["tab_count"] = 1, offset, len(f.tabs)
+		m["tabs"] = f.tabs[offset:min(offset+200, len(f.tabs))]
+		return m
 	case "owner_frame":
-		m["tabs"] = f.tabs
+		m["tabs_version"], m["tab_count"], m["page"] = 1, len(f.tabs), f.page
 		if p["after"] == float64(1) {
 			m["unchanged"] = true
 			return m
@@ -721,13 +729,13 @@ func TestOwnerTabsConfirmSelectedOrigin(t *testing.T) {
 	for _, source := range []string{"invite", "tab"} {
 		t.Run(source, func(t *testing.T) {
 			a, b, f := browserApp(t)
-			f.state, f.taskClient = "owner_tabs", webCaller.ClientID
+			f.state, f.taskClient, f.page = "owner_tabs", webCaller.ClientID, "p2"
 			f.tabs = []browserTab{{Label: "p2", OpenedBy: "owner"}, {Label: "p3", OpenedBy: "owner"}}
 			f.hook = func(req bridgeRequest) any {
 				switch req.Action {
 				case "browser_owner_status":
 					if source == "tab" && f.state == "owner_tabs" {
-						return map[string]any{"ok": true, "state": f.state, "available": true, "client_id": f.taskClient,
+						return map[string]any{"ok": true, "state": f.state, "available": true, "client_id": f.taskClient, "page": f.page,
 							"tabs": []map[string]string{{"label": "p2", "openedBy": "owner", "origin": testOrigin}, {"label": "p3", "openedBy": "owner", "origin": "https://different.example.org"}}}
 					}
 				case "browser_owner_invite":
@@ -1339,7 +1347,11 @@ func TestAgentStatusOmitsOwnerTabTitles(t *testing.T) {
 	check()
 	view := browserClaim(t, a, key)
 	frame := takeDo(t, a, "frame", view, "").(*takeFrame)
-	if (*frame.Tabs)[0].Title != "Private title" {
+	if frame.Tabs != nil || frame.TabsVersion == 0 {
+		t.Fatal("frame contained inventory or lacked a revision")
+	}
+	rows := takeDo(t, a, "tabs", view, "").(map[string]any)["tabs"].(*[]browserTab)
+	if (*rows)[0].Title != "Private title" {
 		t.Fatal("owner lost the title")
 	}
 	takeDo(t, a, "end", view, "")
@@ -1625,5 +1637,70 @@ func TestPagePasteContract(t *testing.T) {
 	}
 	if m := run("try { p.paste() } catch {} p.press('Enter')"); m["outcome"] != outcomeUnknown || b.count("browser_press") != 0 {
 		t.Error("missing delivery status must stop the script")
+	}
+}
+
+func TestBrowserClaimKeepsSleepingTabs(t *testing.T) {
+	for _, direct := range []bool{false, true} {
+		t.Run(strconv.FormatBool(direct), func(t *testing.T) {
+			a, b, f := browserApp(t)
+			task := startWeb(t, a, webCaller)
+			for i := 2; i <= 6; i++ {
+				f.tabs = append(f.tabs, browserTab{Label: "p" + strconv.Itoa(i), OpenedBy: "agent"})
+			}
+			f.page = "p6"
+			var key string
+			want := "p1"
+			if direct {
+				want = "p6"
+				key = takeDo(t, a, "browser", takeMessage{}, "").(map[string]string)["request"]
+			} else {
+				key = browserLink(t, a, task)
+			}
+			f.hook = func(req bridgeRequest) any {
+				if req.Action == "browser_owner_begin" && req.Params["page"] != want {
+					t.Error("wrong claim target")
+				}
+				if req.Action == "browser_owner_frame" {
+					return map[string]any{"ok": true, "tabs_version": 1, "tab_count": 6, "unchanged": true, "page": want, "wake_failed": !direct}
+				}
+				return nil
+			}
+			view := browserClaim(t, a, key)
+			frame := takeDo(t, a, "frame", view, "").(*takeFrame)
+			if view.Page != want || !frame.Unchanged || frame.WakeFailed == direct || !a.take.blocked() {
+				t.Fatal("lost claim before first paint")
+			}
+			takeDo(t, a, "release", view, "")
+			if len(a.browser.task.tabs) != 6 || b.count("browser_invite_end")+b.count("browser_owner_end") != 0 {
+				t.Fatal("aborted a valid claim")
+			}
+		})
+	}
+}
+
+func TestBrowserReturnSummaryStartsWithActiveTab(t *testing.T) {
+	for _, page := range []string{"p1", "p92", "p100"} {
+		a, _, f := browserApp(t)
+		task := startWeb(t, a, webCaller)
+		key := browserLink(t, a, task)
+		view := browserClaim(t, a, key)
+		for i := 2; i <= 100; i++ {
+			f.tabs = append(f.tabs, browserTab{Label: "p" + strconv.Itoa(i), OpenedBy: "owner", Title: "private"})
+		}
+		view.Page, view.Op = page, "select"
+		takeDo(t, a, "tab", view, "")
+		takeDo(t, a, "release", view, "")
+		rows := a.browser.task.summary()["tabs"].([]browserTab)
+		if len(rows) != 50 || rows[0].Label != page {
+			t.Fatal("active tab must lead summary")
+		}
+		seen := map[string]bool{}
+		for _, row := range rows {
+			if seen[row.Label] || row.Title != "" {
+				t.Fatal("duplicates or owner data")
+			}
+			seen[row.Label] = true
+		}
 	}
 }

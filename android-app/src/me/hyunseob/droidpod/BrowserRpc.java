@@ -149,6 +149,11 @@ final class BrowserRpc {
         if (rpc != null) new Thread(rpc.manager::trimMemory, "DroidPod-browser-trim").start();
     }
 
+    static void resumeTrim() {
+        BrowserRpc rpc = existing();
+        if (rpc != null) rpc.manager.resumeTrim();
+    }
+
     private static synchronized BrowserRpc existing() {
         return shared;
     }
@@ -721,18 +726,30 @@ final class BrowserRpc {
                 String page = a.string("page", "");
                 String task = a.string("task_id", "");
                 String token = a.string("prepare_token", "");
-                return owner(transition(deadline, () -> begin(session, page, task, token, deadline)));
+                return owner(transition(deadline, () -> begin(session, page, task, token, deadline)), false);
             }
             case "browser_owner_frame": {
                 a.only("session", "after", "wait_ms");
                 int wait = Math.max(0, Math.min(a.integer("wait_ms", FRAME_WAIT_MS), FRAME_WAIT_MS));
                 long until = Math.min(deadline - 500, SystemClock.uptimeMillis() + wait);
-                OwnerFrame frame = manager.ownerFrame(session, a.number("after", 0), until);
-                // The tabs come along: a sign-in window may have opened or closed.
-                JSONObject answer = ok().put("tabs", tabs(manager.ownerStatus().tabs()));
-                if (frame == null) return answer.put("unchanged", true);
+                var current = manager.viewerUpdate(session, a.number("after", 0), until);
+                OwnerFrame frame = current.frame();
+                JSONObject answer = viewerMeta(current.tabsVersion(), current.tabCount(), current.wakeFailed());
+                if (frame == null) return answer.put("unchanged", true)
+                        .put("page", current.page()).put("origin", current.origin());
                 return image(answer.put("id", frame.id()).put("page", frame.page()).put("document", frame.document())
                         .put("origin", frame.origin()), frame.image());
+            }
+            case "browser_owner_tabs": {
+                a.only("session", "offset");
+                OwnerStatus current = manager.viewerStatus(session);
+                int offset = a.integer("offset", -1);
+                if (offset < -1 || offset >= BrowserSessionManager.MAX_TABS) throw invalid("Invalid offset.");
+                int size = current.tabs().size();
+                // A negative or now stale offset follows the current selection.
+                if (offset < 0 || offset >= size) offset = current.selectedIndex() / 200 * 200;
+                return viewerMeta(current).put("offset", offset)
+                        .put("tabs", tabs(current.tabs().subList(offset, Math.min(size, offset + 200))));
             }
             case "browser_owner_input":
                 if (Updater.installing()) {
@@ -742,7 +759,7 @@ final class BrowserRpc {
                 manager.ownerInput(session, a.page(), a.number("document", -1), a.number("seq", -1), a.input(), deadline);
                 return ok();
             case "browser_owner_tab":
-                return owner(tab(session, a, deadline));
+                return owner(tab(session, a, deadline), false);
             case "browser_owner_disconnect": {
                 a.only("session", "takeover");
                 long claimed = a.number("takeover", 0);
@@ -888,13 +905,7 @@ final class BrowserRpc {
         JSONArray out = new JSONArray();
         for (TabInfo tab : tabs) {
             JSONObject o = new JSONObject().put("label", tab.label()).put("openedBy", tab.openedBy().id);
-            // /take displays at most 32 code points. Even a full inventory of
-            // adversarial titles must fit in a frame on the sealed link.
-            String title = tab.title();
-            if (tabs.size() > BrowserSessionManager.SUMMARY_TABS && title.length() > 32) {
-                title = title.substring(0, title.offsetByCodePoints(0, Math.min(32, title.codePointCount(0, title.length()))));
-            }
-            if (!title.isEmpty()) o.put("title", title);
+            if (!tab.title().isEmpty()) o.put("title", tab.title());
             if (tab.opener() != null) o.put("opener", tab.opener());
             out.put(o);
         }
@@ -937,9 +948,24 @@ final class BrowserRpc {
                 .put("image_width", image.width()).put("image_height", image.height());
     }
 
+    private static JSONObject viewerMeta(OwnerStatus s) throws JSONException {
+        return viewerMeta(s.tabsVersion(), s.tabs().size(), s.wakeFailed());
+    }
+
+    private static JSONObject viewerMeta(long version, int count, boolean failed) throws JSONException {
+        JSONObject o = ok().put("tabs_version", version).put("tab_count", count);
+        if (failed) o.put("wake_failed", true);
+        return o;
+    }
+
     private static JSONObject owner(OwnerStatus s) throws JSONException {
-        JSONObject o = ok().put("available", s.available()).put("state", s.state().id).put("client_id", s.client())
-                .put("locked", s.locked()).put("used", s.used()).put("tabs", tabs(s.tabs()));
+        return owner(s, true);
+    }
+
+    private static JSONObject owner(OwnerStatus s, boolean inventory) throws JSONException {
+        JSONObject o = inventory ? ok().put("tabs", tabs(s.tabs())) : viewerMeta(s);
+        o.put("available", s.available()).put("state", s.state().id).put("client_id", s.client())
+                .put("locked", s.locked()).put("used", s.used());
         if (!s.available()) o.put("reason", s.reason());
         if (!s.task().isEmpty()) o.put("task_id", s.task());
         if (!s.page().isEmpty()) o.put("page", s.page()).put("origin", s.origin());

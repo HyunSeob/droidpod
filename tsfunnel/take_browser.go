@@ -102,8 +102,7 @@ func (a *App) inviteBrowser(ctx context.Context, id any, c rpcCaller, r *browser
 	return result
 }
 
-// An owner-only browser can have tabs but no page in view. Only use
-// metadata for the selected label, and keep origins out of agent tab lists.
+// Only use metadata for the selected label. Keep origins out of agent tab lists.
 func ownerPageOrigin(st map[string]any, page string) string {
 	if optString(st, "page") == page {
 		if origin := optString(st, "origin"); origin != "" {
@@ -167,15 +166,10 @@ func (a *App) prepareBrowser(ctx context.Context, owner string) (any, string) {
 		return nil, "task_not_found"
 	}
 	page := optString(st, "page")
-	if tabs, _ := st["tabs"].([]any); page == "" && len(tabs) > 0 {
-		tab, _ := tabs[0].(map[string]any)
-		page = optString(tab, "label")
-	}
 	if !pageLabel.MatchString(page) {
 		return nil, "page_closed"
 	}
-	// Ask Android to select the tab for confirmation if owner_status
-	// listed only labels. A passive status check must never do this.
+	// Confirm the active label Android reported, never an inventory position.
 	if state == "ready" || state == "owner_tabs" {
 		if a.asOwner(owner, func() error { return nil }) != nil {
 			return nil, "unauthorized"
@@ -372,6 +366,9 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 	case "end":
 		action = "end"
 		args = viewerArgs(m.Session, bound.takeover)
+	case "tabs":
+		action = "tabs"
+		args["offset"] = m.Offset
 	case "frame":
 		action = "frame"
 		args["after"], args["wait_ms"] = m.After, 100
@@ -413,14 +410,16 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 	}
 	var result struct {
 		takeFrame
-		OK       bool   `json:"ok"`
-		Code     string `json:"error_code"`
-		Outcome  string `json:"outcome"`
-		Client   string `json:"client_id"`
-		Task     string `json:"task_id"`
-		State    string `json:"state"`
-		Locked   *bool  `json:"locked"`
-		Takeover uint64 `json:"takeover"`
+		Tabs     *[]browserTab `json:"tabs"`
+		Offset   int           `json:"offset"`
+		OK       bool          `json:"ok"`
+		Code     string        `json:"error_code"`
+		Outcome  string        `json:"outcome"`
+		Client   string        `json:"client_id"`
+		Task     string        `json:"task_id"`
+		State    string        `json:"state"`
+		Locked   *bool         `json:"locked"`
+		Takeover uint64        `json:"takeover"`
 	}
 	if json.Unmarshal(raw, &result) != nil {
 		return nil, "unknown"
@@ -440,8 +439,28 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 		return nil, "unknown"
 	}
 	frame := result.takeFrame
-	if op != "input" && (frame.Tabs == nil || len(*frame.Tabs) > maxBrowserTabs) {
+	if frame.TabCount < 0 || frame.TabCount > maxBrowserTabs {
 		return nil, "bridge_bad_response"
+	}
+	if op == "release" || op == "tabs" {
+		if result.Tabs == nil || len(*result.Tabs) > maxBrowserTabs {
+			return nil, "bridge_bad_response"
+		}
+		frame.Tabs, frame.Offset = result.Tabs, result.Offset
+		if op == "tabs" {
+			if frame.TabsVersion == 0 || frame.Offset < 0 || frame.Offset > frame.TabCount ||
+				len(*frame.Tabs) != min(200, frame.TabCount-frame.Offset) {
+				return nil, "bridge_bad_response"
+			}
+			for i, tab := range *frame.Tabs {
+				if !pageLabel.MatchString(tab.Label) {
+					return nil, "bridge_bad_response"
+				}
+				if title := []rune(tab.Title); len(title) > 32 {
+					(*frame.Tabs)[i].Title = string(title[:32])
+				}
+			}
+		}
 	}
 	if op == "end" && result.State != "idle" {
 		return nil, "bridge_bad_response"

@@ -405,11 +405,27 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
     }
 
     /** Asked on the network's threads for every request of a page or a service worker. */
+    // Cefrium exposes no request method on a restored NavigationEntry.
+    // Once a document POST was observed, even a history traversal can select
+    // that entry again. Keep only the checked URL when this renderer sleeps.
+    static final class HistoryPolicy {
+        private volatile boolean hasPost;
+
+        void request(boolean mainFrame, String method) {
+            if (mainFrame && "POST".equalsIgnoreCase(method)) hasPost = true;
+        }
+
+        boolean canSave() { return !hasPost; }
+    }
+
     private final class Requests implements CefriumResourceInterceptor {
+        final HistoryPolicy history = new HistoryPolicy();
+
         @Override
         public boolean shouldBlockRequest(CefriumBrowser.ResourceRequest request) {
             CefriumResourceType type = request.getType();
             boolean document = type == CefriumResourceType.MAIN_FRAME || type == CefriumResourceType.SUB_FRAME;
+            history.request(request.isMainFrame, request.method);
             return policy.refusal(request.url, document) != null;
         }
     }
@@ -500,6 +516,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private volatile int progress = 100;
         private String bootstrap;
         private final BootstrapHistory history = new BootstrapHistory();
+        private final Requests requests = new Requests();
         private boolean initializing;
         private final DialogOrigin origin = new DialogOrigin();
         private BrowserPrompts.Dialogs dialogs = new BrowserPrompts.Dialogs();
@@ -572,7 +589,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 refuse("download");
                 answer.cancel();
             });
-            browser.setResourceInterceptor(new Requests());
+            browser.setResourceInterceptor(requests);
             browser.setDarkMode((app.getResources().getConfiguration().uiMode
                     & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
             if (surface) {
@@ -673,6 +690,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override public Mode mode() { return mode; }
         @Override public boolean surface() { return surface; }
+        @Override public boolean closed() { return closed; }
         @Override public boolean parked() { return surface && closed; }
         @Override public boolean canGoBack() { return back; }
         @Override public boolean canGoForward() { return forward; }
@@ -687,7 +705,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override public byte[] serializeNavigationState(Op op) throws BrowserException {
             return use(op, () -> {
-                if (initializing || loading || crashed) return null;
+                if (initializing || loading || crashed || !requests.history.canSave()) return null;
                 try {
                     // Only pair a blob with the address checked again at wake.
                     for (var entry : browser.getNavigationEntries()) {
@@ -990,6 +1008,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         public boolean onBeforeNavigate(CefriumBrowser from, CefriumNavigationRequest request) {
             String code = policy.refusal(request.getUrl(), true);
             if (request.isForMainFrame()) {
+                requests.history.request(true, request.getMethod());
                 synchronized (load) { requested = request.getUrl(); }
                 if (code != null) {
                     refuse(code);
@@ -1118,7 +1137,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             }
             PageTab tab = new PageTab(popup, mode, listener);
             tab.configure();
-            if (listener.onPopup(this, tab)) return true;
+            if (listener.onPopup(this, tab, target, gesture)) return true;
             // The engine closes what is not kept.
             tab.closed = true;
             tabs.remove(popup);

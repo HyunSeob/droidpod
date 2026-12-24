@@ -223,6 +223,8 @@ public class BridgeService extends Service {
             PhoneAccessibilityService.clearScreenshotsNow();
             FileTransferStore.shared().clear();
             Updater.cancelAgentUpdate(null);
+        } else {
+            BrowserRpc.resumeTrim();
         }
         BridgeService svc = instance;
         if (svc != null) svc.postStatus();

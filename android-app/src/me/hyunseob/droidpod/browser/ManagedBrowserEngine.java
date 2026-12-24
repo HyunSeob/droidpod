@@ -93,7 +93,7 @@ public interface ManagedBrowserEngine {
         default void onPointer(Tab tab, int x, int y, int scroll) {}
 
         /** The page opened a window. True keeps it; false closes it, and it must not load in the opener. */
-        boolean onPopup(Tab opener, Tab popup);
+        boolean onPopup(Tab opener, Tab popup, String target, boolean gesture);
 
         /** The page closed its own window. */
         void onClosed(Tab tab);
@@ -223,6 +223,8 @@ public interface ManagedBrowserEngine {
         Mode mode();
         default boolean surface() { return false; }
         default boolean parked() { return false; }
+        /** Nonblocking. A close callback can race with history capture. */
+        default boolean closed() { return false; }
         default boolean canGoBack() { return false; }
         default boolean canGoForward() { return false; }
         default int progress() { return 100; }

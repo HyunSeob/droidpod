@@ -47,7 +47,9 @@
 </main>
 <main id="viewer" hidden>
   <div id="browserBar" hidden>
-    <div class="identity"><bdi id="origin" dir="ltr"></bdi><span id="connection" role="status"></span></div>
+    <div class="identity"><bdi id="origin" dir="ltr"></bdi><span id="connection" role="status"></span>
+      <select id="tabRange" aria-label="{{.T "take_browser_tabs"}}" hidden></select>
+    </div>
     <div class="decisions">
       <button id="giveBack"></button>
       <button id="endTask">{{.T "take_browser_end"}}</button>

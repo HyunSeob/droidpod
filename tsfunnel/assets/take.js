@@ -203,6 +203,8 @@ function stop(v) {
   $('address').value = '';
   $('openTab').hidden = true;
   $('origin').textContent = '';
+  $('tabs').replaceChildren();
+  $('tabRange').hidden = true;
   v.controller.abort();
   closePeer(v);
   clearTimeout(v.timer);
@@ -224,9 +226,9 @@ async function claim() {
   const epoch = visibilityEpoch;
   gate('', labels.take_connecting);
   try {
-    const {session, client, stun, target} = await post('api/claim', {request, target:consent?.target, origin:consent?.origin});
+    const {session, client, stun, target, page} = await post('api/claim', {request, target:consent?.target, origin:consent?.origin});
     const browser = target === 'browser' || consent?.target === 'browser';
-    live = {session, stun, browser, queue: [], version:0, seq: 0, controller: new AbortController(), sending: 0, frame: null, path: 0};
+    live = {session, stun, browser, page: page || consent?.page, queue: [], version:0, seq: 0, controller: new AbortController(), sending: 0, frame: null, path: 0};
     resetFrames(live);
     if (document.hidden || epoch !== visibilityEpoch) return disconnect(live, labels.take_check);
     $('gate').hidden = true;
@@ -302,9 +304,13 @@ function controls() {
   const ready = live && live.frame && !live.sending && !live.tapOnly;
   document.querySelectorAll('[data-action], #keyboard, #zoom, #send').forEach(b => b.disabled = !ready);
   if (live?.browser) {
-    $('giveBack').disabled = !ready;
-    $('endTask').disabled = !!live.sending;
-    $('closeTab').disabled = $('tabs').disabled = $('webBack').disabled = $('reload').disabled = !ready;
+    // These commands name a tab, not pixels. A slow or failed wake must
+    // never strand the owner waiting for an image before changing tabs.
+    const busy = !!live.sending || live.ending || live.changing;
+    $('giveBack').disabled = $('closeTab').disabled = $('reload').disabled = !!busy || !live.page;
+    $('endTask').disabled = $('tabs').disabled = !!busy;
+    $('tabRange').disabled = !!busy || !!live.inventoryRead;
+    $('webBack').disabled = !ready;
     $('newTab').disabled = live.sending || live.tabCount >= maxBrowserTabs;
     $('newTab').title = live.tabCount >= maxBrowserTabs ? labels.take_browser_limit : labels.take_browser_open;
     $('zoom').disabled = $('keyboard').disabled = !live.frame;
@@ -553,11 +559,26 @@ function receive(v, frame) {
   if (v.browser) {
     if ((frame.version ?? 0) < v.version) return;
     if (v.changing) { if (!frame.unchanged) v.next = frame; return; }
+    if (!frame.unchanged && (!Number.isSafeInteger(frame.id) || !frame.page ||
+        !Number.isSafeInteger(frame.document))) throw new Error('invalid_frame');
+    // Publish a selection before decoding. An idle record can arrive while
+    // the only image of a new page is still being decoded.
+    if ((frame.tabs_version || frame.page) && frame.page !== v.page) {
+      v.frame = null;
+      v.queue = [];
+      clearDraft();
+      discardGestures();
+      clearScreen(v);
+      setEditor(false);
+      v.page = frame.page;
+      $('origin').textContent = frame.origin || labels.take_browser_no_origin;
+      $('connection').textContent = labels.take_connecting;
+    }
+    showTabs(v, frame);
     if (frame.unchanged) {
-      if (v.frame) showTabs(v, frame.tabs);
+      if (frame.wake_failed) warn(labels.take_browser_navigation_failed);
       return;
     }
-    if (!Number.isSafeInteger(frame.id) || !frame.page || !Number.isSafeInteger(frame.document)) throw new Error('invalid_frame');
     // Browser pictures are independent. Keep at most one outstanding
     // decode and the newest replacement, without accumulating pixels.
     if (v.render.pending) { v.render.next = frame; return; }
@@ -655,17 +676,10 @@ async function showFrame(v, frame, render) {
   if (v.browser) {
     // A history update can change the document counter while the field
     // stays focused. Android decides whether queued input is still valid.
-    if (v.page !== frame.page) {
-      v.queue = [];
-      clearDraft();
-      discardGestures();
-    }
     v.painted = performance.now();
-    v.page = frame.page;
     v.document = frame.document;
     $('origin').textContent = frame.origin || labels.take_browser_no_origin;
     $('connection').textContent = labels.take_live;
-    showTabs(v, frame.tabs);
   }
   clearTimeout(v.transition);
   v.transition = null;
@@ -908,22 +922,80 @@ function confirmDecision(op) {
   $('confirm').showModal();
 }
 
-function showTabs(v, tabs = []) {
-  const key = JSON.stringify(tabs.map(t => [t.label, t.title]));
-  if (v.tabs !== key) {
-    v.tabs = key;
-    v.tabCount = tabs.length;
-    $('tabs').replaceChildren(...tabs.map(t => {
+// The stream carries only a revision and count. Fetch a single window of
+// owner-only titles on change, never a 10,000-option DOM on every picture.
+const tabWindow = 200;
+
+function showTabs(v, meta) {
+  if (meta.tab_count != null) v.tabCount = meta.tab_count;
+  if (v.inventoryPage !== v.page) {
+    v.inventoryPage = v.page;
+    v.offset = -1;
+    v.nextRead = 0;
+    v.tabsVersion = 0;
+    v.inventoryRead = null;
+    $('tabs').value = v.page;
+  }
+  if (meta.tabs_version > (v.tabsVersion || 0) && !v.inventoryRead) {
+    // A page can change its title on every repaint. Coalesce those reads.
+    if (v.inventoryCount !== v.tabCount || performance.now() >= (v.nextRead || 0)) readTabs(v);
+  }
+  controls();
+}
+
+async function readTabs(v) {
+  const read = v.inventoryRead = {};
+  v.nextRead = performance.now() + 750;
+  try {
+    const result = await post('api/tabs', {session:v.session, offset:v.offset ?? -1});
+    if (live !== v || v.ending || v.changing || read !== v.inventoryRead) return;
+    const {tabs, tab_count:count, offset, tabs_version:revision} = result;
+    if (!Array.isArray(tabs) || tabs.length > tabWindow || count > maxBrowserTabs) return;
+    v.tabsVersion = revision;
+    v.inventoryCount = v.tabCount = count;
+    v.offset = offset;
+    const options = tabs.map(t => {
       const option = document.createElement('option');
       option.value = t.label;
       const title = (t.title || '').trim().replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
       option.textContent = title ? t.label + ' · ' + Array.from(title).slice(0, 32).join('') : t.label;
       return option;
-    }));
+    });
+    if (v.page && !tabs.some(t => t.label === v.page)) {
+      const active = document.createElement('option');
+      active.value = active.textContent = v.page;
+      options.unshift(active);
+    }
+    $('tabs').replaceChildren(...options);
+    $('tabs').value = v.page;
+    const range = $('tabRange');
+    range.hidden = count <= tabWindow;
+    if (!range.hidden) {
+      range.replaceChildren(...Array.from({length:Math.ceil(count / tabWindow)}, (_, i) => {
+        const option = document.createElement('option');
+        const first = i * tabWindow;
+        option.value = String(first);
+        option.textContent = (first + 1) + '–' + Math.min(count, first + tabWindow);
+        return option;
+      }));
+      range.value = String(offset);
+    }
+  } catch {
+    // Keep streaming. A later revision check or range selection can retry.
+  } finally {
+    if (read === v.inventoryRead) {
+      v.inventoryRead = null;
+      if (live === v) controls();
+    }
   }
-  $('tabs').value = v.page;
-  controls();
 }
+
+$('tabRange').onchange = () => {
+  if (!live?.browser || live.ending || live.changing) return;
+  live.offset = Number($('tabRange').value);
+  live.tabsVersion = 0;
+  return readTabs(live);
+};
 
 async function tab(op, value) {
   const v = live;
@@ -948,7 +1020,7 @@ async function tab(op, value) {
     }
     v.page = result.page;
     $('origin').textContent = result.origin || labels.take_browser_no_origin;
-    showTabs(v, result.tabs);
+    showTabs(v, result);
     if (v.next?.version === v.version) {
       v.changing = false;
       receive(v, v.next);

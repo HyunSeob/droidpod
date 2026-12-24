@@ -164,11 +164,16 @@ site or left scripts running. Use **New tab** and open the site yourself for
 passwords or codes. All tabs share signed-in sites.
 
 You can open up to 10,000 tabs. Above 99, the badge shows **99+**.
-Tap it to see the exact count. Up to four pages run at once. Older tabs
-sleep automatically and reopen when selected. Under memory pressure Android
+Tap it to see the exact count and the active tab. The list marks sleeping tabs.
+Up to four pages run at once. Older tabs sleep automatically and reopen when selected. Under memory pressure Android
 can leave just the current tab running. Save drafts before switching tabs.
-A page may reload without its history or unsent edits. Sites can open
-three popups in five seconds. You can still use **New tab**.
+A page may reload without its history or unsent edits. Each tab can open
+three popups in five seconds. After eight automatic popups from one tab or
+32 overall, opening more requires a gesture. You can still use **New tab**.
+
+In the remote viewer, choose a range to browse more than 200 tabs. If a
+tab fails to load, you can still reload, switch or close it, or return
+control to the agent.
 
 Back dismisses open controls, leaves fullscreen, follows page history and
 returns from popups. At the root it backgrounds the browser. Home and app

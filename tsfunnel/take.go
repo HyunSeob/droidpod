@@ -230,6 +230,7 @@ func (t *takeControl) waitingForOwner(id string, now time.Time) bool {
 // Only owner tab operations can supply a URL. The session and target
 // remain bound on the server throughout a connection.
 type takeMessage struct {
+	Offset       int         `json:"offset,omitempty"`
 	Target       string      `json:"target,omitempty"`
 	Page         string      `json:"page"`
 	Origin       string      `json:"origin"`
@@ -466,6 +467,14 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	arrived := time.Now()
 	switch op {
 	case "status", "disconnect", "heartbeat":
+	case "tabs":
+		// Queue one bounded inventory read behind any capture. It cannot
+		// consume an input slot or change the viewer's document.
+		t.op.Lock()
+		defer t.op.Unlock()
+		if ctx.Err() != nil {
+			return nil, "disconnected"
+		}
 	case "input", "release", "end", "tab":
 		if !t.command.TryLock() {
 			return nil, "busy"
@@ -591,9 +600,13 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				drain = t.drained
 			}
 			m.Session = randomB64(32)
-		case "disconnect", "frame", "input", "release", "heartbeat", "tab":
+		case "disconnect", "frame", "input", "release", "heartbeat", "tab", "tabs":
 			if t.viewer == "" || m.Session != t.viewer || owner != t.owner {
 				code = "disconnected"
+				return nil
+			}
+			if op == "tabs" && (!browser || m.Offset < -1 || m.Offset >= maxBrowserTabs) {
+				code = "invalid_args"
 				return nil
 			}
 			if op == "tab" {
@@ -710,6 +723,11 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		}
 		t.cancel = nil
 		if ctx.Err() != nil {
+			if op == "tabs" {
+				// An abandoned inventory request does not end a healthy stream.
+				code = "disconnected"
+				return nil
+			}
 			// The first browser claim has its own session-bound cleanup.
 			if op != "claim" || !req.browser {
 				t.freezeLocked()
@@ -763,10 +781,13 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			answer = map[string]string{"session": m.Session, "client": t.client.displayName(), "stun": a.takeSTUN}
 			if browser {
 				answer.(map[string]string)["target"] = "browser"
+				answer.(map[string]string)["page"] = data.Page
 			}
+		case "tabs":
+			answer = map[string]any{"tabs_version": data.TabsVersion, "tab_count": data.TabCount, "offset": data.Offset, "tabs": data.Tabs}
 		case "tab":
 			t.bound.page = data.Page
-			answer = map[string]any{"version": t.version, "page": data.Page, "origin": data.Origin, "tabs": data.Tabs}
+			answer = map[string]any{"version": t.version, "page": data.Page, "origin": data.Origin, "tabs_version": data.TabsVersion, "tab_count": data.TabCount}
 		case "end", "release":
 			if op == "end" {
 				data = nil
@@ -781,6 +802,9 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				data.Version = t.version
 				if !data.Unchanged {
 					t.bound.page, t.document = data.Page, data.Document
+				} else if data.TabsVersion != 0 && data.Page != t.bound.page {
+					// A site closed the visible window before its successor painted.
+					t.bound.page, t.document = data.Page, 0
 				}
 				answer = data
 				return nil
@@ -818,7 +842,11 @@ type takeFrame struct {
 	Page         string        `json:"page,omitempty"`
 	Document     uint64        `json:"document,omitempty"`
 	Origin       string        `json:"origin,omitempty"`
-	Tabs         *[]browserTab `json:"tabs,omitempty"`
+	Tabs         *[]browserTab `json:"-"` // Private receipts and paginated inventory only.
+	Offset       int           `json:"-"`
+	TabsVersion  uint64        `json:"tabs_version,omitempty"`
+	TabCount     int           `json:"tab_count,omitempty"`
+	WakeFailed   bool          `json:"wake_failed,omitempty"`
 	Mime         string        `json:"mime_type,omitempty"`
 	Route        string        `json:"route,omitempty"`
 	Path         int           `json:"path,omitempty"`

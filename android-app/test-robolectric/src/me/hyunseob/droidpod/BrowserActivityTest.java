@@ -1294,7 +1294,12 @@ public class BrowserActivityTest {
             for (int i = 0; i < 200 && engine.liveCount() > 1; i++) Thread.sleep(5);
             assertEquals(1, engine.liveCount());
             assertFalse(active.closed);
-            assertEquals(before.status().tabs(), rpc.localView().status().tabs());
+            var after = rpc.localView().status().tabs();
+            assertEquals(before.status().tabs().size(), after.size());
+            for (int j = 0; j < after.size(); j++) {
+                assertEquals(before.status().tabs().get(j).label(), after.get(j).label());
+                assertEquals(!after.get(j).label().equals(before.page()), after.get(j).sleeping());
+            }
         }
     }
 
@@ -1314,9 +1319,15 @@ public class BrowserActivityTest {
         badge.performClick();
         ListView list = ReflectionHelpers.getField(viewer, "tabRows");
         assertEquals(101, list.getCount());
+        list.measure(View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY));
+        list.layout(0, 0, 800, 400);
+        assertEquals(100, list.getLastVisiblePosition());
         assertTrue(list.getChildCount() < list.getCount());
         View row = list.getAdapter().getView(100, null, list);
         assertSame(row, list.getAdapter().getView(0, row, list));
+        ViewGroup lines = (ViewGroup) ((ViewGroup) row).getChildAt(0);
+        assertTrue(((TextView) lines.getChildAt(1)).getText().toString().contains(viewer.getString(R.string.browser_sleeping)));
         row.performClick();
         settle();
         assertEquals("p1", rpc.localView().page());

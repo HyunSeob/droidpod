@@ -133,18 +133,24 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   DroidPod secrets and Tailscale keys stay blocked. The site receives the text.
   Neither the text nor its length crosses the sealed link or enters logs.
 - A task holds up to 10,000 tabs including site windows. Labels are never
-  reused within a task. Sites may open three popups per rolling five seconds
-  across the task. User and agent opens do not consume this allowance.
+  reused within a task. Each opener can create three site windows per rolling
+  five seconds. Up to eight automatic popups per opener and 32 per task may
+  remain open. Further popups require a Chromium user gesture. Explicit owner
+  and agent opens do not consume these allowances.
 - At most four renderers stay live. Before opening or waking a tab, the
   manager flushes cookies and discards the least recently used inactive
-  renderer if needed. The viewed and executing pages stay live. Android
-  memory pressure can trim the pool to one. A discard invalidates refs and
-  frames. The label, opener, ownership, agent-use warning and mode survive.
+  renderer if needed. Active, displayed and executing pages keep their
+  opener chains live. Android memory pressure trims other tabs at the next
+  idle, unpaused opportunity. A discard invalidates refs and frames.
+  The label, opener, ownership, agent-use warning and mode survive.
 - Navigation state stays in memory only, up to 64 KiB per tab and 8 MiB in
   total. Older state falls back to the last URL. A wake checks that address
   against the current URL policy and uses the same profile. A missing or
-  rejected history reloads the checked URL. Closing or listing a sleeping
-  tab never wakes it. Session history, form edits and page scripts can be lost.
+  rejected history reloads the checked URL. A renderer that observed a
+  main-frame POST skips history serialization to avoid a repost on restore.
+  Off-screen wake has a seven-second budget. An explicit `goto` loads only
+  the new address. Closing or listing a sleeping tab never wakes it.
+  Session history, form edits and page scripts can be lost.
 - An agent cannot close a tab the owner opened, and leaves it open on release.
 
 Arguments are taken literally: an unknown name or a wrong type is
@@ -207,6 +213,7 @@ port. The engine is asked inside the app.
 | `browser_invite_end` | | Declined or expired: ends the agent's task. |
 | `browser_owner_begin` | `session`, `page?`, `task_id?`, `prepare_token?` | Takes control. Also how a lost connection comes back. See below. |
 | `browser_owner_frame` | `session`, `after?=0`, `wait_ms?=10000` | The next picture, see below. |
+| `browser_owner_tabs` | `session`, `offset?=-1` | At most 200 owner tab rows. The default offset follows the active tab. |
 | `browser_owner_input` | `session`, `page`, `document`, `seq`, `kind`, ... | One input, see below. |
 | `browser_owner_tab` | `session`, `op`, ... | `select`, `back`, `reload` or `close` with `page`; `goto` with `page`, `url`; `resize` with `page`, `mode`; `open` with `url`, `mode?="mobile"`. |
 | `browser_owner_disconnect` | `session`, `takeover?` | Nobody has the browser until the owner comes back or ends the task. |
@@ -214,10 +221,11 @@ port. The engine is asked inside the app.
 | `browser_owner_end` | `session?`, `takeover?` | Ends the task, closes all tabs and preserves site data. Any paired client may start a new task. |
 | `browser_revoke` | `client_id?` | Detaches that client, or all clients when omitted. A single revoke preserves the owner viewer. Revoke All also sends an unbound `take_end`. |
 
-All but `browser_owner_frame` and `browser_owner_input` answer with
+Except for frames, tab inventory and input, owner actions answer with
 `available`, `reason?`, `state`, `client_id`, `task_id?`, `locked`, `used`,
 `tabs`, `page?` with `origin?` for the page in view, `prepare_token?` and
-`takeover?`.
+`takeover?`. The begin and tab commands substitute `tabs_version` and
+`tab_count` for `tabs`. Ready status identifies the active page.
 
 `session` is chosen by `tsfunnel`, one for each connection of a viewer.
 The local identity `local-phone` and its turn-specific suffix are reserved and
@@ -235,8 +243,11 @@ An empty-session browser end cannot terminate an active local turn.
    nothing is compared.
 2. `browser_owner_begin` first cancels what the agent does, its page loads and
    pressed buttons included, and waits up to 5 seconds until the pages have let
-   go. A hung tab is closed. If only the origin changed, Go disconnects
-   the new viewer and asks for confirmation again without closing the tabs.
+   go. A hung tab is closed. The owner receives control before a sleeping
+   tab wakes. A failed wake leaves the hold and all tabs intact. The owner
+   can select, close, retry or explicitly return a tab before it paints.
+   If only the origin changed, Go disconnects the new viewer and asks for
+   confirmation again without closing the tabs.
    Other failed first claims are reconciled before the server lifts its hold.
    A failed reconnect disconnects only its own session and preserves the hold.
 3. A viewer in control is never replaced: another `session` gets
@@ -249,9 +260,17 @@ An empty-session browser end cannot terminate an active local turn.
    and changes nothing: a viewer that comes late neither unlocks the profile nor
    lets agents back to the phone while another turn is on.
 
-`browser_owner_frame` answers with `tabs` and either `unchanged: true` or a
-picture newer than `after`: `id`, `page`, `document`, `origin`, `mime_type`,
-`base64`, `image_width`, `image_height`. One pixel is one CSS pixel. A picture
+`browser_owner_tabs` returns `offset`, `tab_count`, `tabs_version` and `tabs`.
+Offsets run from 0 to 9,999. A missing range after a close follows the
+selection. Owner titles are limited to 32 Unicode code points. The viewer
+fetches one range at a time via `POST /take/api/tabs` under the same session.
+
+`browser_owner_frame` carries only `tabs_version` and `tab_count` for the
+inventory. An idle response includes `unchanged: true`, current `page` and
+`origin`, and `wake_failed: true` if the selected tab failed to wake.
+A new picture has an `id` greater than `after` and includes `page`, `document`,
+`origin`, `mime_type`, `base64`, `image_width` and `image_height`.
+One pixel is one CSS pixel. A picture
 that was drawn before a navigation, a resize or a change of the page in view is
 never delivered after it.
 

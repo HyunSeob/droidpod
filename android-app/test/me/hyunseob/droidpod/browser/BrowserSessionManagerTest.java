@@ -37,6 +37,10 @@ public final class BrowserSessionManagerTest {
         volatile boolean paused;
         volatile boolean disabled;
         boolean full;
+        final java.util.ArrayDeque<Runnable> jobs = new java.util.ArrayDeque<>();
+
+        @Override public void background(Runnable work) { jobs.add(work); }
+        void drain() { while (!jobs.isEmpty()) jobs.remove().run(); }
         boolean guarded = true;
         int reads;
         Runnable duringRead = () -> {};
@@ -167,6 +171,12 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().tabCeiling();
         new BrowserSessionManagerTest().historyBudget();
         new BrowserSessionManagerTest().sleepingOwners();
+        new BrowserSessionManagerTest().sleepingClaims();
+        new BrowserSessionManagerTest().sleepingDestinations();
+        new BrowserSessionManagerTest().popupLimits();
+        new BrowserSessionManagerTest().popupProtection();
+        new BrowserSessionManagerTest().trimDuringOperation();
+        new BrowserSessionManagerTest().closedWhileSleeping();
         new BrowserSessionManagerTest().popupBurst();
         new BrowserSessionManagerTest().sleepingPopup();
         new BrowserSessionManagerTest().wakeInterrupted();
@@ -295,6 +305,7 @@ public final class BrowserSessionManagerTest {
         that(nativePage.closed && engine.last().closed && world.saved.locked(), "close both sides without unlocking");
         eq(State.DISCONNECTED, state(), "pause keeps owner hold");
         begin("remote", "p1");
+        world.drain();
         that(!engine.last().surface() && engine.last().frames != null, "remote resume uses OSR");
         eq(URL, engine.last().url, "restore parked URL");
     }
@@ -322,6 +333,7 @@ public final class BrowserSessionManagerTest {
         that(failure(() -> m.mount(turns, "p1", host, soon())) != null, "pause during bootstrap");
         eq(URL, m.localView().url(), "empty native URL does not erase the target on pause");
         begin("remote", "p1");
+        world.drain();
         eq(URL, engine.last().url, "remote resumption restores the parked target");
         m.ownerDisconnect("remote");
         begin(BrowserSessionManager.LOCAL, "p1");
@@ -412,7 +424,7 @@ public final class BrowserSessionManagerTest {
         that(task.length() >= 10 && !task.equals("t1"), "the task id cannot be guessed");
         eq(Mode.MOBILE, engine.last().mode, "mode");
         eq("managed-1", engine.profiles.get(0), "profile");
-        eq(new Summary(task, State.READY, List.of(new TabInfo("p1", OpenedBy.AGENT, null, "", true)), List.of(), 0, null, 1),
+        eq(new Summary(task, State.READY, List.of(new TabInfo("p1", OpenedBy.AGENT, null, "", true, false)), List.of(), 0, null, 1),
                 m.summary(call()), "summary");
         refused("busy", () -> m.open(call("agent", ""), URL, Mode.DESKTOP), "one task at a time");
         eq(task, m.status("agent").task().task(), "a client that lost its task id can ask for it");
@@ -529,11 +541,159 @@ public final class BrowserSessionManagerTest {
         refused("blocked_scheme", () -> m.snapshot(call(), "p7"), "blocked schemes stay blocked on wake");
     }
 
+    private void sleepingClaims() throws Exception {
+        for (String reason : List.of("navigation_failed", "stall", "protected_ui")) {
+            restart();
+            task = "";
+            FakeTab first = open();
+            if (reason.equals("protected_ui")) first.url = "https://phone.tail1.ts.net/take";
+            for (int i = 1; i < 6; i++) open();
+            that(first.closed, "oldest asleep");
+            eq("p6", m.ownerStatus().page(), "ready status identifies the active tab");
+            eq("p6", begin("viewer", "").page(), "direct claim defaults to active");
+            that(world.jobs.isEmpty(), "no load of the oldest tab");
+            m.ownerReturn("viewer", "p6", 0, soon());
+            m.invite(call(), "p1");
+            engine.rejectRestore = true;
+            if (reason.equals("stall")) engine.duringLoad = () -> world.offset += BrowserSessionManager.WAKE_MS + 1;
+            if (reason.equals("navigation_failed")) engine.failLoad = BrowserException.failed(reason, "failed");
+            int created = engine.tabs.size();
+            var claimed = begin("viewer", "p1");
+            that(claimed.locked() && claimed.page().equals("p1"), "grant control before touching a sleeping tab");
+            eq(created, engine.tabs.size(), "claim never waits for a load");
+            world.drain();
+            if (reason.equals("protected_ui")) eq(created, engine.tabs.size(), "policy refusal creates no renderer");
+            that(m.ownerStatus().wakeFailed() && m.ownerStatus().locked(), "failed restore leaves owner in control");
+            eq(6, m.ownerStatus().tabs().size(), "all original labels retained");
+            m.ownerSelect("viewer", "p6", soon());
+            m.trimMemory();
+            engine.failLoad = BrowserException.failed("navigation_failed", "failed");
+            m.ownerClose("viewer", "p6", soon());
+            world.drain();
+            var after = m.ownerStatus();
+            that(after.locked() && after.wakeFailed() && after.tabs().size() == 5, "close kept failed successor");
+            m.ownerReload("viewer", after.page(), soon());
+            world.drain();
+            if (reason.equals("protected_ui")) {
+                that(m.ownerStatus().wakeFailed(), "reload cannot bypass address policy");
+            } else {
+                that(!m.ownerStatus().wakeFailed() && engine.last().frames != null, "reload without a first frame");
+            }
+            m.ownerSelect("viewer", "p1", soon());
+            m.ownerReturn("viewer", "p1", 0, soon());
+            world.drain();
+            eq(5, m.tabs(call()).size(), "even a failed tab can be explicitly returned");
+        }
+    }
+
+    private void sleepingDestinations() throws Exception {
+        FakeTab first = open();
+        first.url = URL + "x".repeat(8200);
+        for (int i = 0; i < 5; i++) open();
+        engine.rejectRestore = true;
+        m.goTo(call(), "p1", URL + "/new");
+        eq(List.of("load"), engine.last().done, "only the destination loaded");
+        eq(URL + "/new", engine.last().url, "old overlong redirect does not block goto");
+        long now = world.now();
+        m.snapshot(new Call("agent", task, now + 15000, () -> false), "p2");
+        that(engine.loadDeadline < now + 8000, "a cold snapshot keeps its operation budget");
+        m.cdp(call(), "p4", "Page.navigate", URL + "/cdp", "{}");
+        eq(0, engine.last().restored, "explicit DevTools navigation skips old address");
+        that(!engine.last().done.contains("load"), "DevTools navigation does not precede itself with GET");
+        begin("view", "p2");
+        m.ownerGoTo("view", "p3", URL + "/owner", soon());
+        eq(0, engine.last().restored, "owner goto does not restore the old entry");
+        eq(List.of("load"), engine.last().done, "no GET of the old address");
+    }
+
+    private void popupLimits() throws Exception {
+        FakeTab opener = open();
+        for (int i = 0; i < BrowserSessionManager.MAX_AUTO_POPUPS; i++) {
+            world.offset += 5001;
+            if (i != 0 && i % BrowserSessionManager.MAX_AUTO_PER_OPENER == 0) {
+                that(opener.popup(URL) == null, "a slow drip stops for this opener");
+                opener = open();
+            }
+            that(opener.popup(URL) != null, "independent opener allowance");
+        }
+        opener = open();
+        that(opener.popup(URL) == null, "automatic site tab cap");
+        that(opener.popup(URL, true, true) != null, "a gesture can still sign in");
+        m.close(call(), "p2");
+        that(opener.popup(URL) != null, "a closed popup releases capacity");
+        FakeTab other = open();
+        world.offset += 5001;
+        for (int i = 0; i < 3; i++) that(other.popup(URL, true, true) != null, "per-opener burst");
+        FakeTab last = open();
+        engine.duringOpen = () -> that(last.popup(URL, true, true) != null, "popup alongside a reserved slot");
+        open();
+        eq(4, engine.liveCount(), "reserved slots respected");
+    }
+
+    private void popupProtection() throws Exception {
+        FakeTab opener = open();
+        FakeTab middle = opener.popup(URL);
+        FakeTab login = middle.popup(URL);
+        m.snapshot(call(), "p3");
+        m.trimMemory();
+        that(!opener.closed && !middle.closed && !login.closed, "active opener chain pinned under pressure");
+        open();
+        m.snapshot(call(), "p3");
+        open();
+        that(!opener.closed && !middle.closed && !login.closed, "LRU skips all active ancestors");
+        FakeTab pending = engine.last().popup(URL + "/pending", false, false);
+        m.trimMemory();
+        that(pending.closed, "evict before first commit");
+        eq(URL + "/pending", m.snapshot(call(), "p6").location().url(), "kept requested popup address");
+    }
+
+    private void trimDuringOperation() throws Exception {
+        open();
+        FakeTab current = open();
+        current.before = m::trimMemory;
+        m.snapshot(call(), "p2");
+        world.drain();
+        eq(1, engine.liveCount(), "deferred trim after operation");
+        open();
+        world.paused = true;
+        m.trimMemory();
+        eq(2, engine.liveCount(), "no trim while paused");
+        world.paused = false;
+        m.resumeTrim();
+        world.drain();
+        eq(1, engine.liveCount(), "deferred trim on resume");
+        FakeTab old = engine.last();
+        open();
+        CountDownLatch entered = new CountDownLatch(1);
+        old.whileFlushing = () -> {
+            entered.countDown();
+            try { Thread.sleep(100); } catch (InterruptedException e) { throw new AssertionError(e); }
+        };
+        Thread trim = new Thread(m::trimMemory);
+        trim.start();
+        that(entered.await(1, java.util.concurrent.TimeUnit.SECONDS), "trim entered engine");
+        m.snapshot(call(), "p4");
+        trim.join();
+        eq(1, engine.liveCount(), "agent waited for trim without a busy error");
+    }
+
+    private void closedWhileSleeping() throws Exception {
+        FakeTab oldest = open();
+        for (int i = 0; i < 3; i++) open();
+        oldest.whileFlushing = oldest::close;
+        open();
+        oldest.listener.onClosed(oldest);
+        eq(List.of("p2", "p3", "p4", "p5"), labels(m.tabs(call())), "no zombie from a concurrent close");
+        eq(4, engine.liveCount(), "pool is still bounded");
+    }
+
     private void sleepingOwners() throws Exception {
         for (int i = 0; i < 8; i++) open();
         begin("viewer", "p1");
+        world.drain();
         eq(1, engine.last().restored, "remote takeover wakes selected tab");
         m.ownerSelect("viewer", "p2", soon());
+        world.drain();
         FakeTab active = engine.last();
         eq(1, active.restored, "remote selection restores");
         m.ownerGoTo("viewer", "p3", URL + "/next", soon());
@@ -576,7 +736,8 @@ public final class BrowserSessionManagerTest {
         that(opener.popup(URL) == null && opener.tabLimits == 1, "native popup feedback");
         m.localBlank(turns, () -> true, soon());
         m.localBlank(turns, () -> true, soon());
-        that(first.closed && popup.closed, "surface popup slept");
+        m.localBlank(turns, () -> true, soon());
+        that(first.closed && popup.closed, "surface popup slept after leaving its opener chain");
         m.ownerSelect(session, "p2", soon());
         m.mount(turns, "p2", () -> true, soon());
         TabInfo info = m.ownerStatus().tabs().get(1);
@@ -612,16 +773,16 @@ public final class BrowserSessionManagerTest {
         FakeTab first = open();
         first.after = () -> first.popup("https://login.example/");
         Receipt receipt = m.click(call(), "p1", BUY);
-        TabInfo popup = new TabInfo("p2", OpenedBy.SITE, "p1", "", true);
+        TabInfo popup = new TabInfo("p2", OpenedBy.SITE, "p1", "", true, false);
         eq(List.of(popup), receipt.popups(), "the window an input opened");
         eq(List.of("p2"), m.summary(call()).newPages(), "new");
         eq(List.of(), m.summary(call()).newPages(), "only once");
-        eq(List.of(new TabInfo("p1", OpenedBy.AGENT, null, "", true), popup), m.tabs(call()), "both");
+        eq(List.of(new TabInfo("p1", OpenedBy.AGENT, null, "", true, false), popup), m.tabs(call()), "both");
         m.click(call(), "p1", BUY);
         eq(2L, count(first, "click Buy"), "a window does not take over calls to the page");
 
         engine.last().popup("https://help.example/");
-        eq(new TabInfo("p3", OpenedBy.SITE, "p2", "", true), m.tabs(call()).get(2), "a window's window");
+        eq(new TabInfo("p3", OpenedBy.SITE, "p2", "", true, false), m.tabs(call()).get(2), "a window's window");
         that(m.click(call(), "p1", BUY).popups().isEmpty(), "is not the first page's");
         FakeTab p2 = engine.tabs.get(1);
         p2.listener.onClosed(p2);
@@ -840,7 +1001,7 @@ public final class BrowserSessionManagerTest {
         m.ownerOpen("viewer", "https://bank.example/", Mode.MOBILE, soon());
         eq("p2", m.ownerStatus().page(), "the owner's tab is in view");
         m.ownerReturn("viewer", "p1", 0, soon());
-        TabInfo owners = new TabInfo("p2", OpenedBy.OWNER, null, "", false);
+        TabInfo owners = new TabInfo("p2", OpenedBy.OWNER, null, "", false, false);
         eq(owners, m.tabs(call()).get(1), "the agent sees whose it is");
         m.snapshot(call(), "p2");
         refused("owner_tab", () -> m.close(call(), "p2"), "an agent cannot close it");
@@ -1603,7 +1764,7 @@ public final class BrowserSessionManagerTest {
             for (int i = 0; i < sites.length; i++) {
                 sites[i] = new Thread(() -> {
                     while (!over.get()) {
-                        first.listener.onPopup(first, t.engine.new FakeTab(Mode.DESKTOP, first.listener));
+                        first.listener.onPopup(first, t.engine.new FakeTab(Mode.DESKTOP, first.listener), URL, false);
                         busy.countDown();
                     }
                 });

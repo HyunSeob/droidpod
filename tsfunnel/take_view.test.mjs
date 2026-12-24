@@ -825,9 +825,9 @@ test('a managed tab has its own consent, controls and return warning', async () 
 });
 
 const webFrame = {...frame, id:1, screenshot_id:'1', page:'p1', document:9, origin:'https://shop.example.org',
-  tabs:[{label:'p1'}, {label:'p2'}], version:0, seq:0};
+  tabs_version:1, tab_count:2, version:0, seq:0};
 function browserViewer(extra = {}) {
-  return viewer('#web', {frame:webFrame, status:{state:'pending', target:'browser', page:'p1',
+  return viewer('#web', {frame:webFrame, tabs:{tabs:[{label:'p1'}, {label:'p2'}], tabs_version:1, tab_count:2, offset:0}, status:{state:'pending', target:'browser', page:'p1',
     origin:webFrame.origin, client:'Pickle'}, claim:{target:'browser', session:'web', client:'Pickle'}, ...extra});
 }
 
@@ -850,7 +850,7 @@ test('browser consent, changing origin, tabs and explicit return of the selected
   el.tabs.value = 'p2';
   api.tab = {...webFrame, page:'p2', version:1};
   await el.tabs.onchange();
-  assert.deepEqual(calls.at(-1), {op:'tab', session:'web', tabOp:'select', page:'p2'});
+  assert.deepEqual(calls.findLast(c => c.op === 'tab'), {op:'tab', session:'web', tabOp:'select', page:'p2'});
   push({...webFrame, id:3, page:'p2', version:1, document:11});
   push({...webFrame, id:2, version:0});
   await flush();
@@ -1174,8 +1174,8 @@ test('a retained tab selected on begin needs explicit origin confirmation before
   assert.equal(el.viewer.hidden,true);
   api.claim = {target:'browser',session:'second'};
   await claim();
-  assert.equal(calls.at(-2).origin,webFrame.origin);
-  assert.equal(calls.at(-1).op,'stream');
+  assert.equal(calls.findLast(c => c.op === 'claim').origin,webFrame.origin);
+  assert.deepEqual(calls.slice(-2).map(c => c.op), ['stream','tabs']);
 });
 
 test('a document change keeps queued wheels separate and a held pointer bound to its original frame', async () => {
@@ -1278,19 +1278,23 @@ test('browser backpressure drops a refused key without replaying or losing the v
 test('tab controls show titles and limits, close the selection and normalize hosts', async () => {
   const {claim, el, calls, api, push} = await browserViewer();
   await claim();
-  push({...webFrame,id:2,tabs:[{label:'p1',title:'  Example  '},{label:'p2'},{label:'p3'}]});
+  api.tabs = {tabs_version:2, tab_count:3, offset:0, tabs:[{label:'p1',title:'  Example  '},{label:'p2'},{label:'p3'}]};
+  push({...webFrame,id:2,tabs_version:2,tab_count:3});
   await flush();
   assert.equal(el.tabs.children[0].textContent,'p1 · Example');
   assert.equal(el.newTab.disabled, false);
-  push({...webFrame,id:3,tabs:Array.from({length:500}, (_,i) => ({label:'p'+(i+1)}))});
+  api.tabs = {tabs_version:3, tab_count:500, offset:0, tabs:Array.from({length:200}, (_,i) => ({label:'p'+(i+1)}))};
+  push({...webFrame,id:3,tabs_version:3,tab_count:500});
   await flush();
-  assert.equal(el.tabs.children.length,500);
+  assert.equal(el.tabs.children.length,200);
+  assert.equal(el.tabRange.children.length,3);
   assert.equal(el.newTab.disabled,false);
-  push({...webFrame,id:4,tabs:Array.from({length:10000}, (_,i) => ({label:'p'+(i+1)}))});
+  api.tabs = {...api.tabs,tabs_version:4,tab_count:10000};
+  push({...webFrame,id:4,tabs_version:4,tab_count:10000});
   await flush();
   assert.ok(el.newTab.disabled);
   assert.match(el.newTab.title,/Close one/);
-  api.tab = {...webFrame, version:1};
+  api.tab = {...webFrame, version:1, tabs_version:4,tab_count:10000};
   await el.closeTab.onclick();
   assert.equal(calls.at(-1).tabOp,'close');
   el.address.value=' example.org ';
@@ -1304,4 +1308,98 @@ test('sign out clears the owner view', async () => {
   assert.equal(calls.at(-1).op,'signout');
   assert.equal(el.login.hidden,false);
   assert.equal(el.ready.hidden,true);
+});
+
+test('binary browser records remain independent of owner tab titles and paged inventory', async () => {
+  for (const count of [6, 200, 10000]) {
+    const rows = Array.from({length:count}, (_,i) => ({
+      label:'p'+(i+1), opener:'p1', title:count === 6 ? '<'.repeat(512) : '한'.repeat(32),
+    }));
+    const header = {...webFrame, tab_count:count};
+    const {claim, push, api, calls, el, draws} = await browserViewer({
+      binary:true, frame:header, tabs:{tabs_version:1, tab_count:count, offset:0, tabs:rows.slice(0,200)},
+    });
+    await claim();
+    assert.equal(el.tabs.children.length,Math.min(count,200));
+    assert.equal(el.tabs.children[0].textContent,'p1 · '+rows[0].title.slice(0,32));
+    assert.equal(el.tabRange.hidden,count <= 200);
+    if (count === 10000) {
+      assert.equal(el.tabRange.children.length,50);
+      el.tabRange.value = '9800';
+      api.tabs = {...api.tabs,offset:9800,tabs:rows.slice(9800)};
+      await el.tabRange.onchange();
+      assert.equal(calls.at(-1).offset,9800);
+      assert.equal(el.tabs.children.at(-1).value,'p10000');
+      assert.equal(el.tabs.children[0].value,'p1');
+    }
+    push({unchanged:true, seq:0, page:'p1', tabs_version:1, tab_count:count});
+    push({...header,id:2,screenshot_id:'2'});
+    await flush();
+    assert.equal(draws.length,4); // Two JPEGs, each drawn to the buffer and then the screen.
+    assert.equal(calls.filter(c => c.op === 'tabs').length,count === 10000 ? 2 : 1);
+    assert.equal(el.viewer.hidden,false);
+  }
+});
+
+test('a failed wake after closing a tab leaves owner controls live without permitting pixel input', async () => {
+  const {claim, el, api, calls, push, tap} = await browserViewer({binary:true});
+  await claim();
+  api.tab = {version:1,page:'p2',tabs_version:2,tab_count:1};
+  api.tabs = {tabs_version:2,tab_count:1,offset:0,tabs:[{label:'p2'}]};
+  await el.closeTab.onclick();
+  push({unchanged:true,seq:0,version:1,page:'p2',wake_failed:true,tabs_version:2,tab_count:1});
+  await flush();
+  assert.equal(el.tabs.value,'p2');
+  for (const control of [el.giveBack, el.closeTab, el.tabs, el.reload]) assert.equal(control.disabled,false);
+  assert.equal(el.screen.hidden,true);
+  assert.equal(el.warning.hidden,false);
+  tap();
+  assert.ok(!calls.some(c => c.op === 'input'));
+  await el.reload.onclick();
+  assert.ok(calls.some(c => c.tabOp === 'reload' && c.page === 'p2'));
+  el.giveBack.onclick();
+  await el.return.onclick();
+  assert.deepEqual(calls.at(-1), {op:'release',session:'web',page:'p2'});
+});
+
+test('a sleeping claim can switch tabs before any image and ignores late inventory reads', async () => {
+  let finish;
+  const {claim,el,api,calls} = await browserViewer({
+    binary:true, frame:{unchanged:true, page:'p1', tabs_version:1, tab_count:2},
+    tabs:new Promise(r => { finish = r; }),
+  });
+  await claim();
+  assert.equal(el.giveBack.disabled,false);
+  assert.equal(el.tabs.disabled,false);
+  api.tab = {page:'p2',version:1,tabs_version:2,tab_count:2};
+  api.tabs = {tabs_version:2,tab_count:2,offset:0,tabs:[{label:'p1'},{label:'p2'}]};
+  el.tabs.value = 'p2';
+  await el.tabs.onchange();
+  finish({tabs_version:1,tab_count:1,offset:0,tabs:[{label:'p1'}]});
+  await flush();
+  assert.equal(el.tabs.value,'p2');
+  assert.equal(el.tabs.children.length,2);
+  assert.ok(!calls.some(c => c.op === 'disconnect'));
+});
+
+test('a site closing the selected tab cannot lose the next JPEG during a slow decode', async () => {
+  const {claim, api, push, el, calls, tap} = await browserViewer({binary:true});
+  await claim();
+  let finish;
+  api.decoding = new Promise(r => { finish = r; });
+  api.tabs = {tabs_version:2,tab_count:1,offset:0,tabs:[{label:'p2'}]};
+  push({...webFrame,id:2,screenshot_id:'2',page:'p2',document:10,tabs_version:2,tab_count:1});
+  await flush();
+  tap();
+  assert.equal(el.screen.hidden,true);
+  assert.ok(!calls.some(c => c.op === 'input'));
+  push({unchanged:true,seq:0,page:'p2',tabs_version:2,tab_count:1});
+  await flush();
+  finish();
+  await flush();
+  assert.equal(el.screen.hidden,false);
+  assert.equal(el.tabs.value,'p2');
+  tap();
+  await flush();
+  assert.ok(calls.some(c => c.op === 'input' && c.page === 'p2' && c.document === 10));
 });

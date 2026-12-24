@@ -602,6 +602,7 @@
     <string name="browser_end_short">End</string>
     <string name="browser_menu">More options</string>
     <string name="browser_tabs">Tabs (%1$d)</string>
+    <string name="browser_sleeping">Sleeping</string>
     <string name="browser_clean">New · no agent access yet</string>
     <string name="browser_used">Used by agent</string>
     <string name="browser_desktop_view">Desktop site</string>

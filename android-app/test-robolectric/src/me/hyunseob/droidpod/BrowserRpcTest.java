@@ -133,6 +133,42 @@ public class BrowserRpcTest {
     }
 
     @Test
+    public void ownerFramesStaySmallAndTabPagesAreBoundToTheViewer() throws Exception {
+        FakeTab first = open();
+        first.title = "<".repeat(512);
+        first.popup("https://example.org/").title = "🙂".repeat(512);
+        for (int i = 2; i < 6; i++) {
+            ok(agent("browser_open", "{'task_id':'$T','url':'https://example.org/'}"));
+            engine.last().title = "<".repeat(512);
+        }
+        JSONObject status = owner("browser_owner_status", "{}");
+        assertEquals("p6", status.getString("page"));
+        assertEquals("<".repeat(32), status.getJSONArray("tabs").getJSONObject(0).getString("title"));
+        assertEquals("🙂".repeat(32), status.getJSONArray("tabs").getJSONObject(1).getString("title"));
+        for (int i = 6; i < 405; i++) ok(agent("browser_open", "{'task_id':'$T','url':'https://example.org/'}"));
+        JSONObject begun = owner("browser_owner_begin", "{'session':'viewer'}");
+        assertEquals("p405", begun.getString("page"));
+        assertFalse(begun.has("tabs"));
+        engine.last().picture("shown");
+        JSONObject frame = owner("browser_owner_frame", "{'session':'viewer'}");
+        assertFalse(frame.has("tabs"));
+        assertEquals(405, frame.getInt("tab_count"));
+        assertTrue(frame.toString().length() < 1024);
+        JSONObject last = owner("browser_owner_tabs", "{'session':'viewer','offset':-1}");
+        assertEquals(400, last.getInt("offset"));
+        assertEquals(5, last.getJSONArray("tabs").length());
+        assertEquals(frame.getLong("tabs_version"), last.getLong("tabs_version"));
+        assertEquals(200, owner("browser_owner_tabs", "{'session':'viewer','offset':0}").getJSONArray("tabs").length());
+        refused(call("", "browser_owner_tabs", "{'session':'wrong'}"), "owner_control");
+        refused(call("", "browser_owner_tabs", "{'session':'viewer','offset':10000}"), "invalid_args");
+        engine.last().title = "new";
+        JSONObject idle = owner("browser_owner_frame", "{'session':'viewer','after':" + frame.getLong("id") + ",'wait_ms':0}");
+        assertTrue(idle.getBoolean("unchanged"));
+        assertFalse(idle.has("tabs"));
+        assertTrue(idle.getLong("tabs_version") > frame.getLong("tabs_version"));
+    }
+
+    @Test
     public void mobileDefaultAndExplicitDesktop() throws Exception {
         assertEquals("mobile", open().mode.id);
         ok(agent("browser_open", "{'task_id':'$T','url':'https://example.org/','mode':'desktop'}"));
@@ -461,7 +497,7 @@ public class BrowserRpcTest {
     public void ownersAndAgentsHaveTheirOwnActions() throws Exception {
         open();
         for (String action : new String[] {"browser_owner_status", "browser_owner_invite", "browser_invite_end",
-                "browser_owner_begin", "browser_owner_frame", "browser_owner_input", "browser_owner_tab",
+                "browser_owner_begin", "browser_owner_frame", "browser_owner_tabs", "browser_owner_input", "browser_owner_tab",
                 "browser_owner_disconnect", "browser_owner_return", "browser_owner_end",
                 "browser_revoke", "browser_clear_profile", "browser_nothing"}) {
             refused(agent(action, "{'session':'viewer','client_id':'agent'}"), "owner_control");
@@ -554,7 +590,9 @@ public class BrowserRpcTest {
             refused(call("", "browser_owner_input", at + "90," + bad + "}"), "invalid_args");
         }
         JSONObject opened = owner("browser_owner_tab", "{'session':'viewer','op':'open','url':'https://b.example/'}");
-        assertEquals("{\"label\":\"p2\",\"openedBy\":\"owner\"}", opened.getJSONArray("tabs").get(1).toString());
+        assertFalse(opened.has("tabs"));
+        JSONObject tabs = owner("browser_owner_tabs", "{'session':'viewer'}");
+        assertEquals("{\"label\":\"p2\",\"openedBy\":\"owner\"}", tabs.getJSONArray("tabs").get(1).toString());
         assertEquals("p2", opened.getString("page"));
         for (String op : new String[] {"'select'", "'goto','url':'https://c.example/'", "'back'", "'reload'",
                 "'resize','mode':'desktop'"}) {

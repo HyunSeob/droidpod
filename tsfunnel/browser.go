@@ -131,9 +131,13 @@ func (t browserTask) summary() map[string]any {
 		rows = rows[len(rows)-maxSummaryTabs:]
 	}
 	tabs := slices.Clone(rows)
-	if active, ok := t.tab(t.page); ok && count > len(tabs) && len(tabs) > 0 &&
-		!slices.ContainsFunc(tabs, func(tab browserTab) bool { return tab.Label == active.Label }) {
-		tabs[len(tabs)-1] = active
+	if active, ok := t.tab(t.page); ok && count > maxSummaryTabs && len(tabs) > 0 {
+		index := slices.IndexFunc(tabs, func(tab browserTab) bool { return tab.Label == active.Label })
+		if index < 0 {
+			index = len(tabs) - 1
+		}
+		copy(tabs[1:], tabs[:index])
+		tabs[0] = active
 	}
 	for i := range tabs {
 		tabs[i].Title = ""

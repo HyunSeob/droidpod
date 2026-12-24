@@ -578,6 +578,7 @@
     <string name="browser_end_short">종료</string>
     <string name="browser_menu">더보기</string>
     <string name="browser_tabs">열린 탭 (%1$d)</string>
+    <string name="browser_sleeping">절전 중</string>
     <string name="browser_clean">에이전트 미사용</string>
     <string name="browser_used">에이전트 사용</string>
     <string name="browser_desktop_view">데스크톱 사이트</string>

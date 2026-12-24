@@ -584,6 +584,7 @@
     <string name="browser_end_short">Finalizar</string>
     <string name="browser_menu">Más opciones</string>
     <string name="browser_tabs">Pestañas (%1$d)</string>
+    <string name="browser_sleeping">En reposo</string>
     <string name="browser_clean">Sin uso del agente</string>
     <string name="browser_used">Usada por el agente</string>
     <string name="browser_desktop_view">Sitio para ordenador</string>

@@ -851,7 +851,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     }
 
     private String tabDetail(TabInfo tab, String host) {
-        return getString(tab.agentUsed() ? R.string.browser_used : R.string.browser_clean)
+        return (tab.sleeping() ? getString(R.string.browser_sleeping) + "  ·  " : "")
+                + getString(tab.agentUsed() ? R.string.browser_used : R.string.browser_clean)
                 + (host.isEmpty() ? "" : "  ·  " + host);
     }
 
@@ -884,6 +885,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         tabRows.setDivider(null);
         tabRows.setDividerHeight(dp(8));
         tabRows.setAdapter(new TabAdapter(tabs, edit));
+        tabRows.setSelection(view.status().selectedIndex());
         // Give space back to the fixed header and navigation row on short screens.
         panel.addView(tabRows, new LinearLayout.LayoutParams(-1, -2, 1));
         if (view.controlling()) {

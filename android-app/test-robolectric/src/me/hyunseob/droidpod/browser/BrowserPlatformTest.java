@@ -39,6 +39,17 @@ public class BrowserPlatformTest {
         assertEquals(100, CefriumBrowserEngine.visibleProgress(false, 100));
     }
 
+    @Test public void historyWithPostDataNeverReachesNativeRestore() {
+        var policy = new CefriumBrowserEngine.HistoryPolicy();
+        policy.request(false, "POST");
+        policy.request(true, "GET");
+        assertTrue(policy.canSave());
+        policy.request(true, "POST");
+        assertFalse(policy.canSave());
+        policy.request(true, "GET");
+        assertFalse(policy.canSave());
+    }
+
     @Test public void stoppedOffscreenTabRecoversOnExplicitNavigationWithoutPolling() {
         var history = new CefriumBrowserEngine.BootstrapHistory();
         ManagedBrowserEngine.UrlPolicy allow = (url, doc) -> null;

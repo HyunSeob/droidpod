@@ -222,7 +222,8 @@ dialog::backdrop { background: #080a0dba }
 #browserBar > div, #openTab { display: flex; align-items: center; gap: 6px; margin: 3px 0 }
 #origin { flex: 1; min-width: 0 }
 #connection { max-width: 30%; color: #85e89d; font-size: 12px; text-align: end }
-#browserBar button, #tabs, #address {
+#tabRange { max-width: 42%; background: #141619; font-variant-numeric: tabular-nums }
+#browserBar button, #tabs, #tabRange, #address {
   min-height: 38px; width: auto; color: inherit; border: 1px solid #353d47;
   border-radius: 8px; font: inherit; font-weight: 600; font-size: 14px; padding: 6px 10px;
 }

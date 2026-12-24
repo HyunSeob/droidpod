@@ -36,7 +36,7 @@ final class Diagnostics {
             "browser_click", "browser_type", "browser_scroll", "browser_wait", "browser_screenshot",
             "browser_evaluate", "browser_cdp",
             "browser_release", "browser_invite", "browser_invite_end", "browser_owner_status",
-            "browser_owner_invite", "browser_owner_begin", "browser_owner_frame", "browser_owner_input",
+            "browser_owner_invite", "browser_owner_begin", "browser_owner_frame", "browser_owner_tabs", "browser_owner_input",
             "browser_owner_tab", "browser_owner_disconnect", "browser_owner_return", "browser_owner_end",
             "browser_revoke")));
     private static final Set<String> KNOWN_PHASES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(

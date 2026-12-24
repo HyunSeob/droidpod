@@ -129,6 +129,7 @@ var knownRPCActions = map[string]bool{
 	"browser_invite_end":       true,
 	"browser_owner_begin":      true,
 	"browser_owner_frame":      true,
+	"browser_owner_tabs":       true,
 	"browser_owner_input":      true,
 	"browser_owner_tab":        true,
 	"browser_owner_disconnect": true,

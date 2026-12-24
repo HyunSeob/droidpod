@@ -579,6 +579,7 @@
     <string name="browser_end_short">结束</string>
     <string name="browser_menu">更多选项</string>
     <string name="browser_tabs">标签页 (%1$d)</string>
+    <string name="browser_sleeping">休眠中</string>
     <string name="browser_clean">智能体未使用</string>
     <string name="browser_used">智能体使用过</string>
     <string name="browser_desktop_view">桌面版网站</string>

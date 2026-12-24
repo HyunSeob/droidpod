@@ -57,7 +57,7 @@ Use `page.type("날씨", {target:"@21", submit:true})` to press Enter after typi
 
 Use `page.paste({css:"#note"})` to focus one editable element and insert the Android clipboard at its selection. Use `page.paste()` for the currently focused editor. This inserts once without submitting. The `BrowserReceipt` contains `popups` and optional `blockedPopups`. The clip stays on the phone until the destination receives it. Its text and size are absent from the receipt. The site can observe input events and read the result.
 
-- Use an awake, unlocked phone with accessibility connected. Android may briefly give DroidPod focus. Copy one nonempty text item up to 64 KiB in UTF-8. An empty clip gives `clipboard_empty`, a non-text, multiple or oversized clip gives `invalid_state`, and a failed read gives `clipboard_unavailable`.
+- Use an awake, unlocked phone with accessibility connected. Android may briefly give DroidPod focus. If a phone input is running, `page.paste()` returns `busy` before reading the clipboard. Copy one nonempty text item up to 64 KiB in UTF-8. An empty clip gives `clipboard_empty`, a non-text, multiple or oversized clip gives `invalid_state`, and a failed read gives `clipboard_unavailable`.
 - With Sensitive App Guard on (default), a marked clip gives `clipboard_protected` and a password, OTP or card field gives `sensitive_field`. The phone owner can turn the guard off to allow both. Direct clipboard reads still refuse marked clips. See [Security](security.md) before pasting secrets.
 - On `not_editable`, choose an editable target. If the outcome is `unknown`, focus or insertion may have happened. Check with the owner before retrying a sensitive paste.
 

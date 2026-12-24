@@ -125,8 +125,8 @@ final class RpcDispatcher {
                 if (begin) BrowserDisplay.phoneFinished();
             }
         }
-        // The managed browser has no part in the screen: no lease, no input lock,
-        // no journal. Only a visible watch activity can show its control indicator.
+        // Browser calls need no screen lease or input journal. Only the clipboard
+        // read for page.paste takes the phone input lock.
         if (action.startsWith("browser_")) return BrowserRpc.get(ctx).dispatch(action, p, deadline);
         if ("pairing_code".equals(action)) return dispatchAgent(action, p, deadline, callerName, leaseTtlMs);
         // No agent read or write may straddle a change of owner, including actions
@@ -186,14 +186,10 @@ final class RpcDispatcher {
             return result;
         }
 
-        if (!inputLock.tryLock()) {
-            return BridgeException.notSent("busy",
-                    "Another input is still running on the phone.").toJson(true);
-        }
-        if (Updater.installing()) {
-            inputLock.unlock();
-            return BridgeException.notSent(UpdateRules.RUNNING,
-                    "DroidPod is installing an update and is about to restart.").toJson(true);
+        try {
+            beginInput();
+        } catch (BridgeException e) {
+            return e.toJson(true);
         }
         JournalEntry entry = journalBegin(action, p);
         JSONObject result = null;
@@ -290,6 +286,27 @@ final class RpcDispatcher {
             }
         }
         return out;
+    }
+
+    private static void beginInput() throws BridgeException {
+        if (!inputLock.tryLock()) {
+            throw BridgeException.notSent("busy", "Another input is still running on the phone.");
+        }
+        if (Updater.installing()) {
+            inputLock.unlock();
+            throw BridgeException.notSent(UpdateRules.RUNNING,
+                    "DroidPod is installing an update and is about to restart.");
+        }
+    }
+
+    // ClipboardActivity may take focus. Release the lock before returning to Chromium.
+    static String pagePasteText(Context ctx, long deadline) throws Exception {
+        beginInput();
+        try {
+            return ClipboardActivity.pagePaste(ctx, deadline);
+        } finally {
+            inputLock.unlock();
+        }
     }
 
     /**

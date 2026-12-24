@@ -161,7 +161,7 @@
     <string name="action_revoke_all">全部撤销</string>
 
     <string name="guard_title">保护敏感应用</string>
-    <string name="guard_desc">仅保护你选择的应用</string>
+    <string name="guard_desc">仅保护你选择的应用。关闭保护后，已配对的智能体还可将剪贴板中的敏感内容粘贴到密码框中。</string>
     <string name="guard_apps_title">受保护的应用</string>
     <string name="guard_apps_empty">未选择应用</string>
     <string name="guard_apps_count">%1$d 条规则</string>

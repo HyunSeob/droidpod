@@ -48,7 +48,7 @@ ScrollView
           LinearLayout top=14
             LinearLayout
               Text "Protect sensitive apps" color=#FFF1F3F5 size=14
-              Text "Only apps you select are protected" color=#FF9AA4B0 size=12 top=2
+              Text "Only selected apps are protected. Turning this off also lets paired agents paste sensitive clipboard items into password fields." color=#FF9AA4B0 size=12 top=2
             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
           LinearLayout top=10
             LinearLayout
@@ -214,7 +214,7 @@ ScrollView
   ...
               LinearLayout
 -               Text "Protect sensitive apps" color=#FFF1F3F5 size=14
--               Text "Only apps you select are protected" color=#FF9AA4B0 size=12 top=2
+-               Text "Only selected apps are protected. Turning this off also lets paired agents paste sensitive clipboard items into password fields." color=#FF9AA4B0 size=12 top=2
 -             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
 +               Text "Let agents use the browser" color=#FFF1F3F5 size=14
 +               Text "Switching it off closes every tab at once. It can only be switched on again here." color=#FF9AA4B0 size=12 top=2

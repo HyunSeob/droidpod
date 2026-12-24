@@ -462,20 +462,26 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
     // actually reaches the bootstrap entry. Never truncate a newer navigation.
     static final class BootstrapHistory {
         private boolean installed;
-        private boolean restoring;
+        private boolean halted;
+        private boolean attempted;
 
         void installed() { installed = true; }
 
-        // Stop also cancels a pending recovery. A real page arms it again.
-        void stop() { restoring = true; }
+        void stop() { halted = true; }
+
+        // Only an explicit navigation grants another attempt. goForward itself
+        // visits index 1, where a pageshow handler can immediately go back again.
+        void navigated() {
+            halted = false;
+            attempted = false;
+        }
 
         boolean restore(int index, String first, String next, UrlPolicy policy) {
-            if (index > 0) restoring = false;
-            if (!installed || restoring || index != 0 || !"about:blank".equals(first)
+            if (!installed || halted || attempted || index != 0 || !"about:blank".equals(first)
                     || next == null || next.startsWith("about:") || policy.refusal(next, true) != null) {
                 return false;
             }
-            restoring = true;
+            attempted = true;
             return true;
         }
     }
@@ -874,6 +880,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     refused = "";
                 }
                 step.run();
+                history.navigated();
                 return null;
             });
             if (surface) return;

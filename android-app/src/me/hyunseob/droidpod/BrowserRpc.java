@@ -110,7 +110,7 @@ final class BrowserRpc {
             @Override
             public String pasteText(long deadline) throws BrowserException {
                 try {
-                    return ClipboardActivity.pagePaste(app, deadline);
+                    return RpcDispatcher.pagePasteText(app, deadline);
                 } catch (BridgeException e) {
                     throw BrowserException.notSent(e.code, e.getMessage());
                 } catch (Exception e) {

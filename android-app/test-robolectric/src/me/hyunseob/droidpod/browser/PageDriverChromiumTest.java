@@ -417,21 +417,27 @@ public class PageDriverChromiumTest {
     private static JSONObject historyAt(int index) throws Exception {
         long until = System.nanoTime() + 5_000_000_000L;
         do {
-            JSONObject history = page.need("Page.getNavigationHistory", "{}");
-            if (history.getInt("currentIndex") == index) return history;
+            // Chromium can reject a history query while changing renderers.
+            JSONObject history = page.navigationHistory();
+            if (history != null && history.getInt("currentIndex") == index) return history;
             Thread.sleep(10);
         } while (System.nanoTime() < until);
         throw new AssertionError("Chromium did not reach the expected history entry");
     }
 
-    @Test
-    public void scriptBackFromFirstPageRecoversWithoutErasingForwardHistory() throws Exception {
+    private static CefriumBrowserEngine.BootstrapHistory bootstrapHistory() throws Exception {
         page.need("Page.navigate", "{\"url\":\"about:blank\"}");
         page.need("Runtime.evaluate", PageDriver.SHOWN);
         // Isolate the fixture from this test class's shared tab.
         page.need("Page.resetNavigationHistory", "{}");
         var history = new CefriumBrowserEngine.BootstrapHistory();
         history.installed();
+        return history;
+    }
+
+    @Test
+    public void scriptBackFromFirstPageRecoversWithoutErasingForwardHistory() throws Exception {
+        var history = bootstrapHistory();
         page.show("<p id=first>First</p>");
         assertEquals(2, page.eval("history.length"));
         page.eval("history.pushState({}, '', '#later'); history.back()");
@@ -459,6 +465,37 @@ public class PageDriverChromiumTest {
         page.eval("history.forward()");
         historyAt(2);
         assertEquals("#later", page.eval("location.hash"));
+    }
+
+    @Test
+    public void backOnEveryPageShowGetsOnlyOneRecovery() throws Exception {
+        var history = bootstrapHistory();
+        // Let the test observe each commit before the page's timer fires, even on a slow CI host.
+        page.show("""
+                <p>Back</p><script>
+                  onpageshow = () => {
+                    const back = () => {
+                      if (!window.observed) return setTimeout(back, 10);
+                      delete window.observed;
+                      history.back();
+                    };
+                    setTimeout(back, 50);
+                  };
+                </script>""");
+        page.eval("window.observed = true");
+        JSONObject blank = historyAt(0);
+        JSONObject target = blank.getJSONArray("entries").getJSONObject(1);
+        String next = target.getString("url");
+        ManagedBrowserEngine.UrlPolicy policy = (u, doc) -> u.equals(next) && doc ? null : "blocked_scheme";
+        String first = blank.getJSONArray("entries").getJSONObject(0).getString("url");
+        assertTrue(history.restore(0, first, next, policy));
+        page.need("Page.navigateToHistoryEntry", new JSONObject().put("entryId", target.getInt("id")).toString());
+        // The commit at index 1 is the recovery itself, even when a viewer also polls it.
+        assertFalse(history.restore(historyAt(1).getInt("currentIndex"), first, next, policy));
+        page.need("Runtime.evaluate", PageDriver.SHOWN);
+        page.eval("window.observed = true");
+        assertFalse(history.restore(historyAt(0).getInt("currentIndex"), first, next, policy));
+        assertFalse(history.restore(0, first, next, policy));
     }
 
     @Test

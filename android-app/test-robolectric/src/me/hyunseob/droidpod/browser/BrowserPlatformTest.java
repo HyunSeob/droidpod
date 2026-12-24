@@ -39,6 +39,23 @@ public class BrowserPlatformTest {
         assertEquals(100, CefriumBrowserEngine.visibleProgress(false, 100));
     }
 
+    @Test public void stoppedOffscreenTabRecoversOnExplicitNavigationWithoutPolling() {
+        var history = new CefriumBrowserEngine.BootstrapHistory();
+        ManagedBrowserEngine.UrlPolicy allow = (url, doc) -> null;
+        String next = "https://site.test/";
+        history.installed();
+        history.stop();
+        assertFalse(history.restore(1, "about:blank", next, allow));
+        assertFalse(history.restore(0, "about:blank", next, allow));
+
+        // No viewer polls index 1 before the page sends the tab back to blank.
+        history.navigated();
+        assertTrue(history.restore(0, "about:blank", next, allow));
+        assertFalse(history.restore(0, "about:blank", next, allow));
+        history.navigated();
+        assertTrue(history.restore(0, "about:blank", next, allow));
+    }
+
     @Test public void dialogMustMatchTheCallingFramesSecurityOrigin() {
         var origin = new CefriumBrowserEngine.DialogOrigin();
         origin.event("Page.frameNavigated", "{frame:{id:'main',securityOrigin:'https://site.test'}}");

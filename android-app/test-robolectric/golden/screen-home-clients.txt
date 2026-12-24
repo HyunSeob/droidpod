@@ -61,7 +61,7 @@ ScrollView
           LinearLayout top=14
             LinearLayout
               Text "Protect sensitive apps" color=#FFF1F3F5 size=14
-              Text "Only apps you select are protected" color=#FF9AA4B0 size=12 top=2
+              Text "Only selected apps are protected. Turning this off also lets paired agents paste sensitive clipboard items into password fields." color=#FF9AA4B0 size=12 top=2
             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
           LinearLayout top=10
             LinearLayout
@@ -238,14 +238,14 @@ ScrollView
   pref sensitive_guard: null -> false
   toast: "App guard disabled."
 == guard off (changes)
-                Text "Only apps you select are protected" color=#FF9AA4B0 size=12 top=2
+                Text "Only selected apps are protected. Turning this off also lets paired agents paste sensitive clipboard items into password fields." color=#FF9AA4B0 size=12 top=2
 -             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
 +             Switch "" color=#FFFFFFFF size=14 off desc="Protect sensitive apps"
 > tap "Protect sensitive apps"
   pref sensitive_guard: false -> true
   toast: "App guard enabled."
 == guard on (changes)
-                Text "Only apps you select are protected" color=#FF9AA4B0 size=12 top=2
+                Text "Only selected apps are protected. Turning this off also lets paired agents paste sensitive clipboard items into password fields." color=#FF9AA4B0 size=12 top=2
 -             Switch "" color=#FFFFFFFF size=14 off desc="Protect sensitive apps"
 +             Switch "" color=#FFFFFFFF size=14 on desc="Protect sensitive apps"
 > tap "Control indicator"

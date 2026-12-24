@@ -119,6 +119,7 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   Chromium inserts at the selection. It never submits. Focus can change before
   an `unknown` result. Never retry automatically. Android may briefly take focus
   for the read. It requires accessibility and an awake, unlocked phone.
+  If a phone input is running, the read returns `busy` without taking focus.
   An empty clip gives `clipboard_empty`. Non-text, multiple or over 64 KiB
   (UTF-8) gives `invalid_state`. An inaccessible clip gives `clipboard_unavailable`.
   Sensitive App Guard defaults on and refuses marked clips (`clipboard_protected`)
@@ -371,8 +372,9 @@ on the phone.
   disconnects a takeover viewer. Page loads and pressed buttons are cancelled in the
   engine. A stopped agent run cannot resume. JavaScript already sent to
   Chromium may finish even after its caller has been interrupted.
-- The engine never acquires a screen lease or input lock. Neither the engine
-  nor the optional viewer wakes or unlocks the display.
+- Browser calls never acquire a screen lease. The Android bridge holds the
+  phone input lock only during the clipboard read for `browser_paste`.
+  Neither the engine nor the optional viewer wakes or unlocks the display.
 - Addresses, by where they are used (`blocked_scheme` otherwise):
 
   | Where | Schemes |

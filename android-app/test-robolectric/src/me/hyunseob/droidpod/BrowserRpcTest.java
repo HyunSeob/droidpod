@@ -15,6 +15,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -166,13 +168,7 @@ public class BrowserRpcTest {
         }
     }
 
-    @Test
-    public void missingClipboardIsCheckedWithWindowFocus() throws Exception {
-        FakeTab tab = open();
-        PhoneAccessibilityService.instance = new A11y().service;
-        ctx.getSystemService(ClipboardManager.class).clearPrimaryClip();
-        var result = new java.util.concurrent.FutureTask<>(() ->
-                agent("browser_paste", "{'task_id':'$T','page':'p1'}"));
+    private android.content.Intent startClipboardRead(FutureTask<JSONObject> result) throws Exception {
         new Thread(result).start();
         android.content.Intent launch;
         do {
@@ -181,10 +177,53 @@ public class BrowserRpcTest {
         } while (!result.isDone() && (launch == null
                 || !ClipboardActivity.class.getName().equals(launch.getComponent().getClassName())));
         assertTrue(launch != null && ClipboardActivity.class.getName().equals(launch.getComponent().getClassName()));
+        return launch;
+    }
+
+    private void finishClipboardRead(android.content.Intent launch) {
         var activity = org.robolectric.Robolectric.buildActivity(ClipboardActivity.class, launch).setup();
         activity.get().onWindowFocusChanged(true);
         activity.pause().stop().destroy();
-        refused(result.get(3, java.util.concurrent.TimeUnit.SECONDS), "clipboard_empty");
+    }
+
+    @Test
+    public void pagePasteCannotTakeFocusDuringPhoneInput() throws Exception {
+        FakeTab tab = open();
+        PhoneAccessibilityService.instance = new A11y().service;
+        ClipboardManager clipboard = ctx.getSystemService(ClipboardManager.class);
+        clipboard.clearPrimaryClip();
+        var phone = new FutureTask<>(() -> call("other", "clipboard", "{'action':'read'}"));
+        var launch = startClipboardRead(phone);
+        String args = "{'task_id':'$T','page':'p1'}";
+        try {
+            JSONObject answer = agent("browser_paste", args);
+            refused(answer, "busy");
+            assertEquals("not_sent", answer.optString("outcome"));
+            assertNull(shadowOf(TestApp.app()).getNextStartedActivity());
+            assertEquals(List.of("load"), tab.done);
+        } finally {
+            clipboard.setPrimaryClip(ClipData.newPlainText("", "ready"));
+            finishClipboardRead(launch);
+        }
+        assertEquals("sent", phone.get(3, TimeUnit.SECONDS).optString("outcome"));
+        assertEquals("sent", agent("browser_paste", args).optString("outcome"));
+    }
+
+    @Test
+    public void missingClipboardIsCheckedWithWindowFocus() throws Exception {
+        FakeTab tab = open();
+        PhoneAccessibilityService.instance = new A11y().service;
+        ctx.getSystemService(ClipboardManager.class).clearPrimaryClip();
+        var result = new FutureTask<>(() -> agent("browser_paste", "{'task_id':'$T','page':'p1'}"));
+        var launch = startClipboardRead(result);
+        String write = "{'action':'write','text':'later'}";
+        try {
+            refused(call("other", "clipboard", write), "busy");
+        } finally {
+            finishClipboardRead(launch);
+        }
+        refused(result.get(3, TimeUnit.SECONDS), "clipboard_empty");
+        assertEquals("sent", call("other", "clipboard", write).optString("outcome"));
         assertEquals(List.of("load"), tab.done);
     }
 

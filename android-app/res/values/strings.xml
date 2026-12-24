@@ -165,7 +165,7 @@
     <string name="action_revoke_all">Revoke All</string>
 
     <string name="guard_title">Protect sensitive apps</string>
-    <string name="guard_desc">Only apps you select are protected</string>
+    <string name="guard_desc">Only selected apps are protected. Turning this off also lets paired agents paste sensitive clipboard items into password fields.</string>
     <string name="guard_apps_title">Protected apps</string>
     <string name="guard_apps_empty">No apps selected</string>
     <string name="guard_apps_count">Rules: %1$d</string>

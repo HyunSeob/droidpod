@@ -130,6 +130,13 @@ final class HeadlessChromium implements PageDriver.Cdp, PageDriver.Hand, AutoClo
         return answer;
     }
 
+    JSONObject navigationHistory() throws Exception {
+        JSONObject reply = post("Page.getNavigationHistory", "{}", session).get(5, TimeUnit.SECONDS);
+        JSONObject error = reply.optJSONObject("error");
+        if (error != null && "Not attached to an active page".equals(error.optString("message"))) return null;
+        return reply.getJSONObject("result");
+    }
+
     /** Shows a page and waits until it is there. */
     void show(String html) throws Exception {
         String page = "<!doctype html><meta charset=utf-8><title>Test</title>" + html;

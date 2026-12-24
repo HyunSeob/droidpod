@@ -163,7 +163,7 @@
     <string name="action_revoke_all">Revocar todos</string>
 
     <string name="guard_title">Proteger apps sensibles</string>
-    <string name="guard_desc">Solo se protegen las apps que selecciones</string>
+    <string name="guard_desc">Solo se protegen las apps que elijas. Si desactivas la protección, los agentes emparejados también podrán pegar datos sensibles del portapapeles en campos de contraseña.</string>
     <string name="guard_apps_title">Apps protegidas</string>
     <string name="guard_apps_empty">Ninguna app seleccionada</string>
     <string name="guard_apps_count">Reglas: %1$d</string>

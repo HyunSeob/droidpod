@@ -106,7 +106,10 @@ outcome can be unknown. Never replay it automatically. After the owner returns
 control, read a fresh screen before proceeding. Return restores the requesting client's short phone lease for a phone handoff.
 A browser invitation suspends that task while leaving the phone available. After
 return, check `status` for the surviving page and take a fresh snapshot before input.
-If that page closed, snapshot a remaining tab. Declining an invitation or letting it expire ends the agent task.
+If the returned tab is asleep and fails to wake, use `page.goto(url)` to replace it
+or `page.close()` to discard it. Owner-opened tabs still belong to the owner.
+Snapshot the new document or a remaining tab before acting.
+Declining an invitation or letting it expire ends the agent task.
 Before the owner claims an invitation, the requesting client can cancel it with `release` for that target. Include `task_id` for the browser. Once claimed, only the owner can end the hold. **End task** closes all tabs and allows a fresh task with the same signed-in sites.
 
 On the phone, watching is read-only until the owner taps **Take control**. The phone uses a native browser surface for direct input. Returning to the agent reloads the visited tabs at their final URLs in the shared profile. Expect cookies and local storage to carry over. Check the new document for any lost form state, scroll position or history. Backgrounding the viewer never returns control.

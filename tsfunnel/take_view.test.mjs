@@ -1101,6 +1101,46 @@ test('stale_input clears a WebKit draft without committing it into a new field',
   assert.deepEqual(edits(calls), [['compose','한']]);
 });
 
+test('busy on New Tab keeps the viewer on the current tab, before or after dispatch', async () => {
+  for (const version of [0, 1]) {
+    const {claim, el, calls, push, tap} = await browserViewer({tab:{error:'busy', version}});
+    await claim();
+    el.address.value = 'https://example.org';
+    await el.openTab.onsubmit({preventDefault(){}});
+    assert.equal(el.viewer.hidden, false);
+    assert.equal(el.warning.hidden, false);
+    assert.equal(el.warning.textContent, JSON.parse(strings).take_input_failed);
+    assert.equal(el.reload.disabled, false);
+    push({...webFrame, id:2, version});
+    await flush();
+    assert.equal(el.screen.hidden, false);
+    tap();
+    await flush();
+    assert.equal(calls.filter(c => c.op === 'input' && c.page === 'p1').length, 2);
+    assert.equal(calls.filter(c => c.op === 'tab').length, 1);
+    assert.ok(!calls.some(c => c.op === 'disconnect'));
+  }
+});
+
+test('idle frames announce a failed wake only once until the warning changes', async () => {
+  const {claim, el, push} = await browserViewer();
+  await claim();
+  const writes = [];
+  Object.defineProperty(el.warning, 'textContent', {
+    get() { return writes.at(-1) || ''; },
+    set(value) { writes.push(value); },
+  });
+  const idle = {unchanged:true, seq:0, version:0, page:'p1', wake_failed:true};
+  push(idle);
+  push(idle);
+  await flush();
+  assert.deepEqual(writes, [JSON.parse(strings).take_browser_navigation_failed]);
+  push({...webFrame, id:2});
+  await flush();
+  assert.equal(el.warning.hidden, true);
+  assert.equal(writes.at(-1), '');
+});
+
 test('tab navigation can outlast 20s and reports load errors without dropping the viewer', async () => {
   for (const error of ['navigation_failed','navigation_timeout']) {
     let finish;

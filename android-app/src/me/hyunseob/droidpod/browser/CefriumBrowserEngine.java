@@ -836,7 +836,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 }, false);
                 return;
             }
-            if (url.isEmpty()) navigate(op, this::loadBootstrap, false);
+            ensureOffscreenFrame(op);
             String params = "{\"url\":" + JSONObject.quote(target) + "}";
             navigate(op, () -> {
                 long current = navigation;
@@ -853,6 +853,12 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     }
                 });
             }, false);
+        }
+
+        // A sleeper opened for explicit navigation has no previous load. Give
+        // both paths the same initial frame without requesting the old URL.
+        private void ensureOffscreenFrame(Op op) throws BrowserException {
+            if (!surface && url.isEmpty()) navigate(op, this::loadBootstrap, false);
         }
 
         private void loadBootstrap() {
@@ -1430,6 +1436,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override
         public Reply cdp(String method, String params, int maxResult, Op op) throws BrowserException {
+            if (method.equals("Page.navigate")) ensureOffscreenFrame(op);
             return new Visit().page.cdp(method, params, maxResult, op);
         }
 

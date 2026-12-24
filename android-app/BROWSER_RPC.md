@@ -55,7 +55,7 @@ all tabs. For large lists the remote owner sees up to 32 code points per title.
 
 `newPages` and `blockedPopups` are told once and left out when there is nothing
 to tell. `returnedPage` stays until the client has taken a snapshot of that
-page. An input that was sent and interrupted right after has no `task`.
+page or the tab closes. An input that was sent and interrupted right after has no `task`.
 
 `state` is `idle`, `ready`, `waiting_for_owner`, `owner_active`,
 `owner_disconnected` or `owner_tabs` (the agent released, and tabs of the
@@ -139,9 +139,11 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   and agent opens do not consume these allowances.
 - At most four renderers stay live. Before opening or waking a tab, the
   manager flushes cookies and discards the least recently used inactive
-  renderer if needed. Active, displayed and executing pages keep their
-  opener chains live. Android memory pressure trims other tabs at the next
-  idle, unpaused opportunity. A discard invalidates refs and frames.
+  renderer outside the active opener chains first. If only those chains
+  remain, an allocation can discard the most distant opener. The selected,
+  displayed and executing tabs and the tab being opened or restored stay live.
+  Memory pressure alone never discards their openers. A discard invalidates
+  refs and frames.
   The label, opener, ownership, agent-use warning and mode survive.
 - Navigation state stays in memory only, up to 64 KiB per tab and 8 MiB in
   total. Older state falls back to the last URL. A wake checks that address
@@ -150,6 +152,9 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   main-frame POST skips history serialization to avoid a repost on restore.
   Off-screen wake has a seven-second budget. An explicit `goto` loads only
   the new address. Closing or listing a sleeping tab never wakes it.
+  After owner return, a sleeping tab can be replaced with `browser_goto`
+  or discarded with `browser_close` before a snapshot. The new document
+  still needs a snapshot before input. DevTools has no such exception.
   Session history, form edits and page scripts can be lost.
 - An agent cannot close a tab the owner opened, and leaves it open on release.
 
@@ -181,7 +186,8 @@ port. The engine is asked inside the app.
   Nested JSON arrays are allowed inside the params object. Debugger, profilers,
   screenshot and viewport overrides are refused. Use screenshot or resize instead.
 - `url` of `Page.navigate` and `Target.createTarget` is checked like the `url` of
-  `browser_goto`. Everything the page then loads is checked as always.
+  `browser_goto`. On a sleeping tab, `Page.navigate` starts with a blank
+  renderer and skips the previous URL. All requests still pass URL checks.
 - `DevToolsRules.java` refuses the following domains and methods with
   `unsupported`. A valid URL still cannot authorize `Target.createTarget`.
   - Domains include `Browser`, `Cast`, `Debugger`, `DeviceAccess`, `DOMDebugger`,
@@ -266,7 +272,9 @@ selection. Owner titles are limited to 32 Unicode code points. The viewer
 fetches one range at a time via `POST /take/api/tabs` under the same session.
 
 `browser_owner_frame` carries only `tabs_version` and `tab_count` for the
-inventory. An idle response includes `unchanged: true`, current `page` and
+inventory. If a tab command returns `busy`, the viewer keeps the session and uses
+the returned `version` to resume the stream without replaying the command.
+An idle response includes `unchanged: true`, current `page` and
 `origin`, and `wake_failed: true` if the selected tab failed to wake.
 A new picture has an `id` greater than `after` and includes `page`, `document`,
 `origin`, `mime_type`, `base64`, `image_width` and `image_height`.
@@ -362,8 +370,10 @@ uses the device languages by default and preserves explicit request headers.
 Completed HTTP and HTTPS downloads appear in Android Downloads. Downloads
 from `blob:` and `data:` URLs are unsupported.
 
-Native navigation returns once dispatched. Off-screen calls still wait for
-navigation. Home, switching apps and root Back keep the current tab.
+Native navigation returns once dispatched. The address bar and tab origins
+show only committed addresses. A popup's requested URL can be retried on
+restore, but the address stays blank until a non-blank document commits.
+Off-screen calls still wait for navigation. Home, switching apps and root Back keep the current tab.
 Back exits transient UI first, then follows history or closes a popup and
 selects its opener. When a site goes back to the initial bootstrap
 `about:blank`, the tab moves forward to the first allowed page again.

@@ -671,6 +671,48 @@ public class PageDriverChromiumTest {
     }
 
     @Test
+    public void pageNavigateWakesASleeperOnAFreshChromiumTarget() throws Exception {
+        var engine = new FakeBrowserEngine();
+        var manager = new BrowserSessionManager(engine, new BrowserSessionManager.Host() {
+            public long now() { return System.nanoTime() / 1_000_000; }
+            public boolean paused() { return false; }
+            public boolean disabled() { return false; }
+            public boolean isOwnHost(String url) { return false; }
+            public boolean sensitiveGuardEnabled() { return true; }
+            public String pasteText(long deadline) { throw new AssertionError(); }
+            public BrowserSessionManager.Saved load() { return BrowserSessionManager.Saved.NEW; }
+            public boolean save(BrowserSessionManager.Saved saved) { return true; }
+        });
+        var call = new BrowserSessionManager.Call("agent", "", Long.MAX_VALUE, () -> false);
+        var first = manager.open(call, "https://sleep.test/old", Mode.DESKTOP);
+        call = new BrowserSessionManager.Call("agent", first.task(), Long.MAX_VALUE, () -> false);
+        for (int i = 0; i < BrowserSessionManager.MAX_LIVE_TABS; i++) {
+            manager.open(call, "https://sleep.test/other", Mode.DESKTOP);
+        }
+        assertTrue(manager.tabs(call).get(0).sleeping());
+
+        // The manager owns sleep and wake. The new renderer starts on about:blank,
+        // like Cefrium's OSR bootstrap, and runs the real PageDriver command.
+        try (var fresh = new HeadlessChromium(HeadlessChromium.installed())) {
+            String target = "https://wake.test/new";
+            fresh.serveDocument(target);
+            engine.devTools = new PageDriver(fresh, fresh)::cdp;
+            Reply reply = manager.cdp(call, first.page(), "Page.navigate", target,
+                    new JSONObject().put("url", target).toString());
+            assertEquals("", reply.error());
+            JSONObject result = new JSONObject(reply.json());
+            assertTrue(result.has("frameId"));
+            assertFalse(result.has("errorText"));
+            fresh.need("Runtime.evaluate", PageDriver.SHOWN);
+            assertEquals(target, fresh.eval("location.href"));
+            assertEquals("Awake", fresh.eval("document.title"));
+            assertFalse(manager.tabs(call).get(0).sleeping());
+            assertEquals(0, engine.last().restored);
+            assertFalse(engine.last().done.contains("load"));
+        }
+    }
+
+    @Test
     public void devToolsMethodsAnswer() throws Exception {
         page.show("<p id=p>Hi</p>");
         JSONObject root = new JSONObject(driver.cdp("DOM.getDocument", "{\"depth\":0}", 256 * KB, op).json());

@@ -274,6 +274,31 @@ func browserLink(t *testing.T, a *App, task string) string {
 	return strings.TrimPrefix(out["url"].(string), a.publicBase+"/take#")
 }
 
+func TestBrowserRecoverReturnedSleeper(t *testing.T) {
+	for _, op := range []string{"goto", "close"} {
+		t.Run(op, func(t *testing.T) {
+			a, b, f := browserApp(t)
+			task := startWeb(t, a, webCaller)
+			view := browserClaim(t, a, browserLink(t, a, task))
+			takeDo(t, a, "release", view, "")
+			run := func(src string) map[string]any {
+				return checkedRun(t, a, webCaller, "browser", task, `const p = browser.page("p1"); `+src)
+			}
+			f.fail["snapshot"] = "navigation_failed"
+			if out := run("p.snapshot()"); out["error_code"] != "navigation_failed" {
+				t.Fatal(out)
+			}
+			if out := run("p.reload()"); out["error_code"] != "snapshot_required" || b.count("browser_reload") != 0 {
+				t.Fatal(out)
+			}
+			src := map[string]string{"goto": `p.goto("https://example.org/new")`, "close": "p.close()"}[op]
+			if out := run(src); out["ok"] != true || b.count("browser_"+op) != 1 || a.browser.task.fresh != (op == "goto") {
+				t.Fatal(out, b.list())
+			}
+		})
+	}
+}
+
 func TestBrowserStreamAndExplicitReturn(t *testing.T) {
 	a, b, f := browserApp(t)
 	task := startWeb(t, a, webCaller)

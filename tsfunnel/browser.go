@@ -338,7 +338,10 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 	if !r.started && o.name != "open" {
 		fail("task_lost", "Supply task_id or start a new task with browser.open.")
 	}
-	if r.fresh && o.control {
+	// Only Android knows whether the returned tab is asleep. Let it check
+	// whether the client can replace or discard it without a snapshot.
+	recoverTab := label == r.page && (o.name == "goto" || o.name == "close")
+	if r.fresh && o.control && !recoverTab {
 		fail("snapshot_required", "Snapshot the returned page before input.")
 	}
 	if label != "" {
@@ -469,6 +472,7 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		r.tabs = slices.DeleteFunc(r.tabs, func(t browserTab) bool { return t.Label == label })
 		if r.page == label {
 			r.page = ""
+			r.fresh = false
 		}
 	case "goto", "snapshot":
 		url, hasURL := m["url"].(string)

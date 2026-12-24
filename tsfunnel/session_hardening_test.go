@@ -161,12 +161,14 @@ func TestPendingReleaseAndRevoke(t *testing.T) {
 	}
 }
 
-func TestBusyInputOnlyAcknowledgesItsViewer(t *testing.T) {
+func TestBusyCommandOnlyAcknowledgesItsViewer(t *testing.T) {
 	a, _, _ := browserApp(t)
 	view := browserClaim(t, a, browserLink(t, a, startWeb(t, a, webCaller)))
 	owner := a.take.owner
-	if a.inputError(owner, view, "busy")["seq"] != uint64(0) || a.inputError("other", view, "busy")["seq"] != nil {
-		t.Fatal("wrong viewer")
+	for op, field := range map[string]string{"input": "seq", "tab": "version"} {
+		if a.commandError(owner, view, op, "busy")[field] != uint64(0) || a.commandError("other", view, op, "busy")[field] != nil {
+			t.Fatal("wrong viewer", op)
+		}
 	}
 	takeDo(t, a, "end", view, "")
 }

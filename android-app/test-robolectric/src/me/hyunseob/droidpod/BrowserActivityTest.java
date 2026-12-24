@@ -1116,6 +1116,21 @@ public class BrowserActivityTest {
         assertTrue(engine.last().url.startsWith("https://www.google.com/search?q="));
     }
 
+    @Test public void popupAddressWaitsForTheActualDocument() throws Exception {
+        BrowserActivity viewer = show(false);
+        submit(viewer, "example.org");
+        EditText address = ReflectionHelpers.getField(viewer, "address");
+        var child = engine.last().popup("https://bank.example/login", true, false);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160));
+        assertEquals("p2", rpc.localView().page());
+        assertEquals("", address.getText().toString());
+        assertEquals(View.GONE, ReflectionHelpers.<View>getField(viewer, "empty").getVisibility());
+        child.url = "https://redirect.example/";
+        child.listener.onDocument(child, true);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160));
+        assertEquals(child.url, address.getText().toString());
+    }
+
     @Test public void popupBackFollowsOpenerAndRootKeepsRendererThroughRecreation() throws Exception {
         BrowserActivity viewer = show(false);
         submit(viewer, "example.org");

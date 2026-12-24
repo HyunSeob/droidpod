@@ -317,7 +317,7 @@ func (p *takePeer) receive(msg webrtc.DataChannelMessage) {
 	}
 	m.Session = p.session
 	_, code := p.app.streamInput(p.ctx, p.owner, m)
-	reply := p.app.inputError(p.owner, m, code)
+	reply := p.app.commandError(p.owner, m, "input", code)
 	reply["ack"] = m.Seq
 	if !p.send(reply) {
 		p.close()

@@ -175,6 +175,13 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().sleepingDestinations();
         new BrowserSessionManagerTest().popupLimits();
         new BrowserSessionManagerTest().popupProtection();
+        for (int depth : List.of(4, 5)) {
+            for (String action : List.of("open", "wake", "mount", "return", "popup", "phone", "remote", "display")) {
+                new BrowserSessionManagerTest().fullOpenerChain(depth, action);
+            }
+        }
+        new BrowserSessionManagerTest().uncommittedPopup();
+        new BrowserSessionManagerTest().returnedSleepers();
         new BrowserSessionManagerTest().trimDuringOperation();
         new BrowserSessionManagerTest().closedWhileSleeping();
         new BrowserSessionManagerTest().popupBurst();
@@ -318,7 +325,7 @@ public final class BrowserSessionManagerTest {
             FakeTab tab = engine.last();
             tab.url = "about:blank";
             tab.listener.onDocument(tab, true);
-            eq(URL, m.localView().url(), "bootstrap document does not replace the target");
+            eq("", m.localView().url(), "bootstrap document has no address");
             m.hide(host, true);
         };
         engine.failLoad = BrowserException.notSent("page_closed", "closed");
@@ -331,7 +338,7 @@ public final class BrowserSessionManagerTest {
         begin(BrowserSessionManager.LOCAL, "p1");
         engine.duringLoad = m::freeze;
         that(failure(() -> m.mount(turns, "p1", host, soon())) != null, "pause during bootstrap");
-        eq(URL, m.localView().url(), "empty native URL does not erase the target on pause");
+        eq("", m.localView().url(), "no address before commit on pause");
         begin("remote", "p1");
         world.drain();
         eq(URL, engine.last().url, "remote resumption restores the parked target");
@@ -353,13 +360,13 @@ public final class BrowserSessionManagerTest {
             FakeTab tab = engine.last();
             tab.url = "about:blank#start";
             tab.listener.onDocument(tab, false);
-            eq(URL, m.localView().url(), "bootstrap fragment still shows the target");
+            eq("", m.localView().url(), "bootstrap fragment has no address");
             tab.url = "https://shop.example/redirect";
             tab.listener.onDocument(tab, false);
             eq(tab.url, m.localView().url(), "the committed redirect wins");
             tab.url = "about:blank";
             tab.listener.onDocument(tab, true);
-            eq(tab.url, m.localView().url(), "an intentional blank never resurrects the old target");
+            eq("", m.localView().url(), "an intentional blank never resurrects the old target");
         };
         m.mount(turns, "p1", () -> true, soon());
     }
@@ -645,6 +652,126 @@ public final class BrowserSessionManagerTest {
         m.trimMemory();
         that(pending.closed, "evict before first commit");
         eq(URL + "/pending", m.snapshot(call(), "p6").location().url(), "kept requested popup address");
+    }
+
+    private void fullOpenerChain(int depth, String action) throws Exception {
+        boolean nativeChain = action.equals("return") || action.equals("phone");
+        boolean wake = action.equals("wake");
+        if (wake) open(); // A separate tab will be asleep when the chain fills the pool.
+        FakeTab tip = open();
+        if (nativeChain) {
+            begin(BrowserSessionManager.LOCAL, "p1");
+            m.mount(turns, "p1", () -> true, soon());
+            tip = engine.last();
+        }
+        String last = "p" + (depth + (wake ? 1 : 0));
+        for (int i = 2; i <= depth; i++) {
+            tip = tip.popup(URL);
+            that(tip != null, "popup " + i + " admitted");
+            if (!nativeChain) m.snapshot(call(), "p" + (i + (wake ? 1 : 0)));
+        }
+        int oldest = depth - 4 + (wake ? 1 : 0);
+        if (!nativeChain) {
+            // Make the furthest live ancestor more recent than the immediate opener.
+            m.snapshot(call(), "p" + (oldest + 1));
+            if (action.equals("display")) m.watch((w, h, data) -> {});
+            m.snapshot(call(), last);
+        }
+        m.trimMemory();
+        eq(4, engine.liveCount(), "pressure leaves all four members of the active chain live");
+        switch (action) {
+            case "open", "display" -> open();
+            case "wake" -> {
+                that(m.tabs(call()).get(0).sleeping(), "independent tab asleep");
+                eq(URL, m.snapshot(call(), "p1").location().url(), "wake outside chain");
+            }
+            case "mount" -> {
+                begin(BrowserSessionManager.LOCAL, last);
+                m.mount(turns, last, () -> true, soon());
+                that(m.localView().surface(), "mounted the selected tab");
+            }
+            case "return" -> {
+                m.prepareReturn(turns, last, soon());
+                m.ownerReturn(BrowserSessionManager.localSession(turns), last, turns, soon());
+                eq(State.READY, state(), "all surfaces returned");
+            }
+            case "popup" -> that(tip.popup(URL) != null, "another popup fits");
+            case "phone" -> m.localBlank(turns, () -> true, soon());
+            case "remote" -> {
+                begin("viewer", last);
+                m.ownerOpen("viewer", URL, Mode.MOBILE, soon());
+            }
+            default -> throw new AssertionError(action);
+        }
+        var tabs = m.ownerStatus().tabs();
+        String what = action + " at depth " + depth;
+        boolean pinned = action.equals("display");
+        eq(!pinned, tabs.get(oldest).sleeping(), "furthest ancestor, unless displayed: " + what);
+        eq(pinned, tabs.get(oldest + 1).sleeping(), "next ancestor only if first displayed: " + what);
+        that(!tabs.get(oldest + 2).sleeping() && !tabs.get(oldest + 3).sleeping(), "nearest pair live: " + what);
+        // Replacement reserves a fourth slot, then closes the old renderer.
+        boolean replaced = action.equals("mount") || action.equals("return");
+        eq(replaced ? 3 : 4, engine.liveCount(), "pool size: " + what);
+        that(engine.peakLive <= 4, "no extra live renderer: " + what);
+    }
+
+    private void uncommittedPopup() throws Exception {
+        open();
+        begin(BrowserSessionManager.LOCAL, "p1");
+        m.mount(turns, "p1", () -> true, soon());
+        String target = "https://bank.example/login";
+        FakeTab popup = engine.last().popup(target, true, false);
+        eq("p2", m.localView().page(), "native popup selected");
+        eq("", m.localView().url(), "the requested URL cannot identify the initial blank document");
+        eq("", m.ownerStatus().origin(), "owner status has no requested origin");
+        eq("", m.tabOrigin("p2"), "tab sheet has no requested origin");
+        popup.url = "about:blank#fragment";
+        popup.listener.onDocument(popup, false);
+        eq("", m.localView().url(), "a blank fragment is still blank");
+        m.localBlank(turns, () -> true, soon());
+        m.trimMemory();
+        that(popup.closed, "popup asleep before first commit");
+        eq("", m.tabOrigin("p2"), "sleep never promotes a request to a committed address");
+        m.ownerSelect(BrowserSessionManager.localSession(turns), "p2", soon());
+        eq("", m.localView().url(), "the sleeping popup still has no displayed address");
+        m.mount(turns, "p2", () -> true, soon());
+        eq(target, engine.last().url, "wake retries the checked target");
+        eq(target, m.localView().url(), "now committed");
+        eq("https://bank.example", m.tabOrigin("p2"), "now an origin");
+        FakeTab child = engine.last().popup(target, true, false);
+        child.url = URL;
+        child.listener.onDocument(child, true);
+        eq(URL, m.localView().url(), "redirect displays its own address");
+        child.url = "about:blank";
+        child.listener.onDocument(child, true);
+        m.localBlank(turns, () -> true, soon());
+        m.trimMemory();
+        m.ownerSelect(BrowserSessionManager.localSession(turns), "p4", soon());
+        m.mount(turns, "p4", () -> true, soon());
+        eq("", engine.last().url, "an earlier popup request is gone after commit");
+    }
+
+    private void returnedSleepers() throws Exception {
+        for (int i = 0; i < 6; i++) open();
+        begin("viewer", "p1");
+        m.ownerReturn("viewer", "p1", turns, soon());
+        world.drain();
+        engine.rejectRestore = true;
+        for (String label : List.of("p1", "p2")) {
+            engine.failLoad = BrowserException.failed("navigation_failed", "failed");
+            refused("navigation_failed", () -> m.snapshot(call(), label), "failed wake after return");
+            refused("snapshot_required", () -> m.reload(call(), label), "no input to the unseen document");
+            refused("snapshot_required", () -> m.cdp(call(), label, "Page.navigate", URL, "{}"), "no DevTools exception");
+        }
+        int created = engine.tabs.size();
+        m.close(call(), "p2");
+        eq(created, engine.tabs.size(), "closing a returned sleeper does not wake it");
+        refused("snapshot_required", () -> m.close(call(), "p6"), "a live returned tab stays guarded");
+        refused("snapshot_required", () -> m.goTo(call(), "p6", URL), "no live navigation before snapshot");
+        m.goTo(call(), "p1", URL + "/new");
+        eq(List.of("load"), engine.last().done, "only load the replacement");
+        refused("snapshot_required", () -> m.reload(call(), "p1"), "observe the new page before further input");
+        eq(URL + "/new", m.snapshot(call(), "p1").location().url(), "agent can recover");
     }
 
     private void trimDuringOperation() throws Exception {

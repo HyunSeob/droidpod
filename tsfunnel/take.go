@@ -435,8 +435,8 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 		if code == "unauthorized" {
 			status = http.StatusUnauthorized
 		}
-		if op == "input" {
-			writeControlJSON(w, status, a.inputError(owner, msg, code))
+		if op == "input" || op == "tab" {
+			writeControlJSON(w, status, a.commandError(owner, msg, op, code))
 			return
 		}
 		writeControlJSON(w, status, map[string]string{"error": code})
@@ -445,16 +445,20 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 	writeControlJSON(w, 200, data)
 }
 
-// A busy input may have been refused before or after sequence consumption.
-// Only its authenticated browser viewer may learn the last accepted number.
-func (a *App) inputError(owner string, m takeMessage, code string) map[string]any {
+// Busy can precede or follow consumption of an input sequence or tab version.
+// Only the authenticated browser viewer may learn the current number.
+func (a *App) commandError(owner string, m takeMessage, op, code string) map[string]any {
 	reply := map[string]any{"error": code}
 	if code == "busy" {
 		t := &a.take
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		if t.browser && t.viewer != "" && t.viewer == m.Session && t.owner == owner {
-			reply["seq"] = t.sequence
+			if op == "tab" {
+				reply["version"] = t.version
+			} else {
+				reply["seq"] = t.sequence
+			}
 		}
 	}
 	return reply

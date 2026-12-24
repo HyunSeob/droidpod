@@ -84,6 +84,11 @@ final class HeadlessChromium implements PageDriver.Cdp, PageDriver.Hand, AutoClo
                 "{\"width\":1440,\"height\":900,\"deviceScaleFactor\":1,\"mobile\":false}");
     }
 
+    /** Serve a document over CDP on a dedicated test target, without a network request. */
+    void serveDocument(String url) throws Exception {
+        need("Fetch.enable", "{\"patterns\":[{\"urlPattern\":" + JSONObject.quote(url) + "}]}");
+    }
+
     private void read() {
         try (InputStream in = process.getInputStream()) {
             ByteArrayOutputStream message = new ByteArrayOutputStream();
@@ -96,6 +101,14 @@ final class HeadlessChromium implements PageDriver.Cdp, PageDriver.Hand, AutoClo
                     }
                     JSONObject json = new JSONObject(message.toString("UTF-8"));
                     message.reset();
+                    if ("Fetch.requestPaused".equals(json.optString("method"))) {
+                        // Do not wait for a reply on the reader thread.
+                        JSONObject response = new JSONObject().put("requestId", json.getJSONObject("params").getString("requestId"))
+                                .put("responseCode", 200).put("body", Base64.getEncoder().encodeToString(
+                                        "<title>Awake</title>".getBytes(StandardCharsets.UTF_8)));
+                        post("Fetch.fulfillRequest", response.toString(), json.getString("sessionId"));
+                        continue;
+                    }
                     CompletableFuture<JSONObject> asked = waiting.remove(json.optInt("id"));
                     if (asked != null) asked.complete(json);
                 }
@@ -111,7 +124,7 @@ final class HeadlessChromium implements PageDriver.Cdp, PageDriver.Hand, AutoClo
         return post(method, params, to).get(30, TimeUnit.SECONDS).optJSONObject("result");
     }
 
-    private CompletableFuture<JSONObject> post(String method, String params, String to) throws Exception {
+    private CompletableFuture<JSONObject> post(String method, String params, String to) throws IOException, JSONException {
         CompletableFuture<JSONObject> answer = new CompletableFuture<>();
         synchronized (this) {
             int id = ++last;

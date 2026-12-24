@@ -540,7 +540,9 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         boolean failed = owner && tab && !next.surface() && !busy && mountAttempts >= MAX_MOUNT_ATTEMPTS;
         boolean retained = s.state() == State.OWNER_TABS && !busy;
         visible(retry, failed || retained);
-        visible(empty, !tab || owner && next.url().isEmpty() && !returning && !failed);
+        // A popup can already contain a document while its address is blank.
+        boolean newTab = tab && next.url().isEmpty() && s.tabs().get(s.selectedIndex()).opener() == null;
+        visible(empty, !tab || owner && newTab && !returning && !failed);
         visible(progress, busy && (returning || owner && !next.surface() || !tab));
         if (owner && tab && !returning) {
             if (next.surface()) {
@@ -687,8 +689,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     static String address(String typed) { return BrowserAddress.normalize(typed); }
 
     private void displayAddress() {
-        String url = view.url();
-        String text = url.equals("about:blank") ? "" : url;
+        String text = view.url();
         if (!view.controlling() && !address.isFocused()) text = BrowserAddress.display(text);
         if (!text.contentEquals(address.getText())) address.setText(text);
     }

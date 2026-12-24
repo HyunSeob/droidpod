@@ -19,7 +19,7 @@ async function post(path, data, keepalive = false) {
       signal: controller.signal, redirect: 'error', keepalive,
     });
     const body = await res.json();
-    if (!res.ok || body.error) throw Object.assign(new Error(body.error || 'failed'), {seq:body.seq});
+    if (!res.ok || body.error) throw Object.assign(new Error(body.error || 'failed'), {seq:body.seq, version:body.version});
     return body;
   } finally {
     clearTimeout(timeout);
@@ -294,8 +294,9 @@ async function release() {
 }
 
 function warn(text) {
-  $('warning').textContent = text;
-  $('warning').hidden = !text;
+  const warning = $('warning');
+  if (warning.textContent !== text) warning.textContent = text;
+  warning.hidden = !text;
 }
 
 const maxBrowserTabs = 10_000;
@@ -1028,9 +1029,10 @@ async function tab(op, value) {
   } catch (err) {
     if (live !== v) return;
     const navigation = ['navigation_failed','navigation_timeout'].includes(err.message);
-    if (navigation || ['no_history','tab_limit','blocked_address','protected_ui','invalid_url','blocked_scheme','page_closed','page_not_found'].includes(err.message)) {
+    if (navigation || ['busy','no_history','tab_limit','blocked_address','protected_ui','invalid_url','blocked_scheme','page_closed','page_not_found'].includes(err.message)) {
       v.changing = false;
-      v.version++;
+      // A busy command can be refused before taking the tab lock.
+      v.version = err.version ?? v.version + 1;
       if (v.next?.version === v.version) receive(v, v.next);
       v.tabWarning = navigation ? labels.take_browser_navigation_failed :
         ['page_closed','page_not_found'].includes(err.message) ? labels.take_browser_missing :

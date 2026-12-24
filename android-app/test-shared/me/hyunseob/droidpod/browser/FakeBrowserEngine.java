@@ -15,6 +15,12 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
     public boolean rejectRestore;
     public int peakLive;
 
+    /** Let the desktop integration test send the actual call through PageDriver. */
+    interface DevTools {
+        Reply call(String method, String params, int maxResult, Op op) throws BrowserException;
+    }
+    DevTools devTools;
+
     public int liveCount() {
         return (int) tabs.stream().filter(tab -> !tab.closed).count();
     }
@@ -362,6 +368,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
             enter(op);
             script = method;
             arg = params;
+            if (devTools != null) return devTools.call(method, params, maxResult, op);
             send("cdp", op);
             return reply;
         }

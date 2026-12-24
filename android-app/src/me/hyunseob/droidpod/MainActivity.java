@@ -229,7 +229,7 @@ public class MainActivity extends Activity {
     private View browserStatusRow;
     private TextView browserStatus;
     private Button browserStop;
-    private Button browserOpen;
+    private Button browserOpen, homeBrowserOpen;
     private Switch browserShow;
     private View browserDataRow;
     private Button browserClear;
@@ -545,6 +545,8 @@ public class MainActivity extends Activity {
 
         statusBanner.addView(statusCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         container.addView(statusBanner);
+        homeBrowserOpen = browserButton(true);
+        container.addView(homeBrowserOpen, topMargin(12));
 
         // 2) Inline Warning / Persistent Setup Checklist Banner (shown when permissions drop, key nears expiry, or OS killed app)
         warningBanner = new LinearLayout(this);
@@ -1219,6 +1221,7 @@ public class MainActivity extends Activity {
         setEnabled(browserShow, ui.browserOn);
         browserShow.setChecked(ui.browserShowOnPhone);
         setEnabled(browserOpen, ui.browserCanOpen);
+        setEnabled(homeBrowserOpen, ui.browserCanOpen);
         browserStatusRow.setVisibility(ui.browserSupported ? View.VISIBLE : View.GONE);
         setText(browserStatus, BrowserRpc.get(this).localOwner()
                 ? getString(R.string.browser_resume) : ui.browserStatus);
@@ -2093,6 +2096,12 @@ public class MainActivity extends Activity {
 
     // ---- The managed browser --------------------------------------------------
 
+    private Button browserButton(boolean primary) {
+        Button open = button(getString(R.string.browser_open), primary);
+        open.setOnClickListener(v -> BrowserActivity.open(this));
+        return open;
+    }
+
     private LinearLayout buildBrowserCard() {
         LinearLayout card = card();
         card.addView(text(getString(R.string.settings_browser_title), 16, TEXT, true));
@@ -2111,8 +2120,7 @@ public class MainActivity extends Activity {
                 Prefs.browserShowOnPhone(this), on -> Prefs.setBrowserShowOnPhone(this, on));
         browserShow = (Switch) show.getChildAt(show.getChildCount() - 1);
         card.addView(show, topMargin(10));
-        browserOpen = button(getString(R.string.browser_open), false);
-        browserOpen.setOnClickListener(v -> BrowserActivity.open(this));
+        browserOpen = browserButton(false);
         card.addView(browserOpen, topMargin(10));
 
         browserStatus = text("", 12, TEXT_DIM, false);

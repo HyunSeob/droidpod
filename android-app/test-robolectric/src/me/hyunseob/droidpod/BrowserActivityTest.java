@@ -4,8 +4,12 @@ import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.KeyguardManager;
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
@@ -20,6 +24,8 @@ import android.widget.TextView;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import me.hyunseob.droidpod.browser.BrowserException;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.State;
@@ -33,6 +39,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
+import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.util.ReflectionHelpers;
 
 @RunWith(RobolectricTestRunner.class)
@@ -98,6 +105,66 @@ public class BrowserActivityTest {
         assertFalse(activity.get().isFinishing());
         assertTrue((activity.get().getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
         return activity.get();
+    }
+
+    private void assertManualLaunch(Intent intent) {
+        assertNotNull(intent);
+        assertEquals(BrowserActivity.class.getName(), intent.getComponent().getClassName());
+        assertTrue((intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) != 0);
+        assertNull(intent.getData());
+        assertNull(intent.getExtras());
+        assertNull(intent.getClipData());
+    }
+
+    @Test public void launcherDropsAllIncomingDataAndRespectsOwnerSettings() {
+        Intent outside = new Intent(ctx, BrowserLauncherActivity.class)
+                .setData(Uri.parse("https://example.org/untrusted"))
+                .putExtra(BrowserDisplay.AUTO, 42).putExtra("ts_hostname", "outside");
+        try (var launcher = Robolectric.buildActivity(BrowserLauncherActivity.class, outside).create()) {
+            assertTrue(launcher.get().isFinishing());
+            assertManualLaunch(shadowOf(TestApp.app()).getNextStartedActivity());
+        }
+        Prefs.setBrowserEnabled(ctx, false);
+        try (var launcher = Robolectric.buildActivity(BrowserLauncherActivity.class, outside).create()) {
+            assertTrue(launcher.get().isFinishing());
+            assertNull(shadowOf(TestApp.app()).getNextStartedActivity());
+        }
+        assertFalse(Prefs.browserEnabled(ctx));
+    }
+
+    @Test public void ongoingActionTracksBrowserSwitchAndPause() throws Exception {
+        TestApp.running(TestApp.service());
+        var notifications = shadowOf(ctx.getSystemService(NotificationManager.class));
+        BridgeService.refreshOngoingNotification();
+        Notification.Action action = notifications.getNotification(1).actions[0];
+        assertEquals(ctx.getString(R.string.browser_open), action.title.toString());
+        assertTrue((shadowOf(action.actionIntent).getFlags() & PendingIntent.FLAG_IMMUTABLE) != 0);
+        assertManualLaunch(shadowOf(action.actionIntent).getSavedIntent());
+        BrowserRpc.setEnabled(ctx, false, until());
+        assertNull(notifications.getNotification(1).actions);
+        BrowserRpc.setEnabled(ctx, true, until());
+        assertEquals(1, notifications.getNotification(1).actions.length);
+        InputPauseGuard.setPaused(ctx, true);
+        BridgeService.refreshOngoingNotification();
+        assertNull(notifications.getNotification(1).actions);
+    }
+
+    @Test public void onlyTheOmniboxOptsOutOfAutofill() throws Exception {
+        BrowserActivity manual = show(false);
+        settle();
+        EditText address = ReflectionHelpers.getField(manual, "address");
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO, address.getImportantForAutofill());
+        View root = ReflectionHelpers.getField(manual, "root");
+        View content = ReflectionHelpers.getField(manual, "content");
+        View surface = ReflectionHelpers.getField(manual, "surface");
+        assertNotNull(surface);
+        assertSame(content, surface.getParent());
+        assertFalse(surface.isSaveFromParentEnabled());
+        for (View v = surface; ; v = (View) v.getParent()) {
+            int importance = v.getImportantForAutofill();
+            assertTrue(importance == View.IMPORTANT_FOR_AUTOFILL_AUTO || importance == View.IMPORTANT_FOR_AUTOFILL_YES);
+            if (v == root) break;
+        }
     }
 
     @Test public void autoShowOnlyOnAnAvailableScreen() throws Exception {
@@ -470,6 +537,44 @@ public class BrowserActivityTest {
         assertNull(ReflectionHelpers.getField(canvas, "image"));
     }
 
+    @Test public void manualWatchKeepsTheGlowBetweenActionsAndStopsOnPauseAndRelease() throws Exception {
+        A11y ax = new A11y();
+        PhoneAccessibilityService.instance = ax.service;
+        AgentOverlay overlay = new AgentOverlay(ax.service);
+        ReflectionHelpers.setField(ax.service, "overlay", overlay);
+        try {
+            Prefs.setBrowserShowOnPhone(ctx, false);
+            open();
+            BrowserActivity watch = show(false);
+            assertSame(overlay, ReflectionHelpers.getField(watch, "overlay"));
+            assertTrue(ReflectionHelpers.getField(overlay, "shownHint"));
+            assertFalse(ReflectionHelpers.getField(overlay, "inFlight"));
+            long start = ReflectionHelpers.getField(overlay, "shownAt");
+            assertTrue(call("browser_snapshot", "{page:'p1'}").getBoolean("ok"));
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3));
+            assertTrue(ReflectionHelpers.getField(overlay, "browser"));
+            assertFalse(ReflectionHelpers.getField(overlay, "inFlight"));
+            assertEquals(start, (long) ReflectionHelpers.getField(overlay, "shownAt"));
+            assertEquals(0L, (long) ReflectionHelpers.getField(overlay, "fadeOutAt"));
+            activity.pause().stop();
+            assertFalse(ReflectionHelpers.getField(overlay, "shownHint"));
+            activity.restart().start().resume();
+            assertTrue(ReflectionHelpers.getField(overlay, "shownHint"));
+            Prefs.setShowOverlay(ctx, false);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+            assertNull(ReflectionHelpers.getField(watch, "overlay"));
+            Prefs.setShowOverlay(ctx, true);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+            assertTrue(ReflectionHelpers.getField(overlay, "shownHint"));
+            assertTrue(call("browser_release", "{}").getBoolean("ok"));
+            shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(ReflectionHelpers.getField(overlay, "shownHint"));
+        } finally {
+            overlay.destroy();
+            A11y.reset();
+        }
+    }
+
     @Test public void watchOverlayFollowsVisibleDocumentAndOwnerPreference() throws Exception {
         A11y ax = new A11y();
         PhoneAccessibilityService.instance = ax.service;
@@ -481,22 +586,61 @@ public class BrowserActivityTest {
             BrowserActivity watch = show(true);
             assertNull(ReflectionHelpers.getField(watch, "overlay"));
             Prefs.setShowOverlay(ctx, true);
-            call("browser_snapshot", "{page:'p1'}");
-            shadowOf(Looper.getMainLooper()).idle();
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
             assertSame(overlay, ReflectionHelpers.getField(watch, "overlay"));
             assertTrue(ReflectionHelpers.getField(overlay, "browser"));
             BrowserCanvasView canvas = ReflectionHelpers.getField(watch, "canvas");
             canvas.layout(0, 0, 780, 1200);
             var tab = engine.last();
             tab.local.pixels(390, 844, ByteBuffer.allocate(390 * 844 * 4));
-            long before = ReflectionHelpers.getField(overlay, "pointerSequence");
-            tab.listener.onPointer(tab, 100, 250, 0);
-            shadowOf(Looper.getMainLooper()).idle();
-            assertEquals(before + 1, (long) ReflectionHelpers.getField(overlay, "pointerSequence"));
+            Object cursor = ReflectionHelpers.getField(overlay, "view");
+            for (String action : List.of("browser_click", "browser_type", "browser_scroll")) {
+                int x = action.equals("browser_click") ? 100 : 155;
+                int scroll = action.equals("browser_scroll") ? 1 : 0;
+                int[] target = canvas.screen(x, 250);
+                assertNotNull(target);
+                tab.after = () -> tab.listener.onPointer(tab, x, 250, scroll);
+                String params = switch (action) {
+                    case "browser_click" -> "{page:'p1',target:{css:'button'}}";
+                    case "browser_type" -> "{page:'p1',target:{css:'textbox'},text:'test'}";
+                    default -> "{page:'p1',direction:'down'}";
+                };
+                // Click waits for popups against the Android clock, which stands still here.
+                FutureTask<JSONObject> input = new FutureTask<>(() -> call(action, params));
+                Thread worker = new Thread(input);
+                worker.start();
+                try {
+                    for (int i = 0; i < 100 && !input.isDone(); i++) {
+                        ShadowSystemClock.advanceBy(Duration.ofMillis(20));
+                        Thread.sleep(5);
+                    }
+                    assertTrue(input.get(2, TimeUnit.SECONDS).getBoolean("ok"));
+                } finally {
+                    input.cancel(true);
+                }
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+                assertEquals(target[0], (float) ReflectionHelpers.getField(cursor, "curX"), 0f);
+                assertEquals(target[1], (float) ReflectionHelpers.getField(cursor, "curY"), 0f);
+                if (scroll == 0) {
+                    assertTrue(ReflectionHelpers.getField(cursor, "burstOn"));
+                    assertEquals(target[0], (float) ReflectionHelpers.getField(cursor, "burstX"), 0f);
+                } else {
+                    assertTrue((float) ReflectionHelpers.getField(cursor, "my1") > target[1]);
+                }
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+            }
             watch.pointer("p2", rpc.localView().document(), 110, 255, 1);
-            assertEquals(before + 1, (long) ReflectionHelpers.getField(overlay, "pointerSequence"));
+            watch.pointer("p1", rpc.localView().document() + 1, 110, 255, 1);
+            assertNull(ReflectionHelpers.getField(overlay, "browserArrival"));
+            // Another point during a glide must still land the first click.
+            int[] first = canvas.screen(80, 200);
+            tab.listener.onPointer(tab, 80, 200, 0);
+            tab.listener.onPointer(tab, 120, 150, 0);
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(first[0], (float) ReflectionHelpers.getField(cursor, "burstX"), 0f);
             ReflectionHelpers.<View>getField(watch, "primary").performClick();
             assertFalse(ReflectionHelpers.getField(overlay, "shownHint"));
+            assertNull(ReflectionHelpers.getField(overlay, "browserArrival"));
             settle();
             assertFalse(ReflectionHelpers.getField(overlay, "browser"));
         } finally {
@@ -518,6 +662,7 @@ public class BrowserActivityTest {
 
     @Test public void singleBarWatchRequiresExplicitClaimAndHidesOnReturn() throws Exception {
         open();
+        BridgeState.update(e -> e.connectedClients = List.of(new BridgeState.ConnectedClient("agent", "Test Agent", 0)));
         BrowserActivity watch = show(true);
         float density = watch.getResources().getDisplayMetrics().density;
         LinearLayout toolbar = ReflectionHelpers.getField(watch, "toolbar");
@@ -525,7 +670,11 @@ public class BrowserActivityTest {
         assertEquals(Math.round(52 * density), toolbar.getLayoutParams().height);
         assertEquals(Math.round(48 * density), toolbar.getChildAt(1).getLayoutParams().width);
         EditText address = ReflectionHelpers.getField(watch, "address");
+        assertEquals(1, ((ViewGroup) address.getParent()).getChildCount());
         assertEquals("example.org", address.getText().toString());
+        TextView agent = ReflectionHelpers.getField(watch, "agent");
+        assertEquals(watch.getString(R.string.overlay_controlling, "Test Agent"), agent.getText());
+        assertEquals(AgentOverlay.LABEL_TEXT, agent.getCurrentTextColor());
         assertFalse(address.isEnabled());
         View tip = ReflectionHelpers.getField(watch, "tip");
         assertEquals(View.GONE, tip.getVisibility());
@@ -541,11 +690,15 @@ public class BrowserActivityTest {
         assertNull(canvas.onCreateInputConnection(new EditorInfo()));
         TextView primary = ReflectionHelpers.getField(watch, "primary");
         assertEquals(watch.getString(R.string.browser_take), primary.getText().toString());
+        assertEquals(AgentOverlay.LABEL_DOT, primary.getCurrentTextColor());
         primary.performClick();
         settle();
         assertTrue(rpc.localOwner());
         assertTrue(engine.last().visible);
         assertEquals(View.GONE, canvas.getVisibility());
+        assertEquals(watch.getString(R.string.browser_owner), agent.getText());
+        assertEquals(watch.getString(R.string.browser_return), primary.getText());
+        assertEquals(View.VISIBLE, ReflectionHelpers.<View>getField(watch, "end").getVisibility());
         assertEquals(View.VISIBLE, tip.getVisibility());
         ((ViewGroup) tip).getChildAt(2).performClick();
         assertEquals(View.GONE, tip.getVisibility());

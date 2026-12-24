@@ -561,8 +561,9 @@
     <string name="settings_browser_desc">已配对的客户端共享此浏览器及其中已登录的网站，每次只能执行一个任务。屏幕关闭时也能使用。现有标签页中先前运行的脚本仍可能监视你的输入。输入密码或敏感验证码前，请先打开新标签页。</string>
     <string name="browser_show">在手机屏幕上显示浏览器</string>
     <string name="browser_show_desc">屏幕亮起、已解锁且空闲时自动显示新任务。</string>
+    <string name="browser_app_name">DroidPod 浏览器</string>
+    <string name="browser_disabled">请在 DroidPod 设置中启用浏览器。</string>
     <string name="browser_open">打开浏览器</string>
-    <string name="browser_watch">观看中</string>
     <string name="browser_wait">等待你接管</string>
     <string name="browser_owner">你在操作</string>
     <string name="browser_remote">正在远程控制</string>

@@ -45,6 +45,7 @@ ScrollView
               Text "Paused" color=#FFF0B072 size=16
             Text "Remote access and webhooks are off until you resume." color=#FF9AA4B0 size=13 top=3
           Button "Resume" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=14,0,14,0 tappable
+        Button "Open browser" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=14,0,14,0 top=12 disabled alpha=0.4 tappable
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout
             Text "Pairing code" color=#FF9AA4B0 size=13

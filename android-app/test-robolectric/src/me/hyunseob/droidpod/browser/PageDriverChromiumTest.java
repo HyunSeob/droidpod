@@ -322,14 +322,18 @@ public class PageDriverChromiumTest {
                 + "<div style='height:3000px'></div>");
         java.util.ArrayList<String> events = new java.util.ArrayList<>();
         PageDriver visual = new PageDriver(page, new PageDriver.Hand() {
-            @Override public void click(int x, int y, Op op) throws BrowserException { page.click(x, y, op); }
+            @Override public void click(int x, int y, Op op) throws BrowserException {
+                events.add(x + "," + y + ",0");
+                page.click(x, y, op);
+            }
             @Override public void write(String text, Op op) throws BrowserException { page.write(text, op); }
             @Override public void point(int x, int y, int scroll) { events.add(x + "," + y + "," + scroll); }
         });
+        visual.click(Mode.DESKTOP, one("#q"), op);
         visual.type(one("#q"), "test", false, op);
-        assertEquals("80,50,0", events.get(0));
         assertTrue(visual.scroll(true, null, op));
-        assertEquals(page.eval("Math.floor(innerWidth / 2) + ',' + Math.floor(innerHeight / 2) + ',1'"), events.get(1));
+        Object center = page.eval("Math.floor(innerWidth / 2) + ',' + Math.floor(innerHeight / 2) + ',1'");
+        assertEquals(List.of("80,50,0", "80,50,0", center), events);
     }
 
     @Test

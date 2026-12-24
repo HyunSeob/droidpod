@@ -65,11 +65,29 @@
         </activity>
 
         <activity
+            android:name=".BrowserLauncherActivity"
+            android:exported="true"
+            android:label="@string/browser_app_name"
+            android:icon="@mipmap/ic_browser"
+            android:roundIcon="@mipmap/ic_browser"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/SeeThrough">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".BrowserActivity"
             android:exported="false"
+            android:label="@string/browser_app_name"
+            android:icon="@mipmap/ic_browser"
+            android:roundIcon="@mipmap/ic_browser"
             android:launchMode="singleTask"
-            android:taskAffinity=""
-            android:excludeFromRecents="true"
+            android:taskAffinity="me.hyunseob.droidpod.browser"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|keyboard|keyboardHidden|navigation|fontScale|locale|layoutDirection" />
 

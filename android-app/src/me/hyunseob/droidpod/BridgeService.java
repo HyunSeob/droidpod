@@ -540,10 +540,19 @@ public class BridgeService extends Service {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
+    static void refreshOngoingNotification() {
+        BridgeService svc = instance;
+        if (svc != null) svc.postStatus();
+    }
+
     private Notification buildNotification(String text) {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
+        if (BrowserDisplay.launchBlockReason(this) == 0) {
+            PendingIntent open = PendingIntent.getActivity(this, 1, BrowserDisplay.intent(this), PendingIntent.FLAG_IMMUTABLE);
+            b.addAction(new Notification.Action.Builder(null, getString(R.string.browser_open), open).build());
+        }
         return b.setContentTitle(getString(R.string.app_name))
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))

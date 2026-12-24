@@ -185,7 +185,7 @@
     <string name="black_screen_unavailable">블랙 스크린을 시작할 수 없습니다. DroidPod 접근성 서비스가 켜져 있고 원격 접근이 일시정지되지 않았는지 확인하세요.</string>
     <string name="overlay_title">제어 표시기</string>
     <string name="overlay_desc">에이전트가 제어하는 동안 화면 테두리 빛, 상태 라벨, 탭과 스와이프를 따라 이동하는 커서를 표시합니다. 입력은 커서를 위해 최대 0.3초 대기합니다.</string>
-    <string name="overlay_controlling">%1$s 제어 중</string>
+    <string name="overlay_controlling">%1$s이(가) 조작 중</string>
     <string name="overlay_default_agent">에이전트</string>
 
     <!-- Settings: Network -->
@@ -560,14 +560,15 @@
     <string name="settings_browser_desc">연결된 클라이언트는 로그인된 사이트를 포함해 이 브라우저를 공유하며, 한 번에 한 작업만 할 수 있습니다. 화면이 꺼져 있어도 작동합니다. 기존 탭에서 실행된 스크립트가 지금도 입력 내용을 볼 수 있습니다. 비밀번호나 인증 코드는 새 탭을 열고 입력하세요.</string>
     <string name="browser_show">휴대전화 화면에 브라우저 표시</string>
     <string name="browser_show_desc">화면이 켜져 있고 잠금이 풀린 상태에서 에이전트가 휴대전화 화면을 쓰지 않을 때 새 작업을 자동으로 표시합니다.</string>
+    <string name="browser_app_name">DroidPod 브라우저</string>
+    <string name="browser_disabled">DroidPod 설정에서 브라우저를 켜 주세요.</string>
     <string name="browser_open">브라우저 열기</string>
-    <string name="browser_watch">관전 중</string>
     <string name="browser_wait">직접 조작 대기 중</string>
-    <string name="browser_owner">내 조작</string>
+    <string name="browser_owner">내 조작 중</string>
     <string name="browser_remote">원격에서 조작 중</string>
     <string name="browser_disconnected">제어 연결 끊김</string>
     <string name="browser_take">직접 조작</string>
-    <string name="browser_return">에이전트에 반환</string>
+    <string name="browser_return">반환</string>
     <string name="browser_end">작업 종료</string>
     <string name="browser_close_view">보기 닫기</string>
     <string name="browser_reset_zoom">확대 초기화</string>

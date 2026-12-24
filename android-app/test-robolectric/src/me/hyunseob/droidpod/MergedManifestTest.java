@@ -92,7 +92,29 @@ public class MergedManifestTest {
             if (get(e, "exported").equals("true")) exported.add(name.replace("me.hyunseob.droidpod.", ""));
         }
         assertEquals(Set.of("BootReceiver", "MainActivity", "NotificationBridgeService", "PhoneAccessibilityService",
-                "ShareReceiverActivity"), exported);
+                "ShareReceiverActivity", "BrowserLauncherActivity"), exported);
+    }
+
+    @Test
+    public void launcherAndPrivateBrowserUseSeparateTasks() {
+        Element viewer = children(app, "activity").stream()
+                .filter(e -> get(e, "name").endsWith(".BrowserActivity")).findFirst().orElseThrow();
+        assertEquals("false", get(viewer, "exported"));
+        assertEquals("singleTask", get(viewer, "launchMode"));
+        assertEquals("me.hyunseob.droidpod.browser", get(viewer, "taskAffinity"));
+        assertFalse("true".equals(get(viewer, "excludeFromRecents")));
+        assertEquals("@string/browser_app_name", get(viewer, "label"));
+        assertTrue(children(viewer, "intent-filter").isEmpty());
+
+        Element launcher = children(app, "activity").stream()
+                .filter(e -> get(e, "name").endsWith(".BrowserLauncherActivity")).findFirst().orElseThrow();
+        assertEquals(get(viewer, "label"), get(launcher, "label"));
+        assertEquals("true", get(launcher, "noHistory"));
+        assertEquals("true", get(launcher, "excludeFromRecents"));
+        Element filter = children(launcher, "intent-filter").get(0);
+        assertEquals("android.intent.action.MAIN", get(children(filter, "action").get(0), "name"));
+        assertEquals("android.intent.category.LAUNCHER", get(children(filter, "category").get(0), "name"));
+        assertTrue(children(filter, "data").isEmpty());
     }
 
     @Test

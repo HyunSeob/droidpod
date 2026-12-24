@@ -584,8 +584,9 @@
     <string name="settings_browser_desc">Paired clients share this browser and its signed-in sites, one task at a time. It works with the screen off. Scripts previously run in an existing tab may still observe your input. Open a fresh tab before entering passwords or sensitive codes.</string>
     <string name="browser_show">Show browser on phone screen</string>
     <string name="browser_show_desc">Watch new tasks automatically when the phone is awake, unlocked and free.</string>
+    <string name="browser_app_name">DroidPod Browser</string>
+    <string name="browser_disabled">Turn on the browser in DroidPod settings.</string>
     <string name="browser_open">Open browser</string>
-    <string name="browser_watch">Watching</string>
     <string name="browser_wait">Waiting for you</string>
     <string name="browser_owner">Your turn</string>
     <string name="browser_remote">Remote control active</string>

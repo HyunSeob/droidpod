@@ -415,6 +415,7 @@ ScrollView
 +               Text "Connecting to Tailscale…" color=#FFF1F3F5 size=16
 +             Text "Resetting Tailscale node…" color=#FF9AA4B0 size=13 top=3
 +           Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++         Button "Open browser" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=14,0,14,0 top=12 tappable
   ...
           LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
 -           Text "Display" color=#FFF1F3F5 size=16

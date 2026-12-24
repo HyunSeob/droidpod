@@ -3,6 +3,7 @@ package me.hyunseob.droidpod;
 import android.Manifest;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -695,6 +696,13 @@ final class RpcDispatcher {
         throw BridgeException.notSent("unknown_action", "Unknown action: " + action);
     }
 
+    // The second launcher is an owner shortcut. Phone tools address packages,
+    // and opening DroidPod must never start a local browser turn.
+    private boolean browserShortcut(ResolveInfo ri) {
+        return ctx.getPackageName().equals(ri.activityInfo.packageName)
+                && BrowserLauncherActivity.class.getName().equals(ri.activityInfo.name);
+    }
+
     private JSONObject listApps(String query) throws Exception {
         PackageManager pm = ctx.getPackageManager();
         Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
@@ -703,6 +711,7 @@ final class RpcDispatcher {
         String q = query == null ? "" : query.trim().toLowerCase();
         JSONArray arr = new JSONArray();
         for (ResolveInfo ri : apps) {
+            if (browserShortcut(ri)) continue;
             String label = ri.loadLabel(pm).toString();
             String pkg = ri.activityInfo.packageName;
             if (!q.isEmpty() && !label.toLowerCase().contains(q) && !pkg.toLowerCase().contains(q)) {
@@ -744,6 +753,7 @@ final class RpcDispatcher {
         Map<String, String> exact = new LinkedHashMap<>();
         Map<String, String> partial = new LinkedHashMap<>();
         for (ResolveInfo ri : pm.queryIntentActivities(mainIntent, 0)) {
+            if (browserShortcut(ri)) continue;
             String label = ri.loadLabel(pm).toString();
             String pkg = ri.activityInfo.packageName;
             String l = label.toLowerCase();
@@ -800,7 +810,9 @@ final class RpcDispatcher {
         if (guard && Prefs.sensitiveApps(ctx).covers(targetPkg)) {
             throw BridgeException.blockedApp(targetPkg);
         }
-        Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(targetPkg);
+        Intent launch = ctx.getPackageName().equals(targetPkg)
+                ? Intent.makeMainActivity(new ComponentName(ctx, MainActivity.class))
+                : ctx.getPackageManager().getLaunchIntentForPackage(targetPkg);
         if (launch == null) {
             throw BridgeException.notSent("app_not_found", "No launchable app matches \"" + appQuery + "\".");
         }

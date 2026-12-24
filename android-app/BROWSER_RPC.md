@@ -256,12 +256,19 @@ None of this can be changed over this link or MCP.
   before opening and on resume. An automatic launch, even of a previously
   manual viewer, yields to phone actions and remote phone Take Control and
   closes on idle. A local owner turn survives these launches.
-- **Open browser** can display a watched page using a local listener that
-  borrows raw pixels on the UI thread at up to 15 fps. The JPEG stream is
+- **DroidPod Browser** in the launcher and **Open browser** on Home, in Settings
+  and in the ongoing notification open the same private activity in its own
+  task. The launcher discards all incoming data and extras. Phone tools see
+  only the main DroidPod entry so an app launch cannot claim a browser turn.
+  The watch view uses a local listener that borrows raw pixels on the UI
+  thread at up to 15 fps. The JPEG stream is
   independent. Watching consumes no agent observations. The control indicator
   reuses the phone overlay and maps viewport points through the current zoom,
-  pan and window position. It shows no second label. The overlay stops on
-  takeover or pause. The tab sheet shows which tabs an agent has used.
+  pan and window position. The glow stays on while the visible task is ready.
+  The interactive pill supplies the only label. Takeover, pause, leaving the
+  viewer or disabling the indicator stops the glow. Android autofill reaches
+  the local owner's page fields and skips the address bar.
+  The tab sheet shows which tabs an agent has used.
   A dismissible warning appears only on those tabs during local control.
   Popups inherit this flag. **New tab** starts without it.
 - **Take control** and **Return to agent** use the same persisted Android hold and

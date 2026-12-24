@@ -136,8 +136,9 @@ and can request a screenshot when it needs visual context.
 
 ## Take Control
 
-To watch or operate the managed browser on this phone, choose **Settings →
-Managed Browser → Open browser**. New tasks can appear automatically while the
+On the phone, launch **DroidPod Browser** or choose **Open browser** on
+DroidPod’s Home tab or ongoing notification. The browser has its own entry
+in Recents. New tasks can appear automatically while the
 phone is awake, unlocked and free. Turn off **Show browser on phone screen** to
 keep them in the background. **Take control** pauses agent access until you
 choose **Return to agent** or **End task**. Tap the tab count and choose

@@ -31,6 +31,13 @@ final class BrowserDisplay {
                 | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION);
     }
 
+    static int launchBlockReason(Context ctx) {
+        if (Build.VERSION.SDK_INT < ManagedBrowserEngine.MIN_ANDROID_API) return R.string.browser_requires_android_10;
+        if (!Prefs.browserEnabled(ctx)) return R.string.browser_disabled;
+        if (Prefs.isPaused(ctx)) return R.string.status_paused;
+        return BrowserRpc.glance(ctx).reason().isEmpty() ? 0 : R.string.browser_status_failed;
+    }
+
     static boolean allowed(Context ctx, boolean leaseFree) {
         PowerManager power = ctx.getSystemService(PowerManager.class);
         KeyguardManager keyguard = ctx.getSystemService(KeyguardManager.class);
@@ -75,11 +82,11 @@ final class BrowserDisplay {
         if (current.get() == activity) current = new WeakReference<>(null);
     }
 
-    static BrowserActivity actionStarted(String action, String client, String task) {
+    static BrowserActivity actionStarted(String client, String task) {
         BrowserActivity watching = current.get();
         if (watching == null || task.isEmpty()) return null;
         main.post(() -> {
-            if (current.get() == watching) watching.actionStarted(action, client, task);
+            if (current.get() == watching) watching.actionStarted(client, task);
         });
         return watching;
     }

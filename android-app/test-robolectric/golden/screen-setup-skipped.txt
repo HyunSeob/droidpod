@@ -62,6 +62,7 @@ ScrollView
               Text "Live · Public Funnel" color=#FF56D364 size=16
             Text "Checking clients… · TLS active" color=#FF9AA4B0 size=13 top=3
           Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+        Button "Open browser" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=14,0,14,0 top=12 tappable
         LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
           LinearLayout
             Text "Setup incomplete · 1/5 ready" color=#FFF0B072 size=13
@@ -332,6 +333,7 @@ ScrollView
 +               Text "Live · Public Funnel" color=#FF56D364 size=16
 +             Text "Checking clients… · TLS active" color=#FF9AA4B0 size=13 top=3
 +           Button "Pause" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++         Button "Open browser" color=#FFFFFFFF size=13 highlighted bg=#FF1F7A31 pad=14,0,14,0 top=12 tappable
 +         LinearLayout bg=#FF292014 stroke=#FF543D1D/1 pad=16,12,14,12 top=12
 +           LinearLayout
 +             Text "Setup incomplete · 1/5 ready" color=#FFF0B072 size=13

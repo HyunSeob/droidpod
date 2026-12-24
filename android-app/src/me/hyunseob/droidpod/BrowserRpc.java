@@ -244,8 +244,12 @@ final class BrowserRpc {
         boolean written = Prefs.setBrowserEnabled(ctx, on);
         if (!on) BrowserDisplay.close();
         // It counts from here on, written or not.
-        if (!on && (get(ctx).manager.ownerStatus().state() != State.IDLE || TakeControl.browserHeld(ctx))) {
-            endAll(ctx, deadline);
+        try {
+            if (!on && (get(ctx).manager.ownerStatus().state() != State.IDLE || TakeControl.browserHeld(ctx))) {
+                endAll(ctx, deadline);
+            }
+        } finally {
+            BridgeService.refreshOngoingNotification();
         }
         if (!written) throw BridgeException.failed("storage_error", "The setting could not be saved.");
     }
@@ -520,7 +524,7 @@ final class BrowserRpc {
                 return ok();
             }
             JSONObject answer;
-            BrowserActivity watching = BrowserDisplay.actionStarted(action, client, call.task());
+            BrowserActivity watching = BrowserDisplay.actionStarted(client, call.task());
             try {
                 answer = act(action, a, call);
             } finally {

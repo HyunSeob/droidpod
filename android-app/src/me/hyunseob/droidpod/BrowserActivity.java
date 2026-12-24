@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -13,6 +14,7 @@ import android.os.SystemClock;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -53,8 +55,10 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     private LocalView view;
     private BrowserCanvasView canvas;
     private FrameLayout root, content, sheet;
-    private LinearLayout toolbar, box, tip, pill;
-    private TextView dot, status, count, warning, primary, end, agent, empty;
+    private LinearLayout toolbar, tip, pill;
+    private View dot, divider;
+    private TextView count, warning, primary, separator, end, agent, empty;
+    private String watchOwner;
     private EditText address;
     private View surface;
     private ProgressBar progress;
@@ -180,7 +184,6 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         root = new FrameLayout(this);
         root.setId(R.id.browser_private);
         root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-        root.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         root.setFocusableInTouchMode(true);
         root.setBackgroundColor(BAR);
         LinearLayout column = column();
@@ -188,14 +191,15 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         toolbar = row();
         toolbar.setPadding(dp(10), 0, dp(2), 0);
         column.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(52)));
-        box = row();
+        LinearLayout box = row();
+        box.setBackground(round(0xff232932, 20, 0, 0));
         box.setPadding(dp(12), 0, dp(12), 0);
         toolbar.addView(box, new LinearLayout.LayoutParams(0, dp(40), 1));
-        dot = label(10, BLUE);
-        box.addView(dot, new LinearLayout.LayoutParams(dp(8), dp(8)));
         address = new EditText(this);
         address.setId(R.id.browser_private);
         address.setSaveEnabled(false);
+        // Chromium supplies virtual fields under the local surface. Exclude only the omnibox.
+        address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         address.setSingleLine();
         address.setSelectAllOnFocus(true);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -206,10 +210,9 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         address.setHintTextColor(DIM);
         address.setHint(R.string.browser_address);
         address.setBackground(null);
-        address.setPadding(dp(9), 0, dp(6), 0);
+        address.setPadding(0, 0, 0, 0);
         address.setOnFocusChangeListener((v, focus) -> {
             if (view == null) return;
-            visible(status, !focus);
             displayAddress();
             if (focus) address.selectAll();
         });
@@ -219,9 +222,6 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             return true;
         });
         box.addView(address, new LinearLayout.LayoutParams(0, -1, 1));
-        status = label(11, DIM);
-        status.setMaxWidth(dp(80));
-        box.addView(status);
         box.setOnClickListener(v -> editAddress());
         FrameLayout tabs = new FrameLayout(this);
         count = label(13, TEXT);
@@ -261,20 +261,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         progress.setVisibility(View.GONE);
         content.addView(progress, new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER));
 
-        pill = row();
-        pill.setPadding(dp(5), dp(5), dp(5), dp(5));
-        pill.setBackground(round(0xf20b1220, 32, 0x40ffffff, 1));
-        pill.setElevation(dp(9));
-        agent = label(14, TEXT);
-        agent.setGravity(Gravity.CENTER);
-        agent.setPadding(dp(11), 0, dp(11), 0);
-        agent.setMaxWidth(dp(175));
-        pill.addView(agent, new LinearLayout.LayoutParams(-2, dp(44), 1));
-        primary = button(pill, "", 0, this::primaryAction);
-        primary.setTypeface(Typeface.DEFAULT_BOLD);
-        primary.setPadding(dp(16), 0, dp(16), 0);
-        end = button(pill, getString(R.string.browser_end_short), 0, () -> finishTurn(false));
-        root.addView(pill, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        buildPill();
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -288,13 +275,49 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
                         insets.getSystemWindowInsetRight(), keyboardVisible ? bottomInset : 0);
             }
             FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) pill.getLayoutParams();
-            p.setMargins(dp(10), 0, dp(10), bottomInset + dp(14));
+            p.setMargins(dp(10), 0, dp(10), Math.max(bottomInset, dp(8)) + dp(AgentOverlay.LABEL_BOTTOM_DP) - dp(5));
             pill.setLayoutParams(p);
             fitControls();
             return insets;
         });
         root.requestFocus();
         setContentView(root);
+    }
+
+    private void buildPill() {
+        pill = row();
+        // A 38dp pill, with the same 48dp touch targets as the toolbar.
+        pill.setBackground(new InsetDrawable(round(AgentOverlay.LABEL_FILL, 19, 0x1affffff, 1), 0, dp(5), 0, dp(5)));
+        pill.setPadding(dp(12), 0, dp(5), 0);
+        pill.setElevation(dp(2));
+        dot = new View(this);
+        int diameter = dp(AgentOverlay.LABEL_DOT_DP);
+        pill.addView(dot, new LinearLayout.LayoutParams(diameter, diameter));
+        agent = label(13, AgentOverlay.LABEL_TEXT);
+        agent.setTypeface(AgentOverlay.LABEL_FONT);
+        agent.setLetterSpacing(.01f);
+        agent.setTextSize(TypedValue.COMPLEX_UNIT_PX, AgentOverlay.labelSizePx(getResources()));
+        agent.setPadding(dp(8), 0, dp(12), 0);
+        agent.setMaxWidth(dp(245));
+        pill.addView(agent, new LinearLayout.LayoutParams(-2, -2, 1));
+        divider = new View(this);
+        divider.setBackgroundColor(0x28ffffff);
+        pill.addView(divider, new LinearLayout.LayoutParams(dp(1), dp(16)));
+        primary = pillAction("", this::primaryAction);
+        separator = label(13, DIM);
+        separator.setText("·");
+        pill.addView(separator);
+        end = pillAction(getString(R.string.browser_end_short), () -> finishTurn(false));
+        root.addView(pill, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+    }
+
+    private TextView pillAction(String text, Runnable click) {
+        TextView action = button(pill, text, 0, click);
+        action.setTypeface(Typeface.DEFAULT_BOLD);
+        action.setTextColor(AgentOverlay.LABEL_DOT);
+        action.setTextSize(TypedValue.COMPLEX_UNIT_PX, AgentOverlay.labelSizePx(getResources()));
+        action.setPadding(dp(10), 0, dp(10), 0);
+        return action;
     }
 
     private String noticeKey() { return view.status().takeover() + "/" + view.page(); }
@@ -312,6 +335,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         LocalView next = rpc.attach(canvas);
         OwnerStatus s = next.status();
         if (!s.available() || Prefs.isPaused(this) || auto && (s.state() == State.IDLE || s.state() == State.OWNER_TABS)) {
+            hideOverlay();
             finish();
             return;
         }
@@ -319,47 +343,36 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         boolean tab = !next.page().isEmpty();
         boolean remote = !owner && s.state() == State.OWNER;
         boolean changed = view == null || !next.page().equals(view.page()) || s.takeover() != view.status().takeover()
-                || s.state() != view.status().state();
+                || s.state() != view.status().state() || !s.task().equals(view.status().task());
         if (changed || next.loaded() != view.loaded()) canvas.clearFrame();
         if (sheet != null && !changed && !view.status().tabs().equals(s.tabs())) dismissSheet();
         if (changed) {
             mountRequested = false;
             dismissSheet();
             stopEditing();
-            if (s.state() != State.READY) hideOverlay();
             if (surface != null) showSurface(null);
         }
         view = next;
         if (changed) {
-            int state = switch (s.state()) {
-                case READY -> R.string.browser_watch;
-                case WAITING -> R.string.browser_wait;
-                case OWNER -> owner ? R.string.browser_owner : R.string.browser_remote;
-                case DISCONNECTED -> R.string.browser_disconnected;
-                case OWNER_TABS -> R.string.browser_status_owner_tabs;
-                case IDLE -> s.locked() ? R.string.browser_status_locked : R.string.browser_status_idle;
-            };
-            root.setBackgroundColor(owner ? 0xff111d17 : BAR);
-            box.setBackground(round(owner ? 0xff1a2d23 : 0xff232932, 24, owner ? 0x8834d399 : 0, 1));
-            dot.setBackground(round(owner ? GREEN : BLUE, 4, 0, 0));
-            status.setText(state);
-            status.setTextColor(owner ? GREEN : DIM);
-            visible(status, true);
-            agent.setText(remote ? getString(R.string.browser_remote) : "●  " + agentName(s.client()));
-            agent.setTextColor(remote ? TEXT : BLUE);
-            visible(agent, !owner);
-            primary.setText(owner ? "✓  " + getString(R.string.browser_return) : getString(R.string.browser_take));
-            primary.setBackground(round(owner ? 0xff16a34a : 0xff2563eb, 26, 0, 0));
+            watchOwner = AgentOverlay.sanitizeOwner(this, agentName(s.client()));
+            agent.setText(switch (s.state()) {
+                case READY -> getString(R.string.overlay_controlling, watchOwner);
+                case WAITING -> getString(R.string.browser_wait);
+                case OWNER -> getString(owner ? R.string.browser_owner : R.string.browser_remote);
+                case DISCONNECTED -> getString(R.string.browser_disconnected);
+                case OWNER_TABS -> getString(R.string.browser_status_owner_tabs);
+                case IDLE -> "";
+            });
+            dot.setBackground(round(owner ? GREEN : AgentOverlay.LABEL_DOT, 4, 0, 0));
+            primary.setText(owner ? R.string.browser_return : R.string.browser_take);
+            visible(divider, !remote);
             visible(primary, !remote && (!owner || tab));
+            visible(separator, owner && tab);
             visible(end, owner);
             address.setEnabled(owner || idle());
-            if (s.state() == State.READY && !s.task().isEmpty() && auto) {
-                // The first open completed before Android delivered its automatic launch.
-                actionStarted("browser_open", s.client(), s.task());
-                actionEnded();
-            }
+            empty.setText(s.state() == State.IDLE && s.locked() ? R.string.browser_status_locked : R.string.browser_empty);
         }
-        if (overlay != null && !Prefs.showOverlayEnabled(this)) hideOverlay();
+        syncOverlay(s);
         primary.setEnabled(!busy);
         end.setEnabled(!busy);
         String n = Integer.toString(s.tabs().size());
@@ -402,19 +415,28 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         return getString(R.string.overlay_default_agent);
     }
 
-    void actionStarted(String action, String client, String task) {
-        if (!active() || busy || view == null || view.status().state() != State.READY) return;
-        OwnerStatus live = rpc.localView().status();
-        if (live.state() != State.READY || !task.equals(live.task()) || !client.equals(live.client())) return;
+    private void syncOverlay(OwnerStatus state) {
         PhoneAccessibilityService service = PhoneAccessibilityService.instance;
-        AgentOverlay next = service == null ? null : service.browserOverlay();
+        AgentOverlay next = service != null && !busy && state.state() == State.READY && !state.task().isEmpty()
+                && !Prefs.isPaused(this) ? service.browserOverlay() : null;
         if (next != overlay) hideOverlay();
         overlay = next;
-        if (overlay != null) overlay.onActionStart(agentName(client), action, true);
+        if (overlay != null) overlay.showBrowser(watchOwner);
+    }
+
+    void actionStarted(String client, String task) {
+        if (!active() || busy || view == null || view.status().state() != State.READY) return;
+        OwnerStatus live = rpc.localView().status();
+        if (live.state() != State.READY || !task.equals(live.task()) || !client.equals(live.client())
+                || !task.equals(view.status().task())) return;
+        syncOverlay(live);
+        if (overlay != null) overlay.browserActionStarted();
     }
 
     void actionEnded() {
-        if (overlay != null) overlay.browserActionEnded();
+        if (overlay == null) return;
+        overlay.browserActionEnded();
+        if (rpc.localView().status().state() != State.READY) hideOverlay();
     }
 
     void pointer(String page, long document, int x, int y, int scroll) {

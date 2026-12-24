@@ -137,9 +137,10 @@ Once everything works, consider starring [DroidPod on GitHub](https://github.com
 **On the phone.** In **Settings → Managed Browser**, **Show browser on phone screen**
 is on by default. DroidPod tries to show new tasks only when the display is on,
 unlocked and free of phone control. Android may decline to open the viewer.
-Choose **Open browser** to watch manually, resume a private turn or start
-browsing from idle. Opening an idle browser starts a private turn and keeps
-agents out of the phone too.
+Launch **DroidPod Browser** from the app drawer or tap **Open browser** on
+the Home tab, in the ongoing notification or under **Settings → Managed Browser**.
+Use the browser’s own entry in Recents to get back to it. Opening an idle
+browser starts a private turn and keeps agents out of the phone too.
 
 While watching, pinch and pan to inspect the page. Choose **⋮ → Reset zoom**
 to restore the original fit. Tapping the picture never takes control.
@@ -147,7 +148,8 @@ Choose **Take control** to interact, including when the agent is waiting
 for you. If another viewer has control, the phone can only watch.
 
 During your turn, tap the address bar to edit the full address. Tap a field
-to use the Android keyboard. Use the tab count to switch or close tabs and
+to use the Android keyboard. Your Android autofill service can offer suggestions
+in page fields. Use the tab count to switch or close tabs and
 **⋮** to request the desktop or mobile site. An agent may have changed a
 site or left scripts running. Use **New tab** and open the site yourself for
 passwords or codes. All tabs share signed-in sites.

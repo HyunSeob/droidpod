@@ -6,29 +6,25 @@ import static org.robolectric.Shadows.shadowOf;
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.PointF;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import android.text.InputType;
-import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputConnection;
 import android.widget.TextView;
 import java.nio.ByteBuffer;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import me.hyunseob.droidpod.browser.BrowserException;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.State;
 import me.hyunseob.droidpod.browser.FakeBrowserEngine;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.LocalFrameListener;
-import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput;
-import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput.Key;
-import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput.Phase;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -51,6 +47,7 @@ public class BrowserActivityTest {
         TestApp.reset();
         ctx = TestApp.app();
         engine = new FakeBrowserEngine();
+        engine.container = host -> new View((BrowserActivity) host);
         BrowserRpc.replace(rpc = new BrowserRpc(ctx, engine));
         shadowOf(ctx.getSystemService(PowerManager.class)).turnScreenOn(true);
         shadowOf(ctx.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
@@ -60,10 +57,22 @@ public class BrowserActivityTest {
     }
 
     @After public void tearDown() throws Exception {
-        if (activity != null) activity.pause().stop().destroy();
+        if (activity != null) {
+            settle();
+            activity.pause().stop().destroy();
+        }
         TestApp.settle();
         server.close();
         BrowserRpc.replace(null);
+    }
+
+    private void settle() throws Exception {
+        for (int i = 0; i < 200; i++) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20));
+            if (!ReflectionHelpers.<Boolean>getField(activity.get(), "busy")) return;
+            Thread.sleep(5);
+        }
+        fail("viewer command still busy");
     }
 
     private long until() { return SystemClock.uptimeMillis() + 5000; }
@@ -127,7 +136,9 @@ public class BrowserActivityTest {
 
     @Test public void autoIntentUpgradesBackgroundManualViewer() throws Exception {
         BrowserActivity watch = show(false);
+        settle();
         activity.pause().stop();
+        rpc.localFinish(rpc.localView(), false, until());
         open();
         activity.restart().start().newIntent(shadowOf(TestApp.app()).getNextStartedActivity()).resume();
         assertFalse(watch.isFinishing());
@@ -137,7 +148,9 @@ public class BrowserActivityTest {
 
     @Test public void queuedAutoIntentCannotReviveManualViewerAfterPhoneUse() throws Exception {
         BrowserActivity watch = show(false);
+        settle();
         activity.pause().stop();
+        rpc.localFinish(rpc.localView(), false, until());
         open();
         BrowserDisplay.phoneStarted();
         BrowserDisplay.phoneFinished();
@@ -176,7 +189,10 @@ public class BrowserActivityTest {
         activity = Robolectric.buildActivity(BrowserActivity.class, intent).setup();
         assertFalse(activity.get().isFinishing());
         assertTrue(rpc.localOwner());
-        assertNotNull(engine.last().local);
+        settle();
+        assertTrue(engine.last().surface());
+        assertTrue(engine.last().visible);
+        assertNull(engine.last().local);
         rpc.localFinish(rpc.localView(), false, until());
     }
 
@@ -269,11 +285,16 @@ public class BrowserActivityTest {
         assertNull(engine.last().local);
         assertTrue(rpc.localView().controlling());
         activity.restart().start().resume();
-        assertNotNull(engine.last().local);
-        rpc.localInput(held, OwnerInput.commit("안녕"), until());
-        assertTrue(engine.last().done.contains("owner COMMIT"));
+        settle();
+        assertTrue(engine.last().surface());
+        assertTrue(engine.last().visible);
+        assertNull(engine.last().local);
+        assertNull(engine.last().frames);
+        engine.last().url = "https://example.org/signed-in";
         rpc.localFinish(held, true, until());
         assertFalse(TakeControl.blocked(ctx));
+        assertEquals("https://example.org/signed-in", engine.last().url);
+        assertFalse(engine.last().surface());
         assertEquals(State.READY, rpc.localView().status().state());
         String sent = server.takeRequests();
         assertTrue(sent.contains("claim") && sent.contains("return"));
@@ -292,9 +313,10 @@ public class BrowserActivityTest {
         open();
         rpc.localTake(rpc.localView(), until());
         BrowserActivity viewer = show(false);
+        settle();
         TextView warning = ReflectionHelpers.getField(viewer, "warning");
         assertEquals(TextView.VISIBLE, warning.getVisibility());
-        rpc.localNavigate(rpc.localView(), BrowserRpc.Navigation.OPEN, "", until());
+        rpc.newTab(rpc.localView(), viewer, until());
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
         assertEquals(TextView.GONE, warning.getVisibility());
         rpc.localFinish(rpc.localView(), true, until());
@@ -310,9 +332,10 @@ public class BrowserActivityTest {
     @Test public void retainedOwnerTabsRemainVisibleAfterAgentRelease() throws Exception {
         open();
         rpc.localTake(rpc.localView(), until());
-        rpc.localNavigate(rpc.localView(), BrowserRpc.Navigation.OPEN, "https://example.org/new", until());
-        var kept = engine.last();
+        rpc.newTab(rpc.localView(), () -> true, until());
+        rpc.localNavigate(rpc.localView(), BrowserRpc.Navigation.GO, "https://example.org/new", until());
         rpc.localFinish(rpc.localView(), true, until());
+        var kept = engine.last();
         call("browser_release", "{}");
         AtomicInteger count = new AtomicInteger();
         LocalFrameListener listener = (w, h, data) -> count.incrementAndGet();
@@ -391,8 +414,10 @@ public class BrowserActivityTest {
         BrowserActivity manual = show(false);
         manual.dismissWatch(null);
         assertFalse(manual.isFinishing());
-        rpc.localTake(rpc.localView(), until());
-        rpc.localNavigate(rpc.localView(), BrowserRpc.Navigation.OPEN, "", until());
+        settle();
+        assertTrue(engine.last().surface());
+        assertEquals(View.GONE, ReflectionHelpers.<View>getField(manual, "pill").getVisibility());
+        assertEquals(View.GONE, ReflectionHelpers.<View>getField(manual, "tip").getVisibility());
         assertEquals("", rpc.localView().status().task());
         assertEquals("p1", rpc.localView().page());
         assertNull(engine.last().frames);
@@ -409,8 +434,8 @@ public class BrowserActivityTest {
         rpc.localNavigate(rpc.localView(), BrowserRpc.Navigation.FORWARD, "", until());
         assertTrue(engine.last().done.contains("forward"));
         assertTrue(Prefs.browser(ctx).used());
-        for (int i = 0; i < 2; i++) rpc.localNavigate(rpc.localView(), BrowserRpc.Navigation.OPEN, "", until());
-        assertThrows(BrowserException.class, () -> rpc.localNavigate(rpc.localView(), BrowserRpc.Navigation.OPEN, "", until()));
+        for (int i = 0; i < 2; i++) rpc.newTab(rpc.localView(), manual, until());
+        assertThrows(BrowserException.class, () -> rpc.newTab(rpc.localView(), manual, until()));
         assertThrows(BrowserException.class, () -> rpc.localFinish(rpc.localView(), true, until()));
         InputPauseGuard.setPaused(ctx, true);
         TakeControl.freeze();
@@ -418,22 +443,6 @@ public class BrowserActivityTest {
         assertTrue(manual.isFinishing());
         assertEquals(State.DISCONNECTED, rpc.localView().status().state());
         assertTrue(TakeControl.blocked(ctx));
-    }
-
-    @Test public void aspectFitPinchPanAndLetterbox() {
-        var v = new BrowserCanvasView.Viewport();
-        v.size(720, 1200, 1440, 900);
-        assertEquals(375, v.dest.top, .001);
-        assertNull(v.map(20, 300));
-        assertEquals(new PointF(720,450), v.map(360,600));
-        v.transform(360,600,300,500,4);
-        assertEquals(new PointF(720,450), v.map(300,500));
-        assertEquals(new PointF(730,460), v.map(320,520));
-        v.transform(300,500,-5000,-5000,1);
-        assertEquals(720, v.dest.right, .001);
-        assertEquals(1200, v.dest.bottom, .001);
-        v.reset();
-        assertEquals(.5f, v.scale(), .001);
     }
 
     @Test public void pushStatePreservesPixelsAndZoomButLoadClearsThem() throws Exception {
@@ -444,249 +453,145 @@ public class BrowserActivityTest {
         tab.local.pixels(400, 300, ByteBuffer.allocate(400 * 300 * 4));
         Object image = ReflectionHelpers.getField(canvas, "image");
         assertNotNull(image);
-        BrowserCanvasView.Viewport viewport = ReflectionHelpers.getField(canvas, "viewport");
+        BrowserViewport viewport = ReflectionHelpers.getField(canvas, "viewport");
         viewport.transform(400, 300, 330, 240, 3);
-        var dest = new android.graphics.RectF(viewport.dest);
+        float left = viewport.left, top = viewport.top;
         tab.url += "#changed";
         tab.listener.onDocument(tab, false);
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
         assertSame(image, ReflectionHelpers.getField(canvas, "image"));
-        assertEquals(dest, viewport.dest);
+        assertEquals(left, viewport.left, 0);
+        assertEquals(top, viewport.top, 0);
         tab.local.pixels(400, 300, ByteBuffer.allocate(400 * 300 * 4));
-        assertEquals(dest, viewport.dest);
+        assertEquals(left, viewport.left, 0);
+        assertEquals(top, viewport.top, 0);
         tab.listener.onDocument(tab, true);
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
         assertNull(ReflectionHelpers.getField(canvas, "image"));
     }
 
-    @Test public void slowZoomedScrollAccumulatesWholePixels() {
-        List<OwnerInput> events = new ArrayList<>();
-        BrowserCanvasView canvas = new BrowserCanvasView(ctx, events::add, () -> {});
-        canvas.layout(0, 0, 800, 600);
-        canvas.clearFrame(true);
-        canvas.pixels(100, 75, ByteBuffer.allocate(100 * 75 * 4));
-        touch(canvas, MotionEvent.ACTION_DOWN, 300);
-        touch(canvas, MotionEvent.ACTION_MOVE, 220);
-        for (int y = 219; y >= 212; y--) touch(canvas, MotionEvent.ACTION_MOVE, y);
-        touch(canvas, MotionEvent.ACTION_UP, 212);
-        assertEquals(List.of(OwnerInput.wheel(50, 37.5f, 0, 10), OwnerInput.wheel(50, 37.5f, 0, 1)),
-                events.subList(2, events.size()));
-    }
-
-    @Test public void watchNeverSendsInputAndScrollCancelsTap() {
-        List<OwnerInput> events = new ArrayList<>();
-        AtomicInteger hints = new AtomicInteger();
-        BrowserCanvasView canvas = new BrowserCanvasView(ctx, events::add, hints::incrementAndGet);
-        canvas.layout(0,0,800,600);
-        ByteBuffer pixels = ByteBuffer.allocate(400 * 300 * 4);
-        canvas.pixels(400,300,pixels);
-        touch(canvas,MotionEvent.ACTION_DOWN,300);
-        touch(canvas,MotionEvent.ACTION_UP,300);
-        assertEquals(1,hints.get());
-        assertTrue(events.isEmpty());
-        canvas.clearFrame(true);
-        pixels.rewind();
-        canvas.pixels(400,300,pixels);
-        touch(canvas,MotionEvent.ACTION_DOWN,300);
-        touch(canvas,MotionEvent.ACTION_MOVE,200);
-        touch(canvas,MotionEvent.ACTION_UP,200);
-        assertEquals(List.of(OwnerInput.touch(Phase.DOWN,200,150,0),OwnerInput.touch(Phase.CANCEL,200,150,0),
-                OwnerInput.wheel(200,150,0,50)),events);
-    }
-
-    private static void touch(BrowserCanvasView canvas, int action, int y) {
-        MotionEvent e = MotionEvent.obtain(0,10,action,400,y,0);
-        canvas.onTouchEvent(e);
-        e.recycle();
-    }
-
-    @Test public void imeNewlineSubmitsAfterCompositionOrCommittedText() {
-        List<OwnerInput> events = new ArrayList<>();
-        BrowserInputConnection ime = new BrowserInputConnection(new android.view.View(ctx), events::add);
-        ime.setComposingText("한", 1);
-        ime.commitText("\n", 1);
-        ime.commitText("search\r\n", 1);
-        assertEquals(List.of(OwnerInput.compose("한"), OwnerInput.endComposing(true), OwnerInput.key(Key.ENTER),
-                OwnerInput.commit("search"), OwnerInput.key(Key.ENTER)), events);
-        assertEquals("", ime.getEditable().toString());
-    }
-
-    @Test public void imeRecompositionCannotBackspaceAcrossEnter() {
-        List<OwnerInput> events = new ArrayList<>();
-        BrowserInputConnection ime = new BrowserInputConnection(new android.view.View(ctx), events::add);
-        ime.commitText("hello", 1);
-        ime.commitText("\n", 1);
-        ime.commitText("wor", 1);
-        assertFalse(ime.setComposingRegion(0, 8));
-        assertTrue(ime.setComposingRegion(0, 3));
-        assertTrue(ime.setComposingText("work", 1));
-        assertEquals("work", ime.getEditable().toString());
-        assertEquals(List.of(OwnerInput.commit("hello"), OwnerInput.key(Key.ENTER), OwnerInput.commit("wor"),
-                OwnerInput.key(Key.BACKSPACE), OwnerInput.key(Key.BACKSPACE), OwnerInput.key(Key.BACKSPACE),
-                OwnerInput.compose("work")), events);
-    }
-
-    @Test public void sameFieldTapForgetsTextWithoutAnotherFocusCallback() {
-        List<OwnerInput> events = new ArrayList<>();
-        BrowserCanvasView canvas = new BrowserCanvasView(ctx, events::add, () -> {});
-        canvas.layout(0, 0, 800, 600);
-        canvas.clearFrame(true);
-        canvas.pixels(400, 300, ByteBuffer.allocate(400 * 300 * 4));
-        canvas.editable("text", "");
-        InputConnection ime = canvas.onCreateInputConnection(new EditorInfo());
-        ime.commitText("hello", 1);
-        touch(canvas, MotionEvent.ACTION_DOWN, 300);
-        touch(canvas, MotionEvent.ACTION_UP, 300);
-        assertFalse(ime.setComposingRegion(0, 5));
-        assertTrue(ime.setComposingText("x", 1));
-        assertEquals(List.of(OwnerInput.commit("hello"), OwnerInput.touch(Phase.DOWN, 200, 150, 0),
-                OwnerInput.touch(Phase.UP, 200, 150, 0), OwnerInput.compose("x")), events);
-    }
-
-    @Test public void imeAndHardwareKeysInvalidateTheCommittedRegion() {
-        List<OwnerInput> events = new ArrayList<>();
-        BrowserCanvasView canvas = new BrowserCanvasView(ctx, events::add, () -> {});
-        canvas.clearFrame(true);
-        InputConnection ime = canvas.onCreateInputConnection(new EditorInfo());
-        for (int code : new int[]{KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_TAB}) {
-            ime.commitText("abc", 1);
-            assertTrue(ime.setComposingRegion(0, 3));
-            assertTrue(ime.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code)));
-            assertFalse(ime.setComposingRegion(0, 3));
+    @Test public void watchOverlayFollowsVisibleDocumentAndOwnerPreference() throws Exception {
+        A11y ax = new A11y();
+        PhoneAccessibilityService.instance = ax.service;
+        AgentOverlay overlay = new AgentOverlay(ax.service);
+        ReflectionHelpers.setField(ax.service, "overlay", overlay);
+        try {
+            open();
+            Prefs.setShowOverlay(ctx, false);
+            BrowserActivity watch = show(true);
+            assertNull(ReflectionHelpers.getField(watch, "overlay"));
+            Prefs.setShowOverlay(ctx, true);
+            call("browser_snapshot", "{page:'p1'}");
+            shadowOf(Looper.getMainLooper()).idle();
+            assertSame(overlay, ReflectionHelpers.getField(watch, "overlay"));
+            assertTrue(ReflectionHelpers.getField(overlay, "browser"));
+            BrowserCanvasView canvas = ReflectionHelpers.getField(watch, "canvas");
+            canvas.layout(0, 0, 780, 1200);
+            var tab = engine.last();
+            tab.local.pixels(390, 844, ByteBuffer.allocate(390 * 844 * 4));
+            long before = ReflectionHelpers.getField(overlay, "pointerSequence");
+            tab.listener.onPointer(tab, 100, 250, 0);
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(before + 1, (long) ReflectionHelpers.getField(overlay, "pointerSequence"));
+            watch.pointer("p2", rpc.localView().document(), 110, 255, 1);
+            assertEquals(before + 1, (long) ReflectionHelpers.getField(overlay, "pointerSequence"));
+            ReflectionHelpers.<View>getField(watch, "primary").performClick();
+            assertFalse(ReflectionHelpers.getField(overlay, "shownHint"));
+            settle();
+            assertFalse(ReflectionHelpers.getField(overlay, "browser"));
+        } finally {
+            overlay.destroy();
+            A11y.reset();
         }
-        ime.setComposingText("한", 1);
-        assertTrue(canvas.onKeyDown(KeyEvent.KEYCODE_FORWARD_DEL,
-                new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_FORWARD_DEL)));
-        assertFalse(ime.setComposingRegion(0, 1));
-        assertEquals(List.of(OwnerInput.commit("abc"), OwnerInput.key(Key.BACKSPACE),
-                OwnerInput.commit("abc"), OwnerInput.key(Key.LEFT), OwnerInput.commit("abc"),
-                OwnerInput.key(Key.TAB), OwnerInput.compose("한"), OwnerInput.endComposing(true),
-                OwnerInput.key(Key.DELETE)), events);
-
-        // Hardware keys still work when Android closes the soft keyboard's connection.
-        ime.closeConnection();
-        assertFalse(ime.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)));
-        assertTrue(canvas.onKeyDown(KeyEvent.KEYCODE_DEL, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)));
-        assertEquals(OwnerInput.key(Key.BACKSPACE), events.get(events.size() - 1));
     }
 
-    @Test public void imeSelectionCannotAuthorizeBackspacesAtAnUnmovedPageCaret() {
-        List<OwnerInput> events = new ArrayList<>();
-        BrowserInputConnection ime = new BrowserInputConnection(new android.view.View(ctx), events::add);
-        ime.commitText("hello", 1);
-        ime.setSelection(2, 2);
-        assertFalse(ime.setComposingRegion(0, 2));
-        assertTrue(ime.setComposingText("x", 1));
-        assertEquals(List.of(OwnerInput.commit("hello"), OwnerInput.compose("x")), events);
-    }
-
-    @Test public void imeCursorOffsetsCannotMoveTheCaretIndependentlyOfChromium() {
-        List<OwnerInput> events = new ArrayList<>();
-        BrowserInputConnection ime = new BrowserInputConnection(new android.view.View(ctx), events::add);
-        ime.commitText("abc", 1);
-        ime.commitText("d", 0);
-        assertFalse(ime.setComposingRegion(0, 3));
-        ime.setComposingText("e", 0);
-        ime.finishComposingText();
-        assertFalse(ime.setComposingRegion(0, 4));
-        assertEquals("abcde", ime.getTextBeforeCursor(5, 0).toString());
-    }
-
-    @Test public void imeRecomposesCommittedWordWithoutDuplicatingIt() {
-        List<OwnerInput> events = new ArrayList<>();
-        BrowserInputConnection ime = new BrowserInputConnection(new android.view.View(ctx), events::add);
-        ime.commitText("a hello", 1);
-        events.clear();
-        assertTrue(ime.setComposingRegion(2, 7));
-        ime.setComposingText("hellos", 1);
-        ime.commitText("hellos", 1);
-        assertEquals("a hellos", ime.getEditable().toString());
-        assertEquals(java.util.Collections.nCopies(5, OwnerInput.key(Key.BACKSPACE)), events.subList(0, 5));
-        assertEquals(List.of(OwnerInput.compose("hellos"), OwnerInput.commit("hellos")), events.subList(5, events.size()));
-    }
-
-    @Test public void imeDeletesCodePointsAndDoesNotEraseUnchangedRegions() {
-        List<OwnerInput> events = new ArrayList<>();
-        BrowserInputConnection ime = new BrowserInputConnection(new android.view.View(ctx), events::add);
-        ime.commitText("a😀", 1);
-        events.clear();
-        assertTrue(ime.setComposingRegion(3, 1));
-        ime.finishComposingText();
-        assertFalse(ime.setComposingRegion(0, 1));
-        assertTrue(events.isEmpty());
-        ime.deleteSurroundingText(2, 0);
-        assertEquals("a", ime.getEditable().toString());
-        assertEquals(List.of(OwnerInput.key(Key.BACKSPACE)), events);
-        ime.commitText("😀", 1);
-        events.clear();
-        ime.deleteSurroundingTextInCodePoints(1, 0);
-        assertEquals("a", ime.getEditable().toString());
-        assertEquals(List.of(OwnerInput.key(Key.BACKSPACE)), events);
-        ime.commitText("😀", 1);
-        events.clear();
-        ime.setComposingRegion(1, 3);
-        ime.commitText("b", 1);
-        assertEquals(List.of(OwnerInput.key(Key.BACKSPACE), OwnerInput.commit("b")), events);
-        assertEquals("ab", ime.getEditable().toString());
-    }
-
-    @Test public void focusedFieldSelectsPrivateKeyboard() throws Exception {
+    @Test public void remotePillIsReadOnly() throws Exception {
         open();
-        rpc.localTake(rpc.localView(), until());
-        BrowserCanvasView canvas = ReflectionHelpers.getField(show(false), "canvas");
-        LocalFrameListener focus = engine.last().local;
-        EditorInfo info = new EditorInfo();
-        int text = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-        focus.editable("password", "email");
-        InputConnection old = canvas.onCreateInputConnection(info);
-        assertEquals(text | InputType.TYPE_TEXT_VARIATION_PASSWORD, info.inputType);
-        assertNotEquals(0, info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        focus.editable("email", "");
-        assertFalse(old.commitText("stale", 1));
-        canvas.onCreateInputConnection(info);
-        assertEquals(text | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, info.inputType);
-        focus.editable("text", "numeric");
-        canvas.onCreateInputConnection(info);
-        assertEquals(InputType.TYPE_CLASS_NUMBER, info.inputType);
-        focus.editable("number", "");
-        canvas.onCreateInputConnection(info);
-        assertEquals(InputType.TYPE_CLASS_NUMBER, info.inputType & InputType.TYPE_MASK_CLASS);
-        focus.editable("tel", "");
-        canvas.onCreateInputConnection(info);
-        assertEquals(InputType.TYPE_CLASS_PHONE, info.inputType);
-        focus.editable("text", "url");
-        canvas.onCreateInputConnection(info);
-        assertEquals(text | InputType.TYPE_TEXT_VARIATION_URI, info.inputType);
+        assertTrue(call("browser_owner_begin", "{session:'remote'}").getBoolean("ok"));
+        BrowserActivity watch = show(false);
+        assertEquals(View.GONE, ReflectionHelpers.<View>getField(watch, "primary").getVisibility());
+        assertEquals(View.GONE, ReflectionHelpers.<View>getField(watch, "tip").getVisibility());
+        assertEquals(watch.getString(R.string.browser_remote), ReflectionHelpers.<TextView>getField(watch, "agent").getText());
+        assertFalse(engine.last().surface());
+        assertNotNull(engine.last().frames);
     }
 
-    @Test public void koreanImeReplacesCompositionAndRetiresOnNavigation() {
-        List<OwnerInput> events = new ArrayList<>();
-        BrowserCanvasView canvas = new BrowserCanvasView(ctx, events::add, () -> {});
+    @Test public void singleBarWatchRequiresExplicitClaimAndHidesOnReturn() throws Exception {
+        open();
+        BrowserActivity watch = show(true);
+        float density = watch.getResources().getDisplayMetrics().density;
+        LinearLayout toolbar = ReflectionHelpers.getField(watch, "toolbar");
+        assertEquals(3, toolbar.getChildCount());
+        assertEquals(Math.round(52 * density), toolbar.getLayoutParams().height);
+        assertEquals(Math.round(48 * density), toolbar.getChildAt(1).getLayoutParams().width);
+        EditText address = ReflectionHelpers.getField(watch, "address");
+        assertEquals("example.org", address.getText().toString());
+        assertFalse(address.isEnabled());
+        View tip = ReflectionHelpers.getField(watch, "tip");
+        assertEquals(View.GONE, tip.getVisibility());
+        BrowserCanvasView canvas = ReflectionHelpers.getField(watch, "canvas");
+        canvas.layout(0, 0, 780, 1200);
+        engine.last().local.pixels(390, 844, ByteBuffer.allocate(390 * 844 * 4));
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent event = MotionEvent.obtain(0, 10, action, 100, 100, 0);
+            assertTrue(canvas.onTouchEvent(event));
+            event.recycle();
+        }
+        assertEquals(State.READY, rpc.localView().status().state());
         assertNull(canvas.onCreateInputConnection(new EditorInfo()));
-        canvas.clearFrame(true);
-        InputConnection ime = canvas.onCreateInputConnection(new EditorInfo());
-        for (String partial : List.of("ㅎ","하","한")) ime.setComposingText(partial,1);
-        ime.commitText("한",1);
-        ime.setComposingText("글",1);
-        ime.finishComposingText();
-        ime.finishComposingText();
-        ime.deleteSurroundingText(1,0);
-        ime.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER));
-        ime.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_ENTER));
-        assertEquals(List.of(OwnerInput.compose("ㅎ"),OwnerInput.compose("하"),OwnerInput.compose("한"),
-                OwnerInput.commit("한"),OwnerInput.compose("글"),OwnerInput.endComposing(true),
-                OwnerInput.key(Key.BACKSPACE),OwnerInput.key(Key.ENTER)),events);
-        canvas.clearFrame(false);
-        assertFalse(ime.commitText("x",1));
-        assertEquals(8,events.size());
-        int[] keys = {KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_ESCAPE,
-                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP,
-                KeyEvent.KEYCODE_DPAD_DOWN};
-        List<OwnerInput> hardware = new ArrayList<>();
-        for (int code : keys) assertTrue(BrowserInputConnection.key(
-                new KeyEvent(KeyEvent.ACTION_DOWN, code), hardware::add));
-        assertEquals(List.of(OwnerInput.key(Key.BACKSPACE), OwnerInput.key(Key.TAB), OwnerInput.key(Key.ESCAPE),
-                OwnerInput.key(Key.LEFT), OwnerInput.key(Key.RIGHT), OwnerInput.key(Key.UP), OwnerInput.key(Key.DOWN)),
-                hardware);
+        TextView primary = ReflectionHelpers.getField(watch, "primary");
+        assertEquals(watch.getString(R.string.browser_take), primary.getText().toString());
+        primary.performClick();
+        settle();
+        assertTrue(rpc.localOwner());
+        assertTrue(engine.last().visible);
+        assertEquals(View.GONE, canvas.getVisibility());
+        assertEquals(View.VISIBLE, tip.getVisibility());
+        ((ViewGroup) tip).getChildAt(2).performClick();
+        assertEquals(View.GONE, tip.getVisibility());
+        address.requestFocus();
+        assertEquals("https://example.org/path?private", address.getText().toString());
+        watch.onBackPressed();
+        assertFalse(watch.isFinishing());
+        primary.performClick();
+        settle();
+        assertEquals(State.READY, rpc.localView().status().state());
+        assertFalse(engine.last().surface());
+        assertNull(ReflectionHelpers.getField(watch, "surface"));
+        assertEquals(View.VISIBLE, canvas.getVisibility());
+    }
+
+    @Test public void sheetNewTabLimitAndSystemBack() throws Exception {
+        BrowserActivity manual = show(false);
+        settle();
+        TextView count = ReflectionHelpers.getField(manual, "count");
+        for (int n = 1; n <= 3; n++) {
+            assertEquals(Integer.toString(n), count.getText().toString());
+            ((View) count.getParent()).performClick();
+            ViewGroup sheet = ReflectionHelpers.getField(manual, "sheet");
+            ViewGroup panel = (ViewGroup) ((ViewGroup) sheet.getChildAt(0)).getChildAt(0);
+            View add = ((ViewGroup) panel.getChildAt(1)).getChildAt(1);
+            assertEquals(n < 3, add.isEnabled());
+            if (n < 3) {
+                add.performClick();
+                settle();
+                assertFalse(rpc.localView().status().tabs().get(n).agentUsed());
+            } else {
+                assertEquals(manual.getString(R.string.browser_limit), ((TextView) panel.getChildAt(2)).getText());
+                manual.onBackPressed();
+            }
+            assertNull(ReflectionHelpers.getField(manual, "sheet"));
+        }
+        engine.last().back = true;
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        manual.onBackPressed();
+        settle();
+        assertTrue(engine.last().done.contains("back"));
+        assertFalse(manual.isFinishing());
+        engine.last().back = false;
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        manual.onBackPressed();
+        assertTrue(manual.isFinishing());
+        assertTrue(rpc.localOwner());
     }
 }

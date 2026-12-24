@@ -1,7 +1,9 @@
 package me.hyunseob.droidpod.browser;
 
+import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.os.Build;
 import android.os.Handler;
@@ -9,6 +11,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.ViewGroup;
 import com.cefrium.Cefrium;
 import com.cefrium.CefriumBrowser;
 import com.cefrium.CefriumChromeClient;
@@ -19,6 +22,7 @@ import com.cefrium.CefriumJsDialogType;
 import com.cefrium.CefriumLoadError;
 import com.cefrium.CefriumNavigationClient;
 import com.cefrium.CefriumNavigationRequest;
+import com.cefrium.CefriumPermissionRequest;
 import com.cefrium.CefriumProfile;
 import com.cefrium.CefriumRenderHandler;
 import com.cefrium.CefriumRendererTerminationStatus;
@@ -48,9 +52,9 @@ import org.json.JSONObject;
  * The managed browser on Cefrium, which is Chromium in this app's own process
  * with its renderers in isolated ones. The only class that names it.
  *
- * <p>Every tab is drawn off screen and has no activity, so nothing a page does
- * shows on the phone, wakes it or unlocks it. What would open a dialog of
- * Android's is answered or refused here. The engine is touched on the main
+ * <p>Agent and remote browsers stay off screen. Local owner tabs use the
+ * same profile, navigation checks and hardened clients on a real Android
+ * surface. The engine is touched on the main
  * thread only, as it requires; callers wait on their own threads.
  *
  * <p>Nothing here logs an address, a page's text or an input, nor an
@@ -115,7 +119,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
     private final Map<CefriumBrowser, PageTab> tabs = new ConcurrentHashMap<>();
     // Main thread.
     private boolean started;
-    private String openProfile = "";
+    private CefriumProfile openProfile;
     private volatile boolean broken;
     private volatile UrlPolicy policy = (url, document) -> "blocked_scheme";
 
@@ -156,13 +160,13 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     if (!Cefrium.initialize(app)) throw new IllegalStateException();
                     started = true;
                 }
-                if (!openProfile.equals(profile)) {
+                if (openProfile == null || !openProfile.getName().equals(profile)) {
                     CefriumProfile files = CefriumProfile.get(profile);
                     files.setResourceInterceptor(new Requests());
                     files.setAcceptLanguages(app.getResources().getConfiguration().getLocales().toLanguageTags());
                     // The phone's address on its own networks is not the pages' business.
                     files.setWebRtcIpHandlingPolicy(CefriumWebRtcIpPolicy.PUBLIC_INTERFACE_ONLY);
-                    openProfile = profile;
+                    openProfile = files;
                 }
                 return null;
             } catch (RuntimeException | LinkageError e) {
@@ -174,10 +178,24 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
     @Override
     public Tab openTab(String profile, Mode mode, TabListener listener, Op op) throws BrowserException {
+        return create(null, profile, mode, listener, op);
+    }
+
+    @Override
+    public Tab openSurface(SurfaceHost host, String profile, Mode mode, TabListener listener, Op op)
+            throws BrowserException {
+        return create(host, profile, mode, listener, op);
+    }
+
+    private Tab create(SurfaceHost host, String profile, Mode mode, TabListener listener, Op op)
+            throws BrowserException {
         return onMain(op, () -> {
+            if (openProfile == null || !profile.equals(openProfile.getName())
+                    || host != null && !host.active()) throw pageClosed();
             CefriumBrowser browser = null;
             try {
-                browser = new CefriumBrowser(mode.width, mode.height, 1f, CefriumProfile.get(profile));
+                browser = host == null ? new CefriumBrowser(mode.width, mode.height, 1f, openProfile)
+                        : CefriumBrowser.createWithSurface((Activity) host, openProfile);
                 PageTab tab = new PageTab(browser, mode, listener);
                 tab.configure();
                 return tab;
@@ -204,7 +222,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     deleteAll(new File(new File(app.getNoBackupFilesDir(), DATA), PROFILE_FOLDER + profile));
                     return;
                 }
-                if (openProfile.equals(profile)) openProfile = "";
+                if (openProfile != null && openProfile.getName().equals(profile)) openProfile = null;
                 CefriumProfile files = CefriumProfile.get(profile);
                 // The engine keeps the files open until the app ends and deletes
                 // them when it starts again, so what is in them goes now.
@@ -366,7 +384,10 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
     // ---- One tab ----------------------------------------------------------------------------------
 
     private final class PageTab implements Tab, CefriumNavigationClient, CefriumChromeClient {
-        private final CefriumBrowser browser;
+        private CefriumBrowser browser;
+        private final boolean surface;
+        private boolean shown;
+        private volatile boolean back, forward;
         private final TabListener listener;
         private volatile Mode mode;
         private volatile String url = "";
@@ -409,6 +430,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         PageTab(CefriumBrowser browser, Mode mode, TabListener listener) {
             this.browser = browser;
+            surface = browser.getSurfaceContainer() != null;
             this.mode = mode;
             this.listener = listener;
             pump = new FramePump<>(new Pictures(), mode.width, mode.height);
@@ -427,21 +449,63 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 answer.cancel();
             });
             browser.setResourceInterceptor(new Requests());
-            // Without one the engine draws nothing, and a page waits for its next frame forever.
-            browser.setRenderHandler(new CefriumRenderHandler() {
-                @Override public void onPaint(int width, int height, ByteBuffer pixels) {
-                    paint(width, height, pixels);
-                }
-
-                @Override public void onFocusedNodeChanged(boolean editable, String tag, String type, String mode) {
-                    if (editable) pump.editable(type, mode);
-                }
-            });
+            browser.setDarkMode((app.getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
+            if (surface) {
+                browser.setPullToRefreshEnabled(true);
+                browser.setPinchToZoomEnabled(true);
+            } else {
+                browser.setRenderHandler(new CefriumRenderHandler() {
+                    @Override public void onPaint(int width, int height, ByteBuffer pixels) {
+                        paint(width, height, pixels);
+                    }
+                });
+            }
             browser.setAudioMuted(true);
             browser.setMediaPlaybackRequiresUserGesture(true);
             browser.addDocumentStartJavaScript(HARDEN, Set.of("*"));
             introduce(mode);
-            browser.setFocus(true);
+            if (!surface) browser.setFocus(true);
+        }
+
+        @Override public Mode mode() { return mode; }
+        @Override public boolean surface() { return surface; }
+        @Override public boolean parked() { return surface && closed; }
+        @Override public boolean canGoBack() { return back; }
+        @Override public boolean canGoForward() { return forward; }
+
+        @Override public void flush(Op op) throws BrowserException {
+            if (parked()) return;
+            use(op, () -> {
+                browser.flushCookies();
+                return null;
+            });
+        }
+
+        @Override public Object present(SurfaceHost host) {
+            if (closed || !surface || browser.isClosed()) return null;
+            Activity activity = (Activity) host;
+            if (browser.getSurfaceContainer().getContext() != activity) {
+                browser.moveToActivity(activity);
+                shown = false;
+            }
+            if (!shown) {
+                browser.onResume();
+                browser.setPageVisible(true);
+                shown = true;
+            }
+            return browser.getSurfaceContainer();
+        }
+
+        @Override public void hide(SurfaceHost host, boolean destroy) {
+            if (closed || !surface || browser.isClosed()) return;
+            if (browser.getSurfaceContainer().getContext() != host) return;
+            if (shown) {
+                shown = false;
+                browser.setPageVisible(false);
+                browser.onPause();
+            }
+            if (destroy) close();
         }
 
         /** Says what kind of browser this is: a phone that calls itself one gets the mobile page. */
@@ -498,7 +562,10 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             if (first && use(op, () -> {
                 List<CefriumBrowser.NavigationEntry> entries = browser.getNavigationEntries();
                 return entries.size() == 2 && "about:blank".equals(entries.get(0).url);
-            })) new Visit().call("Page.resetNavigationHistory", "{}", false, op);
+            })) {
+                new Visit().call("Page.resetNavigationHistory", "{}", false, op);
+                back = false;
+            }
         }
 
         private boolean navigationAccepted(String json) {
@@ -607,6 +674,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override
         public void onUrlChanged(CefriumBrowser from, String now) {
+            if (closed) return;
             String before = url;
             url = now == null ? "" : now;
             synchronized (load) {
@@ -619,6 +687,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override
         public void onLoadStart(CefriumBrowser from, String now) {
+            if (closed) return;
             title = "";
             synchronized (load) {
                 moved = true;
@@ -642,6 +711,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override
         public void onLoadingStateChanged(CefriumBrowser from, boolean now, boolean canGoBack, boolean canGoForward) {
+            back = canGoBack;
+            forward = canGoForward;
             synchronized (load) {
                 began |= now;
                 loading = now;
@@ -696,7 +767,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             listener.onClosed(tab);
         }
 
-        /** Nobody is there to answer a page's dialog, and it stops the page until somebody does. */
+        /** Pages cannot put up a trusted-looking prompt in either renderer. */
         @Override
         public boolean onJsDialog(CefriumBrowser from, CefriumJsDialogType type, String message, String text,
                 CefriumBrowser.JsDialogCallback answer) {
@@ -709,6 +780,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 CefriumBrowser.JsDialogCallback answer) {
             answer.continueDialog(true, "");
             return true;
+        }
+
+        @Override
+        public void onPermissionRequest(CefriumBrowser from, CefriumPermissionRequest request) {
+            request.deny();
         }
 
         @Override
@@ -801,10 +877,16 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 use(op, () -> {
                     commit(op);
                     browser.setFocus(true);
+                    listener.onPointer(PageTab.this, x, y, 0);
                     browser.sendMouseMove(x, y, 0);
                     browser.sendMouseClick(x, y, CefriumBrowser.MOUSE_BUTTON_LEFT, 1, 0);
                     return null;
                 });
+            }
+
+            @Override
+            public void point(int x, int y, int scroll) {
+                if (!outdated()) listener.onPointer(PageTab.this, x, y, scroll);
             }
 
             @Override
@@ -883,9 +965,14 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 pump.resized(next.width, next.height);
                 loaded = ++document;
                 listener.onDocument(this, true);
-                browser.setSize(next.width, next.height);
+                if (!surface) browser.setSize(next.width, next.height);
                 return null;
             });
+            if (surface) {
+                // A Surface always follows the physical view. Request the selected site's layout.
+                if (!url.isEmpty()) reload(op);
+                return;
+            }
             // The page lays itself out again on its own time.
             long until = SystemClock.uptimeMillis() + RESIZE_MS;
             while (!new Visit().page.fits(next, op) && SystemClock.uptimeMillis() < until) SystemClock.sleep(50);
@@ -1175,14 +1262,28 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override
         public void close() {
+            if (closed) return;
             ended();
-            main.post(() -> {
-                tabs.remove(browser);
-                if (browser.isClosed()) return;
-                // A sign-in the page has just finished has to be there next time.
-                browser.flushCookies();
-                browser.close();
-            });
+            Runnable dispose = () -> {
+                CefriumBrowser closing = browser;
+                if (closing == null) return;
+                tabs.remove(closing);
+                if (surface) {
+                    // A parked tab retains only metadata until its next renderer is created.
+                    browser = null;
+                    if (closing.getSurfaceContainer().getParent() instanceof ViewGroup parent) {
+                        parent.removeView(closing.getSurfaceContainer());
+                    }
+                }
+                if (!closing.isClosed()) {
+                    try {
+                        closing.flushCookies();
+                    } finally {
+                        closing.close();
+                    }
+                }
+            };
+            main.post(dispose);
         }
     }
 

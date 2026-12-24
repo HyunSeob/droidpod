@@ -317,6 +317,22 @@ public class PageDriverChromiumTest {
     }
 
     @Test
+    public void pointerCuesUseViewportCoordinates() throws Exception {
+        page.show("<input id=q style='position:absolute;left:20px;top:30px;width:120px;height:40px;box-sizing:border-box'>"
+                + "<div style='height:3000px'></div>");
+        java.util.ArrayList<String> events = new java.util.ArrayList<>();
+        PageDriver visual = new PageDriver(page, new PageDriver.Hand() {
+            @Override public void click(int x, int y, Op op) throws BrowserException { page.click(x, y, op); }
+            @Override public void write(String text, Op op) throws BrowserException { page.write(text, op); }
+            @Override public void point(int x, int y, int scroll) { events.add(x + "," + y + "," + scroll); }
+        });
+        visual.type(one("#q"), "test", false, op);
+        assertEquals("80,50,0", events.get(0));
+        assertTrue(visual.scroll(true, null, op));
+        assertEquals(page.eval("Math.floor(innerWidth / 2) + ',' + Math.floor(innerHeight / 2) + ',1'"), events.get(1));
+    }
+
+    @Test
     public void actingStillWorks() throws Exception {
         page.show("<input id=pw type=password aria-label=Password><button id=b onclick='this.textContent=pw.value'>Go</button>"
                 + "<input id=q aria-label=Search>");

@@ -9,7 +9,6 @@ import android.util.Log;
 import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import me.hyunseob.droidpod.browser.BrowserException;
@@ -81,6 +80,11 @@ final class BrowserRpc {
             @Override
             public void schedule(Runnable work, long delayMs) {
                 new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(work, delayMs);
+            }
+
+            @Override
+            public void pointer(String page, long document, int x, int y, int scroll) {
+                BrowserDisplay.pointer(page, document, x, y, scroll);
             }
 
             @Override
@@ -269,7 +273,6 @@ final class BrowserRpc {
         manager.detach(listener);
     }
 
-    private final AtomicLong localSequence = new AtomicLong();
     private final AtomicReference<LocalChange> pending = new AtomicReference<>();
 
     // No page data or credentials travel with a change. Go verifies it with a fresh sealed status read.
@@ -349,6 +352,7 @@ final class BrowserRpc {
         transition(deadline, () -> {
             long turn = localTurn(seen);
             String session = BrowserSessionManager.localSession(turn);
+            if (giveBack) manager.prepareReturn(turn, seen.page(), deadline);
             OwnerStatus result = TakeControl.endBrowserTurn(ctx, turn, deadline, () -> giveBack
                     ? manager.ownerReturn(session, seen.page(), turn, deadline) : manager.ownerEnd(session, turn));
             pending.set(new LocalChange(giveBack ? "return" : "end", seen.status().task(), result.prepare(), seen.page()));
@@ -362,16 +366,36 @@ final class BrowserRpc {
         return turn(BrowserSessionManager.localSession(seen.status().takeover()), seen.status().takeover());
     }
 
-    void localInput(LocalView seen, OwnerInput input, long deadline) throws BrowserException, BridgeException {
-        String session = BrowserSessionManager.localSession(localTurn(seen));
-        manager.ownerInput(session, seen.page(), seen.document(), localSequence.incrementAndGet(), input, deadline);
+    void mount(LocalView seen, ManagedBrowserEngine.SurfaceHost host, long deadline)
+            throws BrowserException, BridgeException {
+        manager.mount(localTurn(seen), seen.page(), host, deadline);
     }
 
-    void checkAddress(String url) throws BrowserException {
-        manager.checkAddress(url);
+    void newTab(LocalView seen, ManagedBrowserEngine.SurfaceHost host, long deadline)
+            throws BrowserException, BridgeException {
+        manager.localBlank(localTurn(seen), host, deadline);
     }
 
-    enum Navigation { OPEN, SELECT, CLOSE, BACK, FORWARD, RELOAD, GO }
+    android.view.View surface(ManagedBrowserEngine.SurfaceHost host, LocalView seen) {
+        return (android.view.View) manager.present(host, seen);
+    }
+
+    void hideSurface(ManagedBrowserEngine.SurfaceHost host, boolean destroy) {
+        manager.hide(host, destroy);
+    }
+
+    String tabOrigin(String page) { return manager.tabOrigin(page); }
+
+    void endWatching(LocalView seen, long deadline) throws BridgeException, BrowserException {
+        transition(deadline, () -> {
+            OwnerStatus ended = manager.endWatching(seen.status());
+            pending.set(new LocalChange("end", seen.status().task(), ended.prepare(), ""));
+            return ended;
+        });
+        syncChange();
+    }
+
+    enum Navigation { SELECT, CLOSE, BACK, FORWARD, RELOAD, GO, MODE }
 
     void localNavigate(LocalView seen, Navigation action, String value, long deadline)
             throws BrowserException, BridgeException {
@@ -379,16 +403,14 @@ final class BrowserRpc {
         String session = BrowserSessionManager.localSession(number);
         String page = seen.page();
         switch (action) {
-            case OPEN -> {
-                if (value.isEmpty()) manager.localBlank(number, deadline);
-                else manager.ownerOpen(session, value, Mode.MOBILE, deadline);
-            }
             case SELECT -> manager.ownerSelect(session, value, deadline);
             case CLOSE -> manager.ownerClose(session, value, deadline);
             case BACK -> manager.ownerBack(session, page, deadline);
             case FORWARD -> manager.localForward(number, page, deadline);
             case RELOAD -> manager.ownerReload(session, page, deadline);
             case GO -> manager.ownerGoTo(session, page, value, deadline);
+            case MODE -> manager.ownerResize(session, page,
+                    seen.mode() == Mode.MOBILE ? Mode.DESKTOP : Mode.MOBILE, deadline);
         }
     }
 
@@ -497,7 +519,13 @@ final class BrowserRpc {
                 manager.touch(call);
                 return ok();
             }
-            JSONObject answer = act(action, a, call);
+            JSONObject answer;
+            BrowserActivity watching = BrowserDisplay.actionStarted(action, client, call.task());
+            try {
+                answer = act(action, a, call);
+            } finally {
+                BrowserDisplay.actionEnded(watching);
+            }
             if (action.equals("browser_open") && call.task().isEmpty()) {
                 BrowserDisplay.taskOpened(ctx, manager.ownerStatus().task());
             }
@@ -520,7 +548,7 @@ final class BrowserRpc {
         switch (action) {
             case "browser_open": {
                 a.only("task_id", "url", "mode");
-                BrowserSessionManager.Opened opened = manager.open(call, a.string("url"), a.mode(Mode.DESKTOP));
+                BrowserSessionManager.Opened opened = manager.open(call, a.string("url"), a.mode(Mode.MOBILE));
                 Call next = new Call(call.client(), opened.task(), call.deadline(), call.stopped());
                 return ok().put("page", opened.page()).put("task", summary(manager.summary(next)));
             }

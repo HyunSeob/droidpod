@@ -384,6 +384,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     // ---------------------------------------------------------------- overlay
 
+    AgentOverlay browserOverlay() {
+        return blackScreen == null && Prefs.showOverlayEnabled(this) && !LegacyScreenCapture.consentPending()
+                && sensitiveOnScreen() == null ? overlay : null;
+    }
+
     public void overlayActionStart(String callerName, String action) {
         AgentOverlay ov = overlay;
         if (ov != null && (blackScreen != null || Prefs.showOverlayEnabled(this))) {

@@ -55,7 +55,7 @@ try {
 
 Use `page.type("날씨", {target:"@21", submit:true})` to press Enter after typing. The default is false. With `submit:true`, a sensitive field returns `sensitive_field` before typing. An interrupted submission may have changed the field. Check before retrying. `page.press(key)` accepts Enter, Tab, Escape, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown and Space. Both return popup receipts. On Android, `phone.back()` is shorthand for `phone.globalAction("back")`. A script may catch `reached_end` from `phone.scroll`.
 
-Choose desktop (1440 × 900, the default) or mobile (390 × 844) with the `mode` option to `browser.open`. Change the preset with `page.resize("mobile")` and take a fresh snapshot. Use `page.scroll("down", {target:"@21"})` for a scrollable element or omit the options for the viewport. `page.wait` defaults to visible and 10 seconds. Set `timeout_ms` from 0 to 30000. Localhost, loopback, link-local, unspecified addresses and DroidPod's own host are blocked. Private LAN sites are allowed.
+`browser.open(url)` defaults to mobile (390 × 844). For the desktop layout (1440 × 900), use `browser.open(url, {mode:"desktop"})`. Change the preset with `page.resize("mobile")` and take a fresh snapshot. Use `page.scroll("down", {target:"@21"})` for a scrollable element or omit the options for the viewport. `page.wait` defaults to visible and 10 seconds. Set `timeout_ms` from 0 to 30000. Localhost, loopback, link-local, unspecified addresses and DroidPod's own host are blocked. Private LAN sites are allowed.
 
 If the first open has an unknown outcome, check `status` for a recovered task ID before deciding what to do. A lost task requires a new start. Never replay an uncertain input. Release a finished browser task with `target:"browser"` and `task_id`. Release preserves signed-in site data and retains owner-opened tabs until the next task starts. A ready task expires after ten idle minutes. A running script keeps its browser task active even during long phone operations. Waiting for the owner or an active or disconnected owner hold suspends expiry. Uploads and downloads in the managed browser are unavailable.
 
@@ -72,7 +72,7 @@ const metrics = page.cdp("Page.getLayoutMetrics")
 - `page.evaluate(script, arg?)` runs JavaScript in the page and returns JSON data. `script` is a string holding an expression, or a function that is called with `arg`. A Promise is awaited. The type you name for the result is not checked. `script`, `arg` and the result are up to 64 KiB each. Synchronous JavaScript has a 3.5-second limit. The four-second overall limit includes Promise resolution. What the page throws arrives as `evaluate_failed`.
 - `page.cdp(method, params?)` calls one Chromium DevTools method on that page. There are no events. Calls time out after four seconds. A hung tab can close. Use `screenshot` for captures and `page.resize` for viewport changes. Debugger and profiler domains are blocked. `params` is a plain object that may contain nested JSON arrays, up to 64 KiB and the result up to 256 KiB. A refusal by Chromium is `cdp_failed`. Methods that reach past the page, such as those of `Browser`, `Target` and `Fetch`, are `unsupported`.
 - Both count as an input. `evaluate_failed`, `cdp_failed` and `output_too_large` carry `outcome: "sent"`: the page may have changed. After `unknown`, observe before you decide what remains.
-- What a script leaves in a page, such as a listener, stays there during Take Control and can see what the owner types. Leave nothing behind before `request_control`. See [Security](security.md).
+- Scripts left in a page can observe the owner during remote Take Control. A local takeover reloads the address and still shares site data. Leave nothing behind before `request_control`. See [Security](security.md).
 
 ## Owner handoff
 
@@ -90,6 +90,8 @@ A browser invitation suspends that task while leaving the phone available. After
 return, check `status` for the surviving page and take a fresh snapshot before input.
 If that page closed, snapshot a remaining tab. Declining an invitation or letting it expire ends the agent task.
 Before the owner claims an invitation, the requesting client can cancel it with `release` for that target. Include `task_id` for the browser. Once claimed, only the owner can end the hold. **End task** closes all tabs and allows a fresh task with the same signed-in sites.
+
+On the phone, watching is read-only until the owner taps **Take control**. The phone uses a native browser surface for direct input. Returning to the agent reloads the visited tabs at their final URLs in the shared profile. Expect cookies and local storage to carry over. Check the new document for any lost form state, scroll position or history. Backgrounding the viewer never returns control.
 
 ## Accessibility connection
 

@@ -32,6 +32,8 @@ mkdir -p "$OUT"
 # The language and the library of Java 17, as in the APK, whatever JDK this is.
 javac -encoding UTF-8 --release 17 -Xlint:-options -d "$OUT" \
   "$PKG/Alerts.java" \
+  "$PKG/BrowserAddress.java" \
+  "$PKG/BrowserViewport.java" \
   "$PKG/BridgeState.java" \
   "$PKG/FileRules.java" \
   "$PKG/GuardText.java" \

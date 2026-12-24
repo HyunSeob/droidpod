@@ -143,6 +143,9 @@ public final class BrowserSessionManagerTest {
     }
 
     public static void run() throws Exception {
+        new BrowserSessionManagerTest().localSurfaces();
+        new BrowserSessionManagerTest().surfaceInterruption();
+        new BrowserSessionManagerTest().ownerLifecycle();
         new BrowserSessionManagerTest().lifecycle();
         new BrowserSessionManagerTest().otherClients();
         new BrowserSessionManagerTest().threeTabs();
@@ -192,6 +195,85 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().scriptsAndTheOwner();
         new BrowserSessionManagerTest().devTools();
         urls();
+    }
+
+    private void localSurfaces() throws Exception {
+        FakeTab original = open();
+        ManagedBrowserEngine.SurfaceHost host = () -> true;
+        begin(BrowserSessionManager.LOCAL, "p1");
+        String session = BrowserSessionManager.localSession(turns);
+        m.mount(turns, "p1", host, soon());
+        FakeTab nativePage = engine.last();
+        that(original.closed && original.flushes == 1 && nativePage.surface(), "replace OSR after flushing");
+        eq(URL, nativePage.url, "same URL");
+        eq(Mode.DESKTOP, nativePage.mode, "preserve explicit desktop");
+        eq(engine.profiles.get(0), engine.profiles.get(1), "same profile");
+        that(m.ownerStatus().tabs().get(0).agentUsed(), "agent history survives");
+        refused("owner_control", () -> m.snapshot(call(), "p1"), "local hold");
+        refused("owner_control", () -> begin("other", "p1"), "remote cannot claim");
+        nativePage.url = "https://shop.example/signed-in";
+        FakeTab popup = nativePage.popup(URL);
+        eq("p2", m.localView().page(), "agent-used popup becomes active");
+        that(m.ownerStatus().tabs().get(1).agentUsed(), "popup inherits warning");
+        m.localBlank(turns, host, soon());
+        FakeTab owned = engine.last();
+        eq(Mode.MOBILE, owned.mode, "owner opens mobile");
+        that(!m.ownerStatus().tabs().get(2).agentUsed(), "new tab has no inherited warning");
+        refused("tab_limit", () -> m.localBlank(turns, host, soon()), "same three slots");
+        m.ownerClose(session, "p2", soon());
+        that(popup.closed, "native popup closed");
+        m.ownerGoTo(session, "p3", "https://shop.example/profile", soon());
+        m.ownerSelect(session, "p1", soon());
+        m.prepareReturn(turns, "p1", soon());
+        that(owned.closed && nativePage.closed && nativePage.flushes == 1, "surface browsers flushed and closed");
+        m.ownerReturn(session, "p1", turns, soon());
+        eq(List.of("p1", "p3"), labels(m.ownerStatus().tabs()), "stable labels after return");
+        eq("https://shop.example/signed-in", m.localView().url(), "final URL restored");
+        eq("https://shop.example/profile", engine.last().url, "other owner tab restored");
+        that(!engine.last().surface() && !m.localView().surface(), "OSR for the agent");
+        refused("snapshot_required", () -> m.click(call(), "p1", BUY), "fresh observation required");
+    }
+
+    private void ownerLifecycle() throws Exception {
+        open();
+        var stale = m.ownerStatus();
+        begin(BrowserSessionManager.LOCAL, "p1");
+        refused("owner_control", () -> m.endWatching(stale), "a watch menu cannot stop a later owner");
+        ManagedBrowserEngine.SurfaceHost host = () -> true;
+        m.mount(turns, "p1", host, soon());
+        var surface = engine.last();
+        m.hide(host, true);
+        that(surface.closed && m.localOwner() && world.saved.locked(), "destroy closes renderer only");
+        m.mount(turns, "p1", () -> true, soon());
+        eq(URL, engine.last().url, "resume native tab from parked URL");
+        m.revoked(null);
+        that(engine.last().closed && world.saved.locked(), "revoke all parks the surface");
+        eq(State.DISCONNECTED, state(), "the disconnected hold survives revoke");
+        m.ownerEnd("", 0);
+        task = "";
+        m.open(call("next", ""), URL, Mode.MOBILE);
+        refused("owner_control", () -> m.endWatching(stale), "an old sheet cannot end a new task");
+        m.endWatching(m.ownerStatus());
+        eq(State.IDLE, state(), "the current watch menu ends its task");
+    }
+
+    private void surfaceInterruption() throws Exception {
+        open();
+        begin(BrowserSessionManager.LOCAL, "p1");
+        ManagedBrowserEngine.SurfaceHost host = () -> true;
+        m.mount(turns, "p1", host, soon());
+        FakeTab nativePage = engine.last();
+        nativePage.url = "https://phone.tail1.ts.net/take";
+        refused("protected_ui", () -> m.prepareReturn(turns, "p1", soon()), "validate final URL again");
+        that(world.saved.locked() && m.localOwner(), "failed handoff keeps hold");
+        nativePage.url = URL;
+        engine.duringLoad = m::freeze;
+        that(failure(() -> m.prepareReturn(turns, "p1", soon())) != null, "pause interrupts conversion");
+        that(nativePage.closed && engine.last().closed && world.saved.locked(), "close both sides without unlocking");
+        eq(State.DISCONNECTED, state(), "pause keeps owner hold");
+        begin("remote", "p1");
+        that(!engine.last().surface() && engine.last().frames != null, "remote resume uses OSR");
+        eq(URL, engine.last().url, "restore parked URL");
     }
 
     private void lifecycle() throws Exception {

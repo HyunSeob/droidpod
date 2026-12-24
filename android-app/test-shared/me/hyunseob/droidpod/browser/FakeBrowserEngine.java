@@ -11,6 +11,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
     public final List<String> profiles = new ArrayList<>();
     public final List<String> deleted = new ArrayList<>();
     public int starts;
+    public java.util.function.Function<SurfaceHost, Object> container = host -> null;
     public UrlPolicy policy;
     /** Thrown once by the next load. */
     public BrowserException failLoad;
@@ -44,6 +45,14 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
     }
 
     @Override
+    public Tab openSurface(SurfaceHost host, String profile, Mode mode, TabListener listener, Op op)
+            throws BrowserException {
+        FakeTab tab = (FakeTab) openTab(profile, mode, listener, op);
+        tab.host = host;
+        return tab;
+    }
+
+    @Override
     public void deleteProfile(String profile) {
         deleted.add(profile);
     }
@@ -54,6 +63,28 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
 
     public final class FakeTab implements Tab {
         public Mode mode;
+        public SurfaceHost host;
+        private Object view;
+        public int flushes;
+        public boolean back, forward, visible;
+
+        @Override public Mode mode() { return mode; }
+        @Override public boolean surface() { return host != null; }
+        @Override public boolean parked() { return surface() && closed; }
+        @Override public boolean canGoBack() { return back; }
+        @Override public boolean canGoForward() { return forward; }
+        @Override public void flush(Op op) throws BrowserException { op.check(); flushes++; }
+        @Override public Object present(SurfaceHost host) {
+            if (this.host != host || view == null) view = container.apply(host);
+            this.host = host;
+            visible = true;
+            return view;
+        }
+        @Override public void hide(SurfaceHost host, boolean destroy) {
+            if (this.host != host) return;
+            visible = false;
+            if (destroy) close();
+        }
         public final TabListener listener;
         public String url = "";
         public volatile boolean closed;
@@ -107,6 +138,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public FakeTab popup(String target) {
             FakeTab popup = new FakeTab(mode, listener);
             popup.url = target;
+            popup.host = host;
             if (!listener.onPopup(this, popup)) return null;
             tabs.add(popup);
             return popup;

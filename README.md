@@ -140,7 +140,8 @@ To watch or operate the managed browser on this phone, choose **Settings →
 Managed Browser → Open browser**. New tasks can appear automatically while the
 phone is awake, unlocked and free. Turn off **Show browser on phone screen** to
 keep them in the background. **Take control** pauses agent access until you
-choose **Return** or **End task**. Use **+** for a fresh tab before signing in.
+choose **Return to agent** or **End task**. Tap the tab count and choose
+**New tab** before signing in.
 
 For remote access, ask the agent for a Take Control link or open
 `/take` on your phone’s DroidPod HTTPS host. Sign in on a personal browser,

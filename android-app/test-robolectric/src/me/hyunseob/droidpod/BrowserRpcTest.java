@@ -113,6 +113,13 @@ public class BrowserRpcTest {
     }
 
     @Test
+    public void mobileDefaultAndExplicitDesktop() throws Exception {
+        assertEquals("mobile", open().mode.id);
+        ok(agent("browser_open", "{'task_id':'$T','url':'https://example.org/','mode':'desktop'}"));
+        assertEquals("desktop", engine.last().mode.id);
+    }
+
+    @Test
     public void browserKeysAndNavigation() throws Exception {
         FakeTab tab = open();
         ok(agent("browser_type", "{'task_id':'$T','page':'p1','target':{'css':'textbox'},'text':'날씨','submit':true}"));
@@ -146,7 +153,7 @@ public class BrowserRpcTest {
                 agent("browser_read_field", "{'task_id':'$T','page':'p1','target':{'css':'textbox'}}"));
         same("{'ok':true,'popups':[],'moved':true," + ready + ",'outcome':'sent'}",
                 agent("browser_scroll", "{'task_id':'$T','page':'p1','direction':'down'}"));
-        same("{'ok':true,'mime_type':'image/png','base64':'AQID','image_width':1440,'image_height':900," + ready + "}",
+        same("{'ok':true,'mime_type':'image/png','base64':'AQID','image_width':390,'image_height':844," + ready + "}",
                 agent("browser_screenshot", "{'task_id':'$T','page':'p1','format':'png'}"));
         tab.after = () -> tab.popup("https://login.example/");
         JSONObject clicked = agent("browser_click", "{'task_id':'$T','page':'p1','target':{'css':'button'}}");
@@ -373,7 +380,8 @@ public class BrowserRpcTest {
         tab.picture("shown");
         JSONObject frame = owner("browser_owner_frame", "{'session':'viewer'}");
         assertEquals("c2hvd24=", frame.getString("base64"));
-        assertEquals(390 + 1050, frame.getInt("image_width"));
+        assertEquals(390, frame.getInt("image_width"));
+        assertEquals(844, frame.getInt("image_height"));
         long document = frame.getLong("document");
         assertTrue(owner("browser_owner_frame", "{'session':'viewer','after':" + frame.getLong("id") + ",'wait_ms':20}")
                 .getBoolean("unchanged"));

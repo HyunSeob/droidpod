@@ -285,7 +285,7 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		invalid()
 	}
 	if o.name == "open" && p["mode"] == nil {
-		p["mode"] = "desktop"
+		p["mode"] = "mobile"
 	}
 	if o.name == "wait" {
 		if p["state"] == nil {

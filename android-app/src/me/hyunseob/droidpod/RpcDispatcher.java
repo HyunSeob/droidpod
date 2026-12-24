@@ -125,7 +125,7 @@ final class RpcDispatcher {
             }
         }
         // The managed browser has no part in the screen: no lease, no input lock,
-        // no indicator, no journal. It keeps pause and owner control itself.
+        // no journal. Only a visible watch activity can show its control indicator.
         if (action.startsWith("browser_")) return BrowserRpc.get(ctx).dispatch(action, p, deadline);
         if ("pairing_code".equals(action)) return dispatchAgent(action, p, deadline, callerName, leaseTtlMs);
         // No agent read or write may straddle a change of owner, including actions

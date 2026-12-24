@@ -117,6 +117,15 @@ func startWeb(t *testing.T, a *App, c rpcCaller) string {
 	return o["task_id"].(string)
 }
 
+func TestBrowserDesktopOptIn(t *testing.T) {
+	a, b := webApp(t)
+	out := checkedRun(t, a, webCaller, "browser", "", `return browser.open("https://example.org", {mode:"desktop"}).label`)
+	i := slices.Index(b.list(), "browser_open")
+	if out["ok"] != true || i < 0 || b.params[i]["mode"] != "desktop" {
+		t.Fatal(out, b.params)
+	}
+}
+
 func TestV1BrowserPages(t *testing.T) {
 	a, b := webApp(t)
 	if m := checkedRun(t, a, webCaller, "browser", "", `browser.open("https://PHONE.example.com.:443/take")`); m["error_code"] != "protected_ui" || b.count("browser_open") != 0 {
@@ -135,7 +144,7 @@ func TestV1BrowserPages(t *testing.T) {
 		}
 		return b.params[i][key]
 	}
-	if b.count("browser_open") != 1 || param("browser_open", "mode") != "desktop" ||
+	if b.count("browser_open") != 1 || param("browser_open", "mode") != "mobile" ||
 		param("browser_snapshot", "page") != "p1" || param("browser_read_field", "page") != "p2" {
 		t.Fatal(b.list(), b.params)
 	}

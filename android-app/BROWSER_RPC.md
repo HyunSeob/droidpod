@@ -70,7 +70,7 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
 | Action | Arguments (`?` optional, `=` default) | Adds to the answer |
 | --- | --- | --- |
 | `browser_status` | | `available`, `reason?`, `busy`, `state`, `take_blocked?`, `task?` |
-| `browser_open` | `url`, `mode?="desktop"`, `task_id?` | `page` |
+| `browser_open` | `url`, `mode?="mobile"`, `task_id?` | `page` |
 | `browser_touch` | `task_id` | Renews idle time for this run without consuming popup receipts. Returns only `ok`. |
 | `browser_tabs` | `task_id` | `tabs` |
 | `browser_goto` | `task_id`, `page`, `url` | final `url`, `title` |
@@ -92,7 +92,7 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
 
 - `browser_open` without `task_id` starts the one task there can be. The id is
   random and works only for the client that started it.
-- `mode` is `desktop` (1440 x 900) or `mobile` (390 x 844).
+- `mode` is `mobile` (390 x 844, the default for open) or `desktop` (1440 x 900).
 - `target` is a reference (`"@21"`), `{"role", "name"}` with the exact
   accessible name, or `{"css"}`. An action takes only a single match.
 - A reference is good for one page, one document and that page's newest
@@ -256,20 +256,21 @@ None of this can be changed over this link or MCP.
   before opening and on resume. An automatic launch, even of a previously
   manual viewer, yields to phone actions and remote phone Take Control and
   closes on idle. A local owner turn survives these launches.
-- **Open browser** attaches a local display listener to the current document.
-  It borrows raw pixels on the UI thread at up to 15 fps. It never registers for
-  the JPEG stream. Watching consumes no agent observations. Starting from idle
-  creates a private turn with no client and no return destination. The local
-  warning follows each tab the agent opened or used, even after release.
-  Popups inherit the opener's history. A new tab opened with **+** starts
-  without a warning. This history stays on the phone.
-- **Take control** and **Return** use the same persisted Android hold and
+- **Open browser** can display a watched page using a local listener that
+  borrows raw pixels on the UI thread at up to 15 fps. The JPEG stream is
+  independent. Watching consumes no agent observations. The control indicator
+  reuses the phone overlay and maps viewport points through the current zoom,
+  pan and window position. It shows no second label. The overlay stops on
+  takeover or pause. The tab sheet shows which tabs an agent has used.
+  A dismissible warning appears only on those tabs during local control.
+  Popups inherit this flag. **New tab** starts without it.
+- **Take control** and **Return to agent** use the same persisted Android hold and
   transition lock as a remote viewer. The app sends `claim` or `return` with
   the resulting prepare token, task ID and return page to the sealed
   `POST /control/browser-local`. Go checks Android's current status under
   the viewer operation lock, retires invitations and reservations on claim,
   and requires a fresh snapshot on return. A local turn has no remote session
-  or heartbeat. Leaving the activity detaches pixels only. If a local claim
+  or heartbeat. Leaving the activity detaches the display and preserves the hold. If a local claim
   fails before control changes hands, a previously ready task resumes and
   requires a fresh snapshot. An existing invitation stays pending.
   Failed receipts are retried at control sync. **Return** and **End task**
@@ -281,6 +282,27 @@ None of this can be changed over this link or MCP.
 
 The app sends the ended task ID to `tsfunnel`. If the control link is down, the
 next attempt to start a task checks the actual state on Android.
+
+## Local rendering and handoff
+
+The private Android viewer watches off-screen frames without claiming the task.
+The watch canvas supports inspection gestures only. **Take control** starts a
+local owner turn. Opening the browser from idle starts a turn without an agent.
+A remote owner keeps the off-screen browser and the phone viewer stays read-only.
+
+After the hold is persisted, the selected tab opens on a native Android surface.
+Other tabs switch when selected. Native tabs, popups and off-screen tabs share
+one Chromium profile and the same three slots. Each renderer uses the same URL
+and resource checks. A switch flushes cookies and reopens the checked URL.
+Cookies and local storage are shared. Document state such as unsent form text,
+scroll position, POST bodies and navigation history can be lost. No script or
+form input is copied to restore a page.
+
+**Return to agent** restores off-screen rendering at the final URLs before
+unlocking. A failed transfer keeps the owner hold. The returned page keeps its
+label and the agent needs a new snapshot. Leaving the viewer or locking the
+phone never returns control. **End task** closes all tabs. The native surface
+and its touch and keyboard events stay on the phone.
 
 ## What always holds
 
@@ -337,9 +359,10 @@ back what an earlier one has done:
 - **The owner can be watched during Take Control.** A listener, timer or
   observer that a script has left in the page, a script added with
   `Page.addScriptToEvaluateOnNewDocument` and a DevTools domain left switched on
-  all stay when the owner takes over. They can read what the owner types,
-  passwords included, and send it away or keep it for the client to read after
-  the return. A takeover ends calls that are under way, not what they left.
+  can stay active during a remote takeover. They can read what the owner types,
+  passwords included. A local surface reloads the URL, but code in other tabs
+  and changes to shared site data can still affect the owner. Treat any tab
+  used by an agent as untrusted.
 - **`sensitive_field` does not hold for them.** They can read password, code and
   card fields and picture a page that `browser_screenshot` refuses.
 - **They reach sign-ins.** `browser_cdp` can read, set and delete cookies of all

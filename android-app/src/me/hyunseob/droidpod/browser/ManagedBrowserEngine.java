@@ -9,8 +9,8 @@ import java.util.List;
  * control; an engine only opens tabs and does to a page what it is told.
  * {@link CefriumBrowserEngine} is the one place that names a real engine.
  *
- * <p>Tabs are drawn off screen. Nothing here may show, wake or unlock the
- * phone's own display.
+ * <p>Agent and remote tabs are off screen. Only a foreground local owner
+ * may supply a surface host. No operation wakes or unlocks the phone.
  *
  * <p>Unless it says otherwise, a method blocks until it is done, is called off
  * the engine's thread, and asks {@link Op#check} while it waits.
@@ -70,6 +70,11 @@ public interface ManagedBrowserEngine {
         String refusal(String url, boolean document);
     }
 
+    /** Implemented only by the private viewer. No Android dependency in the session manager. */
+    interface SurfaceHost {
+        boolean active();
+    }
+
     /** What happens to tabs on its own. Called on the engine's thread; must not block. */
     interface TabListener {
         /**
@@ -78,6 +83,9 @@ public interface ManagedBrowserEngine {
          * pages do that show something else without loading.
          */
         void onDocument(Tab tab, boolean loaded);
+
+        /** A visual cue only. Coordinates are in the current viewport, never input text. */
+        default void onPointer(Tab tab, int x, int y, int scroll) {}
 
         /** The page opened a window. True keeps it; false closes it, and it must not load in the opener. */
         boolean onPopup(Tab opener, Tab popup);
@@ -103,8 +111,6 @@ public interface ManagedBrowserEngine {
     /** Borrowed on the engine's UI thread only. Never retain the buffer past this call. */
     interface LocalFrameListener {
         void pixels(int width, int height, ByteBuffer bgra);
-
-        default void editable(String type, String mode) { }
     }
 
     /** Something on a page. {@code handle} is the engine's own, or null for what cannot be acted on. */
@@ -209,6 +215,17 @@ public interface ManagedBrowserEngine {
 
         default String title() { return ""; }
 
+        Mode mode();
+        default boolean surface() { return false; }
+        default boolean parked() { return false; }
+        default boolean canGoBack() { return false; }
+        default boolean canGoForward() { return false; }
+        default void flush(Op op) throws BrowserException { op.check(); }
+
+        /** UI thread only. The platform container stays opaque to the plain Java session. */
+        default Object present(SurfaceHost host) { return null; }
+        default void hide(SurfaceHost host, boolean destroy) {}
+
         /** Opens an address that was already checked. Returns when the page has loaded, or is slow to. */
         void load(String url, Op op) throws BrowserException;
 
@@ -303,6 +320,9 @@ public interface ManagedBrowserEngine {
 
     /** Opens an empty tab that keeps its cookies and site data in {@code profile}. */
     Tab openTab(String profile, Mode mode, TabListener listener, Op op) throws BrowserException;
+
+    /** Only for an already persisted, local owner turn. */
+    Tab openSurface(SurfaceHost host, String profile, Mode mode, TabListener listener, Op op) throws BrowserException;
 
     /**
      * Deletes a profile that no tab uses: now, or before the engine starts the

@@ -64,6 +64,8 @@ final class PageDriver {
 
         /** Puts text in place of the selection; empty text deletes it. */
         void write(String text, Op op) throws BrowserException;
+
+        default void point(int x, int y, int scroll) {}
     }
 
     /** {@code dom} is acted on; {@code named} is the node that had the role and the name. */
@@ -231,13 +233,14 @@ final class PageDriver {
             if (!refused.isEmpty()) throw refused(refused);
             if (!field.optString("kind").equals("text")) {
                 // Lists, dates and colors open a picker of the phone's when they are clicked.
-                value(run(target, SET, true, op, text));
+                point(value(run(target, SET, true, op, text)), 0);
                 return;
             }
             JSONObject focused = value(run(target, FOCUS, true, op));
             if (!focused.optBoolean("focused")) {
                 throw BrowserException.failed("not_editable", "The field did not take the focus.");
             }
+            point(focused, 0);
             if (text.isEmpty() && !focused.optBoolean("filled")) return;
             hand.write(text, op);
             // Input and script calls take different ways to the page: without
@@ -252,6 +255,10 @@ final class PageDriver {
         }
     }
 
+    private void point(JSONObject result, int scroll) {
+        if (result.has("x") && result.has("y")) hand.point(result.optInt("x"), result.optInt("y"), scroll);
+    }
+
     boolean scroll(boolean down, Node node, Op op) throws BrowserException {
         try {
             String target;
@@ -262,7 +269,9 @@ final class PageDriver {
                         "contextId", world(mainFrame(op), op), "objectGroup", GROUP), false, op));
                 target = result(document).optString("objectId");
             }
-            return value(run(target, SCROLL, true, op, down)).optBoolean("moved");
+            JSONObject result = value(run(target, SCROLL, true, op, down));
+            point(result, down ? 1 : -1);
+            return result.optBoolean("moved");
         } finally {
             release(op);
         }
@@ -1561,7 +1570,19 @@ final class PageDriver {
             return e.isContentEditable ? {kind: 'text'} : {refused: 'not_editable'};
             }""";
 
-    private static final String SET = "function(text) {" + SELF + OPTIONS + """
+    // Only geometry crosses back to the viewer. Never report a subframe's local
+    // point as a point on the top-level page.
+    private static final String POINT = """
+            const point = (node, view) => {
+              if (view !== view.top) return {};
+              const r = node && node.getBoundingClientRect();
+              const x = r ? (Math.max(0, r.left) + Math.min(view.innerWidth, r.right)) / 2 : view.innerWidth / 2;
+              const y = r ? (Math.max(0, r.top) + Math.min(view.innerHeight, r.bottom)) / 2 : view.innerHeight / 2;
+              return {x: Math.floor(x), y: Math.floor(y)};
+            };
+            """;
+
+    private static final String SET = "function(text) {" + SELF + OPTIONS + POINT + """
             e.focus();
             if (e.localName !== 'select') {
               e.value = text;
@@ -1572,7 +1593,7 @@ final class PageDriver {
             }
             e.dispatchEvent(new Event('input', {bubbles: true, composed: true}));
             e.dispatchEvent(new Event('change', {bubbles: true}));
-            return {};
+            return point(e, window);
             }""";
 
     // What a field held stays in the helper world, on its own view of the element.
@@ -1580,7 +1601,7 @@ final class PageDriver {
             const held = () => 'value' in e ? e.value : e.textContent;
             """;
 
-    private static final String FOCUS = "function() {" + SELF + HELD + """
+    private static final String FOCUS = "function() {" + SELF + HELD + POINT + """
             let host = e;
             while ('value' in e === false && host.parentElement && host.parentElement.isContentEditable) {
               host = host.parentElement;
@@ -1596,7 +1617,7 @@ final class PageDriver {
               selection.addRange(range);
             }
             e.droidpodHeld = held();
-            return {focused: host.getRootNode().activeElement === host, filled: e.droidpodHeld !== ''};
+            return {...point(host, window), focused: host.getRootNode().activeElement === host, filled: e.droidpodHeld !== ''};
             }""";
 
     private static final String WRITTEN = "function(text) {" + SELF + HELD + """
@@ -1622,8 +1643,7 @@ final class PageDriver {
             return repeats ? no : {value: text};
             }""";
 
-    private static final String SCROLL = """
-            function(down) {
+    private static final String SCROLL = "function(down) {" + POINT + """
             const page = this.nodeType === 9 ? this : this.ownerDocument;
             const view = page.defaultView;
             const root = page.scrollingElement || page.documentElement;
@@ -1649,7 +1669,7 @@ final class PageDriver {
             const before = to.scrollTop;
             const step = Math.max(40, Math.round((to === root ? view.innerHeight : to.clientHeight) * 0.8));
             to.scrollBy({top: down ? step : -step, behavior: 'instant'});
-            return {moved: to.scrollTop !== before};
+            return {...point(to === root ? null : to, view), moved: to.scrollTop !== before};
             }""";
 
     /** Visible matches in the document. Hidden ones are not there for a person either. */

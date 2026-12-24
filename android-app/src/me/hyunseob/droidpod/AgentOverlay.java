@@ -289,6 +289,8 @@ public final class AgentOverlay {
     // Everything below is touched on the main thread only.
     private OverlayView view;
     private String currentOwner;
+    private boolean browser;
+    private long pointerSequence;
     private boolean attached;
     private boolean suppressed;
 
@@ -315,9 +317,14 @@ public final class AgentOverlay {
      * The action name is part of the caller's contract; nothing is drawn from it.
      */
     public void onActionStart(String callerName, String action) {
+        onActionStart(callerName, action, false);
+    }
+
+    // The viewer supplies its own interactive bottom pill. Keep this window touch-through.
+    void onActionStart(String callerName, String action, boolean browser) {
         final String owner = sanitizeOwner(callerName);
         shownHint = true;
-        main.post(() -> {
+        Runnable show = () -> {
             main.removeCallbacks(expireTask);
             main.removeCallbacks(detachTask);
             long now = SystemClock.uptimeMillis();
@@ -331,6 +338,8 @@ public final class AgentOverlay {
             }
             shownHint = true;
             currentOwner = owner;
+            this.browser = browser;
+            if (!browser) pointerSequence++;
             if (service.blackScreen != null) {
                 service.blackScreen.setOwner(owner);
                 shownHint = false;
@@ -343,7 +352,29 @@ public final class AgentOverlay {
                 view.setVisibility(suppressed ? View.INVISIBLE : View.VISIBLE);
                 view.postInvalidateOnAnimation();
             }
-        });
+        };
+        if (browser && Looper.myLooper() == main.getLooper()) show.run();
+        else main.post(show);
+    }
+
+    void hideBrowser() {
+        if (browser) hideNow();
+    }
+
+    void browserActionEnded() {
+        if (browser) onActionEnd(1600);
+    }
+
+    /** UI thread. A browser action must never wait for the cursor. */
+    void browserPoint(int x, int y, int scroll) {
+        if (!browser || !visible) return;
+        long sequence = ++pointerSequence;
+        long duration = startGlide(x, y, false, 0, 0, 0, 0);
+        main.postDelayed(() -> {
+            if (!browser || sequence != pointerSequence || !visible) return;
+            if (scroll == 0) press(x, y, 90);
+            else nudge(x, y, 0, scroll);
+        }, duration);
     }
 
     /** The action finished; the overlay stays in its held state until the lease runs out. */
@@ -620,7 +651,7 @@ public final class AgentOverlay {
             wm.addView(view, lp);
             attached = true;
         } catch (Throwable t) {
-            Log.w(TAG, "Could not attach AgentOverlay: " + t.getMessage());
+            Log.w(TAG, "Could not attach AgentOverlay: " + t.getClass().getSimpleName());
             attached = false;
         }
     }
@@ -629,6 +660,8 @@ public final class AgentOverlay {
         main.removeCallbacks(detachTask);
         visible = false;
         currentOwner = null;
+        browser = false;
+        pointerSequence++;
         if (service.blackScreen != null) service.blackScreen.setOwner(null);
         shownHint = false;
         fadeOutAt = 0L;
@@ -1368,7 +1401,7 @@ public final class AgentOverlay {
             float head = (headOrigin + lap * perimeter) % perimeter;
 
             drawEdge(canvas, w, h, alpha, head);
-            boolean labelMoving = drawLabel(canvas, now, alpha);
+            boolean labelMoving = !browser && drawLabel(canvas, now, alpha);
             boolean cursorMoving = drawCursor(canvas, now, dt, alpha);
 
             if (fadingOut || presence < 1f || labelMoving || cursorMoving || idleFrameDelayMs <= 0L) {

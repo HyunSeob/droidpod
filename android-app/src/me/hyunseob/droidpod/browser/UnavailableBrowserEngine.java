@@ -28,6 +28,12 @@ public final class UnavailableBrowserEngine implements ManagedBrowserEngine {
     }
 
     @Override
+    public Tab openSurface(SurfaceHost host, String profile, Mode mode, TabListener listener, Op op)
+            throws BrowserException {
+        throw unavailable();
+    }
+
+    @Override
     public void deleteProfile(String profile) {
     }
 

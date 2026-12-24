@@ -20,6 +20,7 @@ public final class Tests {
         SelectorTest.run();
         ListMergeTest.run();
         FileRulesTest.run();
+        BrowserViewportTest.run();
         BrowserSessionManagerTest.run();
         FramePumpTest.run();
         System.out.println(Check.checks + " checks, " + Check.failures + " failed");

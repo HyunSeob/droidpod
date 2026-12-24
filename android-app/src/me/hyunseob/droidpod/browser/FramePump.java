@@ -79,11 +79,6 @@ final class FramePump<P> {
         });
     }
 
-    void editable(String type, String mode) {
-        LocalFrameListener to = local;
-        if (to != null) to.editable(type, mode);
-    }
-
     /** The phone consumes the borrowed buffer synchronously. A slow JPEG never stalls it. */
     void displayDrawn(int w, int h, ByteBuffer pixels) {
         LocalFrameListener to = local;

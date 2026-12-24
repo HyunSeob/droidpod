@@ -42,7 +42,7 @@ var operations = []operation{
 	{"phone", "sleep", "", false, "", "(ms: number): void", "0–5000 ms. Prefer wait.", "phone.sleep(100)"},
 	{"phone", "log", "", false, "", "(...values: unknown[]): void", "Up to 200 lines or 16 KiB in the result.", `phone.log("step")`},
 	{"phone", "output", "", false, "", "(key: string, value: unknown): void", "Up to 100 named outputs. Values survive ordinary failures.", `phone.output("count",1)`},
-	{"browser", "open", "browser_open", true, "url", "(url: string, options?: {mode?: 'desktop' | 'mobile'}): Page", "First operation for a new task. Desktop 1440×900 by default or mobile 390×844. Up to three tabs. Own host refused.", `return browser.open("https://example.org").snapshot()`},
+	{"browser", "open", "browser_open", true, "url", "(url: string, options?: {mode?: 'desktop' | 'mobile'}): Page", "First operation for a new task. Mobile 390×844 by default or desktop 1440×900 with mode: \"desktop\". Up to three tabs. Own host refused.", `return browser.open("https://example.org").snapshot()`},
 	{"browser", "tabs", "browser_tabs", false, "", "(): readonly Tab[]", "Refresh the bound task's labels and popup openers.", "return browser.tabs()"},
 	{"browser", "page", "browser_tabs", false, "page", "(label: PageLabel): Page", "Resolve a live task label. Never opens a tab.", `return browser.page("p1").snapshot()`},
 	{"page", "goto", "browser_goto", true, "url", "(url: string): {url:string, title:string}", "Return the final URL and title after redirects. Catch navigation_failed. HTTP(S), own host refused.", `try { return page.goto("https://example.org") } catch (e: any) { if (e?.code === "navigation_failed") return e.message; throw e }`},

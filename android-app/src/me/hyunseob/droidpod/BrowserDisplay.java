@@ -75,6 +75,28 @@ final class BrowserDisplay {
         if (current.get() == activity) current = new WeakReference<>(null);
     }
 
+    static BrowserActivity actionStarted(String action, String client, String task) {
+        BrowserActivity watching = current.get();
+        if (watching == null || task.isEmpty()) return null;
+        main.post(() -> {
+            if (current.get() == watching) watching.actionStarted(action, client, task);
+        });
+        return watching;
+    }
+
+    static void actionEnded(BrowserActivity watching) {
+        if (watching != null) main.post(() -> {
+            if (current.get() == watching) watching.actionEnded();
+        });
+    }
+
+    static void pointer(String page, long document, int x, int y, int scroll) {
+        BrowserActivity watching = current.get();
+        if (watching != null) main.post(() -> {
+            if (current.get() == watching) watching.pointer(page, document, x, y, scroll);
+        });
+    }
+
     static void close() {
         generation.incrementAndGet();
         BrowserActivity activity = last.get();

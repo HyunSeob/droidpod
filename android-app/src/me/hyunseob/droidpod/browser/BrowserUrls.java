@@ -133,7 +133,11 @@ final class BrowserUrls {
             return localV6(host.substring(1, end)) ? "blocked_address" : null;
         }
         int port = host.indexOf(':');
-        if (port >= 0) host = host.substring(0, port);
+        if (port >= 0) {
+            String digits = host.substring(port + 1);
+            if (!isDigits(digits) || digits.length() > 5 || Integer.parseInt(digits) > 65535) return "invalid_url";
+            host = host.substring(0, port);
+        }
         host = HostNames.canonical(host);
         if (host == null) return "invalid_url";
         if (ownHost.test(url) || ownHost.test("https://" + host)) return "protected_ui";

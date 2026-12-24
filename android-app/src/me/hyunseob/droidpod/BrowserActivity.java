@@ -1,6 +1,10 @@
 package me.hyunseob.droidpod;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.res.Configuration;
+import android.view.ActionMode;
+import android.view.WindowInsetsController;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
@@ -53,7 +57,13 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> new Thread(r, "browser-phone"));
     private final List<CountDownLatch> closing = new ArrayList<>();
-    private final List<TextView> tabTitles = new ArrayList<>();
+    private final List<TextView> tabTitles = new ArrayList<>(), tabDetails = new ArrayList<>();
+    private final BrowserPrompts prompts = new BrowserPrompts(this);
+    private ActionMode selection;
+    private int autoTicket = -1;
+    private boolean fullscreen, firstStart = true;
+    private ProgressBar loading;
+    private TextView stop, recover;
     private BrowserRpc rpc;
     private LocalView view;
     private BrowserCanvasView canvas;
@@ -111,7 +121,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
 
     private boolean acceptLaunch(Intent intent) {
         auto = automatic(intent);
-        if (!auto || rpc.localOwner() || BrowserDisplay.valid(this, intent.getIntExtra(BrowserDisplay.AUTO, -1))) {
+        autoTicket = auto ? intent.getIntExtra(BrowserDisplay.AUTO, -1) : -1;
+        if (!auto || rpc.localOwner() || BrowserDisplay.valid(this, autoTicket)) {
             // Keep the ticket through the create/resume race, then consume it once.
             if (resumed || !auto) intent.removeExtra(BrowserDisplay.AUTO);
             return true;
@@ -126,7 +137,11 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         resumed = true;
         // Register first so a concurrent phone call either sees us or invalidates the ticket below.
         BrowserDisplay.resumed(this);
-        if (!acceptLaunch(getIntent())) return;
+        getIntent().removeExtra(BrowserDisplay.AUTO);
+        if (auto && !rpc.localOwner() && !BrowserDisplay.valid(this, autoTicket)) {
+            finish();
+            return;
+        }
         poll.run();
     }
 
@@ -135,7 +150,9 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         main.removeCallbacks(poll);
         BrowserDisplay.paused(this);
         if (canvas != null) {
-            stopEditing();
+            prompts.dismiss();
+            if (fullscreen && view != null) rpc.exitFullscreen(view);
+            fullscreen(false);
             rpc.detach(canvas);
             hideOverlay();
             dismissSheet();
@@ -154,7 +171,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     }
 
     @Override protected void onDestroy() {
-        rpc.hideSurface(this, !isChangingConfigurations());
+        prompts.destroy();
+        rpc.hideSurface(this, false);
         worker.shutdown();
         super.onDestroy();
     }
@@ -171,18 +189,79 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     @Override public void onBackPressed() {
         if (sheet != null) dismissSheet();
         else if (address != null && address.isFocused()) stopEditing();
-        else if (view != null && view.controlling() && busy) return; // History can change mid-load.
-        else if (view != null && view.controlling() && view.back()) {
-            LocalView seen = view;
-            command(until -> {
-                try {
-                    rpc.localNavigate(seen, Navigation.BACK, "", until);
-                } catch (BrowserException failure) {
-                    if (!failure.code.equals("no_history")) throw failure;
-                    main.post(this::finish);
-                }
-            });
-        } else finish(); // Closing the window never hands back the turn.
+        else if (fullscreen && view != null) {
+            rpc.exitFullscreen(view);
+            fullscreen(false);
+        } else if (selection != null) selection.finish();
+        else {
+            LocalView seen = rpc.localView();
+            if (seen.controlling() && seen.back()) {
+                command(until -> {
+                    try {
+                        rpc.localNavigate(seen, Navigation.BACK, "", until);
+                    } catch (BrowserException failure) {
+                        if (!failure.code.equals("no_history")) throw failure;
+                        main.post(() -> rootBack(seen));
+                    }
+                });
+            } else rootBack(seen);
+        }
+    }
+
+    private void rootBack(LocalView seen) {
+        if (!active() || !seen.page().equals(rpc.localView().page())) return;
+        if (seen.controlling() && seen.status().tabs().stream().anyMatch(t -> t.label().equals(seen.page())
+                && t.opener() != null && !t.opener().isEmpty())) {
+            command(until -> rpc.localNavigate(seen, Navigation.CLOSE, seen.page(), until));
+        } else moveTaskToBack(true);
+    }
+
+    @Override public void onActionModeStarted(ActionMode mode) {
+        super.onActionModeStarted(mode);
+        if (surface != null && !address.isFocused()) selection = mode;
+    }
+
+    @Override public void onActionModeFinished(ActionMode mode) {
+        if (selection == mode) selection = null;
+        super.onActionModeFinished(mode);
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        rpc.configureSurfaces();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (!prompts.result(request, result, data)) super.onActivityResult(request, result, data);
+    }
+
+    public BrowserPrompts prompts(View source) {
+        if (!active() || view == null || source != surface || !view.controlling() || returning
+                || Prefs.isPaused(this) || !Prefs.browserEnabled(this)
+                || getSystemService(android.app.KeyguardManager.class).isKeyguardLocked()
+                || !getSystemService(android.os.PowerManager.class).isInteractive()) return null;
+        LocalView live = rpc.localView();
+        return live.controlling() && live.page().equals(view.page()) && live.status().takeover() == view.status().takeover()
+                ? prompts : null;
+    }
+
+    void fullscreen(boolean show) {
+        if (fullscreen == show) return;
+        fullscreen = show;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                if (show) {
+                    controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    controller.hide(WindowInsets.Type.systemBars());
+                } else controller.show(WindowInsets.Type.systemBars());
+            }
+        } else {
+            root.setSystemUiVisibility(show ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : View.SYSTEM_UI_FLAG_VISIBLE);
+        }
+        root.requestApplyInsets();
+        fitControls();
     }
 
     private void build() {
@@ -227,6 +306,15 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             return true;
         });
         box.addView(address, new LinearLayout.LayoutParams(0, -1, 1));
+        stop = button(box, "×", R.string.browser_stop_loading, () -> {
+            if (view != null) rpc.stop(view);
+        });
+        stop.setTextSize(23);
+        stop.setVisibility(View.GONE);
+        loading = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        loading.setProgressTintList(android.content.res.ColorStateList.valueOf(BLUE));
+        loading.setVisibility(View.GONE);
+        column.addView(loading, new LinearLayout.LayoutParams(-1, Math.round(2.5f * getResources().getDisplayMetrics().density)));
         box.setOnClickListener(v -> editAddress());
         FrameLayout tabs = new FrameLayout(this);
         count = label(13, TEXT);
@@ -262,12 +350,24 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         empty.setText(R.string.browser_empty);
         empty.setOnClickListener(v -> editAddress());
         content.addView(empty, new FrameLayout.LayoutParams(-1, -1));
+        recover = label(15, BLUE);
+        recover.setText(R.string.browser_recover);
+        recover.setPadding(dp(16), dp(16), dp(16), dp(16));
+        recover.setOnClickListener(v -> {
+            LocalView seen = view;
+            command(until -> rpc.recover(seen, until));
+        });
+        FrameLayout.LayoutParams recovery = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER);
+        recovery.topMargin = dp(56);
+        content.addView(recover, recovery);
         retry = label(15, BLUE);
         retry.setText(R.string.action_retry);
         retry.setPadding(dp(16), dp(16), dp(16), dp(16));
         retry.setOnClickListener(v -> {
             mountAttempts = 0;
-            refresh();
+            LocalView seen = view;
+            if (seen != null && seen.status().state() == State.OWNER_TABS) command(until -> rpc.localTake(seen, until));
+            else refresh();
         });
         content.addView(retry, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         progress = new ProgressBar(this);
@@ -281,21 +381,22 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 keyboardVisible = insets.isVisible(WindowInsets.Type.ime());
                 bottomInset = bars.bottom;
-                v.setPadding(bars.left, bars.top, bars.right, insets.getInsets(WindowInsets.Type.ime()).bottom);
+                v.setPadding(bars.left, bars.top, bars.right, Math.max(bottomInset, insets.getInsets(WindowInsets.Type.ime()).bottom));
             } else {
                 bottomInset = insets.getSystemWindowInsetBottom();
                 keyboardVisible = bottomInset > dp(100);
                 v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                        insets.getSystemWindowInsetRight(), keyboardVisible ? bottomInset : 0);
+                        insets.getSystemWindowInsetRight(), bottomInset);
             }
             FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) pill.getLayoutParams();
-            p.setMargins(dp(10), 0, dp(10), Math.max(bottomInset, dp(8)) + dp(AgentOverlay.LABEL_BOTTOM_DP) - dp(5));
+            p.setMargins(dp(10), 0, dp(10), dp(8) + dp(AgentOverlay.LABEL_BOTTOM_DP) - dp(5));
             pill.setLayoutParams(p);
             fitControls();
             return insets;
         });
         root.requestFocus();
         setContentView(root);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     private void buildPill() {
@@ -321,7 +422,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         separator = label(13, DIM);
         separator.setText("·");
         pill.addView(separator);
-        end = pillAction(getString(R.string.browser_end_short), () -> finishTurn(false));
+        end = pillAction(getString(R.string.browser_end_short), this::confirmClose);
         root.addView(pill, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
     }
 
@@ -338,29 +439,43 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
 
     private void fitControls() {
         if (view == null) return;
-        visible(tip, notice && !keyboardVisible);
-        visible(warning, notice && !keyboardVisible);
-        visible(pill, view.status().state() != State.IDLE && !keyboardVisible && sheet == null);
+        visible(toolbar, !fullscreen);
+        boolean pending = view.controlling() && view.progress() < 100 && !fullscreen;
+        visible(stop, pending && !address.isFocused());
+        visible(loading, pending);
+        loading.setProgress(Math.max(4, view.progress()));
+        visible(tip, notice && !keyboardVisible && !fullscreen);
+        visible(warning, notice && !keyboardVisible && !fullscreen);
+        visible(pill, !view.status().task().isEmpty() && !fullscreen && !keyboardVisible && sheet == null);
     }
 
     private void refresh() {
         if (!active()) return;
         LocalView next = rpc.attach(canvas);
         OwnerStatus s = next.status();
-        if (!s.available() || Prefs.isPaused(this) || auto && (s.state() == State.IDLE || s.state() == State.OWNER_TABS)) {
+        if (!s.available() || Prefs.isPaused(this) || auto && s.state() == State.IDLE) {
             hideOverlay();
             finish();
             return;
         }
+        if (s.state() == State.OWNER_TABS || next.controlling()) auto = false;
         boolean owner = next.controlling();
         boolean tab = !next.page().isEmpty();
         boolean remote = !owner && s.state() == State.OWNER;
-        boolean changed = view == null || !next.page().equals(view.page()) || s.takeover() != view.status().takeover()
+        // The phone block and browser record are persisted separately. A crash can leave just one.
+        boolean stuck = s.state() == State.IDLE && (s.locked() || TakeControl.browserHeld(this));
+        boolean changed = view == null || stuck != (recover.getVisibility() == View.VISIBLE)
+                || s.locked() != view.status().locked() || !next.page().equals(view.page()) || s.takeover() != view.status().takeover()
                 || s.state() != view.status().state() || !s.task().equals(view.status().task());
-        if (changed || next.loaded() != view.loaded()) canvas.clearFrame();
+        if (changed || next.loaded() != view.loaded()) {
+            canvas.clearFrame();
+            if (!changed) prompts.dismiss();
+        }
         if (sheet != null && !changed) refreshSheet(view.status().tabs(), s.tabs());
         if (changed) {
             mountAttempts = 0;
+            prompts.dismiss();
+            fullscreen(false);
             dismissSheet();
             stopEditing();
             if (surface != null) showSurface(null);
@@ -383,9 +498,18 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             visible(divider, !remote);
             visible(primary, !remote && !manual && (!owner || tab));
             visible(separator, owner && tab && !manual);
-            visible(end, owner);
+            visible(end, owner && !manual);
             address.setEnabled(owner || idle());
-            empty.setText(s.state() == State.IDLE && s.locked() ? R.string.browser_status_locked : R.string.browser_empty);
+            visible(recover, stuck);
+            empty.setText(stuck ? R.string.browser_status_locked : R.string.browser_empty);
+            if (firstStart && idle()) {
+                editAddress();
+                address.post(() -> {
+                    if (active() && address.isFocused()) editAddress();
+                });
+            }
+            firstStart = false;
+            if (s.state() == State.OWNER_TABS && !busy) command(until -> rpc.localTake(next, until));
         }
         syncOverlay(s);
         primary.setEnabled(!busy);
@@ -401,7 +525,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         if (!address.isFocused()) displayAddress();
         visible(canvas, !owner && tab);
         boolean failed = owner && tab && !next.surface() && !busy && mountAttempts >= MAX_MOUNT_ATTEMPTS;
-        visible(retry, failed);
+        boolean retained = s.state() == State.OWNER_TABS && !busy;
+        visible(retry, failed || retained);
         visible(empty, !tab || owner && next.url().isEmpty() && !returning && !failed);
         visible(progress, busy && (returning || owner && !next.surface() || !tab));
         if (owner && tab && !returning) {
@@ -425,6 +550,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         next.setId(R.id.browser_private);
         next.setSaveFromParentEnabled(false);
         content.addView(next, 0, new FrameLayout.LayoutParams(-1, -1));
+        next.setFocusableInTouchMode(true);
+        if (!address.isFocused()) next.requestFocus();
     }
 
     private String agentName(String id) {
@@ -490,6 +617,19 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         }
     }
 
+    private void confirmClose() {
+        LocalView seen = view;
+        prompts.show(new AlertDialog.Builder(this)
+                .setTitle(R.string.browser_close_all)
+                .setMessage(seen.status().task().isEmpty() ? R.string.browser_confirm_close : R.string.dialog_browser_stop_message)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.browser_close_all, (dialog, which) -> {
+                    if (!active() || !seen.status().prepare().equals(rpc.localView().status().prepare())) return;
+                    if (seen.controlling()) finishTurn(false);
+                    else command(until -> rpc.endWatching(seen, until));
+                }));
+    }
+
     private void finishTurn(boolean giveBack) {
         if (busy) return;
         LocalView seen = view;
@@ -499,17 +639,16 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         stopEditing();
         rpc.hideSurface(this, false);
         showSurface(null);
-        command(until -> {
-            rpc.localFinish(seen, giveBack, until);
-            if (!giveBack) main.post(this::finish);
-        });
+        command(until -> rpc.localFinish(seen, giveBack, until));
     }
 
     private boolean idle() {
-        return view.status().state() == State.IDLE && !view.status().locked() && !auto;
+        return view.status().state() == State.IDLE && !view.status().locked() && !TakeControl.browserHeld(this) && !auto;
     }
 
-    private void newTab() {
+    private void newTab() { openTab(null); }
+
+    void openTab(String target) {
         dismissSheet();
         if (view.status().tabs().size() >= BrowserSessionManager.MAX_TABS) {
             hint(R.string.browser_limit);
@@ -519,6 +658,10 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         command(until -> {
             if (seen.status().state() == State.IDLE) rpc.localTake(seen, until);
             rpc.newTab(seen.controlling() ? seen : rpc.localView(), this, until);
+            if (target != null) {
+                rpc.localNavigate(rpc.localView(), Navigation.GO, target, until);
+                return;
+            }
             main.post(() -> {
                 if (active()) {
                     refresh();
@@ -533,7 +676,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     private void displayAddress() {
         String url = view.url();
         String text = url.equals("about:blank") ? "" : url;
-        if (!address.isFocused()) text = BrowserAddress.display(text);
+        if (!view.controlling() && !address.isFocused()) text = BrowserAddress.display(text);
         if (!text.contentEquals(address.getText())) address.setText(text);
     }
 
@@ -545,7 +688,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
 
     private void stopEditing() {
         if (address.isFocused()) {
-            root.requestFocus();
+            if (surface != null) surface.requestFocus();
+            else root.requestFocus();
             getSystemService(InputMethodManager.class).hideSoftInputFromWindow(address.getWindowToken(), 0);
         }
     }
@@ -553,6 +697,10 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     private void submit() {
         if (!address.isEnabled() || address.length() == 0 || busy) return;
         String url = address(address.getText().toString());
+        if (!allowed(url)) {
+            hint(R.string.browser_invalid);
+            return;
+        }
         stopEditing();
         if (!view.page().isEmpty()) {
             navigate(Navigation.GO, url);
@@ -564,6 +712,20 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             rpc.newTab(seen.controlling() ? seen : rpc.localView(), this, until);
             rpc.localNavigate(rpc.localView(), Navigation.GO, url, until);
         });
+    }
+
+    boolean allowed(String url) {
+        try {
+            rpc.checkAddress(url);
+            return true;
+        } catch (BrowserException invalid) {
+            return false;
+        }
+    }
+
+    void follow(String url) {
+        if (allowed(url)) navigate(Navigation.GO, url);
+        else hint(R.string.browser_invalid);
     }
 
     private void navigate(Navigation action, String value) {
@@ -583,7 +745,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         sheet.setOnClickListener(v -> dismissSheet());
         LinearLayout panel = column();
         panel.setClickable(true);
-        panel.setPadding(dp(14), dp(10), dp(14), bottomInset + dp(14));
+        panel.setPadding(dp(14), dp(10), dp(14), dp(14));
         panel.setBackground(round(PANEL, 24, 0x22ffffff, 1));
         View handle = new View(this);
         handle.setBackground(round(0xff677181, 3, 0, 0));
@@ -613,10 +775,18 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
                 dismissSheet();
                 return;
             }
-            if (!tabTitles.isEmpty() && !old.title().equals(tab.title())) {
-                tabTitles.get(i).setText(tabTitle(tab, BrowserAddress.display(rpc.tabOrigin(tab.label()))));
+            if (!tabTitles.isEmpty()) {
+                String host = BrowserAddress.display(rpc.tabOrigin(tab.label()));
+                String title = tabTitle(tab, host), detail = tabDetail(tab, host);
+                if (!title.contentEquals(tabTitles.get(i).getText())) tabTitles.get(i).setText(title);
+                if (!detail.contentEquals(tabDetails.get(i).getText())) tabDetails.get(i).setText(detail);
             }
         }
+    }
+
+    private String tabDetail(TabInfo tab, String host) {
+        return getString(tab.agentUsed() ? R.string.browser_used : R.string.browser_clean)
+                + (host.isEmpty() ? "" : "  ·  " + host);
     }
 
     private String tabTitle(TabInfo tab, String host) {
@@ -635,7 +805,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         header.addView(title, flex());
         TextView add = button(header, "+ " + getString(R.string.browser_new), 0, this::newTab);
         add.setTextColor(BLUE);
-        enabled(add, edit && !full);
+        enabled(add, edit);
         panel.addView(header);
         if (full || !view.controlling() && !idle()) {
             TextView help = label(12, DIM);
@@ -656,8 +826,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             tabTitles.add(name);
             lines.addView(name);
             TextView detail = label(12, tab.agentUsed() ? 0xfffde68a : GREEN);
-            detail.setText(getString(tab.agentUsed() ? R.string.browser_used : R.string.browser_clean)
-                    + (host.isEmpty() ? "" : "  ·  " + host));
+            detail.setText(tabDetail(tab, host));
+            tabDetails.add(detail);
             lines.addView(detail);
             row.addView(lines, flex());
             if (edit) {
@@ -697,18 +867,14 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             item(panel, R.string.browser_back, page && view.back(), () -> navigate(Navigation.BACK, ""));
             item(panel, R.string.browser_forward, page && view.forward(), () -> navigate(Navigation.FORWARD, ""));
             item(panel, modeLabel(), page, () -> navigate(Navigation.MODE, ""));
-            item(panel, R.string.browser_end, !busy, () -> finishTurn(false)).setTextColor(0xffff9c99);
+            item(panel, R.string.browser_close_all, !busy, this::confirmClose).setTextColor(0xffff9c99);
         } else {
             item(panel, R.string.browser_reset_zoom, true, canvas::resetZoom);
             if (view.status().state() == State.READY || view.status().state() == State.WAITING) {
-                LocalView seen = view;
-                item(panel, R.string.browser_end, !busy, () -> command(until -> {
-                    rpc.endWatching(seen, until);
-                    main.post(this::finish);
-                })).setTextColor(0xffff9c99);
+                item(panel, R.string.browser_close_all, !busy, this::confirmClose).setTextColor(0xffff9c99);
             }
         }
-        item(panel, R.string.browser_close_view, true, this::finish);
+        item(panel, R.string.browser_close_view, true, () -> moveTaskToBack(true));
     }
 
     private TextView item(LinearLayout panel, int text, boolean allowed, Runnable run) {
@@ -728,6 +894,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         root.removeView(sheet);
         sheet = null;
         tabTitles.clear();
+        tabDetails.clear();
         fitControls();
     }
 
@@ -750,7 +917,10 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
                             R.string.browser_invalid;
                     default -> R.string.toast_browser_failed;
                 };
-                main.post(() -> hint(message));
+                main.post(() -> {
+                    if (error.code.equals("navigation_timeout")) mountAttempts = MAX_MOUNT_ATTEMPTS;
+                    hint(message);
+                });
             } catch (BridgeException | RuntimeException ignored) {
                 main.post(() -> hint(R.string.toast_browser_failed));
             } finally {
@@ -764,7 +934,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         });
     }
 
-    private void hint(int message) {
+    void hint(int message) {
         if (resumed) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 

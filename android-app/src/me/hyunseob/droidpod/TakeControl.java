@@ -35,7 +35,9 @@ final class TakeControl {
     private static final ArrayDeque<Frame> frames = new ArrayDeque<>();
     // Changed by the writer only. Numbers are never used twice while the app
     // runs; after a restart nobody has the browser, and its block is number 0's.
-    private static long lastBrowserTurn;
+    private static final java.util.concurrent.atomic.AtomicLong lastBrowserTurn = new java.util.concurrent.atomic.AtomicLong();
+
+    static long nextBrowserTurn() { return lastBrowserTurn.incrementAndGet(); }
     private static volatile long browserTurn;
 
     /**
@@ -125,7 +127,7 @@ final class TakeControl {
                 }
             }
             long before = browserTurn;
-            browserTurn = ++lastBrowserTurn;
+            browserTurn = nextBrowserTurn();
             return new BrowserHold(browserTurn, before, fresh);
         } finally {
             gate.writeLock().unlock();

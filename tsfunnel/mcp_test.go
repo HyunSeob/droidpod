@@ -976,6 +976,37 @@ func TestPhoneKeyFromRun(t *testing.T) {
 	}
 }
 
+func TestPasteKeyContract(t *testing.T) {
+	for name, text := range map[string]string{"types": apiDeclarations("phone"), "help": scriptGuide("phone.key")} {
+		if !strings.Contains(text, "paste") {
+			t.Fatalf("%s omits paste", name)
+		}
+	}
+	b := &scriptBridge{}
+	app := newBridgeApp(t, func(req bridgeRequest) any {
+		b.record(req)
+		return map[string]any{"outcome": outcomeSent, "key": req.Params["key"], "method": "paste", "sent_count": 1}
+	})
+	body, failed := callTool(t, app, withCaller(context.Background(), fullCaller), "run", phoneRun(`return phone.key("paste")`))
+	if failed || b.count("key") != 1 || !strings.Contains(body, `"key":"paste"`) {
+		t.Fatalf("paste: %v %s %v", failed, body, b.list())
+	}
+}
+
+func TestPasteRefusesProtectedClipboard(t *testing.T) {
+	app, bridge := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "key" && req.Params["key"] == "paste" {
+			return map[string]any{"outcome": outcomeNotSent, "error_code": "clipboard_protected", "error": "Protected clipboard content."}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `return phone.key("paste")`, nil)
+	if out["ok"] != false || out["error_code"] != "clipboard_protected" || out["outcome"] != outcomeNotSent ||
+		out["failed_call"] != "phone.key" || bridge.count("key") != 1 || bridge.count("clipboard") != 0 {
+		t.Fatalf("paste refusal: %v calls=%v", out, bridge.list())
+	}
+}
+
 func phoneTarget() map[string]any         { return map[string]any{"target": "phone"} }
 func phoneRun(code string) map[string]any { return map[string]any{"target": "phone", "code": code} }
 

@@ -641,6 +641,10 @@ final class RpcDispatcher {
         // is redacted); capturing its pixels or operating it is not.
         boolean readsTree = "get_tree".equals(action) || "wait".equals(action) || "find".equals(action);
         if (readsTree || SCREEN_INPUTS.contains(action)) {
+            // A manual browser window is private even while the accessibility tree is rebinding.
+            if (BrowserDisplay.privateScreen()) {
+                throw BridgeException.guarded("protected_ui", "The on-device browser is private.");
+            }
             ax.guardScreen(!readsTree, deadline);
         }
 

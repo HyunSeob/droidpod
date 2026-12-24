@@ -51,7 +51,8 @@ page. An input that was sent and interrupted right after has no `task`.
 
 `state` is `idle`, `ready`, `waiting_for_owner`, `owner_active`,
 `owner_disconnected` or `owner_tabs` (the agent released, and tabs of the
-owner's are still open). Unclaimed retained tabs close when the next task starts.
+owner's are still open). Retained tabs stay private. A new browser task gets
+`busy` while these tabs remain open.
 A ready task expires after ten idle minutes. Invitations and owner turns suspend expiry.
 During a run, Go renews the task every three minutes, including while the script
 works on the phone. A continuation renews it at the start as well. Passive
@@ -237,18 +238,29 @@ arrive when a page has only changed its own address.
 
 ## Local rendering and handoff
 
-The private Android viewer watches off-screen frames without claiming the task.
-The watch canvas supports inspection gestures only. **Take control** starts a
-local owner turn. Opening the browser from idle starts a turn without an agent.
-A remote owner keeps the off-screen browser and the phone viewer stays read-only.
+Opening the private Android viewer from idle is passive. The first URL,
+Google search or **New tab** starts solo browsing. With no agent task there
+is no control pill, persisted takeover or phone block. The foreground browser
+remains `protected_ui`. Closing the last local tab restores idle. A previous
+locked session with no tabs can be ended explicitly from the start screen.
 
-After the hold is persisted, the selected tab opens on a native Android surface.
-Other tabs switch when selected. Native tabs, popups and off-screen tabs share
-one Chromium profile and the same three slots. Each renderer uses the same URL
-and resource checks. A switch flushes cookies and reopens the checked URL.
-Cookies and local storage are shared. Document state such as unsent form text,
-scroll position, POST bodies and navigation history can be lost. No script or
-form input is copied to restore a page.
+The watch canvas supports inspection gestures only. **Take control** on an
+agent task persists the hold before showing a local surface. A remote viewer
+keeps off-screen rendering and the phone viewer stays read-only. All renderers
+share a Chromium profile, three tab slots and URL checks. Only the active,
+unlocked local surface offers page dialogs, file selection, context menus,
+fullscreen or confirmed external app links. A missing app can fall back to
+a checked web URL. Local downloads publish to Android Downloads.
+
+Native navigation returns once dispatched. Off-screen calls still wait for
+navigation. Home, switching apps and root Back leave live renderers intact.
+Back exits transient UI first, then follows history or closes a popup and
+selects its opener. **Close all tabs** requires confirmation. Agent release
+keeps owner-opened tabs and local popups. Process death can lose live tabs.
+
+Changing renderer type flushes cookies and reopens the checked address.
+Cookies and local storage are shared. Unsent form text, scroll position, POST
+bodies and navigation history may be lost during this transfer.
 
 **Return to agent** restores off-screen rendering at the final URLs before
 unlocking. A failed transfer keeps the owner hold. The returned page keeps its
@@ -258,7 +270,7 @@ and its touch and keyboard events stay on the phone.
 
 ## What always holds
 
-- While the owner has the browser (`owner_active`, `owner_disconnected`),
+- During a browser takeover (`locked`, including disconnects),
   agents are kept out of the phone as well: the phone tools answer
   `owner_control`, as during a Take Control of the phone. The two handoffs begin
   and end separately. `take_end` without a `session`, the way out on the phone,
@@ -274,10 +286,9 @@ and its touch and keyboard events stay on the phone.
   sealed `POST /control/browser-ended`. Go checks for an idle browser with no
   owner hold before discarding its cached task and browser invitations.
 - A pause refuses every agent action and `browser_owner_begin`, and
-  disconnects the owner. A stopped agent run cannot resume. JavaScript already
+  disconnects a takeover viewer. A stopped agent run cannot resume. JavaScript already
   sent to Chromium may finish even after its caller has been interrupted.
-- Nothing here uses the screen lease or the input lock, or wakes, shows
-  anything on or unlocks the phone's display.
+- Browser actions never wake or unlock the phone. Automatic viewing requires an awake, unlocked display.
 - Addresses: `http` and `https` only, never DroidPod's own host
   (`protected_ui`), loopback, link-local or unspecified addresses
   (`blocked_address`). This also holds for links, redirects, frames, windows and

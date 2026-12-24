@@ -61,7 +61,10 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   Empty or non-text clips return `clipboard_unavailable`. Sensitive clips, Tailscale keys containing `tskey-`, the saved auth key, DroidPod secrets and recognized
   protected notification text return `clipboard_protected`. A clip can outlive its source app. Sensitive
   App Guard cannot identify every clip copied from a protected app after you leave it. Keyboard history
-  may retain written text.
+  may retain written text. `phone.key("paste")` asks the focused editable field to
+  paste one text clip. A marked sensitive clip is refused while Sensitive App Guard
+  is enabled. Direct clipboard reads always refuse that mark. Password fields,
+  DroidPod secrets and Tailscale keys remain protected during paste.
 - **Loopback control plane.** The app and the embedded server talk over `127.0.0.1` with a random secret
   generated at every app start. None of it is reachable through the Funnel or the tailnet, and the webhook
   sender refuses to connect to loopback addresses.
@@ -103,8 +106,11 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   and notification webhooks stay blocked across disconnects until the owner
   explicitly returns control. An invitation or an MCP token cannot grant
   viewer access. Browser input names the viewer session, page, document and sequence number.
-  The owner can end a disconnected hold even after process loss. Ending a browser task
-  closes its tabs. Site data remains available to all paired clients until cleared.
+  The owner can end a disconnected hold even after process loss. An agent release closes
+  agent tabs and leaves the owner's tabs open. Solo browsing takes no phone hold.
+  Only an active local tab offers file pickers, external-app confirmation and
+  downloads. Upstream Cefrium 0.23 can log a download URL in device logcat
+  before DroidPod receives the download callback. Site data remains available to all paired clients until cleared.
   A script installed earlier on the same page may still observe what the owner types.
   Use a new tab for passwords and codes. DevTools can access cookies across sites.
   Revoke All also removes registered passkeys on the phone.

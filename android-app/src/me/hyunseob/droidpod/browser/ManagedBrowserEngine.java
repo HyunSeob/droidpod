@@ -220,13 +220,17 @@ public interface ManagedBrowserEngine {
         default boolean parked() { return false; }
         default boolean canGoBack() { return false; }
         default boolean canGoForward() { return false; }
+        default int progress() { return 100; }
+        default void configurationChanged() {}
+        default void exitFullscreen() {}
+        default void tabLimit() {}
         default void flush(Op op) throws BrowserException { op.check(); }
 
         /** UI thread only. The platform container stays opaque to the plain Java session. */
         default Object present(SurfaceHost host) { return null; }
         default void hide(SurfaceHost host, boolean destroy) {}
 
-        /** Opens an address that was already checked. Returns when the page has loaded, or is slow to. */
+        /** Opens an address that was already checked. Only off-screen callers wait for the page. */
         void load(String url, Op op) throws BrowserException;
 
         /** Fails with {@code no_history} when there is no page to go back to. */

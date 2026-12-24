@@ -168,7 +168,7 @@ final class BrowserRpc {
     static long nextGeneration(Context ctx) {
         BrowserRpc rpc = get(ctx);
         LocalView view = rpc.localView();
-        if (view.controlling()) {
+        if (view.controlling() && view.status().locked()) {
             OwnerStatus s = view.status();
             rpc.pending.compareAndSet(null, new LocalChange("claim", s.task(), s.prepare(), ""));
         }
@@ -345,7 +345,7 @@ final class BrowserRpc {
                 manager.cancelLocalPrepare(s);
                 throw e;
             }
-            pending.set(new LocalChange("claim", result.task(), result.prepare(), ""));
+            if (result.locked()) pending.set(new LocalChange("claim", result.task(), result.prepare(), ""));
             return result;
         });
         syncChange();
@@ -356,6 +356,10 @@ final class BrowserRpc {
         transition(deadline, () -> {
             long turn = localTurn(seen);
             String session = BrowserSessionManager.localSession(turn);
+            if (!seen.status().locked()) {
+                if (giveBack) throw BrowserException.notSent("no_agent", "There is no agent to return to.");
+                return manager.ownerEnd(session, turn);
+            }
             if (giveBack) manager.prepareReturn(turn, seen.page(), deadline);
             OwnerStatus result = TakeControl.endBrowserTurn(ctx, turn, deadline, () -> giveBack
                     ? manager.ownerReturn(session, seen.page(), turn, deadline) : manager.ownerEnd(session, turn));
@@ -387,6 +391,23 @@ final class BrowserRpc {
     void hideSurface(ManagedBrowserEngine.SurfaceHost host, boolean destroy) {
         manager.hide(host, destroy);
     }
+
+    void recover(LocalView seen, long deadline) throws BridgeException, BrowserException {
+        transition(deadline, () -> {
+            OwnerStatus now = manager.ownerStatus();
+            if (!now.equals(seen.status()) || now.state() != State.IDLE || !now.tabs().isEmpty()
+                    || !now.locked() && !TakeControl.browserHeld(ctx)) throw denied();
+            OwnerStatus result = endHere(deadline);
+            pending.set(new LocalChange("end", "", result.prepare(), ""));
+            return result;
+        });
+        syncChange();
+    }
+
+    void checkAddress(String url) throws BrowserException { manager.checkAddress(url); }
+    void configureSurfaces() { manager.configureSurfaces(); }
+    void stop(LocalView seen) { manager.surfaceAction(seen, false); }
+    void exitFullscreen(LocalView seen) { manager.surfaceAction(seen, true); }
 
     String tabOrigin(String page) { return manager.tabOrigin(page); }
 
@@ -743,12 +764,16 @@ final class BrowserRpc {
     /** Whatever an agent is doing ends first, then nothing new starts, then the owner looks. */
     private OwnerStatus begin(String session, String page, String task, String token, long deadline)
             throws BridgeException, BrowserException {
-        boolean idle = LOCAL.equals(session) && token.isEmpty() && task.isEmpty()
-                && manager.ownerStatus().state() == State.IDLE;
-        Prepared ready = idle ? null : manager.ownerPrepare(session, page, task, token, deadline);
+        if (LOCAL.equals(session) && token.isEmpty() && task.isEmpty()) {
+            if (TakeControl.browserHeld(ctx)) throw denied();
+            return manager.startLocal(TakeControl.nextBrowserTurn(), deadline);
+        }
+        Prepared ready = manager.ownerPrepare(session, page, task, token, deadline);
+        if (LOCAL.equals(session) && task.isEmpty() && !manager.ownerStatus().locked() && !TakeControl.browserHeld(ctx)) {
+            return manager.ownerBegin(session, page, ready, TakeControl.nextBrowserTurn(), deadline);
+        }
         TakeControl.BrowserHold hold = TakeControl.holdForBrowser(ctx, deadline, LOCAL.equals(session));
         try {
-            if (idle) return manager.startLocal(hold.turn(), deadline);
             return manager.ownerBegin(session, page, ready, hold.turn(), deadline);
         } catch (BrowserException | RuntimeException e) {
             try {

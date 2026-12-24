@@ -8,6 +8,7 @@ import android.graphics.Bitmap;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.LocaleList;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.KeyEvent;
@@ -16,6 +17,7 @@ import com.cefrium.Cefrium;
 import com.cefrium.CefriumBrowser;
 import com.cefrium.CefriumChromeClient;
 import com.cefrium.CefriumContextMenu;
+import com.cefrium.CefriumDownloadClient;
 import com.cefrium.CefriumFileChooserCallback;
 import com.cefrium.CefriumFileChooserParams;
 import com.cefrium.CefriumJsDialogType;
@@ -26,6 +28,7 @@ import com.cefrium.CefriumPermissionRequest;
 import com.cefrium.CefriumProfile;
 import com.cefrium.CefriumRenderHandler;
 import com.cefrium.CefriumRendererTerminationStatus;
+import com.cefrium.CefriumRequestChange;
 import com.cefrium.CefriumResourceInterceptor;
 import com.cefrium.CefriumResourceType;
 import com.cefrium.CefriumUserAgentMetadata;
@@ -45,6 +48,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import me.hyunseob.droidpod.BrowserActivity;
+import me.hyunseob.droidpod.BrowserPrompts;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -121,6 +126,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
     private boolean started;
     private CefriumProfile openProfile;
     private volatile boolean broken;
+    private volatile String languageHeader = "";
     private volatile UrlPolicy policy = (url, document) -> "blocked_scheme";
 
     public CefriumBrowserEngine(Context context) {
@@ -163,7 +169,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 if (openProfile == null || !openProfile.getName().equals(profile)) {
                     CefriumProfile files = CefriumProfile.get(profile);
                     files.setResourceInterceptor(new Requests());
-                    files.setAcceptLanguages(app.getResources().getConfiguration().getLocales().toLanguageTags());
+                    applyLanguages(files);
                     // The phone's address on its own networks is not the pages' business.
                     files.setWebRtcIpHandlingPolicy(CefriumWebRtcIpPolicy.PUBLIC_INTERFACE_ONLY);
                     openProfile = files;
@@ -371,8 +377,41 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
     // ---- Requests -------------------------------------------------------------------------------
 
+    static String languages(LocaleList locales, boolean weights) {
+        Set<String> tags = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < locales.size() && tags.size() < 6; i++) {
+            java.util.Locale locale = locales.get(i).stripExtensions();
+            if (locale.getLanguage().isEmpty()) continue;
+            tags.add(locale.toLanguageTag());
+            tags.add(locale.getLanguage());
+        }
+        tags.add("en-US");
+        tags.add("en");
+        StringBuilder result = new StringBuilder();
+        int priority = 10;
+        for (String tag : tags) {
+            if (priority < 10) result.append(',');
+            result.append(tag);
+            if (weights && priority < 10) result.append(";q=0.").append(priority);
+            priority--;
+        }
+        return result.toString();
+    }
+
+    private void applyLanguages(CefriumProfile profile) {
+        LocaleList locales = LocaleList.getDefault();
+        profile.setAcceptLanguages(languages(locales, false));
+        languageHeader = languages(locales, true);
+    }
+
     /** Asked on the network's threads for every request of a page or a service worker. */
     private final class Requests implements CefriumResourceInterceptor {
+        // Chromium can reduce the profile preference to its first supported language.
+        // Set the actual request header as well, including for profile-level requests.
+        @Override public CefriumRequestChange onBeforeSendRequest(CefriumBrowser.ResourceRequest request) {
+            return new CefriumRequestChange().setHeader("Accept-Language", languageHeader);
+        }
+
         @Override
         public boolean shouldBlockRequest(CefriumBrowser.ResourceRequest request) {
             CefriumResourceType type = request.getType();
@@ -387,6 +426,18 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private CefriumBrowser browser;
         private final boolean surface;
         private boolean shown;
+        private BrowserDownloads downloads;
+        private volatile int progress = 100;
+        private String bootstrap;
+        private boolean initializing;
+        private boolean firstEntry;
+        private final Runnable checkHistory = new Runnable() {
+            @Override public void run() {
+                if (closed || !shown) return;
+                syncHistory();
+                main.postDelayed(this, 300);
+            }
+        };
         private volatile boolean back, forward;
         private final TabListener listener;
         private volatile Mode mode;
@@ -444,7 +495,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             browser.setChromeClient(this);
             // A window that is not kept would load in this tab without it.
             browser.setPopupHandler((target, gesture) -> true);
-            browser.setDownloadClient((from, item, answer) -> {
+            if (surface) configureHuman();
+            else browser.setDownloadClient((from, item, answer) -> {
                 refuse("download");
                 answer.cancel();
             });
@@ -461,11 +513,83 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     }
                 });
             }
-            browser.setAudioMuted(true);
+            browser.setAudioMuted(!surface);
             browser.setMediaPlaybackRequiresUserGesture(true);
             browser.addDocumentStartJavaScript(HARDEN, Set.of("*"));
             introduce(mode);
             if (!surface) browser.setFocus(true);
+        }
+
+        private BrowserPrompts human() {
+            if (!surface || !shown || closed || browser.isClosed()) return null;
+            var container = browser.getSurfaceContainer();
+            return container.getContext() instanceof BrowserActivity activity ? activity.prompts(container) : null;
+        }
+
+        private void configureHuman() {
+            downloads = new BrowserDownloads(app);
+            browser.setBackgroundMediaAllowed(false);
+            browser.getSurfaceContainer().addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (mode == Mode.DESKTOP && (r - l != or - ol || b - t != ob - ot)) desktopLayout();
+            });
+            browser.setOnFullscreenChangedListener(active -> {
+                BrowserPrompts ui = human();
+                if (ui != null) ui.fullscreen(active);
+                else if (active && !closed) browser.exitFullscreen();
+            });
+            browser.setDownloadClient(new CefriumDownloadClient() {
+                @Override public void onBeforeDownload(CefriumBrowser from, CefriumBrowser.DownloadItem item,
+                        CefriumBrowser.BeforeDownloadCallback answer) {
+                    BrowserPrompts ui = human();
+                    if (ui == null || policy.refusal(item.getUrl(), true) != null) {
+                        if (ui != null) ui.invalid();
+                        answer.cancel();
+                        return;
+                    }
+                    answer.allow(downloads.start(item.getId(), item.getSuggestedName(), item.getMimeType()));
+                }
+
+                @Override public void onDownloadUpdated(CefriumBrowser from, CefriumBrowser.DownloadItem item) {
+                    if (item.isComplete() || item.isCanceled() || item.isInterrupted()) {
+                        downloads.finish(item.getId(), item.isComplete());
+                    }
+                }
+            });
+        }
+
+        // Keep the Android surface at its measured size. Chromium maps the desktop
+        // CSS viewport into that surface, including the inverse transform for input.
+        private void desktopLayout() {
+            if (closed || !surface || browser.isClosed()) return;
+            if (mode == Mode.MOBILE) {
+                browser.executeDevToolsMethod("Emulation.clearDeviceMetricsOverride", "{}", (ok, json) -> {});
+                return;
+            }
+            var container = browser.getSurfaceContainer();
+            int width = container.getWidth(), height = container.getHeight();
+            if (width <= 0 || height <= 0) return;
+            int cssWidth = Mode.DESKTOP.width;
+            int cssHeight = Math.max(1, Math.round((float) height * cssWidth / width));
+            String metrics = "{\"mobile\":false,\"deviceScaleFactor\":1,\"width\":" + cssWidth
+                    + ",\"height\":" + cssHeight + ",\"scale\":" + (double) width / cssWidth
+                    + ",\"dontSetVisibleSize\":true}";
+            browser.executeDevToolsMethod("Emulation.setDeviceMetricsOverride", metrics, (ok, json) -> {});
+        }
+
+        @Override public int progress() { return progress; }
+        @Override public void exitFullscreen() { if (!closed) browser.exitFullscreen(); }
+        @Override public void tabLimit() {
+            main.post(() -> {
+                BrowserPrompts ui = human();
+                if (ui != null) ui.tabLimit();
+            });
+        }
+
+        @Override public void configurationChanged() {
+            if (closed) return;
+            applyLanguages(openProfile);
+            browser.setDarkMode((app.getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
         }
 
         @Override public Mode mode() { return mode; }
@@ -490,9 +614,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 shown = false;
             }
             if (!shown) {
+                browser.setDialogActivity(activity);
                 browser.onResume();
                 browser.setPageVisible(true);
                 shown = true;
+                main.post(checkHistory);
             }
             return browser.getSurfaceContainer();
         }
@@ -502,6 +628,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             if (browser.getSurfaceContainer().getContext() != host) return;
             if (shown) {
                 shown = false;
+                main.removeCallbacks(checkHistory);
+                browser.setDialogActivity(null);
                 browser.setPageVisible(false);
                 browser.onPause();
             }
@@ -539,6 +667,20 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             // loadUrl. Create the renderer with a constant, then send the real
             // address through Chromium's page protocol. The navigation client
             // and resource interceptor still check each request and redirect.
+            if (surface) {
+                navigate(op, () -> {
+                    progress = 1;
+                    if (initializing) {
+                        bootstrap = target;
+                    } else if (url.isEmpty()) {
+                        initializing = firstEntry = true;
+                        bootstrap = target;
+                        browser.loadUrl("about:blank");
+                        main.postDelayed(this::afterBlank, 1500);
+                    } else navigateSurface(target);
+                }, false);
+                return;
+            }
             boolean first = url.isEmpty();
             if (first) navigate(op, () -> browser.loadUrl("about:blank"), false);
             String params = "{\"url\":" + JSONObject.quote(target) + "}";
@@ -568,6 +710,52 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             }
         }
 
+        // Only a constant goes to loadUrl. Finish bootstrap asynchronously, retaining
+        // only the newest navigation, and never start it after Stop or teardown.
+        private void afterBlank() {
+            if (closed || !initializing) return;
+            initializing = false;
+            String target = bootstrap;
+            bootstrap = null;
+            if (mode == Mode.DESKTOP) desktopLayout();
+            if (target != null) navigateSurface(target);
+        }
+
+        private void navigateSurface(String target) {
+            if (closed || policy.refusal(target, true) != null) {
+                progress = 100;
+                return;
+            }
+            long sent = navigation;
+            progress = 1;
+            browser.executeDevToolsMethod("Page.navigate", "{\"url\":" + JSONObject.quote(target) + "}", (ok, json) -> {
+                if (closed || navigation != sent || ok && navigationAccepted(json)) return;
+                progress = 100;
+                BrowserPrompts ui = human();
+                if (ui != null && navigationError(json) != ERR_ABORTED) ui.invalid();
+            });
+        }
+
+        // Cefrium's URL cache can lag pushState. Chromium's current history entry
+        // includes same-document moves and never comes from page-supplied JavaScript.
+        private void syncHistory() {
+            if (closed || initializing || browser.isClosed()) return;
+            List<CefriumBrowser.NavigationEntry> entries = browser.getNavigationEntries();
+            for (int i = 0; i < entries.size(); i++) {
+                var entry = entries.get(i);
+                if (!entry.current) continue;
+                if (entry.url != null && !entry.url.equals(url) && policy.refusal(entry.url, true) == null) onUrlChanged(browser, entry.url);
+                boolean blank = "about:blank".equals(entries.get(0).url);
+                back = i > (blank ? 1 : 0);
+                forward = i + 1 < entries.size();
+                if (firstEntry && i == 1 && blank && entries.size() == 2) {
+                    firstEntry = false;
+                    browser.executeDevToolsMethod("Page.resetNavigationHistory", "{}", (ok, json) -> {});
+                }
+                break;
+            }
+        }
+
         private boolean navigationAccepted(String json) {
             if (json == null) return false;
             try {
@@ -583,7 +771,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             navigate(op, () -> {
                 // canGoBack can still describe the tab before its history was reset.
                 List<CefriumBrowser.NavigationEntry> entries = browser.getNavigationEntries();
-                if (entries.isEmpty() || entries.get(0).current || !browser.canGoBack()) {
+                if (entries.isEmpty() || entries.get(0).current || !browser.canGoBack()
+                        || surface && entries.size() > 1 && "about:blank".equals(entries.get(0).url) && entries.get(1).current) {
                     throw BrowserException.notSent("no_history", "There is no page to go back to.");
                 }
                 browser.goBack();
@@ -618,6 +807,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 step.run();
                 return null;
             });
+            if (surface) return;
             long start = SystemClock.uptimeMillis();
             long limit = Math.min(start + LOAD_MS, op.deadline() - ANSWER_MS);
             while (true) {
@@ -666,10 +856,23 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             String code = policy.refusal(request.getUrl(), true);
             if (request.isForMainFrame()) {
                 synchronized (load) { requested = request.getUrl(); }
-                if (code != null) refuse(code);
+                if (code != null) {
+                    refuse(code);
+                    if (surface) blockedNavigation(request.getUrl(), code);
+                }
             }
             if (code == null) return false;
             return true;
+        }
+
+        private void blockedNavigation(String target, String code) {
+            long seen = document;
+            main.post(() -> {
+                BrowserPrompts ui = human();
+                if (ui == null || seen != document) return;
+                if ("blocked_scheme".equals(code)) ui.external(target);
+                else ui.invalid();
+            });
         }
 
         @Override
@@ -713,12 +916,21 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         public void onLoadingStateChanged(CefriumBrowser from, boolean now, boolean canGoBack, boolean canGoForward) {
             back = canGoBack;
             forward = canGoForward;
+            if (surface && !closed) {
+                if (!now && initializing) main.post(this::afterBlank);
+                if (!now && !initializing) progress = 100;
+                else if (progress == 100) progress = 1;
+            }
             synchronized (load) {
                 began |= now;
                 loading = now;
                 quietSince = SystemClock.uptimeMillis();
                 load.notifyAll();
             }
+        }
+
+        @Override public void onProgressChanged(CefriumBrowser from, int percent) {
+            if (surface && !initializing) progress = Math.max(0, Math.min(100, percent));
         }
 
         @Override
@@ -749,7 +961,14 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         @Override
         public boolean onCreateWindow(CefriumBrowser from, CefriumBrowser popup, String target, boolean gesture) {
             if (closed) return false;
-            if (target != null && !target.isEmpty() && policy.refusal(target, true) != null) return false;
+            if (surface && human() == null) return false;
+            if (target != null && !target.isEmpty()) {
+                String code = policy.refusal(target, true);
+                if (code != null) {
+                    if (surface) blockedNavigation(target, code);
+                    return false;
+                }
+            }
             PageTab tab = new PageTab(popup, mode, listener);
             tab.configure();
             if (listener.onPopup(this, tab)) return true;
@@ -767,11 +986,14 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             listener.onClosed(tab);
         }
 
-        /** Pages cannot put up a trusted-looking prompt in either renderer. */
+        /** A hidden or headless tab must never wait for a human response. */
         @Override
         public boolean onJsDialog(CefriumBrowser from, CefriumJsDialogType type, String message, String text,
                 CefriumBrowser.JsDialogCallback answer) {
-            answer.continueDialog(type == CefriumJsDialogType.ALERT, "");
+            BrowserPrompts ui = human();
+            if (ui == null) answer.continueDialog(type == CefriumJsDialogType.ALERT, "");
+            else ui.script(BrowserUrls.origin(url), message, type == CefriumJsDialogType.ALERT,
+                    type == CefriumJsDialogType.PROMPT ? (text == null ? "" : text) : null, answer::continueDialog);
             return true;
         }
 
@@ -790,12 +1012,30 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         @Override
         public boolean onShowFileChooser(CefriumBrowser from, CefriumFileChooserParams params,
                 CefriumFileChooserCallback answer) {
-            answer.cancel();
+            BrowserPrompts ui = human();
+            boolean many = params.getMode() == CefriumFileChooserParams.Mode.OPEN_MULTIPLE;
+            if (ui == null || !many && params.getMode() != CefriumFileChooserParams.Mode.OPEN) answer.cancel();
+            else {
+                long seen = document;
+                ui.choose(params.getAcceptTypes(), many, uris -> {
+                    if (closed) return;
+                    if (uris == null || document != seen) answer.cancel();
+                    else answer.select(uris);
+                });
+            }
             return true;
         }
 
         @Override
         public boolean onContextMenu(CefriumBrowser from, CefriumContextMenu menu) {
+            BrowserPrompts ui = human();
+            String link = menu.getLinkUrl();
+            String image = menu.getMediaType() == CefriumContextMenu.MediaType.IMAGE ? menu.getSourceUrl() : null;
+            if (ui != null && (image != null || link != null && !link.isEmpty())) {
+                ui.context(link, image, target -> {
+                    if (human() == ui && policy.refusal(target, true) == null) browser.startDownload(target);
+                });
+            }
             menu.cancel();
             return true;
         }
@@ -966,6 +1206,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 loaded = ++document;
                 listener.onDocument(this, true);
                 if (!surface) browser.setSize(next.width, next.height);
+                else desktopLayout();
                 return null;
             });
             if (surface) {
@@ -1032,6 +1273,9 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             if (closed || browser.isClosed()) return;
             try {
                 lift();
+                bootstrap = null;
+                initializing = false;
+                progress = 100;
                 browser.stopLoading();
             } catch (RuntimeException e) {
                 Log.w(TAG, "A browser page could not be stopped: " + e.getClass().getSimpleName());
@@ -1253,6 +1497,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         private void ended() {
             closed = true;
+            main.removeCallbacks(checkHistory);
+            if (downloads != null) main.post(downloads::cancel);
             pump.listen(null);
             pump.display(null);
             synchronized (load) {

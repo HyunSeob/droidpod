@@ -67,6 +67,10 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         private Object view;
         public int flushes;
         public boolean back, forward, visible;
+        public int progress = 100, fullscreenExits, tabLimits;
+        @Override public int progress() { return progress; }
+        @Override public void exitFullscreen() { fullscreenExits++; }
+        @Override public void tabLimit() { tabLimits++; }
 
         @Override public Mode mode() { return mode; }
         @Override public boolean surface() { return host != null; }

@@ -2,12 +2,14 @@
   "valid": {
     "run": [
       {"target":"phone","code":"return phone.read()"},
+      {"target":"phone","code":"return phone.key(\"paste\")"},
       {"target":"both","code":"return browser.tabs()","task_id":"t7","timeout_ms":5000,"args":{"key":null}},
       {"name":"job","target":"phone"},
       {"name":"job"}
     ],
     "help": [
       {},
+      {"topic":"phone.key"},
       {"topic":"page.click"}
     ],
     "screenshot": [

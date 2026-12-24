@@ -37,7 +37,7 @@ Supply the returned `task_id` on each continuation. Use `browser.tabs()` for lab
 
 Use `page.evaluate(script, arg?)` or `page.cdp(method, params?)` only for what the other methods cannot do. Never use them to read passwords, codes or cookies, and leave no listener, timer or observer in a page before `request_control`: it would watch the owner.
 
-For an image use `screenshot` with `target:"browser"`, `task_id` and `page`. Act through a page selector, never an Android coordinate. Use `target:"both"` only for work authorized on both targets. On `task_lost` inspect `status`. When finished, call `release` with `target:"browser"` and `task_id`. This preserves site data. Retained owner tabs yield to a new task. Idle tasks expire after ten minutes outside handoffs. Release also cancels your own unclaimed invitation.
+For an image use `screenshot` with `target:"browser"`, `task_id` and `page`. Act through a page selector, never an Android coordinate. Use `target:"both"` only for work authorized on both targets. On `task_lost` inspect `status`. When finished, call `release` with `target:"browser"` and `task_id`. This preserves site data. Retained owner tabs stay private and block a new browser task until closed. Solo browsing leaves other phone apps available. Idle tasks expire after ten minutes outside handoffs. Release also cancels your own unclaimed invitation.
 
 ## Manual steps and saved scripts
 

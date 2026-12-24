@@ -31,6 +31,7 @@ public final class ClipboardActivity extends Activity {
         final CountDownLatch done = new CountDownLatch(1);
         final CountDownLatch closed = new CountDownLatch(1);
         final long deadline;
+        boolean paste;
         volatile boolean cancelled;
         JSONObject result;
         BridgeException error;
@@ -54,8 +55,23 @@ public final class ClipboardActivity extends Activity {
     }
 
     static JSONObject read(Context ctx, long deadline) throws Exception {
-        if (Build.VERSION.SDK_INT < 29) return readFocused(ctx);
+        return inspect(ctx, deadline, false);
+    }
+
+    // Background services normally cannot inspect the primary clip on Android 10+.
+    // Check it in the same focused activity as a read, without returning its contents.
+    static void checkPaste(Context ctx, long deadline) throws Exception {
+        if (ctx.getSystemService(ClipboardManager.class).getPrimaryClipDescription() != null) {
+            inspectFocused(ctx, true);
+        } else {
+            inspect(ctx, deadline, true);
+        }
+    }
+
+    private static JSONObject inspect(Context ctx, long deadline, boolean paste) throws Exception {
+        if (Build.VERSION.SDK_INT < 29) return inspectFocused(ctx, paste);
         Request r = new Request(Math.min(deadline, SystemClock.uptimeMillis() + MAX_MS));
+        r.paste = paste;
         pending.set(r);
         try {
             ctx.startActivity(new Intent(ctx, ClipboardActivity.class)
@@ -84,22 +100,27 @@ public final class ClipboardActivity extends Activity {
     }
 
     static JSONObject readFocused(Context ctx) throws Exception {
+        return inspectFocused(ctx, false);
+    }
+
+    private static JSONObject inspectFocused(Context ctx, boolean paste) throws Exception {
         ClipData clip = ctx.getSystemService(ClipboardManager.class).getPrimaryClip();
         if (clip == null || clip.getItemCount() == 0) throw unavailable();
         // Never coerce a URI or intent into text or open a content provider.
         CharSequence raw = clip.getItemAt(0).getText();
-        if (raw == null) throw unavailable();
+        if (raw == null || paste && clip.getItemCount() != 1) throw unavailable();
         PersistableBundle extras = clip.getDescription().getExtras();
         String text = raw.toString();
         Prefs.getPairingCode(ctx);
         Prefs.webhookUrl(ctx);
         String authKey = ctx.getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).getString(Prefs.KEY_AUTHKEY, "");
         if (text.contains("tskey-") || (!authKey.isEmpty() && text.contains(authKey))
-                || (extras != null && extras.getBoolean(SENSITIVE))
+                || (extras != null && extras.getBoolean(SENSITIVE) && (!paste || Prefs.sensitiveGuardEnabled(ctx)))
                 || !text.equals(Prefs.redactOwnSecrets(text))
                 || (Prefs.sensitiveGuardEnabled(ctx) && GuardText.matches(text, NotificationBridgeService.protectedTexts()))) {
             throw BridgeException.guarded("clipboard_protected", "Protected clipboard content.");
         }
+        if (paste) return new JSONObject();
         return new JSONObject().put("outcome", "sent").put("action", "read").put("text", text);
     }
 
@@ -126,7 +147,7 @@ public final class ClipboardActivity extends Activity {
             if (ax == null) throw AccessibilityMonitor.disconnected(this);
             ax.guardScreen(false); // This activity itself is now in front.
             ax.guardInput(false);
-            request.result = readFocused(this);
+            request.result = inspectFocused(this, request.paste);
         } catch (BridgeException e) {
             request.error = e;
         } catch (Exception e) {

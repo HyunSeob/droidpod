@@ -30,7 +30,7 @@ var operations = []operation{
 	{"phone", "scroll", "scroll", true, "direction", "(direction?: $['direction'] | $, options?: $): Action & {found?: boolean, match?: PhoneNode}", "Down by default. Use until_text or a coordinate swipe, separately. Catch reached_end to stop scrolling.", `return phone.scroll("down",{until_text:"Network"})`},
 	{"phone", "drag", "drag", true, "", "(options: $): Action", "Supply from/to selectors, node IDs or coordinates. Default hold 500 ms.", `return phone.drag({from:"Item",to:"Folder"})`},
 	{"phone", "pinch", "pinch", true, "scale", "(scale: number | $, options?: Partial<$>): Action", "Scale above one zooms in. Defaults to screen center.", "return phone.pinch(2)"},
-	{"phone", "key", "key", true, "key", "(key: $['key'] | $, options?: Partial<$>): Action", "One key by default. Editor and OS restrictions apply.", `return phone.key("enter")`},
+	{"phone", "key", "key", true, "key", "(key: $['key'] | $, options?: Partial<$>): Action", "One key by default. paste uses Android Paste once in the focused editable field. Clipboard checks may briefly take focus. Sensitive App Guard blocks sensitive clips. Editor and OS restrictions apply.", `return phone.key("enter")`},
 	{"phone", "back", "global_action", true, "", "(): Action", "Go back once, like phone.globalAction(\"back\").", "phone.back()"},
 	{"phone", "globalAction", "global_action", true, "action", "(action: $['action'] | $, options?: Partial<$>): Action", "System action. Wake never enters credentials.", `phone.globalAction("back")`},
 	{"phone", "openApp", "open_app", true, "app", "(app: string | $, options?: Partial<$>): Action & {launched: boolean}", "Name or package. Wait up to 8000 ms for foreground.", `return phone.openApp("Notes")`},

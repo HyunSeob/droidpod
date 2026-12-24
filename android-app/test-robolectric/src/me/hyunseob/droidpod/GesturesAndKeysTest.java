@@ -604,6 +604,33 @@ public class GesturesAndKeysTest {
         return field;
     }
 
+    @Test public void pasteRespectsTheClipFlagAndNeverReturnsClipboardContents() throws Exception {
+        Node field = Node.of(APP, "EditText", 0, 0, 320, 100).edit().focus();
+        List<Integer> calls = new ArrayList<>();
+        shadowOf(field.info).setOnPerformActionListener((action, args) -> calls.add(action));
+        setSealed(field.info, true);
+        a.clear().app("Editor", field);
+        var clipboard = a.service.getSystemService(android.content.ClipboardManager.class);
+        var clip = android.content.ClipData.newPlainText("clip", "private-value");
+        clipboard.setPrimaryClip(clip);
+        JSONObject p = new JSONObject().put("key", "paste").put("return_tree", false);
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        JSONObject ok = rpc.dispatch("key", p, deadline, "test", 0);
+        assertEquals(ok.toString(), "paste", ok.optString("method"));
+        assertFalse(ok.toString().contains("private-value"));
+        var extras = new android.os.PersistableBundle();
+        extras.putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true);
+        clip.getDescription().setExtras(extras);
+        clipboard.setPrimaryClip(clip);
+        assertEquals("clipboard_protected", rpc.dispatch("key", p, deadline, "test", 0).optString("error_code"));
+        assertEquals(List.of(AccessibilityNodeInfo.ACTION_PASTE), calls);
+        Prefs.setSensitiveGuard(a.service, false);
+        assertEquals(1, rpc.dispatch("key", p, deadline, "test", 0).getInt("sent_count"));
+        assertEquals(List.of(AccessibilityNodeInfo.ACTION_PASTE, AccessibilityNodeInfo.ACTION_PASTE), calls);
+        assertEquals("invalid_args", rpc.dispatch("key", p.put("repeat", 2), deadline, "test", 0).optString("error_code"));
+        assertThrows(BridgeException.class, () -> ClipboardActivity.readFocused(a.service));
+    }
+
     private JSONObject backspaceIn(Node field, int repeat) throws Exception {
         a.clear().app("Editor", field);
         return rpc.dispatch("key", new JSONObject()

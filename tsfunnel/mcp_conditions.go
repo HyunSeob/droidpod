@@ -192,6 +192,7 @@ func argumentRules(action string, props map[string]any) []argumentRule {
 		add(when(anyKey("center_x", "center_y", "coord_space", "screenshot_id"), requires("center_x", "center_y")), "Provide center_x and center_y together.")
 		add(when(requires("node_id"), without("center_x", "center_y")), "Do not combine node_id and center coordinates.")
 	case "key":
+		add(when(fieldIs("key", "paste"), ifPresent("repeat", 1)), "paste cannot be repeated.")
 		add(when(fieldIs("key", "select_all"), ifPresent("repeat", 1)), "select_all cannot be repeated.")
 	case "find":
 		add(sel, "Give a selector key, such as text or res_id.")

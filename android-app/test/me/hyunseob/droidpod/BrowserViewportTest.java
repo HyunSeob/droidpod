@@ -28,6 +28,13 @@ final class BrowserViewportTest {
         v.transform(300, 500, -5000, -5000, 1);
         eq(720f, v.right, "pan clamps right");
         eq(1200f, v.bottom, "pan clamps bottom");
+        String search = "https://www.google.com/search?q=";
+        eq(search + "naver", BrowserAddress.normalize("naver"), "single word");
+        eq(search + "seoul+weather", BrowserAddress.normalize("seoul weather"), "query");
+        eq(search + "%EC%84%9C%EC%9A%B8+%EB%82%A0%EC%94%A8", BrowserAddress.normalize("서울 날씨"), "Korean");
+        eq("https://192.168.1.5:8080", BrowserAddress.normalize("192.168.1.5:8080"), "LAN");
+        eq("https://localhost", BrowserAddress.normalize("localhost"), "send local addresses to policy");
+        eq("file:///x", BrowserAddress.normalize("file:///x"), "keep blocked scheme");
         eq("https://example.org", BrowserAddress.normalize(" example.org "), "bare domain");
         eq("https://intranet:8443?q=1", BrowserAddress.normalize("intranet:8443?q=1"), "single-label host");
         eq("https://[2001:db8::1]:443/a", BrowserAddress.normalize("[2001:db8::1]:443/a"), "IPv6");

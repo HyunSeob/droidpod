@@ -53,7 +53,8 @@ page. An input that was sent and interrupted right after has no `task`.
 
 `state` is `idle`, `ready`, `waiting_for_owner`, `owner_active`,
 `owner_disconnected` or `owner_tabs` (the agent released, and tabs of the
-owner's are still open). Unclaimed retained tabs close when the next task starts.
+owner's are still open). Retained tabs stay private. A new browser task gets
+`busy` while these tabs remain open.
 A ready task expires after ten idle minutes. Invitations and owner turns suspend expiry.
 During a run, Go renews the task every three minutes, including while the script
 works on the phone. A continuation renews it at the start as well. Passive
@@ -293,19 +294,29 @@ next attempt to start a task checks the actual state on Android.
 
 ## Local rendering and handoff
 
-The private Android viewer watches off-screen frames without claiming the task.
-The watch canvas supports inspection gestures only. **Take control** starts a
-local owner turn. From idle, only submitting an address or choosing **New tab**
-starts a turn. **End** releases that hold and closes the tabs.
-A remote owner keeps the off-screen browser and the phone viewer stays read-only.
+Opening the private Android viewer from idle is passive. The first URL,
+Google search or **New tab** starts solo browsing. With no agent task there
+is no control pill, persisted takeover or phone block. The foreground browser
+remains `protected_ui`. Closing the last local tab restores idle. A previous
+locked session with no tabs can be ended explicitly from the start screen.
 
-After the hold is persisted, the selected tab opens on a native Android surface.
-Other tabs switch when selected. Native tabs, popups and off-screen tabs share
-one Chromium profile and the same three slots. Each renderer uses the same URL
-and resource checks. A switch flushes cookies and reopens the checked URL.
-Cookies and local storage are shared. Document state such as unsent form text,
-scroll position, POST bodies and navigation history can be lost. No script or
-form input is copied to restore a page.
+The watch canvas supports inspection gestures only. **Take control** on an
+agent task persists the hold before showing a local surface. A remote viewer
+keeps off-screen rendering and the phone viewer stays read-only. All renderers
+share a Chromium profile, three tab slots and URL checks. Only the active,
+unlocked local surface offers page dialogs, file selection, context menus,
+fullscreen or confirmed external app links. A missing app can fall back to
+a checked web URL. Local downloads publish to Android Downloads.
+
+Native navigation returns once dispatched. Off-screen calls still wait for
+navigation. Home, switching apps and root Back leave live renderers intact.
+Back exits transient UI first, then follows history or closes a popup and
+selects its opener. **Close all tabs** requires confirmation. Agent release
+keeps owner-opened tabs and local popups. Process death can lose live tabs.
+
+Changing renderer type flushes cookies and reopens the checked address.
+Cookies and local storage are shared. Unsent form text, scroll position, POST
+bodies and navigation history may be lost during this transfer.
 
 **Return to agent** restores off-screen rendering before unlocking. If a
 renderer closes before its first navigation commits, the next renderer
@@ -319,7 +330,7 @@ on the phone.
 
 ## What always holds
 
-- While the owner has the browser (`owner_active`, `owner_disconnected`),
+- During a browser takeover (`locked`, including disconnects),
   agents are kept out of the phone as well: the phone tools answer
   `owner_control`, as during a Take Control of the phone. The two handoffs begin
   and end separately. `take_end` without a `session`, the way out on the phone,
@@ -335,7 +346,7 @@ on the phone.
   sealed `POST /control/browser-ended`. Go checks for an idle browser with no
   owner hold before discarding its cached task and browser invitations.
 - A pause refuses every agent action and `browser_owner_begin`, and
-  disconnects the owner. Page loads and pressed buttons are cancelled in the
+  disconnects a takeover viewer. Page loads and pressed buttons are cancelled in the
   engine. A stopped agent run cannot resume. JavaScript already sent to
   Chromium may finish even after its caller has been interrupted.
 - The engine never acquires a screen lease or input lock. Neither the engine
@@ -397,7 +408,7 @@ stored, and only **Clear** on the phone removes that.
   each count as a code, for example, so a word puzzle has no screenshot.
 - Upstream Cefrium 0.23.0 logs `CanDownload: <url>` and `Download: <url> -> <path>`
   at INFO in native code (`libcef.so`) before invoking the Java download callback
-  that cancels downloads. Those lines stay in local device logcat only and never
+  that accepts or cancels them. Those lines stay in local device logcat only and never
   reach MCP clients.
 
 ## Error codes

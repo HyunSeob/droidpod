@@ -563,25 +563,47 @@ public class BrowserActivityTest {
         assertFalse(rpc.localOwner());
     }
 
-    @Test public void submittingAnAddressClaimsUntilExplicitEnd() throws Exception {
+    @Test public void soloBrowsingLeavesThePhoneAvailableAndCloseAllRequiresConsent() throws Exception {
         BrowserActivity viewer = show(false);
         settle();
-        assertFalse(rpc.localOwner());
+        assertTrue(ReflectionHelpers.<EditText>getField(viewer, "address").isFocused());
         submit(viewer, "example.org");
-        assertEquals("https://example.org", rpc.localView().url());
         assertTrue(rpc.localOwner());
-        assertTrue(TakeControl.blocked(ctx));
-        assertEquals(View.VISIBLE, ReflectionHelpers.<View>getField(viewer, "pill").getVisibility());
-        assertEquals(viewer.getString(R.string.browser_agents_held),
-                ReflectionHelpers.<TextView>getField(viewer, "agent").getText());
-        assertEquals(View.GONE, ReflectionHelpers.<View>getField(viewer, "primary").getVisibility());
-        View end = ReflectionHelpers.getField(viewer, "end");
-        assertEquals(View.VISIBLE, end.getVisibility());
-        end.performClick();
-        settle();
-        assertTrue(viewer.isFinishing());
+        assertFalse(Prefs.browser(ctx).locked());
         assertFalse(TakeControl.blocked(ctx));
+        PhoneAccessibilityService.instance = Robolectric.buildService(CountingService.class).create().get();
+        try {
+            assertEquals("protected_ui", new RpcDispatcher(TestApp.service())
+                    .dispatch("get_tree", new JSONObject(), until(), "", 0).getString("error_code"));
+        } finally {
+            PhoneAccessibilityService.instance = null;
+        }
+        activity.pause().stop();
+        assertFalse(BrowserDisplay.privateScreen());
+        activity.restart().start().resume();
+        assertTrue(TakeControl.enterAgent(ctx));
+        TakeControl.exitAgent();
+        assertFalse(server.takeRequests().contains("/control/browser-local"));
+        assertEquals(View.GONE, ReflectionHelpers.<View>getField(viewer, "pill").getVisibility());
+        assertEquals(View.GONE, ReflectionHelpers.<View>getField(viewer, "end").getVisibility());
+        for (int answer : new int[] { -2, -1 }) {
+            ReflectionHelpers.<ViewGroup>getField(viewer, "toolbar").getChildAt(2).performClick();
+            ViewGroup sheet = ReflectionHelpers.getField(viewer, "sheet");
+            ViewGroup panel = (ViewGroup) ((ViewGroup) sheet.getChildAt(0)).getChildAt(0);
+            TextView close = (TextView) panel.getChildAt(5);
+            assertEquals(viewer.getString(R.string.browser_close_all), close.getText());
+            close.performClick();
+            assertFalse(engine.last().closed);
+            latest().getButton(answer).performClick();
+            settle();
+        }
+        assertFalse(viewer.isFinishing());
+        assertTrue(engine.last().closed);
         assertEquals(State.IDLE, rpc.localView().status().state());
+    }
+
+    private android.app.AlertDialog latest() {
+        return org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
     }
 
     @Test public void manualBrowsingFromIdleAndPause() throws Exception {
@@ -590,7 +612,7 @@ public class BrowserActivityTest {
         assertFalse(manual.isFinishing());
         submit(manual, "example.org");
         assertTrue(engine.last().surface());
-        assertEquals(View.VISIBLE, ReflectionHelpers.<View>getField(manual, "pill").getVisibility());
+        assertEquals(View.GONE, ReflectionHelpers.<View>getField(manual, "pill").getVisibility());
         assertEquals(View.GONE, ReflectionHelpers.<View>getField(manual, "tip").getVisibility());
         assertEquals("", rpc.localView().status().task());
         assertEquals("p1", rpc.localView().page());
@@ -615,8 +637,8 @@ public class BrowserActivityTest {
         TakeControl.freeze();
         shadowOf(Looper.getMainLooper()).idle();
         assertTrue(manual.isFinishing());
-        assertEquals(State.DISCONNECTED, rpc.localView().status().state());
-        assertTrue(TakeControl.blocked(ctx));
+        assertEquals(State.OWNER, rpc.localView().status().state());
+        assertFalse(TakeControl.blocked(ctx));
     }
 
     @Test public void pushStatePreservesPixelsAndZoomButLoadClearsThem() throws Exception {
@@ -841,7 +863,7 @@ public class BrowserActivityTest {
         assertEquals(Math.round(52 * density), toolbar.getLayoutParams().height);
         assertEquals(Math.round(48 * density), toolbar.getChildAt(1).getLayoutParams().width);
         EditText address = ReflectionHelpers.getField(watch, "address");
-        assertEquals(1, ((ViewGroup) address.getParent()).getChildCount());
+        assertEquals(2, ((ViewGroup) address.getParent()).getChildCount());
         assertEquals("example.org", address.getText().toString());
         TextView agent = ReflectionHelpers.getField(watch, "agent");
         assertEquals(watch.getString(R.string.overlay_controlling, "Test Agent"), agent.getText());
@@ -891,20 +913,23 @@ public class BrowserActivityTest {
         TextView count = ReflectionHelpers.getField(manual, "count");
         for (int n = 0; n <= 3; n++) {
             assertEquals(n > 0, rpc.localOwner());
-            assertEquals(n > 0, TakeControl.blocked(ctx));
+            assertFalse(TakeControl.blocked(ctx));
             assertEquals(Integer.toString(n), count.getText().toString());
             ((View) count.getParent()).performClick();
             ViewGroup sheet = ReflectionHelpers.getField(manual, "sheet");
             ViewGroup panel = (ViewGroup) ((ViewGroup) sheet.getChildAt(0)).getChildAt(0);
             View add = ((ViewGroup) panel.getChildAt(1)).getChildAt(1);
-            assertEquals(n < 3, add.isEnabled());
+            assertTrue(add.isEnabled());
             if (n < 3) {
                 add.performClick();
                 settle();
                 assertFalse(rpc.localView().status().tabs().get(n).agentUsed());
             } else {
                 assertEquals(manual.getString(R.string.browser_limit), ((TextView) panel.getChildAt(2)).getText());
-                manual.onBackPressed();
+                add.performClick();
+                assertEquals(manual.getString(R.string.browser_limit), org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+                assertNull(engine.last().popup("https://example.net/"));
+                assertEquals(1, engine.last().tabLimits);
             }
             assertNull(ReflectionHelpers.getField(manual, "sheet"));
         }
@@ -917,7 +942,7 @@ public class BrowserActivityTest {
         engine.last().back = false;
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
         manual.onBackPressed();
-        assertTrue(manual.isFinishing());
+        assertFalse(manual.isFinishing());
         assertTrue(rpc.localOwner());
     }
 
@@ -973,6 +998,205 @@ public class BrowserActivityTest {
         assertEquals(View.GONE, retry.getVisibility());
     }
 
+    @Test public void slowPageDoesNotOwnTheCommandQueue() throws Exception {
+        BrowserActivity viewer = show(false);
+        submit(viewer, "example.org");
+        var tab = engine.last();
+        tab.progress = 38;
+        tab.back = true;
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160));
+        assertFalse(ReflectionHelpers.getField(viewer, "busy"));
+        var bar = ReflectionHelpers.<android.widget.ProgressBar>getField(viewer, "loading");
+        assertEquals(View.VISIBLE, bar.getVisibility());
+        assertEquals(38, bar.getProgress());
+        View count = ReflectionHelpers.getField(viewer, "count");
+        ((View) count.getParent()).performClick();
+        assertNotNull(ReflectionHelpers.getField(viewer, "sheet"));
+        viewer.onBackPressed();
+        assertNull(ReflectionHelpers.getField(viewer, "sheet"));
+        assertFalse(tab.done.contains("back"));
+        viewer.onBackPressed();
+        settle();
+        assertTrue(tab.done.contains("back"));
+        submit(viewer, "other.example");
+        assertEquals("https://other.example", tab.url);
+        ReflectionHelpers.<View>getField(viewer, "stop").performClick();
+        assertTrue(tab.stops > 0);
+        tab.progress = 100;
+        tab.url += "/spa?q=weather";
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160));
+        assertEquals(View.GONE, bar.getVisibility());
+        assertEquals(tab.url, ReflectionHelpers.<EditText>getField(viewer, "address").getText().toString());
+    }
+
+    @Test public void timeoutNeedsManualRetryAndKeepsTheOwnerActions() throws Exception {
+        open();
+        rpc.localTake(rpc.localView(), until());
+        engine.failLoad = BrowserException.failed("navigation_timeout", "timeout");
+        BrowserActivity viewer = show(false);
+        settle();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        assertEquals(2, engine.tabs.size());
+        View retry = ReflectionHelpers.getField(viewer, "retry");
+        assertEquals(View.VISIBLE, retry.getVisibility());
+        assertTrue(ReflectionHelpers.<View>getField(viewer, "primary").isEnabled());
+        assertTrue(ReflectionHelpers.<View>getField(viewer, "end").isEnabled());
+        retry.performClick();
+        settle();
+        assertTrue(engine.last().visible);
+    }
+
+    @Test public void expiredAutoTicketStillYieldsAfterScreenOff() throws Exception {
+        open();
+        BrowserActivity viewer = show(true);
+        activity.pause().stop();
+        shadowOf(ctx.getSystemService(PowerManager.class)).turnScreenOn(false);
+        shadowOf(ctx.getSystemService(PowerManager.class)).turnScreenOn(true);
+        activity.restart().start().resume();
+        assertFalse(viewer.isFinishing());
+        BrowserDisplay.phoneStarted();
+        BrowserDisplay.phoneFinished();
+        assertTrue(viewer.isFinishing());
+    }
+
+    @Test public void recoveryReopensAddressEvenIfOnlyThePhoneBlockSurvived() throws Exception {
+        Prefs.saveBrowser(ctx, new me.hyunseob.droidpod.browser.BrowserSessionManager.Saved(1, true, false));
+        TakeControl.holdForBrowser(ctx, until());
+        BrowserRpc.replace(rpc = new BrowserRpc(ctx, engine));
+        assertFalse(rpc.localView().status().locked());
+        BrowserActivity viewer = show(false);
+        View recover = ReflectionHelpers.getField(viewer, "recover");
+        EditText field = ReflectionHelpers.getField(viewer, "address");
+        assertFalse(field.isEnabled());
+        assertEquals(View.VISIBLE, recover.getVisibility());
+        recover.performClick();
+        settle();
+        assertFalse(TakeControl.browserHeld(ctx));
+        assertEquals(View.GONE, recover.getVisibility());
+        assertTrue(field.isEnabled());
+    }
+
+    @Test public void releaseWithAnOwnerTabKeepsViewerOpenWithoutHoldingPhone() throws Exception {
+        open();
+        BrowserActivity viewer = show(true);
+        rpc.localTake(rpc.localView(), until());
+        rpc.newTab(rpc.localView(), viewer, until());
+        rpc.localNavigate(rpc.localView(), BrowserRpc.Navigation.GO, "https://keep.example", until());
+        rpc.localFinish(rpc.localView(), true, until());
+        assertTrue(call("browser_release", "{}").getBoolean("ok"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        settle();
+        assertFalse(viewer.isFinishing());
+        assertTrue(rpc.localOwner());
+        assertEquals("https://keep.example", rpc.localView().url());
+        assertEquals(1, rpc.localView().status().tabs().size());
+        assertFalse(TakeControl.blocked(ctx));
+        assertEquals(View.GONE, ReflectionHelpers.<View>getField(viewer, "pill").getVisibility());
+    }
+
+    @Test public void invalidAddressStaysEditableAndRestartHoldCanBeEnded() throws Exception {
+        Prefs.saveBrowser(ctx, new me.hyunseob.droidpod.browser.BrowserSessionManager.Saved(1, true, true));
+        BrowserRpc.replace(rpc = new BrowserRpc(ctx, engine));
+        BrowserActivity viewer = show(false);
+        View recovery = ReflectionHelpers.getField(viewer, "recover");
+        assertEquals(View.VISIBLE, recovery.getVisibility());
+        recovery.performClick();
+        settle();
+        assertFalse(Prefs.browser(ctx).locked());
+        EditText field = ReflectionHelpers.getField(viewer, "address");
+        for (String text : List.of("file:///private", "localhost:3333", "javascript:1", "https://example.org:99999")) {
+            submit(viewer, text);
+            assertEquals(text, field.getText().toString());
+            assertTrue(field.isFocused());
+            assertTrue(engine.tabs.isEmpty());
+        }
+        submit(viewer, "서울 날씨");
+        assertTrue(engine.last().url.startsWith("https://www.google.com/search?q="));
+    }
+
+    @Test public void popupBackFollowsOpenerAndRootKeepsRendererThroughRecreation() throws Exception {
+        BrowserActivity viewer = show(false);
+        submit(viewer, "example.org");
+        viewer.openTab("https://second.example");
+        settle();
+        var opener = engine.last();
+        var child = opener.popup("https://popup.example");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160));
+        assertEquals("p3", rpc.localView().page());
+        viewer.fullscreen(true);
+        assertEquals(View.GONE, ReflectionHelpers.<View>getField(viewer, "toolbar").getVisibility());
+        viewer.onBackPressed();
+        assertEquals(1, child.fullscreenExits);
+        assertFalse(child.closed);
+        assertEquals(View.VISIBLE, ReflectionHelpers.<View>getField(viewer, "toolbar").getVisibility());
+        viewer.onBackPressed();
+        settle();
+        assertTrue(child.closed);
+        assertEquals("p2", rpc.localView().page());
+        viewer.onBackPressed();
+        assertFalse(viewer.isFinishing());
+        activity.pause().stop().restart().start().resume();
+        assertTrue(opener.visible);
+        activity.recreate();
+        settle();
+        assertFalse(opener.closed);
+        assertSame(activity.get(), opener.host);
+    }
+
+    @Test public void foregroundDialogsAnswerOnceAndPickerReturnsOnlySelectedContent() throws Exception {
+        BrowserActivity viewer = show(false);
+        submit(viewer, "example.org");
+        View source = ReflectionHelpers.getField(viewer, "surface");
+        BrowserPrompts ui = viewer.prompts(source);
+        assertNotNull(ui);
+        List<String> answers = new java.util.ArrayList<>();
+        ui.script("https://example.org", "Question", false, "value", (ok, result) -> answers.add(ok + result));
+        assertEquals("https://example.org", shadowOf(latest()).getTitle());
+        latest().getButton(-1).performClick();
+        settle();
+        assertEquals(List.of("truevalue"), answers);
+        ui.script("https://example.org", "Confirm", false, null, (ok, result) -> answers.add(ok + result));
+        latest().cancel();
+        settle();
+        ui.script("https://example.org", "Alert", true, null, (ok, result) -> answers.add(ok + result));
+        activity.pause().stop();
+        assertEquals(List.of("truevalue", "false", "false"), answers);
+        assertNull(viewer.prompts(source));
+        activity.restart().start().resume();
+        List<String[]> files = new java.util.ArrayList<>();
+        ui.choose(List.of("image/png", "image/jpeg"), true, files::add);
+        var request = shadowOf(viewer).getNextStartedActivityForResult();
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, request.intent.getAction());
+        assertTrue(request.intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false));
+        assertArrayEquals(new String[] {"image/png", "image/jpeg"}, request.intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES));
+        var data = android.content.ClipData.newRawUri("", Uri.parse("content://picker/1"));
+        data.addItem(new android.content.ClipData.Item(Uri.parse("file:///private")));
+        data.addItem(new android.content.ClipData.Item(Uri.parse("content://picker/2")));
+        var picked = new Intent();
+        picked.setClipData(data);
+        viewer.onActivityResult(request.requestCode, -1, picked);
+        assertArrayEquals(new String[] {"content://picker/1", "content://picker/2"}, files.get(0));
+    }
+
+    @Test public void intentFallbackNeverOpensLocalLinksAndContextMenuCanOpenATab() throws Exception {
+        BrowserActivity viewer = show(false);
+        submit(viewer, "example.org");
+        BrowserPrompts ui = viewer.prompts(ReflectionHelpers.getField(viewer, "surface"));
+        String prefix = "intent://x/#Intent;scheme=example;package=invalid.example.app;S.browser_fallback_url=";
+        ui.external(prefix + Uri.encode("http://127.0.0.1:18787") + ";end");
+        settle();
+        assertEquals("https://example.org", engine.last().url);
+        ui.external(prefix + Uri.encode("https://fallback.example/page") + ";end");
+        settle();
+        assertEquals("https://fallback.example/page", engine.last().url);
+        ui.context("https://next.example", "https://example.org/image", url -> fail());
+        assertEquals(4, shadowOf(latest()).getItems().length);
+        shadowOf(latest()).clickOnItem(0);
+        settle();
+        assertEquals(2, rpc.localView().status().tabs().size());
+        assertEquals("https://next.example", engine.last().url);
+    }
+
     @Test public void tabTitleRefreshKeepsTheOpenSheet() throws Exception {
         open();
         BrowserActivity viewer = show(true);
@@ -982,10 +1206,13 @@ public class BrowserActivityTest {
         assertNotNull(sheet);
         List<TextView> titles = ReflectionHelpers.getField(viewer, "tabTitles");
         TextView title = titles.get(0);
+        engine.last().url = "https://other.example.org/changed";
         engine.last().title = "New title";
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
         assertSame(sheet, ReflectionHelpers.getField(viewer, "sheet"));
         assertEquals("New title", title.getText().toString());
+        List<TextView> details = ReflectionHelpers.getField(viewer, "tabDetails");
+        assertTrue(details.get(0).getText().toString().contains("other.example.org"));
         engine.last().popup("https://example.org/second");
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
         assertNull(ReflectionHelpers.getField(viewer, "sheet"));

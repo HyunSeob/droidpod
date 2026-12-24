@@ -152,6 +152,7 @@ func TestOtherToolsRejectUnknownArgs(t *testing.T) {
 		{"drag", map[string]any{"from_node_id": 1, "x1": 10, "y1": 20, "to_node_id": 2}},
 		{"pinch", map[string]any{"scale": 1.0}},
 		{"pinch", map[string]any{"scale": 2.0, "node_id": 1, "center_x": 10, "center_y": 20}},
+		{"key", map[string]any{"key": "paste", "repeat": 2}},
 		{"key", map[string]any{"key": "select_all", "repeat": 2}},
 		{"key", map[string]any{"key": "enter", "extra": 1}},
 		{"clipboard", map[string]any{"action": "read", "text": "no"}},

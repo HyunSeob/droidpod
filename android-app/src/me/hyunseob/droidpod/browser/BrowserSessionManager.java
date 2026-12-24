@@ -202,12 +202,14 @@ public final class BrowserSessionManager {
         boolean unseen;
         /** Stays with the tab across owner turns and release, regardless of who opened it. */
         boolean agentUsed;
+        boolean ownerTab;
         boolean crashed;
 
         Page(String label, OpenedBy openedBy, String opener, Tab tab, long document) {
             this.label = label;
             this.openedBy = openedBy;
             agentUsed = openedBy == OpenedBy.AGENT;
+            ownerTab = openedBy == OpenedBy.OWNER;
             this.opener = opener;
             this.tab = tab;
             this.document = document;
@@ -477,7 +479,7 @@ public final class BrowserSessionManager {
             boolean mine = !client.isEmpty() && client.equals(taskClient);
             // While the owner has control, or is about to, a client learns only that.
             Summary summary = mine && state == State.READY ? takeSummary() : null;
-            return new Status(a.available(), a.reason(), !mine && state != State.IDLE && state != State.OWNER_TABS, state, summary);
+            return new Status(a.available(), a.reason(), !mine && state != State.IDLE, state, summary);
         }
     }
 
@@ -517,7 +519,6 @@ public final class BrowserSessionManager {
             String profile;
             String id;
             boolean starts = call.task().isEmpty();
-            List<Page> retained = Collections.emptyList();
             synchronized (this) {
                 // Again, now that nothing else can start: it may have been switched off while waiting.
                 if (host.disabled()) throw unavailable(DISABLED);
@@ -525,11 +526,7 @@ public final class BrowserSessionManager {
                 if (saved.locked()) throw locked();
                 if (starts) {
                     if (call.authGen() != authGen || revokedClients.contains(call.client())) throw noTask();
-                    // Only unclaimed tabs left after an explicit Return may yield.
-                    if (state == State.OWNER_TABS) {
-                        retained = new ArrayList<>(pages.values());
-                        finish();
-                    }
+                    // Never hand a retained page to another client or close it on their behalf.
                     if (state != State.IDLE) throw busy("Another browser task is still open.");
                     if (!saved.used()) {
                         store(new Saved(saved.generation(), true, false));
@@ -554,7 +551,6 @@ public final class BrowserSessionManager {
             Tab tab = null;
             Page page = null;
             try {
-                close(retained);
                 engine.start(profile, this::refusal, ticket);
                 ticket.check();
                 tab = engine.openTab(profile, mode, tabListener, ticket);
@@ -633,7 +629,7 @@ public final class BrowserSessionManager {
     /** Closes a tab of the agent's or the site's. A tab the owner opened is the owner's to close. */
     public void close(Call call, String label) throws BrowserException {
         act(call, label, (page, ticket) -> {
-            if (page.openedBy == OpenedBy.OWNER) {
+            if (page.ownerTab) {
                 throw BrowserException.notSent("owner_tab", "The owner opened this tab; only the owner closes it.");
             }
             synchronized (this) {
@@ -864,7 +860,7 @@ public final class BrowserSessionManager {
 
     /** Phone-only metadata. Unlike an agent observation, this consumes nothing and renews no lease. */
     public record LocalView(OwnerStatus status, boolean controlling, String page, long document,
-                            long loaded, String url, Mode mode, boolean surface, boolean back, boolean forward) {
+                            long loaded, String url, Mode mode, boolean surface, boolean back, boolean forward, int progress) {
         @Override public String toString() { return "LocalView[" + status.state() + "]"; }
     }
 
@@ -887,7 +883,18 @@ public final class BrowserSessionManager {
         return new LocalView(ownerStatus(), localOwner(), p == null ? "" : p.label,
                 p == null ? 0 : p.document, p == null ? 0 : p.loaded, p == null ? "" : p.restoreUrl(),
                 p == null ? Mode.MOBILE : p.tab.mode(), p != null && p.tab.surface() && !p.tab.parked(),
-                p != null && p.tab.canGoBack(), p != null && p.tab.canGoForward());
+                p != null && p.tab.canGoBack(), p != null && p.tab.canGoForward(), p == null ? 100 : p.tab.progress());
+    }
+
+    public synchronized void configureSurfaces() {
+        for (Page page : pages.values()) if (page.tab.surface() && !page.tab.parked()) page.tab.configurationChanged();
+    }
+
+    public synchronized void surfaceAction(LocalView seen, boolean fullscreen) {
+        if (!localOwner() || host.paused() || host.disabled() || takeover != seen.status().takeover()
+                || viewed == null || !viewed.label.equals(seen.page()) || !viewed.tab.surface() || viewed.tab.parked()) return;
+        if (fullscreen) viewed.tab.exitFullscreen();
+        else viewed.tab.stop();
     }
 
     /** Titles and origins in this list are only for the phone's private sheet. */
@@ -1176,7 +1183,8 @@ public final class BrowserSessionManager {
                 if (label.isEmpty()) next = viewed != null ? viewed : firstPage();
                 else next = page(label);
                 if (!saved.locked()) {
-                    store(new Saved(saved.generation(), true, true));
+                    // Solo browsing has no agent to interrupt or resume after a restart.
+                    store(new Saved(saved.generation(), true, !(LOCAL.equals(session) && task == null)));
                 }
                 before = viewed;
                 epoch++;
@@ -1380,7 +1388,8 @@ public final class BrowserSessionManager {
                 boolean shown = page == viewed;
                 forget(page);
                 if (shown && !pages.isEmpty()) {
-                    next = firstPage();
+                    next = page.opener == null ? null : pages.get(page.opener);
+                    if (next == null) next = firstPage();
                     viewed = next;
                 }
             }
@@ -1745,6 +1754,7 @@ public final class BrowserSessionManager {
         Page from = pageOf(opener);
         if (from == null || popup.surface() && (!localOwner() || opener.parked() || host.paused() || host.disabled())) return false;
         if (pages.size() + opening >= MAX_TABS) {
+            if (opener.surface()) opener.tabLimit();
             blockedPopups++;
             totalBlockedPopups++;
             notifyAll();
@@ -1752,6 +1762,7 @@ public final class BrowserSessionManager {
         }
         Page child = add(popup, OpenedBy.SITE, from.label);
         child.agentUsed = from.agentUsed;
+        child.ownerTab = localOwner() && popup.surface();
         if (popup.surface() && viewed == from) viewed = child;
         newPages.add(child.label);
         notifyAll();
@@ -1819,7 +1830,7 @@ public final class BrowserSessionManager {
             frame = null;
         }
         if (page.label.equals(returnedPage)) returnedPage = null;
-        if (state == State.OWNER_TABS && pages.isEmpty()) finish();
+        if (pages.isEmpty() && (state == State.OWNER_TABS || solo())) finish();
         notifyAll();
     }
 
@@ -1837,7 +1848,7 @@ public final class BrowserSessionManager {
         epoch++;
         List<Page> closed = new ArrayList<>();
         for (Page page : pages.values()) {
-            if (page.openedBy != OpenedBy.OWNER) closed.add(page);
+            if (!page.ownerTab) closed.add(page);
         }
         for (Page page : closed) forget(page);
         if (pages.isEmpty()) {
@@ -1869,7 +1880,12 @@ public final class BrowserSessionManager {
         notifyAll();
     }
 
+    private boolean solo() {
+        return localOwner() && task == null && !saved.locked();
+    }
+
     private void freezeOwner() {
+        if (solo()) return;
         epoch++;
         state = State.DISCONNECTED;
         for (Page page : pages.values()) if (page.tab.surface()) page.tab.close();

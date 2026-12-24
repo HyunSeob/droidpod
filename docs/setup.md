@@ -140,10 +140,16 @@ unlocked and free of phone control. Android may decline to open the viewer.
 Launch **DroidPod Browser** from the app drawer or tap **Open browser** on
 the Home tab, in the ongoing notification or under **Settings → Managed Browser**.
 Use the browser’s own entry in Recents to get back to it. Opening an idle
-browser leaves agents free to work. Submitting an address or choosing
-**New tab** starts your turn and blocks agent access to the browser and
-the phone. Tap **End** beside **Agents on hold** to close the tabs and
-let agents work again.
+browser leaves agents free to work. Type a web address or enter a Google
+search. When you browse on your own, the browser stays private and agents
+can still use other phone apps after you switch away. Close individual tabs
+with **×**, or choose **⋮ → Close all tabs** and confirm. A new browser
+task waits for your tabs to close. If a previous takeover is still on hold
+after a restart, tap **End previous session** on the start screen.
+
+On the phone you can choose files, download to Downloads, respond to site
+dialogs and use fullscreen video. Long-press links or images for more actions.
+DroidPod asks before opening an external app.
 
 While watching, pinch and pan to inspect the page. Choose **⋮ → Reset zoom**
 to restore the original fit. Tapping the picture never takes control.
@@ -157,8 +163,10 @@ in page fields. Use the tab count to switch or close tabs and
 site or left scripts running. Use **New tab** and open the site yourself for
 passwords or codes. All tabs share signed-in sites.
 
-Back navigates the current page before closing the viewer. Closing the viewer,
-pressing Home or locking the phone keeps your turn. Only **Return to agent**
+Back dismisses open controls, leaves fullscreen, follows page history and
+returns from popups. At the root it backgrounds the browser. Home and app
+switching preserve live pages while the process runs. Leaving the viewer
+or locking the phone during a takeover keeps your turn. Only **Return to agent**
 gives the agent its task back. Switching between agent and local control
 reloads the page and can lose unsent text. **End task** closes all tabs and
 keeps saved sign-ins.

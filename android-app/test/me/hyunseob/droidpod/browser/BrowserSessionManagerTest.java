@@ -159,7 +159,7 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().targets();
         new BrowserSessionManagerTest().ownerTabs();
         new BrowserSessionManagerTest().agentUseFollowsTabs();
-        new BrowserSessionManagerTest().retainedTabsYield();
+        new BrowserSessionManagerTest().retainedTabsStayPrivate();
         new BrowserSessionManagerTest().lateOpen();
         new BrowserSessionManagerTest().expiry();
         new BrowserSessionManagerTest().takeover();
@@ -583,16 +583,18 @@ public final class BrowserSessionManagerTest {
         refused("invalid_args", () -> m.type(call(), "p1", BUY, "x".repeat(10_001)), "too much text");
     }
 
-    private void retainedTabsYield() throws Exception {
+    private void retainedTabsStayPrivate() throws Exception {
         open();
         begin("viewer", "");
         m.ownerOpen("viewer", "https://shop.example/", Mode.MOBILE, soon());
         FakeTab retained = engine.last();
         m.ownerReturn("viewer", "p2", 0, soon());
         m.release(call());
-        that(!m.status("next").busy(), "a returned tab cannot monopolize the browser");
+        that(m.status("next").busy(), "only the owner may close a retained page");
+        refused("busy", () -> m.open(call("next", ""), URL, Mode.DESKTOP), "new client cannot replace a live page");
+        that(!retained.closed, "private tab remains alive");
+        m.ownerEnd("", 0);
         m.open(call("next", ""), URL, Mode.DESKTOP);
-        that(retained.closed, "the next client never inherits a live page");
     }
 
     private void lateOpen() throws Exception {

@@ -5833,19 +5833,21 @@ public class PhoneAccessibilityService extends AccessibilityService {
         validateOptions(p, KEY_KEYS, true, "phone.key", null);
         parseSettle(p, true);
         String key = p.optString("key", "");
+        boolean paste = "paste".equals(key);
         boolean selectAll = "select_all".equals(key);
         int keyCode = editorKeyCode(key);
         int dpadAction = globalDpadAction(key);
         boolean isDpad = "dpad_up".equals(key) || "dpad_down".equals(key)
                 || "dpad_left".equals(key) || "dpad_right".equals(key) || "dpad_center".equals(key);
-        if (!selectAll && keyCode == 0 && !isDpad) {
+        if (!paste && !selectAll && keyCode == 0 && !isDpad) {
             throw BridgeException.notSent("invalid_args", "Unsupported key: " + key);
         }
         int repeat = boundedInt(p, "repeat", 1, 1, 20, true);
-        if (selectAll && repeat != 1) {
-            throw BridgeException.notSent("invalid_args", "select_all cannot be repeated.");
+        if ((paste || selectAll) && repeat != 1) {
+            throw BridgeException.notSent("invalid_args", key + " cannot be repeated.");
         }
         guardInput(false);
+        if (paste) return pressKeyInField(p, key, repeat, deadline);
         if (Build.VERSION.SDK_INT < 33) {
             // Android 13 is the first version with an IME connection to send keys through.
             // Below it, the field and the keyboard carry what they can: enter through the
@@ -5980,10 +5982,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throws Exception {
         boolean enter = "enter".equals(key);
         boolean backspace = "backspace".equals(key);
-        if (!enter && !backspace) {
+        boolean paste = "paste".equals(key);
+        if (!enter && !backspace && !paste) {
             throw BridgeException.notSent("unsupported",
                     "phone.key " + key + " requires Android 13+ (API 33).")
-                    .put("hint", "On Android 9–12, phone.key sends enter and backspace only.");
+                    .put("hint", "On Android 9–12, phone.key sends enter, backspace and paste only.");
         }
         AccessibilityNodeInfo field = focusedInput();
         if (field == null) {
@@ -6033,7 +6036,20 @@ public class PhoneAccessibilityService extends AccessibilityService {
         JSONObject out = new JSONObject();
         long at = now();
         String method;
-        if (backspace) {
+        if (paste) {
+            ClipboardActivity.checkPaste(this, deadline);
+            revalidateKeyField(field, deadline);
+            InputPauseGuard.beforeInput(this);
+            at = now();
+            if (!field.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
+                if (now() - at > SLOW_ACTION_MS) {
+                    throw BridgeException.unknown("action_timeout", "Paste may have run. Check the field before retrying.");
+                }
+                throw BridgeException.notSent("ime_action_failed", "The field refused paste.").withScreen();
+            }
+            method = "paste";
+            out.put("sent_count", 1);
+        } else if (backspace) {
             revalidateKeyField(field, deadline);
             if (!textBefore.equals(realText(field))
                     || selectionStartBefore != field.getTextSelectionStart()

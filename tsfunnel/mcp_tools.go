@@ -235,8 +235,8 @@ var phoneSchemas = map[string]map[string]any{
 		"settle":            settleProp,
 	}),
 	"key": schema([]string{"key"}, map[string]any{
-		"key":         enumProp("", "enter", "backspace", "delete", "tab", "escape", "move_home", "move_end", "page_up", "page_down", "select_all", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "dpad_center"),
-		"repeat":      bounded(1, 20, 1, "select_all cannot repeat."),
+		"key":         enumProp("", "enter", "backspace", "delete", "tab", "escape", "move_home", "move_end", "page_up", "page_down", "select_all", "paste", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "dpad_center"),
+		"repeat":      bounded(1, 20, 1, "select_all and paste cannot repeat."),
 		"return_tree": returnTreeProp,
 		"settle":      settleProp,
 	}),

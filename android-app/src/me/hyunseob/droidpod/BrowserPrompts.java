@@ -1,0 +1,233 @@
+package me.hyunseob.droidpod;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.net.Uri;
+import android.view.WindowManager;
+import android.webkit.MimeTypeMap;
+import android.widget.EditText;
+import java.net.URISyntaxException;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+
+/** One foreground window owns the answers. No page input goes to an implicit intent unchecked. */
+public final class BrowserPrompts {
+    private final BrowserActivity activity;
+    private AlertDialog dialog;
+    private Runnable cancel;
+    private Consumer<String[]> picker;
+    private int request = 3200;
+    private boolean multiple;
+
+    BrowserPrompts(BrowserActivity activity) { this.activity = activity; }
+
+    void dismiss() {
+        if (dialog == null) return;
+        AlertDialog old = dialog;
+        Runnable pending = cancel;
+        dialog = null;
+        cancel = null;
+        old.dismiss();
+        if (pending != null) pending.run();
+    }
+
+    void destroy() {
+        dismiss();
+        complete(null);
+    }
+
+    void show(AlertDialog.Builder builder) {
+        dismiss();
+        AlertDialog next = builder.create();
+        next.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        next.getWindow().getDecorView().setId(R.id.browser_private);
+        next.setOnDismissListener(d -> {
+            if (dialog == next) dismiss();
+        });
+        dialog = next;
+        try {
+            next.show();
+        } catch (WindowManager.BadTokenException gone) {
+            dismiss();
+        }
+    }
+
+    public void script(String origin, String message, boolean alert, String initial, BiConsumer<Boolean, String> answer) {
+        if (dialog != null || origin.isEmpty()) {
+            answer.accept(false, "");
+            return;
+        }
+        EditText input = initial == null ? null : new EditText(activity);
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle(origin).setMessage(message);
+        if (input != null) {
+            input.setSaveEnabled(false);
+            input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+            input.setText(initial);
+            input.selectAll();
+            builder.setView(input);
+        }
+        if (!alert) builder.setNegativeButton(android.R.string.cancel, null);
+        show(builder.setPositiveButton(android.R.string.ok, (d, which) -> {
+            if (dialog != d || cancel == null) return;
+            cancel = null;
+            answer.accept(true, input == null ? "" : input.getText().toString());
+        }));
+        if (dialog == null) answer.accept(false, "");
+        else cancel = () -> answer.accept(false, "");
+    }
+
+    public void choose(List<String> accepted, boolean many, Consumer<String[]> answer) {
+        if (picker != null) {
+            answer.accept(null);
+            return;
+        }
+        Set<String> types = new LinkedHashSet<>();
+        for (String value : accepted) {
+            String type = value.trim().toLowerCase(Locale.ROOT);
+            if (type.startsWith(".")) type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(type.substring(1));
+            if (type != null && type.contains("/")) types.add(type);
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(types.size() == 1 ? types.iterator().next() : "*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
+        if (types.size() > 1) intent.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
+        multiple = many;
+        picker = answer;
+        try {
+            activity.startActivityForResult(intent, ++request);
+        } catch (RuntimeException unavailable) {
+            complete(null);
+            activity.hint(R.string.browser_no_app);
+        }
+    }
+
+    boolean result(int code, int status, Intent data) {
+        if (code != request || picker == null) return false;
+        Set<String> uris = new LinkedHashSet<>();
+        if (status == Activity.RESULT_OK && data != null) {
+            ClipData clips = data.getClipData();
+            if (clips != null) {
+                for (int i = 0; i < clips.getItemCount() && (multiple || uris.isEmpty()); i++) {
+                    addUri(uris, clips.getItemAt(i).getUri());
+                }
+            } else addUri(uris, data.getData());
+        }
+        complete(uris.isEmpty() ? null : uris.toArray(new String[0]));
+        return true;
+    }
+
+    private void addUri(Set<String> uris, Uri uri) {
+        if (uri == null || !"content".equals(uri.getScheme()) || uri.getAuthority() == null) return;
+        // Never offer the app's own file providers to a document.
+        var provider = activity.getPackageManager().resolveContentProvider(uri.getAuthority(), 0);
+        if (provider != null && activity.getPackageName().equals(provider.packageName)) return;
+        uris.add(uri.toString());
+    }
+
+    private void complete(String[] values) {
+        Consumer<String[]> pending = picker;
+        picker = null;
+        if (pending != null) pending.accept(values);
+    }
+
+    private static final Set<String> INTERNAL = Set.of("intent", "android-app", "file", "content", "javascript",
+            "data", "blob", "about", "chrome", "chrome-native", "chrome-extension", "devtools", "view-source",
+            "jar", "android.resource", "filesystem", "ftp", "ws", "wss");
+
+    public void external(String raw) {
+        if (dialog != null) {
+            activity.hint(R.string.browser_no_app);
+            return;
+        }
+        try {
+            Intent parsed = raw.startsWith("intent://") ? Intent.parseUri(raw, Intent.URI_INTENT_SCHEME) : null;
+            Uri target = parsed == null ? Uri.parse(raw) : parsed.getData();
+            String fallback = parsed == null ? null : parsed.getStringExtra("browser_fallback_url");
+            String pkg = parsed == null ? null : parsed.getPackage();
+            String scheme = target == null ? null : target.getScheme();
+            if (parsed != null && scheme == null && fallback != null) {
+                fallback(fallback);
+                return;
+            }
+            if (scheme == null || INTERNAL.contains(scheme.toLowerCase(Locale.ROOT))
+                    || activity.getPackageName().equals(pkg) || !validTarget(target)) {
+                activity.hint(R.string.browser_invalid);
+                return;
+            }
+            // Never carry caller-supplied actions, components, selectors, extras, ClipData or URI grants.
+            Intent launch = new Intent(Intent.ACTION_VIEW, target).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg);
+            var resolved = launch.resolveActivity(activity.getPackageManager());
+            if (resolved == null || activity.getPackageName().equals(resolved.getPackageName())) {
+                fallback(fallback);
+                return;
+            }
+            show(new AlertDialog.Builder(activity).setTitle(R.string.browser_open_external)
+                    .setMessage(scheme + " · " + resolved.getPackageName())
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(android.R.string.ok, (d, which) -> {
+                        if (!activity.active() || dialog != d || !validTarget(target)) return;
+                        try {
+                            activity.startActivity(launch);
+                        } catch (RuntimeException gone) {
+                            fallback(fallback);
+                        }
+                    }));
+        } catch (URISyntaxException | RuntimeException invalid) {
+            activity.hint(R.string.browser_invalid);
+        }
+    }
+
+    private boolean validTarget(Uri target) {
+        String scheme = target.getScheme();
+        if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) return activity.allowed(target.toString());
+        String authority = target.getEncodedAuthority();
+        return authority == null || authority.isEmpty() || activity.allowed("https://" + authority);
+    }
+
+    private void fallback(String url) {
+        if (url == null) activity.hint(R.string.browser_no_app);
+        else activity.follow(url);
+    }
+
+    public void context(String link, String image, Consumer<String> download) {
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        if (activity.allowed(link)) {
+            labels.add(activity.getString(R.string.browser_new_link));
+            actions.add(() -> activity.openTab(link));
+            labels.add(activity.getString(R.string.browser_copy_link));
+            actions.add(() -> activity.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", link)));
+            labels.add(activity.getString(R.string.browser_share_link));
+            actions.add(() -> activity.startActivity(Intent.createChooser(
+                    new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)));
+        }
+        if (activity.allowed(image)) {
+            labels.add(activity.getString(R.string.browser_save_image));
+            actions.add(() -> download.accept(image));
+        }
+        if (labels.isEmpty()) {
+            activity.hint(R.string.browser_invalid);
+            return;
+        }
+        show(new AlertDialog.Builder(activity).setItems(labels.toArray(new String[0]), (d, index) -> {
+            if (dialog != d || !activity.active()) return;
+            try {
+                actions.get(index).run();
+            } catch (RuntimeException unavailable) {
+                activity.hint(R.string.toast_browser_failed);
+            }
+        }));
+    }
+
+    public void tabLimit() { activity.hint(R.string.browser_limit); }
+    public void invalid() { activity.hint(R.string.browser_invalid); }
+    public void fullscreen(boolean active) { activity.fullscreen(active); }
+}

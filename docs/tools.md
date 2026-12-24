@@ -57,7 +57,7 @@ Use `page.type("날씨", {target:"@21", submit:true})` to press Enter after typi
 
 `browser.open(url)` defaults to mobile (390 × 844). For the desktop layout (1440 × 900), use `browser.open(url, {mode:"desktop"})`. Change the preset with `page.resize("mobile")` and take a fresh snapshot. Use `page.scroll("down", {target:"@21"})` for a scrollable element or omit the options for the viewport. `page.wait` defaults to visible and 10 seconds. Set `timeout_ms` from 0 to 30000. Localhost, loopback, link-local, unspecified addresses and DroidPod's own host are blocked. Private LAN sites are allowed.
 
-If the first open has an unknown outcome, check `status` for a recovered task ID before deciding what to do. A lost task requires a new start. Never replay an uncertain input. Release a finished browser task with `target:"browser"` and `task_id`. Release preserves signed-in site data and retains owner-opened tabs until the next task starts. A ready task expires after ten idle minutes. A running script keeps its browser task active even during long phone operations. Waiting for the owner or an active or disconnected owner hold suspends expiry. Uploads and downloads in the managed browser are unavailable.
+If the first open has an unknown outcome, check `status` for a recovered task ID before deciding what to do. A lost task requires a new start. Never replay an uncertain input. Release a finished browser task with `target:"browser"` and `task_id`. Release preserves signed-in site data and owner-opened tabs. A new browser task waits until the owner closes those tabs. Solo browsing leaves phone tools available when the owner switches away. The visible browser is `protected_ui`. A ready task expires after ten idle minutes. A running script keeps its browser task active even during long phone operations. Waiting for the owner or an active or disconnected owner hold suspends expiry. Only the phone owner can choose files or download them on a visible native tab.
 
 Two functions cover what the others cannot do. Prefer `snapshot`, `find` and `click` where they are enough.
 
@@ -168,6 +168,7 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
 
 - One line per node: `[node_id] Class "text" desc="…" hint="…" #res_id flags [left,top,right,bottom]`.
   Labels inside a clickable row are folded into the row (`a | b`).
+- `phone.key("paste")` invokes Android Paste once in the focused editable field. Clipboard validation can briefly take focus. Sensitive App Guard refuses clips marked sensitive with `clipboard_protected`. The phone owner can disable that guard. Password fields and DroidPod secrets remain protected. Paste does not return clipboard text. The target app may refuse the action.
 - `phone.click`, `phone.type`, `phone.scroll`, `phone.drag`, `phone.pinch`, `phone.key`, `phone.openApp`, `phone.openUrl` and `phone.globalAction`
   wait for the screen to settle and return the new tree with `window_changed` / `app_changed`
   (`return_tree:false` skips both unless an explicit `settle` is given), so there is no need to call `phone.read` after them.

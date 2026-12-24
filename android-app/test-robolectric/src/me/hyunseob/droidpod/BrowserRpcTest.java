@@ -6,6 +6,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.os.PowerManager;
 import android.os.SystemClock;
@@ -117,6 +119,100 @@ public class BrowserRpcTest {
         assertEquals("mobile", open().mode.id);
         ok(agent("browser_open", "{'task_id':'$T','url':'https://example.org/','mode':'desktop'}"));
         assertEquals("desktop", engine.last().mode.id);
+    }
+
+    @Test
+    public void pasteUsesOneLocalClipAndOnlyReturnsMetadata() throws Exception {
+        FakeTab tab = open();
+        PhoneAccessibilityService.instance = new A11y().service;
+        ClipboardManager clipboard = ctx.getSystemService(ClipboardManager.class);
+        String focused = "{'task_id':'$T','page':'p1'}";
+        String targeted = "{'task_id':'$T','page':'p1','target':{'css':'textbox'}}";
+        String secret = "private-clip-value";
+        ClipData clip = ClipData.newPlainText("", secret);
+        clipboard.setPrimaryClip(clip);
+        tab.sensitive = true;
+        for (String args : List.of(focused, targeted)) {
+            JSONObject answer = agent("browser_paste", args);
+            assertEquals("sensitive_field", answer.optString("error_code"));
+            assertEquals("not_sent", answer.optString("outcome"));
+            assertFalse(answer.toString().contains(secret));
+        }
+        tab.sensitive = false;
+        var extras = new android.os.PersistableBundle();
+        extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+        clip.getDescription().setExtras(extras);
+        clipboard.setPrimaryClip(clip);
+        JSONObject refusal = agent("browser_paste", focused);
+        assertEquals("clipboard_protected", refusal.optString("error_code"));
+        assertFalse(refusal.toString().contains(secret));
+        assertEquals(List.of("load"), tab.done);
+        Prefs.setSensitiveGuard(ctx, false);
+        tab.sensitive = true;
+        for (String args : List.of(focused, targeted)) {
+            JSONObject answer = agent("browser_paste", args);
+            assertFalse(answer.toString().contains(secret));
+            same("{'ok':true,'popups':[],'task':{'task_id':'" + task + "','state':'ready',"
+                    + "'tabs':[{'label':'p1','openedBy':'agent'}]},'outcome':'sent'}", answer);
+            assertTrue(secret.equals(tab.value));
+        }
+        assertEquals(List.of("load", "paste focused", "paste Search"), tab.done);
+        for (ShadowLog.LogItem line : ShadowLog.getLogs()) {
+            assertFalse(String.valueOf(line.msg).contains(secret));
+        }
+        for (String bad : List.of("'target':null", "'target':false", "'target':{'css':'textbox','text':'x'}",
+                "'text':'x'", "'submit':false", "'guarded':false")) {
+            refused(agent("browser_paste", "{'task_id':'$T','page':'p1'," + bad + "}"), "invalid_args");
+        }
+    }
+
+    @Test
+    public void missingClipboardIsCheckedWithWindowFocus() throws Exception {
+        FakeTab tab = open();
+        PhoneAccessibilityService.instance = new A11y().service;
+        ctx.getSystemService(ClipboardManager.class).clearPrimaryClip();
+        var result = new java.util.concurrent.FutureTask<>(() ->
+                agent("browser_paste", "{'task_id':'$T','page':'p1'}"));
+        new Thread(result).start();
+        android.content.Intent launch;
+        do {
+            Thread.sleep(5);
+            launch = shadowOf(TestApp.app()).getNextStartedActivity();
+        } while (!result.isDone() && (launch == null
+                || !ClipboardActivity.class.getName().equals(launch.getComponent().getClassName())));
+        assertTrue(launch != null && ClipboardActivity.class.getName().equals(launch.getComponent().getClassName()));
+        var activity = org.robolectric.Robolectric.buildActivity(ClipboardActivity.class, launch).setup();
+        activity.get().onWindowFocusChanged(true);
+        activity.pause().stop().destroy();
+        refused(result.get(3, java.util.concurrent.TimeUnit.SECONDS), "clipboard_empty");
+        assertEquals(List.of("load"), tab.done);
+    }
+
+    @Test
+    public void pasteRejectsEmptyNonTextMultipleAndOversizeClipsAndProtectsOwnSecrets() throws Exception {
+        FakeTab tab = open();
+        PhoneAccessibilityService.instance = new A11y().service;
+        ClipboardManager clipboard = ctx.getSystemService(ClipboardManager.class);
+        String args = "{'task_id':'$T','page':'p1'}";
+        clipboard.setPrimaryClip(ClipData.newPlainText("", ""));
+        refused(agent("browser_paste", args), "clipboard_empty");
+        ClipData many = ClipData.newPlainText("", "a");
+        many.addItem(new ClipData.Item("b"));
+        for (ClipData invalid : List.of(many, ClipData.newRawUri("", android.net.Uri.parse("content://test/a")),
+                ClipData.newPlainText("", "é".repeat(32769)))) {
+            clipboard.setPrimaryClip(invalid);
+            refused(agent("browser_paste", args), "invalid_state");
+        }
+        Prefs.setSensitiveGuard(ctx, false);
+        for (String text : List.of("tskey-example", Prefs.getPairingCode(ctx))) {
+            clipboard.setPrimaryClip(ClipData.newPlainText("", text));
+            JSONObject answer = agent("browser_paste", args);
+            assertEquals("clipboard_protected", answer.optString("error_code"));
+            assertFalse(answer.toString().contains(text));
+        }
+        assertEquals(List.of("load"), tab.done);
+        clipboard.setPrimaryClip(ClipData.newPlainText("", "é".repeat(32768)));
+        assertEquals("sent", agent("browser_paste", args).optString("outcome"));
     }
 
     @Test
@@ -315,7 +411,7 @@ public class BrowserRpcTest {
                 "browser_revoke", "browser_clear_profile", "browser_nothing"}) {
             refused(agent(action, "{'session':'viewer','client_id':'agent'}"), "owner_control");
         }
-        for (String action : new String[] {"browser_status", "browser_open", "browser_snapshot", "browser_click",
+        for (String action : new String[] {"browser_status", "browser_open", "browser_snapshot", "browser_click", "browser_paste",
                 "browser_evaluate", "browser_cdp"}) {
             refused(call("", action, "{'task_id':'$T','page':'p1'}"), "owner_control");
         }
@@ -343,6 +439,7 @@ public class BrowserRpcTest {
         BridgeService.setPaused(ctx, true);
         for (String each : new String[] {"browser_status {}", "browser_tabs {'task_id':'$T'}",
                 "browser_open {'url':'https://a.example/'}", "browser_snapshot {'task_id':'$T','page':'p1'}",
+                "browser_paste {'task_id':'$T','page':'p1'}",
                 "browser_evaluate {'task_id':'$T','page':'p1','script':'1'}",
                 "browser_cdp {'task_id':'$T','page':'p1','method':'DOM.enable'}",
                 "browser_click {'task_id':'$T','page':'p1','target':{'css':'button'}}"}) {
@@ -373,6 +470,7 @@ public class BrowserRpcTest {
         same("{'take_blocked':true}", agent("status", "{}"));
         refused(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"), "owner_control");
         refused(agent("browser_evaluate", "{'task_id':'$T','page':'p1','script':'1'}"), "owner_control");
+        refused(agent("browser_paste", "{'task_id':'$T','page':'p1'}"), "owner_control");
         refused(agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'DOM.enable'}"), "owner_control");
         same("{'ok':true,'available':true,'busy':false,'state':'owner_active','take_blocked':true}",
                 agent("browser_status", "{}"));

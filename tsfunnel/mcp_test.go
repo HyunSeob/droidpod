@@ -993,6 +993,23 @@ func TestPasteKeyContract(t *testing.T) {
 	}
 }
 
+func TestPasteNeverAttachesAnImplicitScreen(t *testing.T) {
+	app, bridge := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "key" {
+			return map[string]any{"outcome": outcomeSent, "method": "paste", "screen": map[string]any{"tree": "echo"}}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `return phone.key("paste", {return_tree:true})`, nil)
+	if out["ok"] != true || strings.Contains(testJSONV1(out), "echo") {
+		t.Fatal("paste returned a screen")
+	}
+	out = runTestScript(t, app, fullCaller, `phone.key("paste"); throw Error("later")`, nil)
+	if out["ok"] != false || out["screen_summary"] != nil || bridge.count("get_tree") != 0 {
+		t.Fatal("an unrelated failure read the pasted field")
+	}
+}
+
 func TestPasteRefusesProtectedClipboard(t *testing.T) {
 	app, bridge := newScriptApp(t, func(req bridgeRequest) any {
 		if req.Action == "key" && req.Params["key"] == "paste" {
@@ -1002,7 +1019,7 @@ func TestPasteRefusesProtectedClipboard(t *testing.T) {
 	})
 	out := runTestScript(t, app, fullCaller, `return phone.key("paste")`, nil)
 	if out["ok"] != false || out["error_code"] != "clipboard_protected" || out["outcome"] != outcomeNotSent ||
-		out["failed_call"] != "phone.key" || bridge.count("key") != 1 || bridge.count("clipboard") != 0 {
+		out["failed_call"] != "phone.key" || bridge.count("key") != 1 || bridge.count("clipboard") != 0 || bridge.count("get_tree") != 0 {
 		t.Fatalf("paste refusal: %v calls=%v", out, bridge.list())
 	}
 }

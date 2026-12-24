@@ -210,11 +210,16 @@ final class RpcDispatcher {
             try {
                 result = dispatchInner(action, p, deadline);
             } catch (BridgeException e) {
-                result = failure(e, p, true, deadline);
+                // A failed paste may already have put the clip on screen.
+                result = isPaste(action, p) ? e.toJson(true) : failure(e, p, true, deadline);
             } catch (Throwable t) {
                 // An unexpected failure mid-action says nothing about delivery.
-                Log.e(TAG, "RPC " + action + " failed", t);
-                result = BridgeException.unknown("internal_error", String.valueOf(t)).toJson(true);
+                if (isPaste(action, p)) {
+                    result = BridgeException.unknown("internal_error", "Could not confirm paste.").toJson(true);
+                } else {
+                    Log.e(TAG, "RPC " + action + " failed", t);
+                    result = BridgeException.unknown("internal_error", String.valueOf(t)).toJson(true);
+                }
             }
         } finally {
             if (hold != null && overlayStarted) {
@@ -267,6 +272,10 @@ final class RpcDispatcher {
             return;
         }
         ax.overlayActionEnd(leaseTtlMs);
+    }
+
+    private static boolean isPaste(String action, JSONObject p) {
+        return "key".equals(action) && "paste".equals(p.opt("key"));
     }
 
     private JSONObject failure(BridgeException e, JSONObject p, boolean mutating, long deadline) {

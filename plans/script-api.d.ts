@@ -25,6 +25,8 @@ declare namespace DroidPod {
     readonly truncated: boolean
   }
 
+  type BrowserReceipt = ActionReceipt
+
   interface ActionReceipt {
     readonly popups: readonly Tab[]
   }
@@ -46,6 +48,7 @@ declare namespace DroidPod {
     find(target: WebTarget): Snapshot["nodes"]
     readField(target: WebTarget): string
     click(target: WebTarget): ActionReceipt
+    paste(target?: WebTarget): BrowserReceipt
     type(text: string, options: { target: WebTarget }): ActionReceipt
     scroll(direction: "up" | "down"): void
     wait(target: WebTarget, options?: {

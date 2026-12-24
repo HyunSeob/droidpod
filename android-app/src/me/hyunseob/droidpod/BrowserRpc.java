@@ -103,6 +103,22 @@ final class BrowserRpc {
             }
 
             @Override
+            public boolean sensitiveGuardEnabled() {
+                return Prefs.sensitiveGuardEnabled(app);
+            }
+
+            @Override
+            public String pasteText(long deadline) throws BrowserException {
+                try {
+                    return ClipboardActivity.pagePaste(app, deadline);
+                } catch (BridgeException e) {
+                    throw BrowserException.notSent(e.code, e.getMessage());
+                } catch (Exception e) {
+                    throw BrowserException.notSent("clipboard_unavailable", "Could not read the clipboard.");
+                }
+            }
+
+            @Override
             public Saved load() {
                 return Prefs.browser(app);
             }
@@ -471,6 +487,7 @@ final class BrowserRpc {
         switch (action) {
             case "browser_click":
             case "browser_type":
+            case "browser_paste":
             case "browser_press":
             case "browser_scroll":
             case "browser_evaluate":
@@ -618,6 +635,9 @@ final class BrowserRpc {
             case "browser_type":
                 a.only("task_id", "page", "target", "text", "submit");
                 return receipt(manager.type(call, a.page(), a.target(true), a.text(), a.flag("submit")));
+            case "browser_paste":
+                a.only("task_id", "page", "target");
+                return receipt(manager.paste(call, a.page(), a.target(false)));
             case "browser_press":
                 a.only("task_id", "page", "key");
                 return receipt(manager.press(call, a.page(), a.webKey()));

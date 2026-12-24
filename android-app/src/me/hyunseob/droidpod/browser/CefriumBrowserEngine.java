@@ -458,6 +458,28 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         }
     }
 
+    // A site's history.back() bypasses our Back button. Recover only when it
+    // actually reaches the bootstrap entry. Never truncate a newer navigation.
+    static final class BootstrapHistory {
+        private boolean installed;
+        private boolean restoring;
+
+        void installed() { installed = true; }
+
+        // Stop also cancels a pending recovery. A real page arms it again.
+        void stop() { restoring = true; }
+
+        boolean restore(int index, String first, String next, UrlPolicy policy) {
+            if (index > 0) restoring = false;
+            if (!installed || restoring || index != 0 || !"about:blank".equals(first)
+                    || next == null || next.startsWith("about:") || policy.refusal(next, true) != null) {
+                return false;
+            }
+            restoring = true;
+            return true;
+        }
+    }
+
     private final class PageTab implements Tab, CefriumNavigationClient, CefriumChromeClient {
         private CefriumBrowser browser;
         private final boolean surface;
@@ -465,6 +487,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private BrowserDownloads downloads;
         private volatile int progress = 100;
         private String bootstrap;
+        private final BootstrapHistory history = new BootstrapHistory();
         private boolean initializing;
         private final DialogOrigin origin = new DialogOrigin();
         private BrowserPrompts.Dialogs dialogs = new BrowserPrompts.Dialogs();
@@ -500,7 +523,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private final Object load = new Object();
         private long navigation;
         private boolean began;
-        private boolean loading;
+        private volatile boolean loading;
         private boolean moved;
         private long quietSince;
         private int error;
@@ -724,13 +747,13 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     } else if (url.isEmpty()) {
                         initializing = true;
                         bootstrap = target;
-                        browser.loadUrl("about:blank");
+                        loadBootstrap();
                         main.postDelayed(this::afterBlank, 1500);
                     } else navigateSurface(target);
                 }, false);
                 return;
             }
-            if (url.isEmpty()) navigate(op, () -> browser.loadUrl("about:blank"), false);
+            if (url.isEmpty()) navigate(op, this::loadBootstrap, false);
             String params = "{\"url\":" + JSONObject.quote(target) + "}";
             navigate(op, () -> {
                 long current = navigation;
@@ -747,6 +770,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     }
                 });
             }, false);
+        }
+
+        private void loadBootstrap() {
+            history.installed();
+            browser.loadUrl("about:blank");
         }
 
         // Only a constant goes to loadUrl. Finish bootstrap asynchronously, retaining
@@ -783,6 +811,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             for (int i = 0; i < entries.size(); i++) {
                 var entry = entries.get(i);
                 if (!entry.current) continue;
+                if (!loading && history.restore(i, entries.get(0).url,
+                        entries.size() > 1 ? entries.get(1).url : null, policy)) {
+                    browser.goForward();
+                    return;
+                }
                 if (entry.url != null && !entry.url.equals(url) && policy.refusal(entry.url, true) == null) onUrlChanged(browser, entry.url);
                 boolean blank = "about:blank".equals(entries.get(0).url);
                 back = i > (blank ? 1 : 0);
@@ -963,6 +996,15 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 loading = now;
                 quietSince = SystemClock.uptimeMillis();
                 load.notifyAll();
+            }
+            // Off-screen tabs have no polling viewer. Check on commit as well,
+            // on the UI thread and only for this navigation.
+            if (!now && !closed && !initializing) {
+                long seen = document;
+                long sent = navigation;
+                main.post(() -> {
+                    if (seen == document && sent == navigation && !loading) syncHistory();
+                });
             }
         }
 
@@ -1220,6 +1262,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         }
 
         @Override
+        public void paste(Node node, PasteSource source, boolean guarded, Op op) throws BrowserException {
+            new Visit().page.paste(node, source, guarded, op);
+        }
+
+        @Override
         public void press(OwnerInput.Key key, Op op) throws BrowserException {
             Visit visit = new Visit();
             visit.page.checkKey(op);
@@ -1319,6 +1366,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             if (closed || browser.isClosed()) return;
             try {
                 lift();
+                navigation++;
+                history.stop();
                 bootstrap = null;
                 initializing = false;
                 progress = 100;

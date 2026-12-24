@@ -12,6 +12,7 @@ import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Locator;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Mode;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Node;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Op;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine.PasteSource;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Reply;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Snapshot;
 import org.json.JSONArray;
@@ -222,6 +223,41 @@ final class PageDriver {
                     "contextId", world(frame, op), "returnByValue", true), false, op);
             if (value(result).optBoolean("secret", true)) throw refused("sensitive_field");
         }
+    }
+
+    void paste(Node node, PasteSource source, boolean guarded, Op op) throws BrowserException {
+        try {
+            // Pin the element before Android takes focus. Do not put the clip in a script,
+            // a field-value comparison, or any page-supplied error.
+            Element e = node == null ? null : (Element) node.handle();
+            String editor = e == null ? focusedEditor(op) : target(e, op);
+            checkPaste(editor, guarded, e == null, op);
+            String text = source.read();
+            if (e != null) {
+                if (!same(e, op)) throw stale();
+                point(value(run(editor, FOCUS_PASTE, true, op)), 0);
+            }
+            // A focus handler may have moved focus, removed the input or changed its type.
+            checkPaste(editor, guarded, true, op);
+            need(call("Input.insertText", params("text", text), true, op));
+        } finally {
+            release(op);
+        }
+    }
+
+    private String focusedEditor(Op op) throws BrowserException {
+        for (String frame : frames(op)) {
+            JSONObject active = result(call("Runtime.evaluate", params("expression", ACTIVE_EDITOR,
+                    "contextId", world(frame, op), "objectGroup", GROUP), false, op));
+            String id = active.optString("objectId");
+            if (!id.isEmpty()) return id;
+        }
+        throw refused("not_editable");
+    }
+
+    private void checkPaste(String editor, boolean guarded, boolean focused, Op op) throws BrowserException {
+        JSONObject answer = value(run(editor, PASTE_CHECK, false, op, guarded, focused));
+        if (!answer.optBoolean("editable")) throw refused(answer.optString("refused", "not_editable"));
     }
 
     void type(Node node, String text, boolean submit, Op op) throws BrowserException {
@@ -1581,6 +1617,30 @@ final class PageDriver {
               return {x: Math.floor(x), y: Math.floor(y)};
             };
             """;
+
+    private static final String ACTIVE_EDITOR = """
+            (() => {
+              if (!document.hasFocus()) return null;
+              let e = document.activeElement;
+              while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+              return e && !/^(iframe|frame)$/.test(e.localName) ? e : null;
+            })()""";
+
+    private static final String PASTE_CHECK = "function(guarded, focused) {" + SELF + SECRET + """
+            if (!e || !e.isConnected) return {refused: 'stale_ref'};
+            if (guarded) {
+              for (let n = e; n; n = up(n)) if (secret(n)) return {refused: 'sensitive_field'};
+            }
+            if (off(e)) return {refused: 'node_disabled'};
+            if (focused && (%s) !== e) return {refused: 'not_editable'};
+            const input = e.localName === 'input' && /^(text|search|url|tel|email|number|password)$/.test(e.type);
+            return {editable: (input || e.localName === 'textarea') ? !e.readOnly : e.isContentEditable};
+            }""".formatted(ACTIVE_EDITOR);
+
+    private static final String FOCUS_PASTE = "function() {" + SELF + POINT + """
+            e.focus();
+            return point(e, window);
+            }""";
 
     private static final String SET = "function(text) {" + SELF + OPTIONS + POINT + """
             e.focus();

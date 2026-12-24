@@ -337,6 +337,63 @@ public class PageDriverChromiumTest {
     }
 
     @Test
+    public void pasteInsertsAtSelectionAndFiresNativeInputEvenInPasswordFields() throws Exception {
+        page.show("<input id=a value=abc><input type=password id=b><textarea id=c></textarea>"
+                + "<script>window.events=[]; document.addEventListener('input', e => {"
+                + "if (e.isTrusted) events.push(e.target.id)})</script>");
+        page.eval("a.focus(); a.setSelectionRange(1,2)");
+        driver.paste(null, () -> "한", true, op);
+        assertEquals(true, page.eval("a.value === 'a한c'"));
+        driver.paste(one("#b"), () -> KEPT, false, op);
+        driver.paste(null, () -> "!", false, op);
+        assertEquals(true, page.eval("b.value === '" + KEPT + "!'"));
+        assertEquals("sensitive_field", read("#b"));
+        driver.paste(one("#c"), () -> "hello", true, op);
+        assertEquals(true, page.eval("c.value === 'hello' && events.join(',') === 'a,b,b,c'"));
+    }
+
+    @Test
+    public void pasteDoesNotFollowFocusOrARepurposedNodeDuringClipboardAccess() throws Exception {
+        page.show("<input id=a aria-label=Original><input id=b>");
+        page.eval("a.focus()");
+        for (boolean explicit : List.of(false, true)) {
+            Node node = explicit ? one("#a") : null;
+            BrowserException failure = org.junit.Assert.assertThrows(BrowserException.class,
+                    () -> driver.paste(node, () -> {
+                        driver.evaluate(explicit ? "a.setAttribute('aria-label','Changed')" : "b.focus()",
+                                null, 1024, 5000, op);
+                        return KEPT;
+                    }, true, op));
+            assertEquals(explicit ? "stale_ref" : "not_editable", failure.code);
+        }
+        assertEquals(true, page.eval("!a.value && !b.value"));
+    }
+
+    @Test
+    public void pasteChecksTheActualEditorBeforeAndAfterFocus() throws Exception {
+        page.show("<input type=password id=p><input autocomplete=one-time-code id=o>"
+                + "<input autocomplete=cc-number id=c><input id=r readonly><button id=b>Go</button>"
+                + "<input id=f onfocus='p.focus()'><input id=t onfocus='this.type=&quot;password&quot;'>");
+        for (String id : List.of("p", "o", "c", "r", "b")) {
+            page.eval("document.getElementById('" + id + "').focus()");
+            for (boolean explicit : List.of(false, true)) {
+                Node node = explicit ? one("#" + id) : null;
+                BrowserException e = org.junit.Assert.assertThrows(BrowserException.class,
+                        () -> driver.paste(node, () -> { throw new AssertionError("read clipboard"); }, true, op));
+                assertEquals(id, "rb".contains(id) ? "not_editable" : "sensitive_field", e.code);
+            }
+        }
+        for (String id : List.of("f", "t")) {
+            Node node = one("#" + id);
+            BrowserException e = org.junit.Assert.assertThrows(BrowserException.class,
+                    () -> driver.paste(node, () -> KEPT, true, op));
+            assertEquals(id.equals("f") ? "not_editable" : "sensitive_field", e.code);
+            assertFalse(e.getMessage().contains(KEPT));
+        }
+        assertEquals(true, page.eval("[...document.querySelectorAll('input')].every(e=>!e.value)"));
+    }
+
+    @Test
     public void actingStillWorks() throws Exception {
         page.show("<input id=pw type=password aria-label=Password><button id=b onclick='this.textContent=pw.value'>Go</button>"
                 + "<input id=q aria-label=Search>");
@@ -355,6 +412,53 @@ public class PageDriverChromiumTest {
         assertEquals("sensitive_field", read("#b"));
         assertEquals("", name("#b"));
         assertFalse(seen(), seen().contains("hunter22"));
+    }
+
+    private static JSONObject historyAt(int index) throws Exception {
+        long until = System.nanoTime() + 5_000_000_000L;
+        do {
+            JSONObject history = page.need("Page.getNavigationHistory", "{}");
+            if (history.getInt("currentIndex") == index) return history;
+            Thread.sleep(10);
+        } while (System.nanoTime() < until);
+        throw new AssertionError("Chromium did not reach the expected history entry");
+    }
+
+    @Test
+    public void scriptBackFromFirstPageRecoversWithoutErasingForwardHistory() throws Exception {
+        page.need("Page.navigate", "{\"url\":\"about:blank\"}");
+        page.need("Runtime.evaluate", PageDriver.SHOWN);
+        // Isolate the fixture from this test class's shared tab.
+        page.need("Page.resetNavigationHistory", "{}");
+        var history = new CefriumBrowserEngine.BootstrapHistory();
+        history.installed();
+        page.show("<p id=first>First</p>");
+        assertEquals(2, page.eval("history.length"));
+        page.eval("history.pushState({}, '', '#later'); history.back()");
+        historyAt(1);
+        // Let evaluate answer before navigating away destroys its execution context.
+        page.eval("void setTimeout(() => history.back(), 30)");
+        JSONObject blank = historyAt(0);
+        var entries = blank.getJSONArray("entries");
+        assertEquals(3, entries.length());
+        String first = entries.getJSONObject(0).getString("url");
+        JSONObject next = entries.getJSONObject(1);
+        String url = next.getString("url");
+        assertFalse(history.restore(0, first, url, (u, doc) -> "protected_ui"));
+        // The headless fixture uses a data URL in place of an allowed HTTPS page.
+        ManagedBrowserEngine.UrlPolicy policy = (u, doc) -> u.equals(url) && doc ? null : "blocked_scheme";
+        assertTrue(history.restore(blank.getInt("currentIndex"), first, url, policy));
+        assertFalse(history.restore(0, first, url, policy));
+        page.need("Page.navigateToHistoryEntry", new JSONObject().put("entryId", next.getInt("id")).toString());
+        historyAt(1);
+        page.need("Runtime.evaluate", PageDriver.SHOWN);
+        assertEquals(true, page.eval("location.href !== 'about:blank' && !!document.querySelector('#first')"));
+        assertFalse(history.restore(1, first, url, policy));
+        history.stop();
+        assertFalse(history.restore(0, first, url, policy));
+        page.eval("history.forward()");
+        historyAt(2);
+        assertEquals("#later", page.eval("location.hash"));
     }
 
     @Test

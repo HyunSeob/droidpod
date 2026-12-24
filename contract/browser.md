@@ -27,7 +27,7 @@ at the latest, or one second before the deadline.
 
 Success is `{"ok": true, ...}`. Failure is `{"error_code", "error", "outcome"?}`:
 
-- `outcome: "sent"`: `browser_click`, `browser_type`, `browser_press`, `browser_scroll`,
+- `outcome: "sent"`: `browser_click`, `browser_type`, `browser_paste`, `browser_press`, `browser_scroll`,
   `browser_evaluate`, `browser_cdp` or `browser_owner_input` was delivered once.
   With `evaluate_failed`, `cdp_failed` or `output_too_large` it was delivered as
   well and may have changed the page. Such an answer has no `task`.
@@ -80,6 +80,7 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
 | `browser_read_field` | `task_id`, `page`, `target` | `value` (20,000 characters), `truncated` |
 | `browser_click` | `task_id`, `page`, `target` | `outcome`, `popups`: `[{label, openedBy, opener}]`, `blockedPopups?` |
 | `browser_type` | `task_id`, `page`, `target`, `text` (10,000 characters), `submit?=false` | the same, optional Enter after typing |
+| `browser_paste` | `task_id`, `page`, `target?` | the same popup receipt, no clipboard data |
 | `browser_press` | `task_id`, `page`, `key` (WebKey) | the same |
 | `browser_scroll` | `task_id`, `page`, `direction`: `up` or `down`, `target?` | the same, `moved` |
 | `browser_wait` | `task_id`, `page`, `target`, `state?="visible"` or `"hidden"`, `timeout_ms?=10000` (30,000) | |
@@ -100,9 +101,8 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   If the page navigates before dispatch, the input fails with `stale_ref`.
 - A snapshot holds up to 400 visible nodes. Short ordinary field values may appear.
   Fields recognized as sensitive never include a value.
-- Fields for passwords, one-time codes, card details and identity numbers are
-  the owner's, except to `browser_evaluate` and `browser_cdp` (see below). They
-  are told by type, `autocomplete`, and what their name, id,
+- Fields for passwords, one-time codes, card details and identity numbers
+  are recognized by type, `autocomplete`, and what their name, id,
   placeholder and labels say, elements with `contenteditable` included.
   `browser_read_field` refuses them, no name in an answer repeats what they
   hold, and `browser_screenshot` refuses the whole page while one is on it, all
@@ -111,6 +111,18 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
 - `browser_type` replaces a field's contents or selects an option by text.
   With `submit:true`, a sensitive target is refused with `sensitive_field`
   before typing. Enter also checks the focused field before dispatch.
+- `browser_paste` implements `page.paste(target?: WebTarget): BrowserReceipt`.
+  It pins the target or focused editor, checks the clipboard locally, focuses
+  an explicit target and rechecks focus, editability, document and policy before
+  Chromium inserts at the selection. It never submits. Focus can change before
+  an `unknown` result. Never retry automatically. Android may briefly take focus
+  for the read. It requires accessibility and an awake, unlocked phone.
+  An empty clip gives `clipboard_empty`. Non-text, multiple or over 64 KiB
+  (UTF-8) gives `invalid_state`. An inaccessible clip gives `clipboard_unavailable`.
+  Sensitive App Guard defaults on and refuses marked clips (`clipboard_protected`)
+  and sensitive editors (`sensitive_field`). Off permits both for paste.
+  DroidPod secrets and Tailscale keys stay blocked. The site receives the text.
+  Neither the text nor its length crosses the sealed link or enters logs.
 - At most three tabs, windows opened by sites included. Labels are not reused
   within a task.
 - An agent cannot close a tab the owner opened, and leaves it open on release.
@@ -343,6 +355,8 @@ Refusals: `invalid_args`, `invalid_url`, `blocked_scheme`, `blocked_address`,
 `snapshot_required`, `page_crashed`, `page_closed`, `waiting_for_owner`,
 `owner_control`, `stale_input`, `no_agent`, `node_disabled`, `not_editable`,
 `not_visible`, `obscured`, `sensitive_field`, `no_history`, `unsupported`,
+`clipboard_empty`, `clipboard_protected`, `clipboard_unavailable`, `invalid_state`,
+`accessibility_disabled`, `screen_off`, `device_locked`, `blocked_app`,
 `update_running`.
 
 Failures: `navigation_failed`, `navigation_timeout`, `page_changed`,

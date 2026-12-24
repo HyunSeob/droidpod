@@ -5994,13 +5994,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     .put("hint", "Tap the intended text field and wait for the keyboard before sending keys.")
                     .withScreen();
         }
-        if (isPasswordNode(field)) {
-            throw BridgeException.notSent("ime_password", "Cannot send keys to a password field.");
-        }
-        if (isProtectedNode(field)) throw BridgeException.blockedApp(str(field.getPackageName()));
-        if (BridgeService.PACKAGE.equals(str(field.getPackageName()))) {
-            throw BridgeException.guarded("protected_ui", "DroidPod cannot be operated remotely.");
-        }
+        checkKeyFieldPolicy(field, paste);
         if (enter) {
             // A second submit would send what the first one already sent: one press, one submit.
             if (Build.VERSION.SDK_INT < 30) {
@@ -6032,13 +6026,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
             selectionEndBefore = field.getTextSelectionEnd();
         }
 
-        Snapshot before = snapshot();
+        Snapshot before = paste ? null : snapshot();
         JSONObject out = new JSONObject();
         long at = now();
         String method;
+        if (paste) ClipboardActivity.checkPaste(this, deadline);
+        revalidateKeyField(field, deadline, paste);
         if (paste) {
-            ClipboardActivity.checkPaste(this, deadline);
-            revalidateKeyField(field, deadline);
             InputPauseGuard.beforeInput(this);
             at = now();
             if (!field.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
@@ -6050,7 +6044,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
             method = "paste";
             out.put("sent_count", 1);
         } else if (backspace) {
-            revalidateKeyField(field, deadline);
             if (!textBefore.equals(realText(field))
                     || selectionStartBefore != field.getTextSelectionStart()
                     || selectionEndBefore != field.getTextSelectionEnd()) {
@@ -6059,7 +6052,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
             method = "set_text";
             out.put("sent_count", deleteAtCursor(field, repeat, out));
         } else {
-            revalidateKeyField(field, deadline);
             if (!hasAction(field, AccessibilityAction.ACTION_IME_ENTER.getId())) {
                 throw BridgeException.notSent("no_ime_action", "This field has no IME submit action.")
                         .put("hint", "Tap the app's own send, search or done button instead.")
@@ -6085,8 +6077,24 @@ public class PhoneAccessibilityService extends AccessibilityService {
         out.put("outcome", BridgeException.SENT);
         out.put("key", key);
         out.put("method", method);
-        finishAction(out, before, at, p, deadline);
+        // An ordinary field can echo the whole clip into a post-action tree.
+        if (paste) {
+            SettleMode mode = parseSettle(p, true);
+            if (wantsSettle(p, mode)) settleForAction(at, mode, true, deadline);
+        } else {
+            finishAction(out, before, at, p, deadline);
+        }
         return out;
+    }
+
+    private void checkKeyFieldPolicy(AccessibilityNodeInfo field, boolean paste) throws BridgeException {
+        if (isPasswordNode(field) && (!paste || Prefs.sensitiveGuardEnabled(this))) {
+            throw BridgeException.notSent("ime_password", "Cannot send keys to a password field.");
+        }
+        if (isProtectedNode(field)) throw BridgeException.blockedApp(str(field.getPackageName()));
+        if (BridgeService.PACKAGE.equals(str(field.getPackageName()))) {
+            throw BridgeException.guarded("protected_ui", "DroidPod cannot be operated remotely.");
+        }
     }
 
     private static BridgeException fieldChanged(String why) {
@@ -6098,10 +6106,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /**
      * Refreshes the target right before a key is sent, after the snapshot: it must still be the
-     * focused, editable, visible field in the active window, not a password or protected field,
+     * focused, editable, visible field in the active window, allowed for this key,
      * and the request must still have time left. Anything else is refused before touching it.
      */
-    private void revalidateKeyField(AccessibilityNodeInfo field, long deadline) throws BridgeException {
+    private void revalidateKeyField(AccessibilityNodeInfo field, long deadline, boolean paste) throws BridgeException {
         recheckScreen();
         guardInput(false);
         if (!field.refresh()) throw fieldChanged("the field is gone");
@@ -6111,13 +6119,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 || !field.isVisibleToUser()) {
             throw fieldChanged("it is no longer the focused field in the active window");
         }
-        if (isPasswordNode(field)) {
-            throw BridgeException.notSent("ime_password", "Cannot send keys to a password field.");
-        }
-        if (isProtectedNode(field)) throw BridgeException.blockedApp(str(field.getPackageName()));
-        if (BridgeService.PACKAGE.equals(str(field.getPackageName()))) {
-            throw BridgeException.guarded("protected_ui", "DroidPod cannot be operated remotely.");
-        }
+        checkKeyFieldPolicy(field, paste);
         if (now() >= deadline) {
             throw BridgeException.notSent("deadline_exceeded",
                     "The request ran out of time before the key was sent.")

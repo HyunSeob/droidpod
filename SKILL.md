@@ -38,6 +38,8 @@ Check `status.browser.available`. Begin with `run` and a new task.
 
 Supply the returned `task_id` on each continuation. Use `browser.tabs()` for labels and `browser.page("p1")` to resolve a live tab. A popup appears in the action's `popups` or a later tab list. The original handle stays bound. Use a fresh snapshot after a change and resolve `stale_ref` or `ambiguous_selector` before acting. Never guess a label or replay a click to recover a missing receipt.
 
+With the owner's permission, `page.paste({css:"#note"})` focuses one editor and inserts a single Android text clip up to 64 KiB. Omit the target to paste at the current selection. `phone.key("paste")` pastes into the focused Android editor. Both may briefly take phone focus. Sensitive App Guard blocks marked clips and sensitive destinations by default. Paste receipts omit the clip. The destination can read it.
+
 `page.goto(url)` returns the final URL and title. Catch `navigation_failed` and inspect the tab. A snapshot includes URL, title and optional node states. Pass short refs and labels through inline `args`. Use `page.type("weather",{target:"@1",submit:true})` to press Enter after typing, or `page.press("Enter")` on a focused field. Omit submit to type only. For the phone use `phone.back()` to go back. The phone lease starts on the first phone call.
 
 Use `page.evaluate(script, arg?)` or `page.cdp(method, params?)` only for what the other methods cannot do. Never use them to read passwords, codes or cookies, and leave no listener, timer or observer in a page before `request_control`: it would watch the owner.

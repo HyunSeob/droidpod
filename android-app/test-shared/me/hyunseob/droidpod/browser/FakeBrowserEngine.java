@@ -273,6 +273,16 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         }
 
         @Override
+        public void paste(Node node, PasteSource source, boolean guarded, Op op) throws BrowserException {
+            enter(op);
+            if (node != null) requirePresent(node);
+            if (guarded && sensitive) throw BrowserException.notSent("sensitive_field", "Protected field.");
+            String text = source.read();
+            send(node == null ? "paste focused" : "paste " + node.name(), op);
+            value = text;
+        }
+
+        @Override
         public void press(OwnerInput.Key key, Op op) throws BrowserException {
             enter(op);
             send("press " + key, op);

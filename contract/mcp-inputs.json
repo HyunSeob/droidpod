@@ -2,6 +2,8 @@
   "valid": {
     "run": [
       {"target":"phone","code":"return phone.read()"},
+      {"target":"browser","task_id":"t7","code":"return browser.page('p1').paste()"},
+      {"target":"browser","task_id":"t7","code":"return browser.page('p1').paste({css:'#note'})"},
       {"target":"phone","code":"return phone.key(\"paste\")"},
       {"target":"both","code":"return browser.tabs()","task_id":"t7","timeout_ms":5000,"args":{"key":null}},
       {"name":"job","target":"phone"},
@@ -10,7 +12,8 @@
     "help": [
       {},
       {"topic":"phone.key"},
-      {"topic":"page.click"}
+      {"topic":"page.click"},
+      {"topic":"page.paste"}
     ],
     "screenshot": [
       {"target":"phone"},

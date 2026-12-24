@@ -38,7 +38,7 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 		"status": "", "touch": "task_id", "open": "url mode task_id", "tabs": "task_id", "goto": "task_id page url",
 		"back": "task_id page", "reload": "task_id page", "close": "task_id page", "resize": "task_id page mode",
 		"snapshot": "task_id page", "find": "task_id page target", "read_field": "task_id page target",
-		"click": "task_id page target", "press": "task_id page key", "type": "task_id page target text submit", "scroll": "task_id page direction target",
+		"click": "task_id page target", "paste": "task_id page target", "press": "task_id page key", "type": "task_id page target text submit", "scroll": "task_id page direction target",
 		"wait": "task_id page target state timeout_ms", "screenshot": "task_id page format", "release": "task_id",
 		"evaluate": "task_id page script arg", "cdp": "task_id page method params",
 		"invite": "task_id page", "owner_status": "", "owner_invite": "page", "invite_end": "", "owner_begin": "session page task_id prepare_token",
@@ -123,7 +123,7 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 		m["nodes"] = []any{map[string]string{"ref": "@1", "role": "button", "name": "View"}}
 	case "read_field":
 		m["value"] = "test"
-	case "click", "type", "press", "scroll":
+	case "click", "type", "press", "paste", "scroll":
 		if p["target"] == "@999" {
 			return map[string]any{"outcome": "not_sent", "error_code": "stale_ref"}
 		}
@@ -583,6 +583,7 @@ func TestBrowserOriginAndTargetAreBound(t *testing.T) {
 func TestBrowserActivityCodes(t *testing.T) {
 	for _, code := range strings.Fields(`invalid_args invalid_url blocked_scheme blocked_address protected_ui paused browser_unavailable busy tab_limit task_not_found task_lost page_not_found owner_tab stale_ref ambiguous_selector no_match snapshot_required
  page_crashed page_closed waiting_for_owner owner_control stale_input no_agent node_disabled not_editable not_visible obscured sensitive_field no_history
+ clipboard_empty clipboard_protected clipboard_unavailable invalid_state accessibility_disabled screen_off device_locked blocked_app
  unsupported update_running navigation_failed navigation_timeout page_changed page_too_large evaluate_failed cdp_failed output_too_large wait_timeout screenshot_failed browser_failed deadline_exceeded
  request_cancelled storage_error internal_error disabled_by_owner android_version engine_failed`) {
 		if !activityCodes[code] {
@@ -1511,5 +1512,85 @@ func TestMixedBrowserFirstStaysOffScreen(t *testing.T) {
 		if status != 200 || display["free"] != (target == "browser") {
 			t.Fatal(target, display)
 		}
+	}
+}
+
+func TestPagePasteContract(t *testing.T) {
+	const signature = "paste(target?: WebTarget): BrowserReceipt"
+	for _, guide := range []string{apiDeclarations("browser"), apiDeclarations("both"), scriptGuide("page.paste"), scriptGuide("browser")} {
+		if !strings.Contains(guide, signature) {
+			t.Fatal("missing page.paste declaration")
+		}
+	}
+	a, b, f := browserApp(t)
+	task := startWeb(t, a, webCaller)
+	run := func(src string) map[string]any {
+		return checkedRun(t, a, webCaller, "browser", task, `const p = browser.page("p1"); `+src)
+	}
+	for _, src := range []string{`p.paste(null)`, `p.paste("bad")`, `p.paste({css:"#a",text:"x"})`, `p.paste("@2", true)`} {
+		if m := run(src); m["error_code"] != "type_error" {
+			t.Error("preflight should refuse", src)
+		}
+	}
+	for _, arg := range []string{`null`, `false`, `""`, `"@0"`, `{}`, `{css:""}`, `{css:"#x",name:"x"}`, `{role:"textbox"}`, `{text:"x"}`, `"@2", true`} {
+		if m := run(`(p as any).paste(` + arg + `)`); m["error_code"] != "invalid_args" {
+			t.Error("runtime should refuse", arg, m["error_code"])
+		}
+	}
+	if b.count("browser_paste") != 0 {
+		t.Fatal("invalid input reached Android")
+	}
+	for _, tc := range []struct {
+		arg    string
+		target any
+	}{
+		{"", nil}, {`"@2"`, "@2"}, {`{css:"#note"}`, map[string]any{"css": "#note"}},
+		{`{role:"textbox",name:"Text"}`, map[string]any{"role": "textbox", "name": "Text"}},
+	} {
+		f.hook = func(req bridgeRequest) any {
+			if req.Action != "browser_paste" {
+				return nil
+			}
+			want := map[string]any{"task_id": task, "page": "p1"}
+			if tc.target != nil {
+				want["target"] = tc.target
+			}
+			if !reflect.DeepEqual(req.Params, want) {
+				t.Error("incorrect paste parameters")
+			}
+			return map[string]any{"ok": true, "outcome": "sent", "popups": []any{map[string]any{
+				"label": "p2", "openedBy": "site", "opener": "p1", "title": "private",
+			}}, "blockedPopups": 1, "text": "private", "length": 7}
+		}
+		out := run(`const r: DroidPod.BrowserReceipt = p.paste(` + tc.arg + `); return r`)
+		if out["ok"] != true || out["mutating_calls"] != float64(1) || out["outcome"] != outcomeSent ||
+			testJSONV1(out["result"]) != `{"blockedPopups":1,"popups":[{"label":"p2","openedBy":"site","opener":"p1"}]}` ||
+			strings.Contains(testJSONV1(out), "private") {
+			t.Error("paste must return only popup metadata", out["error_code"])
+		}
+	}
+	if b.count("browser_paste") != 4 || b.count("clipboard") != 0 || b.count("browser_type") != 0 {
+		t.Fatal("expected one sealed paste per call")
+	}
+	for _, code := range []string{"clipboard_empty", "clipboard_unavailable", "clipboard_protected", "invalid_state", "sensitive_field", "not_editable"} {
+		f.hook = func(req bridgeRequest) any {
+			if req.Action == "browser_paste" {
+				return map[string]any{"outcome": "not_sent", "error_code": code}
+			}
+			return nil
+		}
+		m := run("p.paste()")
+		if m["error_code"] != code || m["outcome"] != outcomeNotSent || m["mutating_calls"] != float64(0) || !activityCodes[code] {
+			t.Error("incorrect refusal", code, m["error_code"], m["outcome"])
+		}
+	}
+	f.hook = func(req bridgeRequest) any {
+		if req.Action == "browser_paste" {
+			return map[string]any{"ok": true}
+		}
+		return nil
+	}
+	if m := run("try { p.paste() } catch {} p.press('Enter')"); m["outcome"] != outcomeUnknown || b.count("browser_press") != 0 {
+		t.Error("missing delivery status must stop the script")
 	}
 }

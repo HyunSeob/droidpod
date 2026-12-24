@@ -154,12 +154,12 @@ type scriptRun struct {
 	failure    *scriptFailure
 	editStatus map[string]any
 
-	logs        []string
-	logBytes    int
-	logCut      bool
-	outputs     map[string]any
-	outputBytes int
-	lastCall    string
+	logs           []string
+	logBytes       int
+	logCut         bool
+	outputs        map[string]any
+	outputBytes    int
+	pasteAttempted bool
 
 	// gopd is the built-in Object.getOwnPropertyDescriptor, taken before
 	// the script runs so the script cannot replace it.
@@ -528,6 +528,11 @@ func (s *scriptRun) canExposeScreen() bool {
 // was switched off, no time is left, or the read itself was refused (a
 // protected app, DroidPod's own screen, a locked phone).
 func (s *scriptRun) failureScreen(ab *scriptAbort) string {
+	// The destination can echo the clip even if the paste reported failure.
+	// Never fetch or attach a diagnostic screen after a paste in this run.
+	if s.pasteAttempted {
+		return ""
+	}
 	// The lazy acquisition hook is cleared only after we hold the lease.
 	if s.opts.AcquirePhone != nil {
 		return ""
@@ -1287,6 +1292,16 @@ func (s *scriptRun) preflight(name string) bool {
 	return true
 }
 
+// These actions require an explicit delivery outcome, even on success.
+func browserRequiresOutcome(action string) bool {
+	switch action {
+	case "browser_click", "browser_type", "browser_scroll", "browser_press",
+		"browser_paste", "browser_cdp", "browser_evaluate":
+		return true
+	}
+	return false
+}
+
 // Only the refusals in contract/browser.md establish that no mutation
 // occurred. A load failure (including a new, unrecognized failure) can
 // follow a successful dispatch even when the bridge omitted the outcome.
@@ -1298,6 +1313,8 @@ func browserRefusal(code string) bool {
 		"stale_ref", "ambiguous_selector", "no_match", "snapshot_required", "page_crashed",
 		"page_closed", "waiting_for_owner", "owner_control", "stale_input", "no_agent",
 		"node_disabled", "not_editable", "not_visible", "obscured", "sensitive_field",
+		"clipboard_empty", "clipboard_protected", "clipboard_unavailable", "invalid_state",
+		"screen_off", "device_locked", "blocked_app", "accessibility_disabled",
 		"no_history", "unsupported", "update_running":
 		return true
 	}
@@ -1358,7 +1375,10 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 			s.mutating--
 		}
 	}
-	s.lastCall = name
+	phonePaste := action == "key" && params["key"] == "paste"
+	if phonePaste {
+		s.pasteAttempted = true
+	}
 	res, err := s.a.callPhoneRPCBudget(s.ctx, action, params, s.opts.Caller, ttl, left.Milliseconds())
 	s.preflight(name)
 	if ab := s.aborted(); ab != nil {
@@ -1432,7 +1452,7 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 				outcome = outcomeSent
 			case code != "" && browserRefusal(code):
 				outcome = outcomeNotSent
-			case code == "" && outcome == "" && m["ok"] == true && action != "browser_click" && action != "browser_type" && action != "browser_scroll" && action != "browser_press" && action != "browser_cdp" && action != "browser_evaluate":
+			case code == "" && outcome == "" && m["ok"] == true && !browserRequiresOutcome(action):
 				outcome = outcomeSent
 			default:
 				outcome = outcomeUnknown
@@ -1459,6 +1479,10 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		}
 		s.stop(fatal, msg, name)
 		return nil
+	}
+	if phonePaste {
+		// Older bridges may still attach the screen on success or failure.
+		delete(m, "screen")
 	}
 	if stopped, _ := m["stopped_by"].(string); stopped == outcomeUnknown {
 		if mutating {

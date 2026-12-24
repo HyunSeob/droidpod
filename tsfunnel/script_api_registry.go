@@ -30,7 +30,7 @@ var operations = []operation{
 	{"phone", "scroll", "scroll", true, "direction", "(direction?: $['direction'] | $, options?: $): Action & {found?: boolean, match?: PhoneNode}", "Down by default. Use until_text or a coordinate swipe, separately. Catch reached_end to stop scrolling.", `return phone.scroll("down",{until_text:"Network"})`},
 	{"phone", "drag", "drag", true, "", "(options: $): Action", "Supply from/to selectors, node IDs or coordinates. Default hold 500 ms.", `return phone.drag({from:"Item",to:"Folder"})`},
 	{"phone", "pinch", "pinch", true, "scale", "(scale: number | $, options?: Partial<$>): Action", "Scale above one zooms in. Defaults to screen center.", "return phone.pinch(2)"},
-	{"phone", "key", "key", true, "key", "(key: $['key'] | $, options?: Partial<$>): Action", "One key by default. paste uses Android Paste once in the focused editable field. Clipboard checks may briefly take focus. Sensitive App Guard blocks sensitive clips. Editor and OS restrictions apply.", `return phone.key("enter")`},
+	{"phone", "key", "key", true, "key", "(key: $['key'] | $, options?: Partial<$>): Action", "One key by default. paste uses Android Paste once in the focused editable field. Clipboard checks may briefly take focus. Sensitive App Guard blocks marked clips and password fields. Only paste can use a password field with the guard off. Paste omits the screen.", `return phone.key("enter")`},
 	{"phone", "back", "global_action", true, "", "(): Action", "Go back once, like phone.globalAction(\"back\").", "phone.back()"},
 	{"phone", "globalAction", "global_action", true, "action", "(action: $['action'] | $, options?: Partial<$>): Action", "System action. Wake never enters credentials.", `phone.globalAction("back")`},
 	{"phone", "openApp", "open_app", true, "app", "(app: string | $, options?: Partial<$>): Action & {launched: boolean}", "Name or package. Wait up to 8000 ms for foreground.", `return phone.openApp("Notes")`},
@@ -54,6 +54,7 @@ var operations = []operation{
 	{"page", "find", "browser_find", false, "target", "(target: WebTarget): Snapshot['nodes']", "All matches on this page.", `return page.find({css:"button"})`},
 	{"page", "readField", "browser_read_field", false, "target", "(target: WebTarget): string", "Read one unique field.", `return page.readField({css:"#total"})`},
 	{"page", "click", "browser_click", true, "target", "(target: WebTarget): ActionReceipt", "Click once. Receipt.popups lists new tabs. The original handle stays bound.", `return page.click("@21")`},
+	{"page", "paste", "browser_paste", true, "target", "(target?: WebTarget): BrowserReceipt", "Insert one Android text clip (up to 64 KiB) at the selection. Focus the target first or omit it for the focused editor. May briefly take phone focus. Sensitive App Guard refuses marked clips and sensitive fields. Returns popup metadata only. On clipboard_empty or invalid_state copy one text item. Never retry an uncertain paste blindly.", `return page.paste({css:"#note"})`},
 	{"page", "press", "browser_press", true, "key", "(key: WebKey): ActionReceipt", "Press a key in the focused page. WebKey: Enter, Tab, Escape, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, Space.", `page.press("Enter")`},
 	{"page", "type", "browser_type", true, "text", "(text: string, options: {target: WebTarget, submit?: boolean}): ActionReceipt", "Type into one field. submit defaults to false. Set true to press Enter afterwards. Sensitive fields reject submit before typing. Check popups in the receipt.", `return page.type("Hello",{target:{css:"#note"}})`},
 	{"page", "scroll", "browser_scroll", true, "direction", "(direction: 'up' | 'down', options?: {target?: WebTarget}): void", "Scroll this viewport once.", `page.scroll("down")`},
@@ -109,6 +110,8 @@ const browserTypes = `  type PageLabel = ` + "`" + `p${number}` + "`" + `
     }[]
     readonly truncated: boolean
   }
+
+  type BrowserReceipt = ActionReceipt
 
   interface ActionReceipt {
     readonly popups: readonly Tab[]

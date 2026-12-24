@@ -37,7 +37,7 @@ if (popup) return browser.page(popup.label).snapshot()
 return page.snapshot()
 ```
 
-Use `browser.tabs()` to find delayed popups. A label continues to identify the same tab across navigation. Use a current ref, `{role,name}` or `{css}`. On `stale_ref` or `ambiguous_selector` observe again and pick a unique target. Browser screenshots are display-only. No page input accepts screenshot coordinates. Browser-only work leaves the phone free. A mixed run reserves the browser first. The phone lease begins at the first phone RPC. A later phone conflict can follow a successful browser action.
+Use `browser.tabs()` to find delayed popups. A label continues to identify the same tab across navigation. Use a current ref, `{role,name}` or `{css}`. On `stale_ref` or `ambiguous_selector` observe again and pick a unique target. Browser screenshots are display-only. No page input accepts screenshot coordinates. Browser-only work takes no phone lease. Reading the clipboard for a paste can briefly move phone focus. A mixed run reserves the browser first. The phone lease begins at the first phone RPC. A later phone conflict can follow a successful browser action.
 
 `page.goto(url)` returns the final `url` and `title`. Catch `navigation_failed` to inspect the Chromium error and choose another destination. A snapshot includes the URL, title and nodes with optional `checked`, `disabled`, `href` and ordinary field `value`. Sensitive field values are omitted. Inline `args` can carry short refs like `@21` and labels like `p1`.
 
@@ -54,6 +54,12 @@ try {
 ```
 
 Use `page.type("날씨", {target:"@21", submit:true})` to press Enter after typing. The default is false. With `submit:true`, a sensitive field returns `sensitive_field` before typing. An interrupted submission may have changed the field. Check before retrying. `page.press(key)` accepts Enter, Tab, Escape, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown and Space. Both return popup receipts. On Android, `phone.back()` is shorthand for `phone.globalAction("back")`. A script may catch `reached_end` from `phone.scroll`.
+
+Use `page.paste({css:"#note"})` to focus one editable element and insert the Android clipboard at its selection. Use `page.paste()` for the currently focused editor. This inserts once without submitting. The `BrowserReceipt` contains `popups` and optional `blockedPopups`. The clip stays on the phone until the destination receives it. Its text and size are absent from the receipt. The site can observe input events and read the result.
+
+- Use an awake, unlocked phone with accessibility connected. Android may briefly give DroidPod focus. Copy one nonempty text item up to 64 KiB in UTF-8. An empty clip gives `clipboard_empty`, a non-text, multiple or oversized clip gives `invalid_state`, and a failed read gives `clipboard_unavailable`.
+- With Sensitive App Guard on (default), a marked clip gives `clipboard_protected` and a password, OTP or card field gives `sensitive_field`. The phone owner can turn the guard off to allow both. Direct clipboard reads still refuse marked clips. See [Security](security.md) before pasting secrets.
+- On `not_editable`, choose an editable target. If the outcome is `unknown`, focus or insertion may have happened. Check with the owner before retrying a sensitive paste.
 
 `browser.open(url)` defaults to mobile (390 × 844). For the desktop layout (1440 × 900), use `browser.open(url, {mode:"desktop"})`. Change the preset with `page.resize("mobile")` and take a fresh snapshot. Use `page.scroll("down", {target:"@21"})` for a scrollable element or omit the options for the viewport. `page.wait` defaults to visible and 10 seconds. Set `timeout_ms` from 0 to 30000. Localhost, loopback, link-local, unspecified addresses and DroidPod's own host are blocked. Private LAN sites are allowed.
 
@@ -168,8 +174,8 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
 
 - One line per node: `[node_id] Class "text" desc="…" hint="…" #res_id flags [left,top,right,bottom]`.
   Labels inside a clickable row are folded into the row (`a | b`).
-- `phone.key("paste")` invokes Android Paste once in the focused editable field. Clipboard validation can briefly take focus. Sensitive App Guard refuses clips marked sensitive with `clipboard_protected`. The phone owner can disable that guard. Password fields and DroidPod secrets remain protected. Paste does not return clipboard text. The target app may refuse the action.
-- `phone.click`, `phone.type`, `phone.scroll`, `phone.drag`, `phone.pinch`, `phone.key`, `phone.openApp`, `phone.openUrl` and `phone.globalAction`
+- `phone.key("paste")` invokes Android Paste once in the focused editable field. Clipboard validation can briefly take focus. With Sensitive App Guard on (default), marked clips return `clipboard_protected` and password fields return `ime_password`. Turning the guard off allows both for paste only. Other keys still refuse password fields. DroidPod secrets and Tailscale keys remain blocked. Paste omits the screen even with `return_tree:true` because the app could echo the clip. The run also omits automatic failure screen summaries after a paste attempt. The target app may refuse the action.
+- `phone.click`, `phone.type`, `phone.scroll`, `phone.drag`, `phone.pinch`, `phone.key` (except paste), `phone.openApp`, `phone.openUrl` and `phone.globalAction`
   wait for the screen to settle and return the new tree with `window_changed` / `app_changed`
   (`return_tree:false` skips both unless an explicit `settle` is given), so there is no need to call `phone.read` after them.
 - Screen tools (`phone.read`, `phone.wait`, `phone.click`, `phone.type`, `phone.scroll`, `phone.globalAction`,

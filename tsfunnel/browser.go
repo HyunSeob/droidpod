@@ -230,11 +230,13 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		maxArgs = 2
 	case "type":
 		minArgs, maxArgs = 2, 2
+	case "paste":
+		minArgs = 0
 	}
 	if len(c.Arguments) < minArgs || len(c.Arguments) > maxArgs {
 		invalid()
 	}
-	if o.key != "" {
+	if o.key != "" && len(c.Arguments) > 0 {
 		v := c.Argument(0)
 		if o.key == "target" && !goja.IsString(v) {
 			p[o.key] = s.objArg(name, o.control, v)
@@ -270,7 +272,7 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 			p[k] = v
 		}
 	}
-	if o.key == "target" || o.name == "type" {
+	if (o.key == "target" && len(c.Arguments) > 0) || o.name == "type" {
 		if !validWebTarget(p["target"]) {
 			invalid()
 		}
@@ -483,7 +485,7 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 			return bad()
 		}
 		return value
-	case "click", "type", "press":
+	case "click", "type", "press", "paste":
 		if m["popups"] == nil {
 			m["popups"] = []any{}
 		}

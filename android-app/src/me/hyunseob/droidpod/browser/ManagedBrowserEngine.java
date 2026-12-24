@@ -64,6 +64,11 @@ public interface ManagedBrowserEngine {
         void commit() throws BrowserException;
     }
 
+    /** Read once on the phone, after checking the destination. Never part of a receipt. */
+    interface PasteSource {
+        String read() throws BrowserException;
+    }
+
     /** What pages may load. Asked for every request, on any thread, so it has to be fast. */
     interface UrlPolicy {
         /** Null to allow, otherwise a fixed code. {@code document} is true for a page or a frame. */
@@ -266,6 +271,9 @@ public interface ManagedBrowserEngine {
 
         /** Replaces what a field holds, or picks the option of a list with this text. */
         void type(Node node, String text, boolean submit, Op op) throws BrowserException;
+
+        /** Inserts at the selection. A null node means the currently focused editor. */
+        void paste(Node node, PasteSource source, boolean guarded, Op op) throws BrowserException;
 
         void press(OwnerInput.Key key, Op op) throws BrowserException;
 

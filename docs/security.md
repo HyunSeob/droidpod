@@ -61,10 +61,20 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   Empty or non-text clips return `clipboard_unavailable`. Sensitive clips, Tailscale keys containing `tskey-`, the saved auth key, DroidPod secrets and recognized
   protected notification text return `clipboard_protected`. A clip can outlive its source app. Sensitive
   App Guard cannot identify every clip copied from a protected app after you leave it. Keyboard history
-  may retain written text. `phone.key("paste")` asks the focused editable field to
-  paste one text clip. A marked sensitive clip is refused while Sensitive App Guard
-  is enabled. Direct clipboard reads always refuse that mark. Password fields,
-  DroidPod secrets and Tailscale keys remain protected during paste.
+  may retain written text.
+- **Paste.** `phone.key("paste")` asks the focused Android field to paste once.
+  `page.paste(target?)` inserts one text clip (up to 64 KiB) in the managed browser.
+  Both require an awake, unlocked phone and may briefly take focus. By default
+  Sensitive App Guard blocks marked clips (`clipboard_protected`), Android password
+  fields (`ime_password`) and sensitive web fields (`sensitive_field`), including
+  passwords, one-time codes and card details. **Turning the guard off lets every
+  paired client paste marked secrets into any allowed destination**, including
+  ordinary text fields. Other phone keys still refuse password fields. Direct
+  clipboard reads always refuse marked clips. DroidPod secrets and Tailscale keys
+  remain blocked. Paste replies and logs omit the clip and its length. The phone
+  reply omits the screen. The receiving app or site can read or transmit the value.
+  Subsequent screen reads can expose ordinary fields, and page scripts,
+  `page.evaluate` and `page.cdp` can observe even password fields.
 - **Loopback control plane.** The app and the embedded server talk over `127.0.0.1` with a random secret
   generated at every app start. None of it is reachable through the Funnel or the tailnet, and the webhook
   sender refuses to connect to loopback addresses.

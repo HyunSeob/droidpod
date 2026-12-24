@@ -37,6 +37,17 @@ public final class BrowserSessionManagerTest {
         volatile boolean paused;
         volatile boolean disabled;
         boolean full;
+        boolean guarded = true;
+        int reads;
+        Runnable duringRead = () -> {};
+
+        @Override public boolean sensitiveGuardEnabled() { return guarded; }
+
+        @Override public String pasteText(long deadline) {
+            reads++;
+            duringRead.run();
+            return "test";
+        }
 
         @Override public long now() {
             return offset + System.nanoTime() / 1_000_000;
@@ -157,6 +168,7 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().labels();
         new BrowserSessionManagerTest().references();
         new BrowserSessionManagerTest().targets();
+        new BrowserSessionManagerTest().paste();
         new BrowserSessionManagerTest().ownerTabs();
         new BrowserSessionManagerTest().agentUseFollowsTabs();
         new BrowserSessionManagerTest().retainedTabsStayPrivate();
@@ -563,6 +575,39 @@ public final class BrowserSessionManagerTest {
 
     private void stale(PageView seen, String page, String what) {
         refused("stale_ref", () -> m.click(call(), page, Target.ref(ref(seen, "Buy"))), what);
+    }
+
+    private void paste() throws Exception {
+        FakeTab tab = open();
+        Target target = Target.ref(ref(m.snapshot(call(), "p1"), "Search"));
+        tab.sensitive = true;
+        refused("sensitive_field", () -> m.paste(call(), "p1", target), "protected target");
+        refused("sensitive_field", () -> m.paste(call(), "p1", null), "protected focus");
+        refused("stale_ref", () -> m.paste(call(), "p1", Target.ref("@999")), "invalid ref");
+        refused("task_not_found", () -> m.paste(call("other", task), "p1", null), "wrong client");
+        tab.url = "https://phone.tail1.ts.net/take";
+        refused("protected_ui", () -> m.paste(call(), "p1", null), "own site");
+        tab.url = URL;
+        eq(0, world.reads, "checks happen before accessing the clipboard");
+        world.guarded = false;
+        m.paste(call(), "p1", target);
+        m.paste(call(), "p1", null);
+        eq(2, world.reads, "one read per paste");
+
+        world.duringRead = () -> world.guarded = true;
+        refused("clipboard_protected", () -> m.paste(call(), "p1", null), "guard enabled during read");
+        tab.sensitive = false;
+        world.duringRead = () -> world.paused = true;
+        refused("paused", () -> m.paste(call(), "p1", null), "paused during read");
+        world.paused = false;
+        world.duringRead = () -> tab.url = "http://127.0.0.1/";
+        refused("blocked_address", () -> m.paste(call(), "p1", target), "address changed during read");
+        tab.url = URL;
+        world.duringRead = () -> tab.listener.onDocument(tab, true);
+        refused("stale_ref", () -> m.paste(call(), "p1", target), "navigation during read");
+        world.duringRead = () -> m.revoked("agent");
+        refused("request_cancelled", () -> m.paste(call(), "p1", null), "revoked during read");
+        eq(List.of("load", "paste Search", "paste focused"), tab.done, "no input after a refusal");
     }
 
     private void targets() throws Exception {

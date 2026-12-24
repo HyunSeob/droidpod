@@ -106,6 +106,10 @@ public final class BrowserSessionManager {
         /** Whether an address is on DroidPod's own host. */
         boolean isOwnHost(String url);
 
+        boolean sensitiveGuardEnabled();
+
+        String pasteText(long deadline) throws BrowserException;
+
         Saved load();
 
         /** False when it could not be written. */
@@ -702,6 +706,34 @@ public final class BrowserSessionManager {
 
     public Receipt type(Call call, String label, Target target, String text) throws BrowserException {
         return type(call, label, target, text, false);
+    }
+
+    public Receipt paste(Call call, String label, Target target) throws BrowserException {
+        return input(call, label, (page, ticket) -> {
+            Node node = target == null ? null : resolve(page, target, ticket);
+            if (node == null) ticket.bind(page, document(page));
+            boolean guarded = host.sensitiveGuardEnabled();
+            Guard bound = ticket.guard;
+            // The focused clipboard activity can outlive a navigation or a change of policy.
+            ticket.guard = () -> {
+                bound.check();
+                String url = page.tab.url();
+                String denied = refusal(url, true);
+                if (denied != null) throw BrowserUrls.refused(denied);
+                if (BrowserUrls.origin(url).isEmpty()) throw BrowserUrls.refused("blocked_scheme");
+                if (call.authGen() != authGen || revokedClients.contains(call.client())) throw noTask();
+                if (guarded != host.sensitiveGuardEnabled()) {
+                    throw BrowserException.notSent("clipboard_protected", "The clipboard policy changed.");
+                }
+            };
+            ticket.stillBound();
+            page.tab.paste(node, () -> {
+                ticket.check();
+                ticket.stillBound();
+                return host.pasteText(ticket.deadline());
+            }, guarded, ticket);
+            return true;
+        }, true);
     }
 
     public Receipt press(Call call, String label, OwnerInput.Key key) throws BrowserException {

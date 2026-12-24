@@ -565,6 +565,7 @@
     <string name="browser_open">브라우저 열기</string>
     <string name="browser_wait">직접 조작 대기 중</string>
     <string name="browser_owner">내 조작 중</string>
+    <string name="browser_agents_held">에이전트 대기 중</string>
     <string name="browser_remote">원격에서 조작 중</string>
     <string name="browser_disconnected">제어 연결 끊김</string>
     <string name="browser_take">직접 조작</string>
@@ -572,7 +573,7 @@
     <string name="browser_end">작업 종료</string>
     <string name="browser_close_view">보기 닫기</string>
     <string name="browser_reset_zoom">확대 초기화</string>
-    <string name="browser_notice">스크립트가 입력을 볼 수 있어요</string>
+    <string name="browser_notice">스크립트가 입력을 볼 수 있어요. 새 탭을 사용하세요.</string>
     <string name="browser_new">새 탭</string>
     <string name="browser_end_short">종료</string>
     <string name="browser_menu">더보기</string>

@@ -302,6 +302,7 @@ public final class AgentOverlay {
     private boolean browser;
     private Runnable browserArrival;
     private boolean attached;
+    private long retryAttachAt;
     private boolean suppressed;
 
     private boolean inFlight;
@@ -335,7 +336,8 @@ public final class AgentOverlay {
     // The resumed viewer owns the glow's lifetime and supplies the interactive label.
     // Rechecking a held watch must not restart the shimmer or lift its energy.
     void showBrowser(String owner) {
-        if (browser ? attached : inFlight) return;
+        // The phone keeps the indicator through the idle part of its lease and its fade.
+        if (browser ? attached : visible || inFlight) return;
         show(owner, true);
     }
 
@@ -361,12 +363,14 @@ public final class AgentOverlay {
             return;
         }
         ensureAttached();
-        if (view != null) {
-            if (fresh) view.resetForShow(now);
-            view.setOwner(owner);
-            view.setVisibility(suppressed ? View.INVISIBLE : View.VISIBLE);
-            view.postInvalidateOnAnimation();
+        if (!attached) {
+            shownHint = false;
+            return;
         }
+        if (fresh) view.resetForShow(now);
+        view.setOwner(owner);
+        view.setVisibility(suppressed ? View.INVISIBLE : View.VISIBLE);
+        view.postInvalidateOnAnimation();
     }
 
     void hideBrowser() {
@@ -656,7 +660,7 @@ public final class AgentOverlay {
     }
 
     private void ensureAttached() {
-        if (attached || wm == null) return;
+        if (attached || wm == null || SystemClock.uptimeMillis() < retryAttachAt) return;
         try {
             if (view == null) view = new OverlayView(service);
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
@@ -685,6 +689,7 @@ public final class AgentOverlay {
             wm.addView(view, lp);
             attached = true;
         } catch (Throwable t) {
+            retryAttachAt = SystemClock.uptimeMillis() + 5000;
             Log.w(TAG, "Could not attach AgentOverlay: " + t.getClass().getSimpleName());
             attached = false;
         }

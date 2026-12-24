@@ -140,7 +140,10 @@ unlocked and free of phone control. Android may decline to open the viewer.
 Launch **DroidPod Browser** from the app drawer or tap **Open browser** on
 the Home tab, in the ongoing notification or under **Settings → Managed Browser**.
 Use the browser’s own entry in Recents to get back to it. Opening an idle
-browser starts a private turn and keeps agents out of the phone too.
+browser leaves agents free to work. Submitting an address or choosing
+**New tab** starts your turn and blocks agent access to the browser and
+the phone. Tap **End** beside **Agents on hold** to close the tabs and
+let agents work again.
 
 While watching, pinch and pan to inspect the page. Choose **⋮ → Reset zoom**
 to restore the original fit. Tapping the picture never takes control.

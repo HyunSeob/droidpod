@@ -191,6 +191,8 @@ public final class BrowserSessionManager {
         final OpenedBy openedBy;
         final String opener;
         Tab tab;
+        /** A replacement can be parked while Chromium still shows its bootstrap document. */
+        String pendingUrl;
         /** Changes with every document, size and owner; references and owner input are tied to it. */
         long document;
         /** The first of them that belongs to the document last loaded; later ones are the page's own changes. */
@@ -214,6 +216,11 @@ public final class BrowserSessionManager {
 
         TabInfo info() {
             return new TabInfo(label, openedBy, opener, "", agentUsed);
+        }
+
+        String restoreUrl() {
+            String current = tab.url();
+            return pendingUrl != null && blank(current) ? pendingUrl : current;
         }
 
         Location location() throws BrowserException {
@@ -399,6 +406,7 @@ public final class BrowserSessionManager {
             synchronized (BrowserSessionManager.this) {
                 Page page = pageOf(tab);
                 if (page == null) return;
+                if (page.pendingUrl != null && !blank(tab.url())) page.pendingUrl = null;
                 changed(page, loaded);
                 shown = state == State.OWNER && page == viewed ? page : null;
             }
@@ -877,7 +885,7 @@ public final class BrowserSessionManager {
     public synchronized LocalView localView() {
         Page p = localPage();
         return new LocalView(ownerStatus(), localOwner(), p == null ? "" : p.label,
-                p == null ? 0 : p.document, p == null ? 0 : p.loaded, p == null ? "" : p.tab.url(),
+                p == null ? 0 : p.document, p == null ? 0 : p.loaded, p == null ? "" : p.restoreUrl(),
                 p == null ? Mode.MOBILE : p.tab.mode(), p != null && p.tab.surface() && !p.tab.parked(),
                 p != null && p.tab.canGoBack(), p != null && p.tab.canGoForward());
     }
@@ -885,7 +893,7 @@ public final class BrowserSessionManager {
     /** Titles and origins in this list are only for the phone's private sheet. */
     public synchronized String tabOrigin(String label) {
         Page page = pages.get(label);
-        return page == null ? "" : BrowserUrls.origin(page.tab.url());
+        return page == null ? "" : BrowserUrls.origin(page.restoreUrl());
     }
 
     public synchronized Object present(SurfaceHost surface, LocalView seen) {
@@ -910,64 +918,104 @@ public final class BrowserSessionManager {
                 if (page != viewed || !surface.active()) throw notInControl();
                 if (page.tab.surface() && !page.tab.parked()) return null;
             }
-            replace(page, surface, ticket);
+            replace(page, surface, ticket, false);
             return null;
         });
     }
 
-    /** Rebuild every visited tab before opening either agent or remote access. No gate is held
-     * while waiting for Chromium. A partial failure keeps the turn locked and can be retried. */
+    /** Restore the selected page first. A background navigation error can stay in its
+     * own off-screen tab, but no native renderer may survive a successful return. */
     public void prepareReturn(long number, String label, long deadline) throws BrowserException {
         owner(localSession(number), deadline, ticket -> {
+            Page selected;
             synchronized (this) {
                 if (task == null) throw BrowserException.notSent("no_agent", "No task to return.");
-                if (page(label) != viewed) throw pageChanged();
+                selected = page(label);
+                if (selected != viewed) throw pageChanged();
             }
-            offscreen(ticket);
+            offscreen(ticket, selected);
             return null;
         });
     }
 
-    private void offscreen(Ticket ticket) throws BrowserException {
+    private void offscreen(Ticket ticket, Page returning) throws BrowserException {
         List<Page> restoring;
         synchronized (this) { restoring = new ArrayList<>(pages.values()); }
+        if (returning != null && returning.tab.surface()) replace(returning, null, ticket, false);
         for (Page page : restoring) {
-            if (page.tab.surface()) replace(page, null, ticket);
+            if (page != returning && page.tab.surface()) replace(page, null, ticket, returning != null);
         }
         synchronized (this) {
             for (Page page : pages.values()) if (page.tab.surface()) throw pageChanged();
         }
     }
 
-    private void replace(Page page, SurfaceHost surface, Ticket ticket) throws BrowserException {
+    private static boolean blank(String url) {
+        return url.isEmpty() || url.equals("about:blank") || url.startsWith("about:blank#");
+    }
+
+    private void replace(Page page, SurfaceHost surface, Ticket ticket, boolean background) throws BrowserException {
         Tab old = page.tab;
         String profile;
         synchronized (this) { profile = saved.profile(); }
         old.flush(ticket);
-        String url = old.url();
-        boolean blank = url.isEmpty() || url.equals("about:blank") || url.startsWith("about:blank#");
-        if (!blank) checkAddress(url);
+        String url;
+        synchronized (this) { url = page.restoreUrl(); }
+        // Chromium can redirect beyond the typed-address limit. Never load a refused URL,
+        // even as a retry. A blocked background tab keeps its label with a blank renderer.
+        String code = blank(url) ? null : refusal(url, true);
+        if (code != null && !background) throw BrowserUrls.refused(code);
+        boolean navigate = code == null && !blank(url);
         Tab next = surface == null ? engine.openTab(profile, old.mode(), tabListener, ticket)
                 : engine.openSurface(surface, profile, old.mode(), tabListener, ticket);
         boolean installed = false;
         try {
             // Before returning, wait for the new document. No click or stale callback can
             // transfer a different URL or the tab of a newer turn.
-            if (surface == null && !blank) next.load(url, ticket);
+            if (surface == null && navigate) loadOffscreen(next, url, ticket, background);
             synchronized (this) {
                 ticket.check();
-                if (pageOf(old) != page || !url.equals(old.url())
+                if (pageOf(old) != page || !url.equals(page.restoreUrl())
                         || surface != null && (!surface.active() || viewed != page)) throw pageChanged();
                 page.tab = next;
+                page.pendingUrl = navigate && blank(next.url()) ? url : null;
                 installed = true;
                 changed(page, true);
             }
             old.close();
             // Surface creation needs its Android view attached during the initial load.
-            if (surface != null && !blank) next.load(url, ticket);
+            if (surface != null && navigate) {
+                try {
+                    next.load(url, ticket);
+                } catch (BrowserException failure) {
+                    // Park a failed bootstrap so the viewer can retry with the same target.
+                    synchronized (this) {
+                        if (page.tab == next && page.pendingUrl != null) next.close();
+                    }
+                    throw failure;
+                }
+            }
             if (surface == null) next.flush(ticket); // main-thread barrier after native teardown
         } finally {
             if (!installed) next.close();
+        }
+    }
+
+    private void loadOffscreen(Tab next, String url, Ticket ticket, boolean background) throws BrowserException {
+        if (!background) {
+            next.load(url, ticket);
+            if (blank(next.url())) {
+                throw BrowserException.failed("navigation_timeout", "The page did not load in time.");
+            }
+            return;
+        }
+        // Reserve time for teardown and the hold transition, even if the site never replies.
+        long until = Math.min(ticket.deadline() - 1000, host.now() + 5000);
+        try {
+            next.load(url, new Ticket(ticket.began, until, ticket.stopped));
+        } catch (BrowserException failure) {
+            ticket.check(); // Pause, revocation and the actual return deadline still win.
+            if (failure.code.equals("request_cancelled")) throw failure;
         }
     }
 
@@ -1062,7 +1110,7 @@ public final class BrowserSessionManager {
                 ticket.check();
                 tab.drain(ticket);
             }
-            if (!LOCAL.equals(session)) offscreen(ticket);
+            if (!LOCAL.equals(session)) offscreen(ticket, null);
         } finally {
             ops.unlock();
         }
@@ -1217,7 +1265,7 @@ public final class BrowserSessionManager {
         });
     }
 
-    /** Shared by typed navigation and renderer transitions. */
+    /** Addresses supplied by the caller, before any redirects. */
     public void checkAddress(String url) throws BrowserException {
         BrowserUrls.requireOpenable(url, host::isOwnHost);
     }

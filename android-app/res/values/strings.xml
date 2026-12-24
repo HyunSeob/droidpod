@@ -589,6 +589,7 @@
     <string name="browser_open">Open browser</string>
     <string name="browser_wait">Waiting for you</string>
     <string name="browser_owner">Your turn</string>
+    <string name="browser_agents_held">Agents on hold</string>
     <string name="browser_remote">Remote control active</string>
     <string name="browser_disconnected">Control disconnected</string>
     <string name="browser_take">Take control</string>

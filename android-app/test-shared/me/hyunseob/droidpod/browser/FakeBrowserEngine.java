@@ -87,6 +87,8 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         }
         public final TabListener listener;
         public String url = "";
+        public String title = "";
+        @Override public String title() { return title; }
         public volatile boolean closed;
         public volatile FrameListener frames;
         public volatile LocalFrameListener local;

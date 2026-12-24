@@ -566,6 +566,7 @@
     <string name="browser_open">打开浏览器</string>
     <string name="browser_wait">等待你接管</string>
     <string name="browser_owner">你在操作</string>
+    <string name="browser_agents_held">智能体正在等待</string>
     <string name="browser_remote">正在远程控制</string>
     <string name="browser_disconnected">控制已断开</string>
     <string name="browser_take">接管</string>

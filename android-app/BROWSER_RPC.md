@@ -255,7 +255,8 @@ None of this can be changed over this link or MCP.
   The app checks the screen, keyguard, pause state and concurrent UI calls again
   before opening and on resume. An automatic launch, even of a previously
   manual viewer, yields to phone actions and remote phone Take Control and
-  closes on idle. A local owner turn survives these launches.
+  closes on idle. Recents reopens the viewer manually, even after an automatic
+  launch. A local owner turn survives these launches.
 - **DroidPod Browser** in the launcher and **Open browser** on Home, in Settings
   and in the ongoing notification open the same private activity in its own
   task. The launcher discards all incoming data and extras. Phone tools see
@@ -294,7 +295,8 @@ next attempt to start a task checks the actual state on Android.
 
 The private Android viewer watches off-screen frames without claiming the task.
 The watch canvas supports inspection gestures only. **Take control** starts a
-local owner turn. Opening the browser from idle starts a turn without an agent.
+local owner turn. From idle, only submitting an address or choosing **New tab**
+starts a turn. **End** releases that hold and closes the tabs.
 A remote owner keeps the off-screen browser and the phone viewer stays read-only.
 
 After the hold is persisted, the selected tab opens on a native Android surface.
@@ -305,11 +307,15 @@ Cookies and local storage are shared. Document state such as unsent form text,
 scroll position, POST bodies and navigation history can be lost. No script or
 form input is copied to restore a page.
 
-**Return to agent** restores off-screen rendering at the final URLs before
-unlocking. A failed transfer keeps the owner hold. The returned page keeps its
-label and the agent needs a new snapshot. Leaving the viewer or locking the
-phone never returns control. **End task** closes all tabs. The native surface
-and its touch and keyboard events stay on the phone.
+**Return to agent** restores off-screen rendering before unlocking. If a
+renderer closes before its first navigation commits, the next renderer
+retries the checked target URL. A failure to restore the selected page keeps
+the owner hold. A background tab can retain a load error without blocking
+the return. A blocked background address is never loaded and its tab stays
+blank. The returned page keeps its label and the agent needs a new snapshot.
+Leaving the viewer or locking the phone never returns control. **End task**
+closes all tabs. The native surface and its touch and keyboard events stay
+on the phone.
 
 ## What always holds
 

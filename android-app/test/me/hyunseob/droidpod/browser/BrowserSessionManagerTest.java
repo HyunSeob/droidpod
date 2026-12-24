@@ -145,6 +145,10 @@ public final class BrowserSessionManagerTest {
     public static void run() throws Exception {
         new BrowserSessionManagerTest().localSurfaces();
         new BrowserSessionManagerTest().surfaceInterruption();
+        new BrowserSessionManagerTest().interruptedBootstrap();
+        new BrowserSessionManagerTest().pendingUntilCommit();
+        new BrowserSessionManagerTest().backgroundLoadFailure();
+        new BrowserSessionManagerTest().longRedirect();
         new BrowserSessionManagerTest().ownerLifecycle();
         new BrowserSessionManagerTest().lifecycle();
         new BrowserSessionManagerTest().otherClients();
@@ -274,6 +278,108 @@ public final class BrowserSessionManagerTest {
         begin("remote", "p1");
         that(!engine.last().surface() && engine.last().frames != null, "remote resume uses OSR");
         eq(URL, engine.last().url, "restore parked URL");
+    }
+
+    private void interruptedBootstrap() throws Exception {
+        open();
+        begin(BrowserSessionManager.LOCAL, "p1");
+        ManagedBrowserEngine.SurfaceHost host = () -> true;
+        engine.duringLoad = () -> {
+            FakeTab tab = engine.last();
+            tab.url = "about:blank";
+            tab.listener.onDocument(tab, true);
+            eq(URL, m.localView().url(), "bootstrap document does not replace the target");
+            m.hide(host, true);
+        };
+        engine.failLoad = BrowserException.notSent("page_closed", "closed");
+        refused("page_closed", () -> m.mount(turns, "p1", host, soon()), "Back while mounting");
+        that(engine.last().parked() && world.saved.locked(), "the interrupted surface stays parked");
+        m.prepareReturn(turns, "p1", soon());
+        m.ownerReturn(BrowserSessionManager.localSession(turns), "p1", turns, soon());
+        eq(URL, engine.last().url, "return restores the requested address");
+
+        begin(BrowserSessionManager.LOCAL, "p1");
+        engine.duringLoad = m::freeze;
+        that(failure(() -> m.mount(turns, "p1", host, soon())) != null, "pause during bootstrap");
+        eq(URL, m.localView().url(), "empty native URL does not erase the target on pause");
+        begin("remote", "p1");
+        eq(URL, engine.last().url, "remote resumption restores the parked target");
+        m.ownerDisconnect("remote");
+        begin(BrowserSessionManager.LOCAL, "p1");
+        engine.duringLoad = () -> m.revoked(null);
+        refused("owner_control", () -> m.mount(turns, "p1", host, soon()), "revoke interrupts bootstrap");
+        that(world.saved.locked() && engine.last().parked(), "revoke retains the owner hold");
+        begin(BrowserSessionManager.LOCAL, "p1");
+        m.mount(turns, "p1", host, soon());
+        eq(URL, engine.last().url, "owner can resume the checked URL after revoke");
+        refused("no_agent", () -> m.prepareReturn(turns, "p1", soon()), "never return to the revoked client");
+    }
+
+    private void pendingUntilCommit() throws Exception {
+        open();
+        begin(BrowserSessionManager.LOCAL, "p1");
+        engine.duringLoad = () -> {
+            FakeTab tab = engine.last();
+            tab.url = "about:blank#start";
+            tab.listener.onDocument(tab, false);
+            eq(URL, m.localView().url(), "bootstrap fragment still shows the target");
+            tab.url = "https://shop.example/redirect";
+            tab.listener.onDocument(tab, false);
+            eq(tab.url, m.localView().url(), "the committed redirect wins");
+            tab.url = "about:blank";
+            tab.listener.onDocument(tab, true);
+            eq(tab.url, m.localView().url(), "an intentional blank never resurrects the old target");
+        };
+        m.mount(turns, "p1", () -> true, soon());
+    }
+
+    private void backgroundLoadFailure() throws Exception {
+        open();
+        begin(BrowserSessionManager.LOCAL, "p1");
+        String session = BrowserSessionManager.localSession(turns);
+        m.mount(turns, "p1", () -> true, soon());
+        FakeTab first = engine.last();
+        m.localBlank(turns, () -> true, soon());
+        FakeTab selected = engine.last();
+        m.ownerGoTo(session, "p2", "https://shop.example/active", soon());
+        m.localBlank(turns, () -> true, soon());
+        FakeTab blocked = engine.last();
+        blocked.url = "https://phone.tail1.ts.net/take";
+        m.ownerSelect(session, "p2", soon());
+        engine.failLoad = BrowserException.failed("navigation_failed", "offline");
+        refused("navigation_failed", () -> m.prepareReturn(turns, "p2", soon()), "active load is mandatory");
+        that(!selected.closed && !first.closed && world.saved.locked(), "keep the hold on active failure");
+        engine.duringLoad = () -> engine.duringLoad = () ->
+                engine.failLoad = BrowserException.failed("navigation_failed", "offline");
+        m.prepareReturn(turns, "p2", soon());
+        m.ownerReturn(session, "p2", turns, soon());
+        eq("https://shop.example/active", m.localView().url(), "background error does not block return");
+        that(selected.closed && first.closed && !world.saved.locked(), "both native tabs closed before release");
+        eq(List.of("p1", "p2", "p3"), labels(m.ownerStatus().tabs()), "keep failed tab identity");
+        that(blocked.closed && engine.last().done.isEmpty() && m.tabOrigin("p3").isEmpty(),
+                "never reload or remember a blocked secondary URL");
+        begin(BrowserSessionManager.LOCAL, "p1");
+        m.mount(turns, "p1", () -> true, soon());
+        eq(URL, engine.last().url, "failed background tab can retry its target");
+        m.ownerSelect(BrowserSessionManager.localSession(turns), "p2", soon());
+        engine.duringLoad = m::freeze;
+        refused("owner_control", () -> m.prepareReturn(turns, "p2", soon()), "pause interrupts background restore");
+        that(world.saved.locked() && engine.last().closed, "pause closes the replacement and retains the hold");
+    }
+
+    private void longRedirect() throws Exception {
+        FakeTab original = open();
+        String target = URL + "?state=" + "x".repeat(BrowserUrls.MAX_LENGTH);
+        refused("invalid_url", () -> m.checkAddress(target), "typed URL length still checked");
+        original.url = target;
+        begin(BrowserSessionManager.LOCAL, "p1");
+        m.mount(turns, "p1", () -> true, soon());
+        eq(target, engine.last().url, "mount long committed URL");
+        engine.last().url = "https://127.0.0.1/" + "x".repeat(BrowserUrls.MAX_LENGTH);
+        refused("blocked_address", () -> m.prepareReturn(turns, "p1", soon()), "long URL still passes policy");
+        engine.last().url = target;
+        m.prepareReturn(turns, "p1", soon());
+        eq(target, engine.last().url, "return long committed URL");
     }
 
     private void lifecycle() throws Exception {

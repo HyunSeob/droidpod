@@ -571,6 +571,7 @@
     <string name="browser_open">Abrir navegador</string>
     <string name="browser_wait">Esperando tu intervención</string>
     <string name="browser_owner">Tu turno</string>
+    <string name="browser_agents_held">Agentes en espera</string>
     <string name="browser_remote">Control remoto activo</string>
     <string name="browser_disconnected">Control desconectado</string>
     <string name="browser_take">Tomar el control</string>
@@ -578,7 +579,7 @@
     <string name="browser_end">Finalizar tarea</string>
     <string name="browser_close_view">Cerrar visor</string>
     <string name="browser_reset_zoom">Restablecer zoom</string>
-    <string name="browser_notice">Los scripts pueden ver lo que escribes.</string>
+    <string name="browser_notice">Los scripts pueden ver lo que escribes. Usa una pestaña nueva.</string>
     <string name="browser_new">Nueva pestaña</string>
     <string name="browser_end_short">Finalizar</string>
     <string name="browser_menu">Más opciones</string>

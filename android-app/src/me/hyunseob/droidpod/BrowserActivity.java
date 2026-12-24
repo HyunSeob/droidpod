@@ -20,6 +20,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.autofill.AutofillManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
@@ -48,22 +49,27 @@ import me.hyunseob.droidpod.browser.ManagedBrowserEngine.SurfaceHost;
 public final class BrowserActivity extends Activity implements SurfaceHost {
     private static final int TEXT = 0xfff1f3f5, DIM = 0xff9aa4b0, BLUE = 0xff38bdf8, GREEN = 0xff34d399;
     private static final int BAR = 0xff11161d, PANEL = 0xff181c23;
+    private static final int MAX_MOUNT_ATTEMPTS = 3;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> new Thread(r, "browser-phone"));
     private final List<CountDownLatch> closing = new ArrayList<>();
+    private final List<TextView> tabTitles = new ArrayList<>();
     private BrowserRpc rpc;
     private LocalView view;
     private BrowserCanvasView canvas;
     private FrameLayout root, content, sheet;
     private LinearLayout toolbar, tip, pill;
     private View dot, divider;
-    private TextView count, warning, primary, separator, end, agent, empty;
+    private TextView count, warning, primary, separator, end, agent, empty, retry;
     private String watchOwner;
     private EditText address;
     private View surface;
     private ProgressBar progress;
     private AgentOverlay overlay;
-    private boolean auto, keyboardVisible, busy, returning, opened, notice, mountRequested;
+    private PhoneAccessibilityService overlayService;
+    private long nextOverlayCheck;
+    private boolean auto, keyboardVisible, busy, returning, notice;
+    private int mountAttempts;
     private volatile boolean resumed;
     private int bottomInset;
     private String dismissed = "";
@@ -94,13 +100,20 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (intent.hasExtra(BrowserDisplay.AUTO) && rpc.localOwner()) return;
+        if (automatic(intent) && rpc.localOwner()) return;
         if (acceptLaunch(intent)) setIntent(intent);
     }
 
+    private static boolean automatic(Intent intent) {
+        return (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+                && intent.hasExtra(BrowserDisplay.AUTO);
+    }
+
     private boolean acceptLaunch(Intent intent) {
-        auto = intent.hasExtra(BrowserDisplay.AUTO);
+        auto = automatic(intent);
         if (!auto || rpc.localOwner() || BrowserDisplay.valid(this, intent.getIntExtra(BrowserDisplay.AUTO, -1))) {
+            // Keep the ticket through the create/resume race, then consume it once.
+            if (resumed || !auto) intent.removeExtra(BrowserDisplay.AUTO);
             return true;
         }
         finish();
@@ -115,15 +128,6 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         BrowserDisplay.resumed(this);
         if (!acceptLaunch(getIntent())) return;
         poll.run();
-        if (!opened && !auto && view != null && view.status().state() == State.IDLE && !view.status().locked()) {
-            LocalView idle = view;
-            command(until -> {
-                if (!active()) return;
-                rpc.localTake(idle, until);
-                if (active()) rpc.newTab(rpc.localView(), this, until);
-            });
-        }
-        opened = true;
     }
 
     @Override protected void onPause() {
@@ -167,7 +171,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     @Override public void onBackPressed() {
         if (sheet != null) dismissSheet();
         else if (address != null && address.isFocused()) stopEditing();
-        else if (view != null && view.controlling() && view.back() && !busy) {
+        else if (view != null && view.controlling() && busy) return; // History can change mid-load.
+        else if (view != null && view.controlling() && view.back()) {
             LocalView seen = view;
             command(until -> {
                 try {
@@ -237,6 +242,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         tip.setBackgroundColor(PANEL);
         tip.setPadding(dp(10), 0, 0, 0);
         warning = label(12, 0xfffde68a);
+        warning.setSingleLine(false);
         warning.setText(R.string.browser_notice);
         tip.addView(warning, flex());
         button(tip, "+ " + getString(R.string.browser_new), 0, this::newTab).setTextColor(BLUE);
@@ -245,7 +251,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             notice = false;
             fitControls();
         }).setTextSize(21);
-        column.addView(tip, new LinearLayout.LayoutParams(-1, dp(40)));
+        column.addView(tip, new LinearLayout.LayoutParams(-1, -2));
         content = new FrameLayout(this);
         content.setBackgroundColor(0xff10151c);
         column.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -256,6 +262,14 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         empty.setText(R.string.browser_empty);
         empty.setOnClickListener(v -> editAddress());
         content.addView(empty, new FrameLayout.LayoutParams(-1, -1));
+        retry = label(15, BLUE);
+        retry.setText(R.string.action_retry);
+        retry.setPadding(dp(16), dp(16), dp(16), dp(16));
+        retry.setOnClickListener(v -> {
+            mountAttempts = 0;
+            refresh();
+        });
+        content.addView(retry, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         progress = new ProgressBar(this);
         progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(BLUE));
         progress.setVisibility(View.GONE);
@@ -326,8 +340,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         if (view == null) return;
         visible(tip, notice && !keyboardVisible);
         visible(warning, notice && !keyboardVisible);
-        boolean manual = view.controlling() && view.status().task().isEmpty();
-        visible(pill, !manual && view.status().state() != State.IDLE && !keyboardVisible && sheet == null);
+        visible(pill, view.status().state() != State.IDLE && !keyboardVisible && sheet == null);
     }
 
     private void refresh() {
@@ -345,20 +358,22 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         boolean changed = view == null || !next.page().equals(view.page()) || s.takeover() != view.status().takeover()
                 || s.state() != view.status().state() || !s.task().equals(view.status().task());
         if (changed || next.loaded() != view.loaded()) canvas.clearFrame();
-        if (sheet != null && !changed && !view.status().tabs().equals(s.tabs())) dismissSheet();
+        if (sheet != null && !changed) refreshSheet(view.status().tabs(), s.tabs());
         if (changed) {
-            mountRequested = false;
+            mountAttempts = 0;
             dismissSheet();
             stopEditing();
             if (surface != null) showSurface(null);
         }
         view = next;
         if (changed) {
+            boolean manual = owner && s.task().isEmpty();
             watchOwner = AgentOverlay.sanitizeOwner(this, agentName(s.client()));
             agent.setText(switch (s.state()) {
                 case READY -> getString(R.string.overlay_controlling, watchOwner);
                 case WAITING -> getString(R.string.browser_wait);
-                case OWNER -> getString(owner ? R.string.browser_owner : R.string.browser_remote);
+                case OWNER -> getString(manual ? R.string.browser_agents_held
+                        : owner ? R.string.browser_owner : R.string.browser_remote);
                 case DISCONNECTED -> getString(R.string.browser_disconnected);
                 case OWNER_TABS -> getString(R.string.browser_status_owner_tabs);
                 case IDLE -> "";
@@ -366,8 +381,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             dot.setBackground(round(owner ? GREEN : AgentOverlay.LABEL_DOT, 4, 0, 0));
             primary.setText(owner ? R.string.browser_return : R.string.browser_take);
             visible(divider, !remote);
-            visible(primary, !remote && (!owner || tab));
-            visible(separator, owner && tab);
+            visible(primary, !remote && !manual && (!owner || tab));
+            visible(separator, owner && tab && !manual);
             visible(end, owner);
             address.setEnabled(owner || idle());
             empty.setText(s.state() == State.IDLE && s.locked() ? R.string.browser_status_locked : R.string.browser_empty);
@@ -385,14 +400,18 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         fitControls();
         if (!address.isFocused()) displayAddress();
         visible(canvas, !owner && tab);
-        visible(empty, !tab || owner && next.url().isEmpty() && !returning);
+        boolean failed = owner && tab && !next.surface() && !busy && mountAttempts >= MAX_MOUNT_ATTEMPTS;
+        visible(retry, failed);
+        visible(empty, !tab || owner && next.url().isEmpty() && !returning && !failed);
         visible(progress, busy && (returning || owner && !next.surface() || !tab));
         if (owner && tab && !returning) {
             if (next.surface()) {
-                mountRequested = false;
+                if (!busy) mountAttempts = 0;
                 if (surface == null) showSurface(rpc.surface(this, next));
-            } else if (!busy && !mountRequested) {
-                mountRequested = true;
+            } else if (!busy) {
+                showSurface(null);
+                if (failed) return;
+                mountAttempts++;
                 command(until -> rpc.mount(next, this, until));
             }
         }
@@ -417,9 +436,19 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
 
     private void syncOverlay(OwnerStatus state) {
         PhoneAccessibilityService service = PhoneAccessibilityService.instance;
-        AgentOverlay next = service != null && !busy && state.state() == State.READY && !state.task().isEmpty()
-                && !Prefs.isPaused(this) ? service.browserOverlay() : null;
+        if (service == null || busy || state.state() != State.READY || state.task().isEmpty()
+                || Prefs.isPaused(this) || !Prefs.showOverlayEnabled(this)
+                || service.blackScreen != null || LegacyScreenCapture.consentPending()) {
+            hideOverlay();
+            return;
+        }
+        // browserOverlay walks accessibility windows. Check the cheap switches on every poll.
+        long now = SystemClock.uptimeMillis();
+        if (service == overlayService && now < nextOverlayCheck) return;
+        AgentOverlay next = service.browserOverlay();
         if (next != overlay) hideOverlay();
+        overlayService = service;
+        nextOverlayCheck = now + 1000;
         overlay = next;
         if (overlay != null) overlay.showBrowser(watchOwner);
     }
@@ -449,6 +478,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     private void hideOverlay() {
         if (overlay != null) overlay.hideBrowser();
         overlay = null;
+        overlayService = null;
     }
 
     private void primaryAction() {
@@ -464,6 +494,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         if (busy) return;
         LocalView seen = view;
         returning = true;
+        AutofillManager autofill = getSystemService(AutofillManager.class);
+        if (autofill != null) autofill.cancel();
         stopEditing();
         rpc.hideSurface(this, false);
         showSurface(null);
@@ -570,6 +602,28 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         fitControls();
     }
 
+    private void refreshSheet(List<TabInfo> before, List<TabInfo> after) {
+        if (before.size() != after.size()) {
+            dismissSheet();
+            return;
+        }
+        for (int i = 0; i < after.size(); i++) {
+            TabInfo old = before.get(i), tab = after.get(i);
+            if (!old.label().equals(tab.label()) || old.agentUsed() != tab.agentUsed()) {
+                dismissSheet();
+                return;
+            }
+            if (!tabTitles.isEmpty() && !old.title().equals(tab.title())) {
+                tabTitles.get(i).setText(tabTitle(tab, BrowserAddress.display(rpc.tabOrigin(tab.label()))));
+            }
+        }
+    }
+
+    private String tabTitle(TabInfo tab, String host) {
+        if (!tab.title().isEmpty()) return tab.title();
+        return host.isEmpty() ? getString(R.string.browser_new) : host;
+    }
+
     private void tabList(LinearLayout panel) {
         boolean edit = (view.controlling() || idle()) && !busy;
         List<TabInfo> tabs = view.status().tabs();
@@ -598,7 +652,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             lines.setPadding(dp(14), dp(10), dp(6), dp(10));
             TextView name = label(15, TEXT);
             String host = BrowserAddress.display(rpc.tabOrigin(tab.label()));
-            name.setText(tab.title().isEmpty() ? host.isEmpty() ? getString(R.string.browser_new) : host : tab.title());
+            name.setText(tabTitle(tab, host));
+            tabTitles.add(name);
             lines.addView(name);
             TextView detail = label(12, tab.agentUsed() ? 0xfffde68a : GREEN);
             detail.setText(getString(tab.agentUsed() ? R.string.browser_used : R.string.browser_clean)
@@ -672,6 +727,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         if (sheet == null) return;
         root.removeView(sheet);
         sheet = null;
+        tabTitles.clear();
         fitControls();
     }
 
@@ -700,7 +756,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             } finally {
                 main.post(() -> {
                     busy = false;
-                    if (returning) mountRequested = false;
+                    if (returning) mountAttempts = 0;
                     returning = false;
                     refresh();
                 });

@@ -66,7 +66,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public SurfaceHost host;
         private Object view;
         public int flushes;
-        public boolean back, forward, visible;
+        public boolean back, forward, visible, noHistory;
         public int progress = 100, fullscreenExits, tabLimits;
         @Override public int progress() { return progress; }
         @Override public void exitFullscreen() { fullscreenExits++; }
@@ -204,6 +204,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public void back(Op op) throws BrowserException {
             enter(op);
             done.add("back");
+            if (noHistory) throw BrowserException.notSent("no_history", "Nothing to go back to.");
             listener.onDocument(this, true);
         }
 

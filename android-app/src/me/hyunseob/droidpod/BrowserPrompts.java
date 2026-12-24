@@ -8,7 +8,9 @@ import android.content.Intent;
 import android.net.Uri;
 import android.view.WindowManager;
 import android.webkit.MimeTypeMap;
+import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -60,19 +62,47 @@ public final class BrowserPrompts {
         }
     }
 
-    public void script(String origin, String message, boolean alert, String initial, BiConsumer<Boolean, String> answer) {
-        if (dialog != null || origin.isEmpty()) {
+    /** Kept by one tab for one document, including through a change of activity. */
+    public static final class Dialogs {
+        private boolean seen, stopped;
+
+        public void script(BrowserPrompts ui, String origin, String message, boolean alert, String initial,
+                BiConsumer<Boolean, String> answer) {
+            if (stopped) {
+                answer.accept(false, "");
+                return;
+            }
+            CheckBox stop = seen ? new CheckBox(ui.activity) : null;
+            if (stop != null) stop.setText(R.string.browser_stop_dialogs);
+            seen = true;
+            ui.script(origin, message, alert, initial, stop, (ok, text) -> {
+                if (stop != null && stop.isChecked()) stopped = true;
+                answer.accept(ok, text);
+            });
+        }
+    }
+
+    private void script(String origin, String message, boolean alert, String initial, CheckBox stop,
+            BiConsumer<Boolean, String> answer) {
+        if (dialog != null) {
             answer.accept(false, "");
             return;
         }
         EditText input = initial == null ? null : new EditText(activity);
-        AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle(origin).setMessage(message);
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity)
+                .setTitle(origin.isEmpty() ? activity.getString(R.string.browser_embedded) : origin).setMessage(message);
         if (input != null) {
             input.setSaveEnabled(false);
             input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
             input.setText(initial);
             input.selectAll();
-            builder.setView(input);
+        }
+        if (stop != null || input != null) {
+            LinearLayout controls = new LinearLayout(activity);
+            controls.setOrientation(LinearLayout.VERTICAL);
+            if (input != null) controls.addView(input);
+            if (stop != null) controls.addView(stop);
+            builder.setView(controls);
         }
         if (!alert) builder.setNegativeButton(android.R.string.cancel, null);
         show(builder.setPositiveButton(android.R.string.ok, (d, which) -> {
@@ -142,38 +172,60 @@ public final class BrowserPrompts {
             "data", "blob", "about", "chrome", "chrome-native", "chrome-extension", "devtools", "view-source",
             "jar", "android.resource", "filesystem", "ftp", "ws", "wss");
 
+    // Some SDKs supply the scheme both in the data and in the #Intent section.
+    // Android prepends the second one, which would hide the actual authority.
+    static Uri intentData(Intent parsed) {
+        Uri data = parsed.getData();
+        if (data != null && data.isOpaque() && data.getEncodedSchemeSpecificPart().startsWith(data.getScheme() + "://")) {
+            return Uri.parse(data.toString().substring(data.getScheme().length() + 1));
+        }
+        return data;
+    }
+
+    static Intent externalView(Uri target, String pkg) {
+        // Never carry caller-supplied actions, components, selectors, extras, ClipData or URI grants.
+        return new Intent(Intent.ACTION_VIEW, target).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg);
+    }
+
     public void external(String raw) {
         if (dialog != null) {
             activity.hint(R.string.browser_no_app);
             return;
         }
         try {
-            Intent parsed = raw.startsWith("intent://") ? Intent.parseUri(raw, Intent.URI_INTENT_SCHEME) : null;
-            Uri target = parsed == null ? Uri.parse(raw) : parsed.getData();
+            if (memoryUrl(raw)) {
+                invalidDownload(raw);
+                return;
+            }
+            Intent parsed = raw.startsWith("intent:") ? Intent.parseUri(raw, Intent.URI_INTENT_SCHEME) : null;
+            Uri target = parsed == null ? Uri.parse(raw) : intentData(parsed);
             String fallback = parsed == null ? null : parsed.getStringExtra("browser_fallback_url");
             String pkg = parsed == null ? null : parsed.getPackage();
             String scheme = target == null ? null : target.getScheme();
-            if (parsed != null && scheme == null && fallback != null) {
-                fallback(fallback);
-                return;
-            }
-            if (scheme == null || INTERNAL.contains(scheme.toLowerCase(Locale.ROOT))
-                    || activity.getPackageName().equals(pkg) || !validTarget(target)) {
+            if (activity.getPackageName().equals(pkg)) {
                 activity.hint(R.string.browser_invalid);
                 return;
             }
-            // Never carry caller-supplied actions, components, selectors, extras, ClipData or URI grants.
-            Intent launch = new Intent(Intent.ACTION_VIEW, target).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg);
+            boolean packageOnly = parsed != null && target == null && pkg != null && !pkg.isEmpty();
+            if (parsed != null && !packageOnly && scheme == null) {
+                fallback(fallback);
+                return;
+            }
+            if (!packageOnly && !validTarget(target)) {
+                activity.hint(R.string.browser_invalid);
+                return;
+            }
+            Intent launch = externalView(target, pkg);
             var resolved = launch.resolveActivity(activity.getPackageManager());
             if (resolved == null || activity.getPackageName().equals(resolved.getPackageName())) {
                 fallback(fallback);
                 return;
             }
             show(new AlertDialog.Builder(activity).setTitle(R.string.browser_open_external)
-                    .setMessage(scheme + " · " + resolved.getPackageName())
+                    .setMessage(packageOnly ? resolved.getPackageName() : scheme + " · " + resolved.getPackageName())
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(android.R.string.ok, (d, which) -> {
-                        if (!activity.active() || dialog != d || !validTarget(target)) return;
+                        if (!activity.active() || dialog != d || !packageOnly && !validTarget(target)) return;
                         try {
                             activity.startActivity(launch);
                         } catch (RuntimeException gone) {
@@ -185,11 +237,17 @@ public final class BrowserPrompts {
         }
     }
 
-    private boolean validTarget(Uri target) {
-        String scheme = target.getScheme();
+    boolean validTarget(Uri target) {
+        String scheme = target == null ? null : target.getScheme();
+        if (scheme == null || !scheme.matches("[a-zA-Z][a-zA-Z0-9+.-]*")
+                || INTERNAL.contains(scheme.toLowerCase(Locale.ROOT))) return false;
         if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) return activity.allowed(target.toString());
         String authority = target.getEncodedAuthority();
-        return authority == null || authority.isEmpty() || activity.allowed("https://" + authority);
+        // Some payment apps put a parameter list in the authority instead of a host.
+        // Keep host checks for all other authorities, including encoded names and userinfo.
+        return authority == null || authority.isEmpty()
+                || authority.matches("[A-Za-z][A-Za-z0-9_]*=[A-Za-z0-9_+=&.-]*")
+                || activity.allowed("https://" + authority);
     }
 
     private void fallback(String url) {
@@ -214,7 +272,7 @@ public final class BrowserPrompts {
             actions.add(() -> download.accept(image));
         }
         if (labels.isEmpty()) {
-            activity.hint(R.string.browser_invalid);
+            invalidDownload(image);
             return;
         }
         show(new AlertDialog.Builder(activity).setItems(labels.toArray(new String[0]), (d, index) -> {
@@ -228,6 +286,14 @@ public final class BrowserPrompts {
     }
 
     public void tabLimit() { activity.hint(R.string.browser_limit); }
+    private static boolean memoryUrl(String url) {
+        return url != null && (url.startsWith("blob:") || url.startsWith("data:"));
+    }
+
+    public void invalidDownload(String url) {
+        activity.hint(memoryUrl(url) ? R.string.browser_memory_download : R.string.browser_invalid);
+    }
+
     public void invalid() { activity.hint(R.string.browser_invalid); }
     public void fullscreen(boolean active) { activity.fullscreen(active); }
 }

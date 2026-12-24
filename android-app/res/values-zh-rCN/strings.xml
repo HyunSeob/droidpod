@@ -606,6 +606,9 @@
     <string name="browser_saved">已保存到下载目录</string>
     <string name="browser_download_failed">下载失败</string>
     <string name="browser_limit">已打开三个标签页。请先关闭一个。</string>
+    <string name="browser_embedded">此页面中的嵌入内容</string>
+    <string name="browser_stop_dialogs">阻止此页面继续显示对话框</string>
+    <string name="browser_memory_download">暂不支持从 blob 或 data 网址下载文件。</string>
     <string name="browser_invalid">请输入允许的 HTTP 或 HTTPS 网址。</string>
     <string name="browser_resume">打开浏览器以继续浏览。</string>
     <string name="browser_enabled_title">允许智能体使用浏览器</string>

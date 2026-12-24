@@ -605,6 +605,9 @@
     <string name="browser_saved">다운로드 폴더에 저장했습니다</string>
     <string name="browser_download_failed">다운로드하지 못했습니다</string>
     <string name="browser_limit">탭이 3개 열려 있습니다. 하나를 닫고 새 탭을 여세요.</string>
+    <string name="browser_embedded">이 페이지에 삽입된 콘텐츠</string>
+    <string name="browser_stop_dialogs">이 페이지의 대화상자 차단</string>
+    <string name="browser_memory_download">아직 blob 및 data URL 다운로드를 지원하지 않습니다.</string>
     <string name="browser_invalid">허용된 HTTP 또는 HTTPS 주소를 입력하세요.</string>
     <string name="browser_resume">브라우저를 열어 계속 탐색하세요.</string>
     <string name="browser_enabled_title">에이전트의 브라우저 사용 허용</string>

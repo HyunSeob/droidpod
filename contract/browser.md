@@ -250,7 +250,12 @@ keeps off-screen rendering and the phone viewer stays read-only. All renderers
 share a Chromium profile, three tab slots and URL checks. Only the active,
 unlocked local surface offers page dialogs, file selection, context menus,
 fullscreen or confirmed external app links. A missing app can fall back to
-a checked web URL. Local downloads publish to Android Downloads.
+a checked web URL. A dialog shows the calling frame’s verified origin or a
+generic embedded-content label. From the second dialog in a document, the
+owner can suppress further dialogs until the next navigation. The browser
+uses the device languages by default and preserves explicit request headers.
+Completed HTTP and HTTPS downloads appear in Android Downloads. Downloads
+from `blob:` and `data:` URLs are unsupported.
 
 Native navigation returns once dispatched. Off-screen calls still wait for
 navigation. Home, switching apps and root Back leave live renderers intact.
@@ -278,7 +283,10 @@ and its touch and keyboard events stay on the phone.
 - All paired clients share Chromium site data. Pairing and token refresh never
   depend on browser availability. The agent handles user permissions.
   A live task requires the matching `caller_id` and `task_id`. Other clients
-  see `busy` without any task details. A client ID is never saved with the profile.
+  see `busy` without any task details. When Go evaluates browser status,
+  `take_blocked`, `owner_active` and `owner_disconnected` take precedence over
+  `busy` and return `owner_control`. Retained owner tabs without a hold still
+  return `busy`. A client ID is never saved with the profile.
 - `locked` records an owner hold before the first frame. A disconnect or restart
   never returns control. Explicit return requires a fresh snapshot. Ending the
   task retires its ID. **Clear site data** on the phone also wipes cookies and
@@ -295,9 +303,12 @@ and its touch and keyboard events stay on the phone.
   everything a page loads. Private networks (`192.168.x.x`) are allowed. A
   name that resolves to a blocked address is not recognized; the local links
   are sealed for that reason.
-- Logs hold the action's name, the class of an exception, and the way a page's
+- DroidPod logs the action's name, the class of an exception, and the way a page's
   process ended: never an address, a page's content or an input, and nothing of a
-  script, its `arg`, `params`, a result or a page's error.
+  script, its `arg`, `params`, a result or a page's error. Upstream Cefrium
+  0.23.0 can write a download URL and destination path to local Android
+  logcat before DroidPod can accept or cancel the download. The native SDK
+  exposes no switch to silence those lines. MCP clients do not receive them.
 
 ## What scripts and DevTools methods give up
 

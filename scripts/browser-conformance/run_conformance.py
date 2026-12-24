@@ -6,7 +6,9 @@ import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from server import Fixture, options
 
@@ -83,8 +85,17 @@ class Phone:
         # Android 17's shell does not always have a tty. Keep dumps ephemeral.
         path = self.shell("mktemp").strip()
         try:
-            self.shell("uiautomator", "dump", path)
-            result = self.shell("cat", path)
+            for attempt in range(3):
+                require(ACTIVITY in self.focus(), "Not in the test browser")
+                try:
+                    self.shell("uiautomator", "dump", path)
+                    result = self.shell("cat", path)
+                    if "<hierarchy" in result:
+                        break
+                except subprocess.CalledProcessError as exc:
+                    if exc.returncode != 137 or attempt == 2:
+                        raise
+                time.sleep(.4)
         finally:
             self.shell("rm", "-f", path)
         start, end = result.find("<hierarchy"), result.rfind("</hierarchy>")
@@ -153,6 +164,120 @@ class Phone:
         self.count += 1
         print(f"{self.count:02d} PASS  {label}", flush=True)
 
+    def locale(self):
+        locale = self.shell("getprop", "persist.sys.locale").strip()
+        if not locale:
+            locale = self.shell("getprop", "ro.product.locale").strip()
+        return require(locale.replace("_", "-"), "No device locale found. Specify --language")
+
+    def languages(self, start, expected):
+        locale = None if expected else self.locale()
+        values = {}
+        for route in ("", "img", "default", "explicit"):
+            header = self.event(start, type="request", route=route)["language"]
+            values[route] = header
+            if route == "explicit":
+                ok = header == "fr-FR"
+            else:
+                ok = header == expected if expected else header and header.split(",")[0].lower() == locale.lower()
+            require(ok, f"Unexpected {route or 'document'} Accept-Language {header!r}, expected "
+                        + ("fr-FR" if route == "explicit" else expected or locale))
+        require(values[""] == values["img"] == values["default"], "Inconsistent default languages")
+        self.passed(f"Document, image and fetch {values['']}, explicit fetch fr-FR")
+
+    def mode(self, key, width):
+        self.tap(self.toolbar("tabs"))
+        self.tap(self.native(key))
+        return self.event(time.monotonic(), type="tick", width=width)
+
+    def desktop(self, mobile_width):
+        self.mode("browser_desktop_view", 1440)
+        for x in (.04, .96):
+            rect, (_, y) = self.point("fixed")
+            start = time.monotonic()
+            self.tap(rect, x, y)
+            hit = self.event(start, type="fixed")["detail"]
+            require(abs(hit["x"] - x) < .02 and abs(hit["y"] - y) < .02,
+                    "Desktop touch missed the viewport edge")
+        return self.mode("browser_mobile_view", mobile_width)
+
+    def frame_dialog(self):
+        start = self.web("frame")
+        texts = {n.get("text") for n in self.xml()}
+        require("Fixture frame" in texts, "Frame prompt missing")
+        frame, top = (urlsplit(url).netloc for url in (self.site.frame, self.site.base))
+        require("http://" + top not in texts, "Prompt falsely attributed to top document")
+        actual = "http://" + frame in texts
+        require(actual or texts.intersection(LABELS["browser_embedded"]), "No frame attribution")
+        self.back()
+        self.event(start, type="frameDone")
+        return "frame origin" if actual else "embedded content label"
+
+    def repeat_dialog(self):
+        start = self.web("repeat")
+        self.tap(self.native("browser_stop_dialogs"))
+        self.back()
+        self.event(start, type="repeated")
+
+    def feedback(self, control, expected):
+        # Toasts disappear before a hierarchy dump finishes. Filter on-device and
+        # keep only the result of matching our own localized feedback.
+        def listen():
+            command = ("timeout 7 uiautomator events 2>/dev/null | grep -F TYPE_NOTIFICATION_STATE_CHANGED "
+                       f"| grep -F {PACKAGE}")
+            out = subprocess.run(self.adb + ["shell", command], text=True, capture_output=True, timeout=12)
+            return any(label in out.stdout for label in LABELS[expected])
+
+        with ThreadPoolExecutor(1) as pool:
+            result = pool.submit(listen)
+            time.sleep(1.75)
+            self.web(control)
+            if not result.result():
+                require(control == "isp", "Missing download feedback for " + control)
+                # A device with a registered handler must offer confirmation instead.
+                self.native("browser_open_external")
+                self.back()
+
+    def complete_load(self):
+        start = self.web("slow")
+        page = self.event(start, route="hang", type="tick")
+        self.event(start, type="request", route="slowimg")
+        self.native("browser_stop_loading")
+        while time.monotonic() - start < 15:
+            require(self.bounds("ProgressBar"), "Progress disappeared before the slow image loaded")
+            time.sleep(.6)
+        self.event(start, type="loaded", iid=page["iid"])
+        wait(lambda: not self.bounds("ProgressBar"), "Progress visible after load finished")
+        self.back()
+        self.event(time.monotonic(), route="", type="tick")
+
+    def download(self):
+        return self.site.name in self.shell("content", "query", "--uri", "content://media/external/downloads",
+             "--projection", "_display_name", "--where", f"_display_name='{self.site.name}' AND is_pending=0")
+
+    def cleanup(self):
+        # Only after starting at zero, cancelling Close all and proving our page is still live.
+        self.event(time.monotonic(), route="hang", type="tick")
+        require(self.address() == self.site.base + "hang", "Unexpected address during cleanup")
+        self.tap(self.toolbar("tabs"))
+        nodes = self.xml()
+        require(sum(n.get("content-desc") in LABELS["browser_close_tab"] for n in nodes) == 1
+                and any(n.get("text") == "DroidPod fixture" for n in nodes), "Unexpected open tabs")
+        self.back()
+        self.tap(self.toolbar("menu"))
+        self.tap(self.native("browser_close_all"))
+        nodes = self.xml()
+        require(any(n.get("text") in LABELS["browser_confirm_close"] for n in nodes), "Not a local test turn")
+        button = next(n for n in nodes if n.get("resource-id") == "android:id/button1"
+                      and n.get("text") in LABELS["browser_close_all"])
+        self.tap(tuple(map(int, re.findall(r"\d+", button.get("bounds")))))
+        wait(lambda: any(n.get("text") == "0" for n in self.xml()), "Test tab still open")
+        self.shell("content", "delete", "--uri", "content://media/external/downloads",
+                   "--where", f"_display_name='{self.site.name}'")
+        require(not self.download(), "Test download still present")
+        self.shell("input", "keyevent", "HOME")
+        print("Removed fixture tab and CSV", flush=True)
+
     def run(self, language):
         self.launch()
         initial = self.xml()
@@ -171,11 +296,10 @@ class Phone:
         start = self.omni(self.site.base)
         original = self.event(start, route="", type="tick")
         self.passed(f"Initial URL and live native surface (width={original['width']}, dark={original['dark']})")
-        header = self.event(start, type="request", route="")["language"]
-        require(header and (not language or header == language), f"Unexpected Accept-Language {header!r}")
-        self.passed("Accept-Language " + header)
+        self.languages(start, language)
         self.event(self.web("fixed"), type="fixed")
-        self.passed("Fixed bottom control receives touch")
+        original = self.desktop(original["width"])
+        self.passed("Mobile bottom control and both desktop bottom corners (1440 CSS px)")
         self.web("field")
         self.shell("input", "text", "test")
         self.event(start, type="input", length=4)
@@ -198,6 +322,10 @@ class Phone:
             require(any("Fixture " + label in n.get("text", "") for n in self.xml()), label + " not displayed")
             self.back()
             self.event(start, type=label)
+            if label == "prompt":
+                label += ", " + self.frame_dialog()
+                self.repeat_dialog()
+                label += " and repeat suppression"
             self.passed(label + " shown and dismissed")
         self.web("file")
         wait(lambda: ACTIVITY not in self.focus(), "File picker did not open")
@@ -227,16 +355,20 @@ class Phone:
         self.native("browser_open_external")
         self.back()
         self.passed("External link asks before leaving")
-        self.event(self.web("intent"), route="fallback", type="tick")
-        self.back()
-        self.event(time.monotonic(), route="", type="tick")
-        self.passed("Missing intent package uses checked fallback")
+        for link in ("intent", "empty", "sdk", "ispfallback"):
+            self.event(self.web(link), route="fallback", type="tick")
+            self.back()
+            self.event(time.monotonic(), route="", type="tick")
+        self.feedback("isp", "browser_no_app")
+        self.passed("Standard, empty, Kakao SDK and ISP intent fallbacks and direct ISP link")
+        for control in ("blob", "data"):
+            self.feedback(control, "browser_memory_download")
         self.web("dl")
-        wait(lambda: self.site.name in self.shell("content", "query", "--uri", "content://media/external/downloads",
-             "--projection", "_display_name", "--where", f"_display_name='{self.site.name}' AND is_pending=0"),
-             "No published download")
-        self.passed("Completed attachment in Downloads")
+        wait(self.download, "No published download")
+        self.passed("Blob and data download feedback and completed attachment in Downloads")
+        self.complete_load()
         self.event(self.web("slow"), route="hang", type="tick")
+        time.sleep(1)
         require(self.bounds("ProgressBar"), "No loading progress")
         self.back()
         self.event(time.monotonic(), route="", type="tick")
@@ -244,15 +376,17 @@ class Phone:
         self.event(self.omni(self.site.base + "next"), route="next", type="tick")
         self.event(self.web("slow"), route="hang", type="tick")
         require(self.bounds("ProgressBar"), "No progress on repeated navigation")
+        stop = self.native("browser_stop_loading")
         self.tap(self.toolbar("tabs"))
         wait(lambda: self.bounds("ScrollView"), "Tab sheet blocked during load", 2)
         self.back()
         self.tap(self.toolbar("menu"))
         wait(lambda: self.bounds("ScrollView"), "Overflow blocked during load", 2)
         self.back()
-        self.tap(self.native("browser_stop_loading"))
+        require(self.bounds("ProgressBar"), "Progress vanished before Stop")
+        self.tap(stop)
         wait(lambda: not self.bounds("ProgressBar"), "Stop did not finish", 2)
-        self.passed("16 s image load allows Back, another URL, sheets and Stop")
+        self.passed("16 s image progress until completion, Back, another URL, sheets and Stop")
         self.tap(self.toolbar("menu"))
         self.tap(self.native("browser_close_all"))
         self.native("browser_confirm_close")
@@ -265,17 +399,23 @@ def main():
     parser = options()
     parser.add_argument("--serial", required=True, help="An unlocked, dedicated adb device")
     parser.add_argument("--language", help="Exact expected Accept-Language header")
+    parser.add_argument("--cleanup", action="store_true", help="Remove the sole fixture tab and CSV after success")
     args = parser.parse_args()
-    with Fixture(args.host, args.port) as site:
-        threading.Thread(target=site.serve_forever, daemon=True).start()
+    with Fixture(args.host, args.port) as site, Fixture(args.host, 0) as frame:
+        site.frame = frame.base + "frame"
+        for server in (site, frame):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
         phone = Phone(args.serial, site)
         try:
             phone.run(args.language)
+            if args.cleanup:
+                phone.cleanup()
         except (AssertionError, KeyError, IndexError, StopIteration, ET.ParseError, subprocess.SubprocessError) as exc:
             print(f"FAIL after {phone.count}/20: {exc or type(exc).__name__}", file=sys.stderr)
             return 1
         finally:
             site.shutdown()
+            frame.shutdown()
     return 0
 
 

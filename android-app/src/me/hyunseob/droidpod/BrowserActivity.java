@@ -201,17 +201,22 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
                         rpc.localNavigate(seen, Navigation.BACK, "", until);
                     } catch (BrowserException failure) {
                         if (!failure.code.equals("no_history")) throw failure;
-                        main.post(() -> rootBack(seen));
+                        if (popup(seen)) rpc.localNavigate(seen, Navigation.CLOSE, seen.page(), until);
+                        else main.post(() -> rootBack(seen));
                     }
                 });
             } else rootBack(seen);
         }
     }
 
+    private static boolean popup(LocalView seen) {
+        return seen.controlling() && seen.status().tabs().stream().anyMatch(t -> t.label().equals(seen.page())
+                && t.opener() != null && !t.opener().isEmpty());
+    }
+
     private void rootBack(LocalView seen) {
         if (!active() || !seen.page().equals(rpc.localView().page())) return;
-        if (seen.controlling() && seen.status().tabs().stream().anyMatch(t -> t.label().equals(seen.page())
-                && t.opener() != null && !t.opener().isEmpty())) {
+        if (popup(seen)) {
             command(until -> rpc.localNavigate(seen, Navigation.CLOSE, seen.page(), until));
         } else moveTaskToBack(true);
     }
@@ -312,6 +317,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         stop.setTextSize(23);
         stop.setVisibility(View.GONE);
         loading = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        loading.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(BLUE));
         loading.setProgressTintList(android.content.res.ColorStateList.valueOf(BLUE));
         loading.setVisibility(View.GONE);
         column.addView(loading, new LinearLayout.LayoutParams(-1, Math.round(2.5f * getResources().getDisplayMetrics().density)));
@@ -441,8 +447,9 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         if (view == null) return;
         visible(toolbar, !fullscreen);
         boolean pending = view.controlling() && view.progress() < 100 && !fullscreen;
-        visible(stop, pending && !address.isFocused());
+        visible(stop, pending);
         visible(loading, pending);
+        loading.setIndeterminate(pending && (view.progress() <= 1 || view.progress() == 99));
         loading.setProgress(Math.max(4, view.progress()));
         visible(tip, notice && !keyboardVisible && !fullscreen);
         visible(warning, notice && !keyboardVisible && !fullscreen);

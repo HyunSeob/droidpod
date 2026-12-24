@@ -29,6 +29,16 @@ final class BrowserDownloads {
 
     BrowserDownloads(Context app) { this.app = app; }
 
+    // Before the engine starts, no active tab can own one of these files.
+    static void cleanCache(File cache) {
+        File[] files = cache.listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            if (file.isFile() && file.getName().matches(
+                    "browser-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:\\.crdownload)?")) file.delete();
+        }
+    }
+
     String start(int id, String suggested, String type) {
         File file = new File(app.getCacheDir(), "browser-" + UUID.randomUUID());
         pending.put(id, new Pending(file, name(suggested), type));

@@ -611,6 +611,9 @@
     <string name="browser_saved">Guardado en Descargas</string>
     <string name="browser_download_failed">Error de descarga</string>
     <string name="browser_limit">Ya hay tres pestañas abiertas. Cierra una para abrir otra.</string>
+    <string name="browser_embedded">Contenido insertado en esta página</string>
+    <string name="browser_stop_dialogs">Bloquear los diálogos de esta página</string>
+    <string name="browser_memory_download">Aún no se pueden descargar archivos desde URL de tipo blob o data.</string>
     <string name="browser_invalid">Usa una dirección HTTP o HTTPS permitida.</string>
     <string name="browser_resume">Abre el navegador para seguir navegando.</string>
     <string name="browser_enabled_title">Permitir que los agentes usen el navegador</string>

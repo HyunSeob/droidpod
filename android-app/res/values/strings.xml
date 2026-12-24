@@ -629,6 +629,9 @@
     <string name="browser_saved">Saved to Downloads</string>
     <string name="browser_download_failed">Download failed</string>
     <string name="browser_limit">Three tabs are open. Close one to open another.</string>
+    <string name="browser_embedded">Embedded content on this page</string>
+    <string name="browser_stop_dialogs">Stop dialogs from this page</string>
+    <string name="browser_memory_download">Blob and data URL downloads are not supported yet.</string>
     <string name="browser_invalid">Use an allowed HTTP or HTTPS address.</string>
     <string name="browser_resume">Open the browser to continue browsing.</string>
     <string name="browser_enabled_title">Let agents use the browser</string>

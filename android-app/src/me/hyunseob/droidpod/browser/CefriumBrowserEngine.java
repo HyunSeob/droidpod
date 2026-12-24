@@ -28,7 +28,6 @@ import com.cefrium.CefriumPermissionRequest;
 import com.cefrium.CefriumProfile;
 import com.cefrium.CefriumRenderHandler;
 import com.cefrium.CefriumRendererTerminationStatus;
-import com.cefrium.CefriumRequestChange;
 import com.cefrium.CefriumResourceInterceptor;
 import com.cefrium.CefriumResourceType;
 import com.cefrium.CefriumUserAgentMetadata;
@@ -36,6 +35,7 @@ import com.cefrium.CefriumWebRtcIpPolicy;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.nio.ByteBuffer;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -126,7 +126,6 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
     private boolean started;
     private CefriumProfile openProfile;
     private volatile boolean broken;
-    private volatile String languageHeader = "";
     private volatile UrlPolicy policy = (url, document) -> "blocked_scheme";
 
     public CefriumBrowserEngine(Context context) {
@@ -140,6 +139,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
     public static void prepare(Application application) {
         if (Build.VERSION.SDK_INT < MIN_ANDROID_API) return;
         try {
+            BrowserDownloads.cleanCache(application.getCacheDir());
             Cefrium.setupProcess(application);
             prepared = true;
         } catch (RuntimeException | LinkageError e) {
@@ -169,7 +169,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 if (openProfile == null || !openProfile.getName().equals(profile)) {
                     CefriumProfile files = CefriumProfile.get(profile);
                     files.setResourceInterceptor(new Requests());
-                    applyLanguages(files);
+                    files.setAcceptLanguages(languages(LocaleList.getDefault()));
                     // The phone's address on its own networks is not the pages' business.
                     files.setWebRtcIpHandlingPolicy(CefriumWebRtcIpPolicy.PUBLIC_INTERFACE_ONLY);
                     openProfile = files;
@@ -377,7 +377,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
     // ---- Requests -------------------------------------------------------------------------------
 
-    static String languages(LocaleList locales, boolean weights) {
+    static String languages(LocaleList locales) {
         Set<String> tags = new java.util.LinkedHashSet<>();
         for (int i = 0; i < locales.size() && tags.size() < 6; i++) {
             java.util.Locale locale = locales.get(i).stripExtensions();
@@ -387,31 +387,19 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         }
         tags.add("en-US");
         tags.add("en");
-        StringBuilder result = new StringBuilder();
-        int priority = 10;
-        for (String tag : tags) {
-            if (priority < 10) result.append(',');
-            result.append(tag);
-            if (weights && priority < 10) result.append(";q=0.").append(priority);
-            priority--;
-        }
-        return result.toString();
+        return String.join(",", tags);
     }
 
-    private void applyLanguages(CefriumProfile profile) {
-        LocaleList locales = LocaleList.getDefault();
-        profile.setAcceptLanguages(languages(locales, false));
-        languageHeader = languages(locales, true);
+    static String userAgentParams(String agent, boolean desktop, LocaleList locales) {
+        // The DevTools override needs the same client hints as the native override.
+        return "{\"userAgent\":" + JSONObject.quote(agent) + ",\"acceptLanguage\":" + JSONObject.quote(languages(locales))
+                + ",\"userAgentMetadata\":{\"brands\":[{\"brand\":\"Chromium\",\"version\":\"" + CHROME + "\"}],"
+                + "\"platform\":\"" + (desktop ? "Linux" : "Android") + "\",\"mobile\":" + !desktop
+                + ",\"platformVersion\":\"\",\"architecture\":\"\",\"model\":\"\"}}";
     }
 
     /** Asked on the network's threads for every request of a page or a service worker. */
     private final class Requests implements CefriumResourceInterceptor {
-        // Chromium can reduce the profile preference to its first supported language.
-        // Set the actual request header as well, including for profile-level requests.
-        @Override public CefriumRequestChange onBeforeSendRequest(CefriumBrowser.ResourceRequest request) {
-            return new CefriumRequestChange().setHeader("Accept-Language", languageHeader);
-        }
-
         @Override
         public boolean shouldBlockRequest(CefriumBrowser.ResourceRequest request) {
             CefriumResourceType type = request.getType();
@@ -422,6 +410,54 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
     // ---- One tab ----------------------------------------------------------------------------------
 
+    static int visibleProgress(boolean loading, int percent) {
+        return loading ? Math.min(99, percent) : percent;
+    }
+
+    static double desktopScale(int pixels, float density) {
+        return pixels / (double) density / Mode.DESKTOP.width;
+    }
+
+    // Cefrium's Java dialog callback has no origin. Only Chromium's Page domain can
+    // attribute it to a frame. Never infer the sender from the address bar or page JS.
+    static final class DialogOrigin {
+        private final Map<String, String> frames = new HashMap<>();
+        private String sender = "";
+
+        void event(String name, String json) {
+            try {
+                switch (name) {
+                    case "Page.frameNavigated" -> {
+                        JSONObject frame = new JSONObject(json).getJSONObject("frame");
+                        sender = "";
+                        if (!frame.has("parentId")) frames.clear();
+                        frames.put(frame.getString("id"), frame.optString("securityOrigin"));
+                    }
+                    case "Page.frameDetached" -> {
+                        sender = "";
+                        frames.remove(new JSONObject(json).getString("frameId"));
+                    }
+                    case "Page.javascriptDialogOpening" -> {
+                        JSONObject dialog = new JSONObject(json);
+                        String origin = BrowserUrls.origin(dialog.optString("url"));
+                        sender = origin.equals(frames.get(dialog.optString("frameId")))
+                                && BrowserUrls.refusal(origin, true, ignored -> false) == null ? origin : "";
+                    }
+                    case "Page.javascriptDialogClosed" -> sender = "";
+                }
+            } catch (JSONException malformed) {
+                sender = "";
+                frames.clear();
+            }
+        }
+
+        String consume() {
+            String origin = sender;
+            sender = "";
+            return origin;
+        }
+    }
+
     private final class PageTab implements Tab, CefriumNavigationClient, CefriumChromeClient {
         private CefriumBrowser browser;
         private final boolean surface;
@@ -430,7 +466,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private volatile int progress = 100;
         private String bootstrap;
         private boolean initializing;
-        private boolean firstEntry;
+        private final DialogOrigin origin = new DialogOrigin();
+        private BrowserPrompts.Dialogs dialogs = new BrowserPrompts.Dialogs();
         private final Runnable checkHistory = new Runnable() {
             @Override public void run() {
                 if (closed || !shown) return;
@@ -528,6 +565,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         private void configureHuman() {
             downloads = new BrowserDownloads(app);
+            browser.setDevToolsEventListener(origin::event);
+            browser.executeDevToolsMethod("Page.enable", "{}", (ok, json) -> {});
             browser.setBackgroundMediaAllowed(false);
             browser.getSurfaceContainer().addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
                 if (mode == Mode.DESKTOP && (r - l != or - ol || b - t != ob - ot)) desktopLayout();
@@ -542,7 +581,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                         CefriumBrowser.BeforeDownloadCallback answer) {
                     BrowserPrompts ui = human();
                     if (ui == null || policy.refusal(item.getUrl(), true) != null) {
-                        if (ui != null) ui.invalid();
+                        if (ui != null) ui.invalidDownload(item.getUrl());
                         answer.cancel();
                         return;
                     }
@@ -570,13 +609,16 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             if (width <= 0 || height <= 0) return;
             int cssWidth = Mode.DESKTOP.width;
             int cssHeight = Math.max(1, Math.round((float) height * cssWidth / width));
+            float density = container.getResources().getDisplayMetrics().density;
             String metrics = "{\"mobile\":false,\"deviceScaleFactor\":1,\"width\":" + cssWidth
-                    + ",\"height\":" + cssHeight + ",\"scale\":" + (double) width / cssWidth
+                    + ",\"height\":" + cssHeight + ",\"scale\":" + desktopScale(width, density)
                     + ",\"dontSetVisibleSize\":true}";
             browser.executeDevToolsMethod("Emulation.setDeviceMetricsOverride", metrics, (ok, json) -> {});
         }
 
-        @Override public int progress() { return progress; }
+        @Override public int progress() {
+            synchronized (load) { return visibleProgress(loading, progress); }
+        }
         @Override public void exitFullscreen() { if (!closed) browser.exitFullscreen(); }
         @Override public void tabLimit() {
             main.post(() -> {
@@ -587,7 +629,9 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override public void configurationChanged() {
             if (closed) return;
-            applyLanguages(openProfile);
+            openProfile.setAcceptLanguages(languages(LocaleList.getDefault()));
+            introduce(mode);
+            if (mode == Mode.DESKTOP) desktopLayout();
             browser.setDarkMode((app.getResources().getConfiguration().uiMode
                     & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
         }
@@ -639,11 +683,16 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         /** Says what kind of browser this is: a phone that calls itself one gets the mobile page. */
         private void introduce(Mode mode) {
             boolean desktop = mode == Mode.DESKTOP;
-            browser.setUserAgentOverride("Mozilla/5.0 (" + (desktop ? "X11; Linux x86_64" : "Linux; Android 10; K")
-                            + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + CHROME + ".0.0.0 "
-                            + (desktop ? "" : "Mobile ") + "Safari/537.36",
+            String agent = "Mozilla/5.0 (" + (desktop ? "X11; Linux x86_64" : "Linux; Android 10; K")
+                    + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + CHROME + ".0.0.0 "
+                    + (desktop ? "" : "Mobile ") + "Safari/537.36";
+            browser.setUserAgentOverride(agent,
                     new CefriumUserAgentMetadata.Builder().addBrand("Chromium", CHROME)
                             .setPlatform(desktop ? "Linux" : "Android").setMobile(!desktop).build());
+            // The profile preference alone leaves Chromium's network default at en-US.
+            // Set the browser default, never rewrite a header supplied by the page.
+            browser.executeDevToolsMethod("Emulation.setUserAgentOverride",
+                    userAgentParams(agent, desktop, LocaleList.getDefault()), (ok, json) -> {});
         }
 
         /** Runs work on this tab's browser, which must not be touched once it is closed. */
@@ -673,7 +722,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     if (initializing) {
                         bootstrap = target;
                     } else if (url.isEmpty()) {
-                        initializing = firstEntry = true;
+                        initializing = true;
                         bootstrap = target;
                         browser.loadUrl("about:blank");
                         main.postDelayed(this::afterBlank, 1500);
@@ -681,8 +730,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 }, false);
                 return;
             }
-            boolean first = url.isEmpty();
-            if (first) navigate(op, () -> browser.loadUrl("about:blank"), false);
+            if (url.isEmpty()) navigate(op, () -> browser.loadUrl("about:blank"), false);
             String params = "{\"url\":" + JSONObject.quote(target) + "}";
             navigate(op, () -> {
                 long current = navigation;
@@ -699,15 +747,6 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     }
                 });
             }, false);
-            // The blank page belongs to the engine. Back on a new tab must
-            // still report no_history. Leave later navigations alone.
-            if (first && use(op, () -> {
-                List<CefriumBrowser.NavigationEntry> entries = browser.getNavigationEntries();
-                return entries.size() == 2 && "about:blank".equals(entries.get(0).url);
-            })) {
-                new Visit().call("Page.resetNavigationHistory", "{}", false, op);
-                back = false;
-            }
         }
 
         // Only a constant goes to loadUrl. Finish bootstrap asynchronously, retaining
@@ -748,10 +787,6 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 boolean blank = "about:blank".equals(entries.get(0).url);
                 back = i > (blank ? 1 : 0);
                 forward = i + 1 < entries.size();
-                if (firstEntry && i == 1 && blank && entries.size() == 2) {
-                    firstEntry = false;
-                    browser.executeDevToolsMethod("Page.resetNavigationHistory", "{}", (ok, json) -> {});
-                }
                 break;
             }
         }
@@ -769,10 +804,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         @Override
         public void back(Op op) throws BrowserException {
             navigate(op, () -> {
-                // canGoBack can still describe the tab before its history was reset.
+                // Skip the bootstrap entry without resetting history asynchronously.
+                // A reset could erase a link or pushState that arrived in the meantime.
                 List<CefriumBrowser.NavigationEntry> entries = browser.getNavigationEntries();
                 if (entries.isEmpty() || entries.get(0).current || !browser.canGoBack()
-                        || surface && entries.size() > 1 && "about:blank".equals(entries.get(0).url) && entries.get(1).current) {
+                        || entries.size() > 1 && "about:blank".equals(entries.get(0).url) && entries.get(1).current) {
                     throw BrowserException.notSent("no_history", "There is no page to go back to.");
                 }
                 browser.goBack();
@@ -892,6 +928,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         public void onLoadStart(CefriumBrowser from, String now) {
             if (closed) return;
             title = "";
+            dialogs = new BrowserPrompts.Dialogs();
             synchronized (load) {
                 moved = true;
                 crashed = false;
@@ -930,7 +967,9 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         }
 
         @Override public void onProgressChanged(CefriumBrowser from, int percent) {
-            if (surface && !initializing) progress = Math.max(0, Math.min(100, percent));
+            synchronized (load) {
+                if (surface && !initializing && loading) progress = Math.max(0, Math.min(100, percent));
+            }
         }
 
         @Override
@@ -992,8 +1031,15 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 CefriumBrowser.JsDialogCallback answer) {
             BrowserPrompts ui = human();
             if (ui == null) answer.continueDialog(type == CefriumJsDialogType.ALERT, "");
-            else ui.script(BrowserUrls.origin(url), message, type == CefriumJsDialogType.ALERT,
-                    type == CefriumJsDialogType.PROMPT ? (text == null ? "" : text) : null, answer::continueDialog);
+            else {
+                // The event and the native callback are dispatched in the same turn.
+                BrowserPrompts.Dialogs page = dialogs;
+                main.post(() -> {
+                    if (human() != ui || page != dialogs) answer.continueDialog(false, "");
+                    else page.script(ui, origin.consume(), message, type == CefriumJsDialogType.ALERT,
+                            type == CefriumJsDialogType.PROMPT ? (text == null ? "" : text) : null, answer::continueDialog);
+                });
+            }
             return true;
         }
 

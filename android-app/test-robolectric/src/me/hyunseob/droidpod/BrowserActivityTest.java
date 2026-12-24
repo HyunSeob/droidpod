@@ -1009,6 +1009,13 @@ public class BrowserActivityTest {
         var bar = ReflectionHelpers.<android.widget.ProgressBar>getField(viewer, "loading");
         assertEquals(View.VISIBLE, bar.getVisibility());
         assertEquals(38, bar.getProgress());
+        tab.progress = 99;
+        EditText field = ReflectionHelpers.getField(viewer, "address");
+        field.requestFocus();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160));
+        assertTrue(bar.isIndeterminate());
+        assertEquals(View.VISIBLE, ReflectionHelpers.<View>getField(viewer, "stop").getVisibility());
+        viewer.onBackPressed();
         View count = ReflectionHelpers.getField(viewer, "count");
         ((View) count.getParent()).performClick();
         assertNotNull(ReflectionHelpers.getField(viewer, "sheet"));
@@ -1150,15 +1157,16 @@ public class BrowserActivityTest {
         BrowserPrompts ui = viewer.prompts(source);
         assertNotNull(ui);
         List<String> answers = new java.util.ArrayList<>();
-        ui.script("https://example.org", "Question", false, "value", (ok, result) -> answers.add(ok + result));
+        var page = new BrowserPrompts.Dialogs();
+        page.script(ui, "https://example.org", "Question", false, "value", (ok, result) -> answers.add(ok + result));
         assertEquals("https://example.org", shadowOf(latest()).getTitle());
         latest().getButton(-1).performClick();
         settle();
         assertEquals(List.of("truevalue"), answers);
-        ui.script("https://example.org", "Confirm", false, null, (ok, result) -> answers.add(ok + result));
+        page.script(ui, "https://example.org", "Confirm", false, null, (ok, result) -> answers.add(ok + result));
         latest().cancel();
         settle();
-        ui.script("https://example.org", "Alert", true, null, (ok, result) -> answers.add(ok + result));
+        page.script(ui, "https://example.org", "Alert", true, null, (ok, result) -> answers.add(ok + result));
         activity.pause().stop();
         assertEquals(List.of("truevalue", "false", "false"), answers);
         assertNull(viewer.prompts(source));
@@ -1176,6 +1184,86 @@ public class BrowserActivityTest {
         picked.setClipData(data);
         viewer.onActivityResult(request.requestCode, -1, picked);
         assertArrayEquals(new String[] {"content://picker/1", "content://picker/2"}, files.get(0));
+    }
+
+    @Test public void staleBackFlagStillClosesPopupInsideTheOriginalCommand() throws Exception {
+        BrowserActivity viewer = show(false);
+        submit(viewer, "example.org");
+        var child = engine.last().popup("https://popup.example");
+        child.back = child.noHistory = true;
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160));
+        viewer.onBackPressed();
+        settle();
+        assertTrue(child.done.contains("back"));
+        assertTrue(child.closed);
+        assertEquals("p1", rpc.localView().page());
+    }
+
+    @Test public void unknownSenderNeverUsesAddressBarAndRepeatGuardResetsForNewDocument() throws Exception {
+        BrowserActivity viewer = show(false);
+        submit(viewer, "example.org");
+        BrowserPrompts ui = viewer.prompts(ReflectionHelpers.getField(viewer, "surface"));
+        List<Boolean> answers = new java.util.ArrayList<>();
+        var page = new BrowserPrompts.Dialogs();
+        page.script(ui, "", "First", false, "value", (ok, result) -> answers.add(ok));
+        assertEquals(viewer.getString(R.string.browser_embedded), shadowOf(latest()).getTitle());
+        latest().cancel();
+        settle();
+        page.script(ui, "https://frame.example", "Second", true, null, (ok, result) -> answers.add(ok));
+        assertEquals("https://frame.example", shadowOf(latest()).getTitle());
+        LinearLayout controls = (LinearLayout) shadowOf(latest()).getView();
+        ((android.widget.CheckBox) controls.getChildAt(0)).setChecked(true);
+        latest().cancel();
+        settle();
+        page.script(ui, "", "Third", false, null, (ok, result) -> answers.add(ok));
+        assertEquals(List.of(false, false, false), answers);
+        new BrowserPrompts.Dialogs().script(ui, "", "New", true, null, (ok, result) -> answers.add(ok));
+        latest().getButton(-1).performClick();
+        settle();
+        assertEquals(List.of(false, false, false, true), answers);
+    }
+
+    @Test public void sdkIntentIsRebuiltWithoutUntrustedFieldsOrDuplicateScheme() throws Exception {
+        Intent parsed = Intent.parseUri("intent:kakaotalk://launch#Intent;scheme=kakaotalk;action=bad;"
+                + "component=invalid.example/.Evil;launchFlags=0x10000003;S.untrusted=ignored;end",
+                Intent.URI_INTENT_SCHEME);
+        Intent clean = BrowserPrompts.externalView(BrowserPrompts.intentData(parsed), parsed.getPackage());
+        assertEquals("kakaotalk://launch", clean.getDataString());
+        assertEquals(Intent.ACTION_VIEW, clean.getAction());
+        assertTrue(clean.hasCategory(Intent.CATEGORY_BROWSABLE));
+        assertNull(clean.getComponent());
+        assertNull(clean.getSelector());
+        assertNull(clean.getExtras());
+        assertNull(clean.getClipData());
+        assertEquals(0, clean.getFlags());
+    }
+
+    @Test public void kakaoAndPaymentLinksKeepFallbackAndTargetChecks() throws Exception {
+        BrowserActivity viewer = show(false);
+        submit(viewer, "example.org");
+        BrowserPrompts ui = viewer.prompts(ReflectionHelpers.getField(viewer, "surface"));
+        for (String target : List.of("ispmobile://TID=123", "kakaotalk://launch", "supertoss://pay", "tel:123"))
+            assertTrue(target, ui.validTarget(Uri.parse(target)));
+        for (String target : List.of("1bad://x", "javascript:alert(1)", "file:///x", "data:,x", "blob:a",
+                "content://x", "about:blank", "intent:evil", "app://localhost", "app://TID=x@127.0.0.1"))
+            assertFalse(target, ui.validTarget(Uri.parse(target)));
+        int i = 0;
+        for (String prefix : List.of("intent:#Intent;scheme=kakaotalk;", "intent:#Intent;",
+                "intent:kakaotalk://launch#Intent;", "intent://TID=123#Intent;scheme=ispmobile;")) {
+            String url = "https://fallback.example/" + ++i;
+            ui.external(prefix + "package=invalid.example.app;S.browser_fallback_url=" + Uri.encode(url) + ";end");
+            settle();
+            assertEquals(url, engine.last().url);
+        }
+        ui.external("intent:#Intent;package=" + viewer.getPackageName()
+                + ";S.browser_fallback_url=https%3A%2F%2Fblocked.test;end");
+        settle();
+        assertEquals("https://fallback.example/4", engine.last().url);
+        for (String url : List.of("blob:https://example.org/uuid", "data:text/plain,x")) {
+            ui.external(url);
+            assertEquals(viewer.getString(R.string.browser_memory_download),
+                    org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+        }
     }
 
     @Test public void intentFallbackNeverOpensLocalLinksAndContextMenuCanOpenATab() throws Exception {

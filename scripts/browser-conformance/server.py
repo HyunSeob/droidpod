@@ -4,6 +4,7 @@ import ipaddress
 import json
 import re
 import secrets
+import socket
 import threading
 import time
 from collections import deque
@@ -38,10 +39,19 @@ img { width:64px; height:30px }
 <a id=slow href=hang>Slow</a>
 <a id=redirect href=redirect>Redirect</a>
 <a id=kakao href="kakaotalk://launch">Kakao</a>
+<a id=empty href="intent:#Intent;scheme=kakaotalk;package=invalid.example.app;S.browser_fallback_url=__FALLBACK__;end">Empty</a>
+<a id=sdk href="intent:kakaotalk://launch#Intent;package=invalid.example.app;S.browser_fallback_url=__FALLBACK__;end">SDK</a>
+<a id=isp href="ispmobile://TID=123">ISP</a>
+<a id=ispfallback href="intent://TID=123#Intent;scheme=ispmobile;package=invalid.example.app;S.browser_fallback_url=__FALLBACK__;end">ISP fallback</a>
+<iframe id=frame src="__FRAME__" style="width:100%;height:44px;border:0"></iframe>
+<button id=repeat>Repeat</button>
+<a id=blob download="unsupported.txt">Blob</a>
+<a id=data download="unsupported.txt" href="data:text/plain,fixture">Data</a>
 </main>
 <button id=fixed>Fixed bottom bar</button>
 <div style="height:200vh"></div>
 <script>
+document.getElementById('blob').href=URL.createObjectURL(new Blob(['fixture'],{type:'text/plain'}));
 const iid = Math.random().toString(36).slice(2), field = document.querySelector('#field');
 const note = (type, detail={}) => {
   if (document.hidden) return;
@@ -62,7 +72,12 @@ click('co',()=>note('confirm',confirm('Fixture confirm')));
 click('pr',()=>note('prompt',prompt('Fixture prompt','ok')===null));
 click('fs',()=>document.querySelector('main').requestFullscreen());
 click('wo',()=>window.open('popup','_blank'));
-click('fixed',()=>note('fixed'));
+click('fixed',e=>note('fixed',{x:e.clientX/innerWidth,y:e.clientY/innerHeight}));
+click('repeat',()=>{for(let i=0;i<3;i++) alert('Repeat '+i);note('repeated')});
+addEventListener('message',e=>{if(e.source===document.querySelector('#frame').contentWindow && e.data==='done') note('frameDone')});
+fetch('default');
+fetch('explicit',{headers:{'Accept-Language':'fr-FR'}});
+addEventListener('load',()=>note('loaded'));
 for(const e of ['resize','pageshow','popstate','focus','input','visibilitychange','fullscreenchange'])
   addEventListener(e,()=>note(e),true);
 setInterval(()=>note('tick'),350);
@@ -76,17 +91,15 @@ class Fixture(ThreadingHTTPServer):
     def __init__(self, host, port):
         if not re.fullmatch(r"[A-Za-z0-9.-]+", host):
             raise ValueError("Use a device-reachable IPv4 address or DNS name")
-        try:
-            ip = ipaddress.ip_address(host)
-        except ValueError:
-            ip = None
-        if host.lower() == "localhost" or ip and (ip.is_loopback or ip.is_unspecified):
+        ip = ipaddress.ip_address(socket.gethostbyname(host))
+        if ip.is_loopback or ip.is_unspecified:
             raise ValueError("The phone cannot open loopback or unspecified addresses")
         self.token = secrets.token_hex(6)
         self.name = f"droidpod-{self.token}.csv"
+        self.frame = "about:blank"
         self.events = deque(maxlen=200)
         self.lock = threading.Lock()
-        super().__init__(("", port), Handler)
+        super().__init__((str(ip), port), Handler)
         self.base = f"http://{host}:{self.server_port}/{self.token}/"
 
     def record(self, event):
@@ -124,9 +137,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         route = self.route()
-        if route in ("", "next", "popup", "hang", "fallback", "spa"):
+        if route is not None:
             self.server.record({"type": "request", "route": route, "language": self.headers.get("Accept-Language")})
-            html = PAGE.replace("__NAME__", self.server.name).replace(
+        if route == "frame":
+            return self.reply("""<body style="margin:0"><button style="width:100%;height:100%"
+                onclick="prompt('Fixture frame');parent.postMessage('done','*')">Frame</button>""")
+        if route in ("default", "explicit"):
+            return self.reply(code=204)
+        if route in ("", "next", "popup", "hang", "fallback", "spa"):
+            html = PAGE.replace("__FRAME__", self.server.frame).replace("__NAME__", self.server.name).replace(
                 "__FALLBACK__", quote(self.server.base + "fallback", safe=""))
             if route == "hang":
                 html += '<img src="slowimg">'

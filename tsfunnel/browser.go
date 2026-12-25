@@ -232,6 +232,9 @@ func validWebTarget(v any) bool {
 		return webRef.MatchString(v)
 	case map[string]any:
 		if len(v) == 1 {
+			if ref, ok := v["ref"].(string); ok {
+				return webRef.MatchString(ref)
+			}
 			return optString(v, "css") != ""
 		}
 		return len(v) == 2 && optString(v, "role") != "" && optString(v, "name") != ""
@@ -282,7 +285,7 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		for k, v := range opts {
 			switch {
 			case o.name == "open" && k == "mode" && (v == "desktop" || v == "mobile"):
-			case (o.name == "scroll" || o.name == "type") && k == "target" && validWebTarget(v):
+			case (o.name == "scroll" || o.name == "type") && k == "target":
 			case o.name == "type" && k == "submit":
 				if _, ok := v.(bool); !ok {
 					invalid()
@@ -298,10 +301,8 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 			p[k] = v
 		}
 	}
-	if (o.key == "target" && len(c.Arguments) > 0) || o.name == "type" {
-		if !validWebTarget(p["target"]) {
-			invalid()
-		}
+	if target, supplied := p["target"]; (supplied || o.name == "type") && !validWebTarget(target) {
+		fail("invalid_args", webTargetGuide)
 	}
 	if o.name == "press" && !slices.Contains(webKeys, optString(p, "key")) {
 		invalid()
@@ -699,6 +700,6 @@ func (a *App) browserTool(ctx context.Context, id any, name string, args map[str
 	}
 	meta["reference"] = "browser_" + ref
 	meta["expires_in"] = 60
-	meta["note"] = "Browser viewport only. Use page.snapshot() refs for input."
+	meta["note"] = `Browser viewport only. Use a page.snapshot() ref like "@5" or {ref:"@5"} for input.`
 	return imageResult(id, image, marshalResult(meta))
 }

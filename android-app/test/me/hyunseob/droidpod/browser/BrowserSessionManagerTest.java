@@ -978,7 +978,7 @@ public final class BrowserSessionManagerTest {
         open();
         String other = ref(m.snapshot(call(), "p2"), "Buy");
         refused("stale_ref", () -> m.click(call(), "p1", Target.ref(other)), "a reference of another page");
-        for (String bad : new String[] {"@", "21", "@x", "@-1", "@99999999999", ""}) {
+        for (String bad : new String[] {"@", "21", "@x", "@-1", "@0", "@01", "@１", "@99999999999", ""}) {
             refused("invalid_args", () -> m.click(call(), "p1", Target.ref(bad)), "not a reference: " + bad);
         }
         refused("stale_ref", () -> m.click(call(), "p1", Target.ref("@999")), "one that was never given");

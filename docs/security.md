@@ -57,6 +57,8 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
 - **Recents screen.** DroidPod's window is kept out of the app switcher's thumbnails, which a screenshot could
   otherwise capture. On Android 11 and 12 this also blocks your own screenshots of the DroidPod app.
 - **Clipboard.** All paired clients, including existing ones, can read and replace clipboard text.
+  Writes take no focus and work on DroidPod's main screen. Reads are blocked there.
+  Both are blocked over a guarded app or the private browser and while the phone is locked or asleep.
   On Android 10 and later a read briefly moves focus to DroidPod and may dismiss the keyboard.
   Empty or non-text clips return `clipboard_unavailable`. Sensitive clips, Tailscale keys containing `tskey-`, the saved auth key, DroidPod secrets and recognized
   protected notification text return `clipboard_protected`. A clip can outlive its source app. Sensitive

@@ -2,6 +2,10 @@
   "valid": {
     "run": [
       {"target":"phone","code":"return phone.read()"},
+      {"target":"phone","code":"return phone.clipboard('write',{text:'Hello'})"},
+      {"target":"browser","task_id":"t7","code":"return browser.page('p1').click('@5')"},
+      {"target":"browser","task_id":"t7","code":"return browser.page('p1').click({ref:'@5'})"},
+      {"target":"browser","task_id":"t7","code":"return browser.page('p1').type('x',{target:{ref:'@5'}})"},
       {"target":"browser","task_id":"t7","code":"return browser.page('p1').paste()"},
       {"target":"browser","task_id":"t7","code":"return browser.page('p1').paste({css:'#note'})"},
       {"target":"phone","code":"return phone.key(\"paste\")"},

@@ -139,7 +139,7 @@ final class RpcDispatcher {
             }
             return BridgeException.guarded("owner_control", "The owner has control.").toJson(true);
         }
-        boolean screen = OVERLAY_ACTIONS.contains(action) && !InputPauseGuard.blocked(ctx);
+        boolean screen = usesScreen(action, p) && !InputPauseGuard.blocked(ctx);
         try {
             if (screen) BrowserDisplay.phoneStarted();
             return dispatchAgent(action, p, deadline, callerName, leaseTtlMs);
@@ -154,7 +154,7 @@ final class RpcDispatcher {
         // File listing and reads never touch the screen, so they should not
         // block screen input or evict entries from the five-entry input journal.
         boolean serializeInput = mutating && !isReadOnlyFilesCall(action, p);
-        boolean showOverlay = OVERLAY_ACTIONS.contains(action);
+        boolean showOverlay = usesScreen(action, p);
         PhoneAccessibilityService ax = showOverlay ? PhoneAccessibilityService.instance : null;
         // A read can carry the previous control's full TTL. Never renew from the read path.
         ControlScreenHold hold = ax == null || !serializeInput || leaseTtlMs <= 0
@@ -268,6 +268,16 @@ final class RpcDispatcher {
             return;
         }
         ax.overlayActionEnd(leaseTtlMs);
+    }
+
+    private static boolean isClipboardWrite(String action, JSONObject p) {
+        return "clipboard".equals(action) && "write".equals(p.opt("action"));
+    }
+
+    // A write is still serialized and journaled, but takes no focus. Leave the
+    // viewer, overlay, screen hold and their current caller alone.
+    private static boolean usesScreen(String action, JSONObject p) {
+        return OVERLAY_ACTIONS.contains(action) && !isClipboardWrite(action, p);
     }
 
     private static boolean isPaste(String action, JSONObject p) {
@@ -671,7 +681,7 @@ final class RpcDispatcher {
             if (BrowserDisplay.privateScreen()) {
                 throw BridgeException.guarded("protected_ui", "The on-device browser is private.");
             }
-            ax.guardScreen(!readsTree, deadline);
+            ax.guardScreen(!readsTree && !isClipboardWrite(action, p), deadline);
         }
 
         if ("get_tree".equals(action)) {

@@ -101,8 +101,10 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
 - `browser_open` without `task_id` starts the one task there can be. The id is
   random and works only for the client that started it.
 - `mode` is `mobile` (390 x 844, the default for open) or `desktop` (1440 x 900).
-- `target` is a reference (`"@21"`), `{"role", "name"}` with the exact
-  accessible name, or `{"css"}`. An action takes only a single match.
+- `target` accepts a snapshot reference as `"@5"` or `{"ref":"@5"}`, an exact
+  role and accessible name such as `{"role":"button","name":"Save"}`, or a
+  selector such as `{"css":"#save"}`. Use exactly the keys of one form.
+  An action takes only a single match.
 - A reference is good for one page, one document and that page's newest
   snapshot. A navigation, a resize, another snapshot or a turn of the owner's
   ends it. No reference is given twice in a task.

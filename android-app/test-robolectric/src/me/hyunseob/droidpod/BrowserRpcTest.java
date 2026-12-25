@@ -322,6 +322,28 @@ public class BrowserRpcTest {
     }
 
     @Test
+    public void objectRefsUseTheSameSnapshotAsStringRefs() throws Exception {
+        FakeTab tab = open();
+        PhoneAccessibilityService.instance = new A11y().service;
+        ctx.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", "clip"));
+        String page = "{'task_id':'$T','page':'p1'";
+        String button = page + ",'target':{'ref':'@1'}}";
+        String field = page + ",'target':{'ref':'@2'}";
+        ok(agent("browser_snapshot", page + "}"));
+        ok(agent("browser_click", button));
+        ok(agent("browser_type", field + ",'text':'x'}"));
+        assertEquals("x", ok(agent("browser_read_field", field + "}")).getString("value"));
+        assertEquals(1, ok(agent("browser_find", button)).getJSONArray("nodes").length());
+        ok(agent("browser_wait", button));
+        ok(agent("browser_scroll", field + ",'direction':'down'}"));
+        ok(agent("browser_paste", field + "}"));
+        assertEquals(List.of("load", "click Buy", "type Search", "down", "paste Search"), tab.done);
+        ok(agent("browser_snapshot", page + "}"));
+        assertEquals("stale_ref", agent("browser_click", button).getString("error_code"));
+        assertEquals("stale_ref", agent("browser_click", page + ",'target':'@1'}").getString("error_code"));
+    }
+
+    @Test
     public void whatAnAgentIsAnswered() throws Exception {
         same("{'ok':true,'available':true,'busy':false,'state':'idle'}",
                 agent("browser_status", "{}"));
@@ -469,6 +491,16 @@ public class BrowserRpcTest {
                 "browser_click {'task_id':'$T','page':'p1','target':{'name':'Buy'}}",
                 "browser_click {'task_id':'$T','page':'p1','target':{'css':'button','name':'Buy'}}",
                 "browser_click {'task_id':'$T','page':'p1','target':'Buy'}",
+                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'bad'}}",
+                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'5'}}",
+                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'@05'}}",
+                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'@0'}}",
+                "browser_click {'task_id':'$T','page':'p1','target':{'ref':5}}",
+                "browser_click {'task_id':'$T','page':'p1','target':{'ref':null}}",
+                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'@5','css':'a'}}",
+                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'@5','role':'button','name':'Buy'}}",
+                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'@5','_caller_id':'agent'}}",
+                "browser_type {'task_id':'$T','page':'p1','target':{'ref':'@5','_auth_gen':1},'text':'x'}",
                 "browser_type {'task_id':'$T','page':'p1','target':{'css':'textbox'}}",
                 "browser_type {'task_id':'$T','page':'p1','target':{'css':'textbox'},'text':7}",
                 "browser_scroll {'task_id':'$T','page':'p1','direction':'left'}",

@@ -38,7 +38,7 @@ var operations = []operation{
 	{"phone", "apps", "list_apps", false, "query", "(query?: string | $): {count:number, apps: readonly {package:string, name:string}[]}", "List installed apps, optionally filter by name or package.", `return phone.apps("Notes")`},
 	{"phone", "notifications", "get_notifications", false, "", "(options?: $): {count:number, notifications: readonly {package:string, title?:string, text:string, room?:string, posted_at:number, active:boolean, replyable:boolean, reply_key?:string}[]}", "Up to 30 by default. Sensitive notifications are withheld.", "return phone.notifications({only_replyable:true})"},
 	{"phone", "replyNotification", "reply_notification", true, "", "(options: $): Action", "Reuse a unique operation_id only for the same reply. Refresh reply_key on notification_changed.", `return phone.replyNotification({reply_key:"key",message:"OK",operation_id:"reply-1"})`},
-	{"phone", "clipboard", "clipboard", true, "action", "(action: 'read' | 'write' | $, options?: Partial<$>): Action & {text?:string}", "Only on request. Read briefly takes focus and refuses sensitive clips. Write replaces clipboard text.", `return phone.clipboard("read")`},
+	{"phone", "clipboard", "clipboard", true, "action", "(action: 'read' | 'write' | $, options?: Partial<$>): Action & {text?:string}", "Only on request. Read briefly takes focus and refuses sensitive clips. Write replaces text without taking focus. Only write is allowed on DroidPod's main screen. Both are blocked over a protected app or the private browser.", `return phone.clipboard("write", {text:"Hello"})`},
 	{"phone", "sleep", "", false, "", "(ms: number): void", "0–5000 ms. Prefer wait.", "phone.sleep(100)"},
 	{"phone", "log", "", false, "", "(...values: unknown[]): void", "Up to 200 lines or 16 KiB in the result.", `phone.log("step")`},
 	{"phone", "output", "", false, "", "(key: string, value: unknown): void", "Up to 100 named outputs. Values survive ordinary failures.", `phone.output("count",1)`},
@@ -86,8 +86,9 @@ const browserTypes = `  type PageLabel = ` + "`" + `p${number}` + "`" + `
   type WebKey = "Enter" | "Tab" | "Escape" | "Backspace" | "Delete" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End" | "PageUp" | "PageDown" | "Space"
   type WebTarget =
     | WebRef
-    | { role: string, name: string, css?: never }
-    | { css: string, role?: never, name?: never }
+    | { ref: WebRef, role?: never, name?: never, css?: never }
+    | { role: string, name: string, ref?: never, css?: never }
+    | { css: string, ref?: never, role?: never, name?: never }
 
   interface Tab {
     readonly label: PageLabel
@@ -195,7 +196,8 @@ func apiDeclarations(target string) string {
 }
 
 const phoneGuide = "Phone selectors match all supplied keys. Use text, desc, hint, text_regex, res_id, class, editable, clickable, within or index where supported. Inputs normally return a settled tree. On stale_node or ambiguous_selector read again and choose one match. Stop on protected_ui or blocked_app."
-const pageGuide = "Use task_id on continuation. Resolve a Page with browser.page(label). Its readonly label stays bound across navigation and popups. WebTarget accepts a snapshot ref like @21, {role,name} or {css}. On stale_ref or ambiguous_selector take a fresh snapshot and choose one match. After unknown inspect tabs and snapshot before deciding what remains. Prefer snapshot, find and click. Use evaluate or cdp for what they cannot do."
+const webTargetGuide = `WebTarget accepts a current snapshot ref as "@5" or {ref:"@5"}, an exact {role,name} or a {css} selector. Use one form at a time.`
+const pageGuide = "Use task_id on continuation. Resolve a Page with browser.page(label). Its readonly label stays bound across navigation and popups. " + webTargetGuide + " On stale_ref or ambiguous_selector take a fresh snapshot and choose one match. After unknown inspect tabs and snapshot before deciding what remains. Prefer snapshot, find and click. Use evaluate or cdp for what they cannot do."
 
 func scriptGuide(topic string) string {
 	var b strings.Builder

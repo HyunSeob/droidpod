@@ -1081,13 +1081,19 @@ final class BrowserRpc {
             return mode;
         }
 
-        /** {@code "@21"}, {@code {role, name}} or {@code {css}}. */
+        /** {@code "@5"}, {@code {ref}}, {@code {role, name}} or {@code {css}}. */
         Target target(boolean required) throws BridgeException {
             Object value = p.opt("target");
             if (value == null && !required) return null;
             if (value instanceof String ref) return Target.ref(ref);
             if (value instanceof JSONObject o) {
+                // The RPC envelope's metadata exceptions in only() never apply to a target.
+                if (o.has(RpcDispatcher.PARAM_CALLER_ID) || o.has("_auth_gen")) throw invalid("Unknown target key.");
                 Args t = new Args(o);
+                if (o.has("ref")) {
+                    t.only("ref");
+                    return Target.ref(t.string("ref"));
+                }
                 if (o.has("css")) {
                     t.only("css");
                     return Target.css(t.string("css"));
@@ -1095,7 +1101,7 @@ final class BrowserRpc {
                 t.only("role", "name");
                 return Target.named(t.string("role"), t.string("name"));
             }
-            throw invalid("target is a reference like \"@21\", {role, name} or {css}.");
+            throw invalid("Use one target: \"@5\", {ref:\"@5\"}, {role, name} or {css}.");
         }
 
         OwnerInput input() throws BridgeException {

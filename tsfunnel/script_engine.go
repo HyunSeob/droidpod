@@ -624,6 +624,7 @@ var (
 // swipe, or submitting without text).
 var strictDefinedKeys = keySet(
 	"node_id", "target", "within", "text", "editable", "clickable",
+	"ref", "role", "name", "css",
 	"desc", "hint", "text_regex", "res_id", "class", "index", "exact",
 	"package", "text_gone", "wait_package", "until_text", "direction",
 	"item_res_id", "group_selector", "stop_on_text", "stop_regex",

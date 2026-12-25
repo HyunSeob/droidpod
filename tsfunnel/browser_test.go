@@ -1585,6 +1585,53 @@ func TestMixedBrowserFirstStaysOffScreen(t *testing.T) {
 	}
 }
 
+func TestWebTargetRefObject(t *testing.T) {
+	a, b := webApp(t)
+	task := startWeb(t, a, webCaller)
+	run := func(src string) map[string]any {
+		return checkedRun(t, a, webCaller, "browser", task, `const page = browser.page("p1"); `+src)
+	}
+	for _, target := range []string{`{ref:"bad"}`, `{ref:"5"}`, `{ref:"@5",css:"a"}`, `{ref:"@5",role:"link",name:"Go"}`} {
+		if m := run(`page.click(` + target + `)`); m["error_code"] != "type_error" || m["executed"] != false {
+			t.Errorf("preflight accepted %s", target)
+		}
+	}
+	for _, target := range []string{
+		`{ref:"bad"}`, `{ref:"5"}`, `{ref:"@0"}`, `{ref:"@05"}`, `{ref:" @5"}`, `{ref:"@12345678901234567"}`,
+		`{ref:null}`, `{ref:5}`, `{ref:"@5",css:"a"}`, `{ref:"@5",role:"link",name:"Go"}`,
+		`{ref:"@5",extra:true}`, `{ref:undefined,css:"a"}`, `{ref:"@5",css:undefined}`,
+	} {
+		if m := run(`page.click(` + target + ` as any)`); m["error_code"] != "invalid_args" {
+			t.Errorf("runtime accepted %s", target)
+		}
+	}
+	for _, src := range []string{`page.type("x",{target:{ref:"bad"} as any})`, `page.scroll("down",{target:{ref:"@5",css:"a"} as any})`} {
+		if m := run(src); m["error_code"] != "invalid_args" {
+			t.Errorf("runtime accepted %s", src)
+		}
+	}
+	if b.count("browser_click")+b.count("browser_type")+b.count("browser_scroll") != 0 {
+		t.Fatal("invalid target reached Android")
+	}
+	out := run(`
+		page.click({ref:"@5"})
+		page.type("x", {target:{ref:"@5"}})
+		page.scroll("down", {target:{ref:"@5"}})
+		page.find({ref:"@5"})
+		page.wait({ref:"@5"})
+		page.paste({ref:"@5"})
+		return page.readField({ref:"@5"})`)
+	if out["ok"] != true || out["result"] != "test" {
+		t.Fatal(out["stage"], out["error_code"])
+	}
+	for _, op := range []string{"click", "type", "scroll", "find", "wait", "paste", "read_field"} {
+		i := slices.Index(b.list(), "browser_"+op)
+		if i < 0 || !reflect.DeepEqual(b.params[i]["target"], map[string]any{"ref": "@5"}) {
+			t.Errorf("incorrect target for %s", op)
+		}
+	}
+}
+
 func TestPagePasteContract(t *testing.T) {
 	const signature = "paste(target?: WebTarget): BrowserReceipt"
 	for _, guide := range []string{apiDeclarations("browser"), apiDeclarations("both"), scriptGuide("page.paste"), scriptGuide("browser")} {

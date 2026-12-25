@@ -425,7 +425,7 @@ func tsErrors(sf *ast.SourceFile, ds []*ast.Diagnostic) map[string]any {
 	}
 	failure := tsFailure("type_error", out[0].Message, out...)
 	if strings.Contains(out[0].Message, "WebTarget") {
-		failure["hint"] = "Use a fresh snapshot ref like @21, {css} or {role,name}. Validate strings against snapshot nodes before passing them to page.click."
+		failure["hint"] = webTargetGuide + " Validate strings against snapshot nodes before passing them to page.click."
 	}
 	return failure
 }

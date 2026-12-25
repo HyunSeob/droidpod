@@ -49,7 +49,15 @@ DroidPod tries to restore history and can reload the last URL. An explicit
 `goto` goes straight to its destination. Unsaved edits
 and in-page state may be lost. Take a new snapshot before reusing old refs.
 
-Use `browser.tabs()` to find delayed popups. A label continues to identify the same tab across navigation. Use a current ref, `{role,name}` or `{css}`. On `stale_ref` or `ambiguous_selector` observe again and pick a unique target. Browser screenshots are display-only. No page input accepts screenshot coordinates. Browser-only work takes no phone lease. Reading the clipboard for a paste can briefly move phone focus. A mixed run reserves the browser first. The phone lease begins at the first phone RPC. A later phone conflict can follow a successful browser action.
+Use `browser.tabs()` to find delayed popups. A label continues to identify the same tab across navigation.
+
+Pass a current snapshot ref as `"@5"` or `{ref:"@5"}` wherever a method takes a
+`WebTarget`. For example, `page.click({ref:"@5"})` and `page.click("@5")` select
+the same element. For a text field, use `page.type("x", {target:{ref:"@5"}})`.
+You can also select by exact `{role,name}` or by `{css}`. Pass only the keys for
+one form. A whole snapshot node can contain extra keys and will be rejected.
+
+On `stale_ref` or `ambiguous_selector` observe again and pick a unique target. Browser screenshots are display-only. No page input accepts screenshot coordinates. Browser-only work takes no phone lease. Reading the clipboard for a paste can briefly move phone focus. A mixed run reserves the browser first. The phone lease begins at the first phone RPC. A later phone conflict can follow a successful browser action.
 
 `page.goto(url)` returns the final `url` and `title`. Catch `navigation_failed` to inspect the Chromium error and choose another destination. A snapshot includes the URL, title and nodes with optional `checked`, `disabled`, `href` and ordinary field `value`. Sensitive field values are omitted. Inline `args` can carry short refs like `@21` and labels like `p1`.
 
@@ -145,6 +153,14 @@ Inputs have three possible outcomes. A run aggregates the outcomes of its steps.
 | `unknown` | May have been delivered (cancelled gesture, slow app, lost connection) | Inspect the screen or `status.last_actions` first. Never resend blindly |
 
 Only one input runs at a time; a concurrent one gets `not_sent` / `busy` at once instead of queueing behind it.
+
+## Clipboard
+
+Use `phone.clipboard("write", {text:"Hello"})` only on request. It replaces the
+clipboard without taking focus, even on DroidPod's main screen. A read with
+`phone.clipboard("read")` may briefly take focus and returns `protected_ui` on
+that screen. Both require an awake, unlocked phone and refuse a protected app
+(`blocked_app`) or the private browser (`protected_ui`).
 
 ## Opening apps and links
 

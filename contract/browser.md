@@ -99,8 +99,10 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
 - `browser_open` without `task_id` starts the one task there can be. The id is
   random and works only for the client that started it.
 - `mode` is `mobile` (390 x 844, the default for open) or `desktop` (1440 x 900).
-- `target` is a reference (`"@21"`), `{"role", "name"}` with the exact
-  accessible name, or `{"css"}`. An action takes only a single match.
+- `target` accepts a snapshot reference as `"@5"` or `{"ref":"@5"}`, an exact
+  role and accessible name such as `{"role":"button","name":"Save"}`, or a
+  selector such as `{"css":"#save"}`. Use exactly the keys of one form.
+  An action takes only a single match.
 - A reference is good for one page, one document and that page's newest
   snapshot. A navigation, a resize, another snapshot or a turn of the owner's
   ends it. No reference is given twice in a task.
@@ -134,11 +136,14 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   five seconds. Up to eight automatic popups per opener and 32 per task may
   remain open. Further popups require a Chromium user gesture. Explicit owner
   and agent opens do not consume these allowances.
-- At most four renderers stay live. Before opening or waking a tab, the
-  manager flushes cookies and discards the least recently used inactive
-  renderer if needed. Active, displayed and executing pages keep their
-  opener chains live. Android memory pressure trims other tabs at the next
-  idle, unpaused opportunity. A discard invalidates refs and frames.
+- At most four renderers stay live. The active, displayed and executing
+  tabs and the tab being opened or restored always keep their renderers.
+  When the pool is full, the manager flushes cookies and first discards the
+  least recently used renderer outside those tabs' opener chains. If none
+  qualifies, it discards the opener farthest from its nearest protected
+  descendant, breaking ties by least recent use. Android memory pressure
+  (`trimMemory`) only trims tabs outside those chains at the next idle,
+  unpaused opportunity. A discard invalidates refs and frames.
   The label, opener, ownership, agent-use warning and mode survive.
 - Navigation state stays in memory only, up to 64 KiB per tab and 8 MiB in
   total. Older state falls back to the last URL. A wake checks that address

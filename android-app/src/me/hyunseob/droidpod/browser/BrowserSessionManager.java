@@ -1962,7 +1962,7 @@ public final class BrowserSessionManager {
 
     private static int refNumber(String ref) throws BrowserException {
         try {
-            if (ref.length() > 1 && ref.charAt(0) == '@' && Character.isDigit(ref.charAt(1))) {
+            if (ref.matches("@[1-9][0-9]{0,15}")) {
                 return Integer.parseInt(ref.substring(1));
             }
         } catch (NumberFormatException ignored) {

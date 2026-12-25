@@ -28,18 +28,26 @@ import android.view.WindowManager.LayoutParams;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import java.nio.ByteBuffer;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.Preview;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.LocalFrameListener;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Mode;
 
-/** One card-sized, read-only accessibility window. All window and frame work runs on the UI thread. */
+/** One read-only accessibility window. The main thread owns the card and its frames.
+ * Only the guard worker queries accessibility roots. */
 final class BrowserPipOverlay {
     static final String WINDOW_TITLE = "DroidPodBrowserPip";
     private static final int BLUE = 0xff1f6feb, LIVE = 0xff3888ff;
+    private static final int GUARD_MS = 250, RECHECK_MS = 5000;
+    private static final ExecutorService guardWorker = Executors.newSingleThreadExecutor(r ->
+            new Thread(r, "DroidPod-preview-guard"));
     private final PhoneAccessibilityService service;
     private final WindowManager wm;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable poll = this::refresh;
+    private final Runnable audit = () -> windowsChanged(null);
+    private final Runnable timeout = this::hide;
     private final Rect safe = new Rect();
     private final LayoutParams params = new LayoutParams(0, 0, LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             LayoutParams.FLAG_NOT_FOCUSABLE | LayoutParams.FLAG_NOT_TOUCH_MODAL | LayoutParams.FLAG_SECURE
@@ -48,8 +56,8 @@ final class BrowserPipOverlay {
     private Card card;
     private ValueAnimator snap;
     private float horizontal = 1, vertical = .28f;
-    private long nextGuard;
-    private boolean screenOff;
+    private boolean checking, checkAgain, expand;
+    private int retryMs = GUARD_MS;
 
     BrowserPipOverlay(PhoneAccessibilityService service) {
         this.service = service;
@@ -64,31 +72,99 @@ final class BrowserPipOverlay {
 
     boolean showing() { return showing; }
 
-    void screen(boolean on) {
-        screenOff = !on;
-        refresh();
+    private String eligible() {
+        String id = service.browserPip == this && wm != null ? BrowserDisplay.eligibleTask(service) : "";
+        if (id.isEmpty() || (card != null && !card.task.equals(id))) {
+            if (!hide()) return "";
+        }
+        return id;
+    }
+
+    void guardChanged() {
+        hide();
+        windowsChanged(null);
     }
 
     void windowsChanged(String pkg) {
-        nextGuard = 0;
-        if (card != null && Prefs.sensitiveGuardEnabled(service) && Prefs.sensitiveApps(service).covers(pkg)) hide();
-        else refresh();
+        String id = eligible();
+        if (id.isEmpty()) return;
+        if (Prefs.sensitiveGuardEnabled(service) && Prefs.sensitiveApps(service).covers(pkg)) hide();
+        checkWindows(id);
     }
 
-    private boolean guarded() {
-        return Prefs.sensitiveGuardEnabled(service) && service.sensitiveOnScreen() != null;
+    // Only one Binder walk at a time. A window event during a walk requires one new pass,
+    // never a queue of obsolete snapshots. A slow walk cannot keep the card on screen.
+    private void checkWindows(String id) {
+        main.removeCallbacks(audit);
+        if (!Prefs.sensitiveGuardEnabled(service)) {
+            main.removeCallbacks(timeout);
+            safe(id);
+            return;
+        }
+        if (checking) {
+            checkAgain = true;
+            return;
+        }
+        checking = true;
+        long deadline = SystemClock.uptimeMillis() + GUARD_MS;
+        main.postAtTime(timeout, deadline);
+        guardWorker.execute(() -> {
+            boolean allowed;
+            try {
+                allowed = service.safeForBrowserPip(deadline);
+            } catch (RuntimeException unavailable) {
+                allowed = false;
+            }
+            boolean result = allowed;
+            main.post(() -> checked(result, deadline));
+        });
+    }
+
+    private void checked(boolean allowed, long deadline) {
+        main.removeCallbacks(timeout);
+        checking = false;
+        boolean stale = checkAgain;
+        checkAgain = false;
+        String id = eligible();
+        if (id.isEmpty() || !Prefs.sensitiveGuardEnabled(service)) return;
+        boolean timely = SystemClock.uptimeMillis() < deadline;
+        if (!allowed || !timely) hide();
+        if (stale && timely) {
+            checkWindows(id);
+        } else if (!allowed || !timely) {
+            main.postDelayed(audit, retryMs);
+            retryMs = Math.min(RECHECK_MS, retryMs * 2);
+        } else {
+            safe(id);
+        }
+    }
+
+    private void safe(String id) {
+        retryMs = GUARD_MS;
+        if (card == null) render(id);
+        if (card == null) return;
+        // The safety check never requests a Chromium frame on a visible, idle card.
+        main.postDelayed(audit, RECHECK_MS);
+        if (expand) {
+            expand = false;
+            if (!card.task.equals(id) || card.rpc.preview(id, null) == null) return;
+            try {
+                service.startActivity(BrowserDisplay.intent(service));
+            } catch (RuntimeException unavailable) {
+                // The owner can still open the viewer from Home.
+            }
+        }
     }
 
     void refresh() {
         main.removeCallbacks(poll);
-        String id = BrowserDisplay.eligibleTask(service);
-        long now = SystemClock.uptimeMillis();
-        if (card != null && !card.task.equals(id) && !hide()) return;
-        if (screenOff || id.isEmpty() || wm == null || ((card == null || now >= nextGuard) && guarded())) {
-            hide();
-            return;
-        }
-        if (now >= nextGuard) nextGuard = now + 1000;
+        String id = eligible();
+        if (id.isEmpty()) return;
+        if (card != null) render(id);
+        else if (!main.hasCallbacks(audit) && (!checking || !Prefs.sensitiveGuardEnabled(service))) checkWindows(id);
+    }
+
+    private void render(String id) {
         BrowserRpc rpc = BrowserRpc.get(service);
         Preview next = rpc.preview(id, card != null && card.isAttachedToWindow() ? card : null);
         if (next == null) {
@@ -116,7 +192,7 @@ final class BrowserPipOverlay {
                 wm.updateViewLayout(card, params);
             }
             card.bind(next);
-            main.postDelayed(poll, BrowserDisplay.acting() ? 300 : 1000);
+            if (BrowserDisplay.acting() && !next.sleeping()) main.postDelayed(poll, 300);
         } catch (RuntimeException unavailable) {
             // Loss of the accessibility token must never fail the browser call.
             hide();
@@ -125,17 +201,26 @@ final class BrowserPipOverlay {
 
     boolean hide() {
         main.removeCallbacks(poll);
-        if (snap != null) snap.cancel();
+        main.removeCallbacks(audit);
+        expand = false;
+        if (checking) checkAgain = true;
+        settleEdge();
         Card old = card;
         if (old != null) {
             old.rpc.detach(old);
             old.setVisibility(View.GONE);
+            // onDetachedFromWindow can run inside removeViewImmediate. Publish removal
+            // only when the whole call has finished, even if another RPC starts meanwhile.
+            card = null;
             try {
                 wm.removeViewImmediate(old);
             } catch (RuntimeException gone) {
-                if (old.isAttachedToWindow()) return false;
+                if (old.isAttachedToWindow()) {
+                    card = old;
+                    return false;
+                }
             }
-            card = null;
+            BrowserDisplay.removed();
         }
         showing = false;
         return true;
@@ -153,9 +238,15 @@ final class BrowserPipOverlay {
         return Math.round(value * service.getResources().getDisplayMetrics().density);
     }
 
+    private void settleEdge() {
+        if (snap != null) snap.cancel();
+        snap = null;
+        horizontal = horizontal < .5f ? 0 : 1;
+    }
+
     @SuppressWarnings("deprecation")
     private void measure(Mode mode) {
-        if (snap != null) snap.cancel();
+        settleEdge();
         if (Build.VERSION.SDK_INT >= 30) {
             var metrics = wm.getCurrentWindowMetrics();
             safe.set(metrics.getBounds());
@@ -246,13 +337,9 @@ final class BrowserPipOverlay {
             setElevation(dp(8));
             setContentDescription(service.getString(R.string.browser_pip_expand));
             setOnClickListener(v -> {
-                if (card != this || !task.equals(BrowserDisplay.eligibleTask(service)) || guarded()
-                        || rpc.preview(task, null) == null) return;
-                try {
-                    service.startActivity(BrowserDisplay.intent(service));
-                } catch (RuntimeException unavailable) {
-                    // The owner can still open the viewer from Home.
-                }
+                if (card != this || !task.equals(eligible())) return;
+                expand = true;
+                checkWindows(task);
             });
             close = new View(service);
             close.setContentDescription(service.getString(R.string.browser_pip_hide));
@@ -279,12 +366,15 @@ final class BrowserPipOverlay {
         }
 
         @Override protected void onDetachedFromWindow() {
+            image = null;
             if (card == this) {
                 main.removeCallbacks(poll);
-                if (snap != null) snap.cancel();
+                main.removeCallbacks(audit);
+                expand = false;
+                settleEdge();
                 rpc.detach(this);
-                image = null;
                 card = null;
+                BrowserDisplay.removed();
                 showing = false;
             }
             super.onDetachedFromWindow();
@@ -316,10 +406,20 @@ final class BrowserPipOverlay {
             invalidate();
         }
 
+        @Override public boolean dispatchTouchEvent(MotionEvent event) {
+            // Filter before dispatch to children so a synthetic tap cannot reach × either.
+            var device = event.getDevice();
+            if (event.getDeviceId() < 0 || (device != null && device.isVirtual())) return true;
+            return super.dispatchTouchEvent(event);
+        }
+
         @Override public boolean onInterceptTouchEvent(MotionEvent event) {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    if (snap != null) snap.cancel();
+                    if (snap != null && snap.isStarted()) {
+                        settleEdge();
+                        move(horizontal == 0 ? safe.left : safe.right - params.width, params.y);
+                    }
                     dragging = false;
                     startX = params.x;
                     startY = params.y;
@@ -370,15 +470,15 @@ final class BrowserPipOverlay {
         @Override protected void onDraw(Canvas canvas) {
             if (preview == null || card != this) return;
             long now = SystemClock.uptimeMillis();
-            float pulse = (float) (.5 + .5 * Math.sin(now * Math.PI / 900));
             float w = getWidth(), h = getHeight(), bar = dp(26), edge = dp(2);
             boolean active = BrowserDisplay.acting();
+            float pulse = active ? (float) (.5 + .5 * Math.sin(now * Math.PI / 900)) : 0;
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0x383888ff);
             canvas.drawCircle(dp(13), bar / 2, dp(5) + dp(2) * pulse, paint);
             paint.setColor(0xff60a5ff);
             canvas.drawCircle(dp(13), bar / 2, dp(3), paint);
-            String text = TextUtils.ellipsize(host, label, Math.max(0, w - dp(54)), TextUtils.TruncateAt.MIDDLE).toString();
+            String text = TextUtils.ellipsize(host, label, Math.max(0, w - dp(54)), TextUtils.TruncateAt.START).toString();
             canvas.drawText(text, dp(23), (bar - label.ascent() - label.descent()) / 2, label);
             float cx = w - dp(16), cy = bar / 2, d = dp(4);
             paint.setColor(0xffe7efff);
@@ -404,7 +504,7 @@ final class BrowserPipOverlay {
             paint.setColor(active ? LIVE : BLUE);
             canvas.drawRoundRect(edge / 2, edge / 2, w - edge / 2, h - edge / 2, dp(15), dp(15), paint);
             if (pointed != 0 && now - pointed < 560) postInvalidateOnAnimation();
-            else postInvalidateDelayed(80);
+            else if (active) postInvalidateDelayed(80);
         }
 
         private void drawPointer(Canvas canvas, long elapsed) {

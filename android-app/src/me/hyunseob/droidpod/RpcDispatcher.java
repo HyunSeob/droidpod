@@ -120,10 +120,11 @@ final class RpcDispatcher {
             boolean begin = "take_begin".equals(action);
             try {
                 if (begin && !BrowserDisplay.phoneStarted()) return previewBusy();
-                return TakeControl.dispatch(ctx, action, p, deadline, inputLock);
+                JSONObject result = TakeControl.dispatch(ctx, action, p, deadline, inputLock);
+                if ("take_end".equals(action) && result.optBoolean("ok")) BrowserRpc.phoneControlEnded();
+                return result;
             } finally {
                 if (begin) BrowserDisplay.phoneFinished();
-                if ("take_end".equals(action)) BrowserDisplay.refresh();
             }
         }
         // Browser calls need no screen lease or input journal. Only the clipboard

@@ -20,6 +20,7 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -34,12 +35,30 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLog;
+import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.util.ReflectionHelpers;
 
 @RunWith(RobolectricTestRunner.class)
 public class BrowserPipOverlayTest {
     public static class Service extends PhoneAccessibilityService {
         boolean capture, clicked;
+        volatile int scans;
+        volatile CountDownLatch entered, release;
+
+        @Override boolean safeForBrowserPip(long deadline) {
+            assertNotSame(Looper.getMainLooper(), Looper.myLooper());
+            scans++;
+            boolean allowed = super.safeForBrowserPip(deadline);
+            if (entered != null) {
+                entered.countDown();
+                try {
+                    assertTrue(release.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+            }
+            return allowed;
+        }
 
         @Override public JSONObject click(JSONObject params) throws Exception {
             clicked = true;
@@ -73,6 +92,7 @@ public class BrowserPipOverlayTest {
         shadowOf(app.getSystemService(PowerManager.class)).turnScreenOn(true);
         shadowOf(app.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
         ax = Robolectric.buildService(Service.class).create().get();
+        foreground("com.public");
         ax.onServiceConnected();
         pip = ax.browserPip;
     }
@@ -83,7 +103,17 @@ public class BrowserPipOverlayTest {
         idle();
     }
 
-    private void idle() { shadowOf(Looper.getMainLooper()).idle(); }
+    private void idle() { TestApp.settlePreview(); }
+
+    private void advance(long ms) {
+        // Let a due worker finish before the paused clock jumps past its own deadline.
+        while (ms > 0) {
+            long step = Math.min(ms, 100);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(step));
+            idle();
+            ms -= step;
+        }
+    }
 
     private JSONObject agent(String action, String json) throws Exception {
         JSONObject args = new JSONObject(json).put("_caller_id", "agent");
@@ -146,6 +176,7 @@ public class BrowserPipOverlayTest {
         open();
         View old = card();
         assertTrue(old.performClick());
+        idle();
         Intent intent = shadowOf(TestApp.app()).getNextStartedActivity();
         assertEquals(BrowserActivity.class.getName(), intent.getComponent().getClassName());
         assertNull(intent.getExtras());
@@ -159,6 +190,7 @@ public class BrowserPipOverlayTest {
         BrowserDisplay.phoneFinished();
         assertFalse(viewer.get().isFinishing());
         viewer.pause().stop().destroy();
+        advance(1000);
         visible();
         assertNotNull(engine.last().local);
     }
@@ -203,6 +235,17 @@ public class BrowserPipOverlayTest {
         BrowserDisplay.phoneFinished();
         hidden();
         BrowserDisplay.phoneFinished();
+        advance(999);
+        BrowserDisplay.refresh();
+        hidden();
+        assertTrue(BrowserDisplay.phoneStarted());
+        advance(2);
+        hidden();
+        BrowserDisplay.phoneFinished();
+        advance(999);
+        agent("browser_snapshot", "{page:'p1'}");
+        hidden();
+        advance(1);
         visible();
         assertNotNull(engine.last().local);
     }
@@ -212,6 +255,8 @@ public class BrowserPipOverlayTest {
         BridgeException error = assertThrows(BridgeException.class, () -> ax.takeScreenshotBase64(new JSONObject()));
         assertTrue(ax.capture);
         assertEquals("screenshot_failed", error.code);
+        hidden();
+        advance(1000);
         visible();
         assertTrue(ax.startBlackScreen());
         hidden();
@@ -228,6 +273,8 @@ public class BrowserPipOverlayTest {
         JSONObject result = dispatcher.dispatch("click", params, SystemClock.uptimeMillis() + 5000, "Agent", 30000);
         assertEquals("sent", result.optString("outcome"));
         assertTrue(ax.clicked);
+        hidden();
+        advance(1000);
         visible();
         agent("browser_snapshot", "{page:'p1'}");
         visible();
@@ -256,6 +303,77 @@ public class BrowserPipOverlayTest {
         assertTrue(dispatcher.dispatch("take_begin", request, until, "", 0).getBoolean("ok"));
         hidden();
         assertTrue(dispatcher.dispatch("take_end", request, until, "", 0).getBoolean("ok"));
+        advance(1000);
+        visible();
+    }
+
+    @Test public void localEndOfPhoneControlRestoresReadyAndWaitingTasks() throws Exception {
+        open();
+        String id = BrowserRpc.taskId(app);
+        RpcDispatcher dispatcher = new RpcDispatcher(TestApp.service());
+        for (State state : new State[]{State.READY, State.WAITING}) {
+            if (state == State.WAITING) agent("browser_invite", "{page:'p1'}");
+            long until = SystemClock.uptimeMillis() + 5000;
+            JSONObject request = new JSONObject().put("session", "phone");
+            assertTrue(dispatcher.dispatch("take_begin", request, until, "", 0).getBoolean("ok"));
+            advance(1000);
+            hidden();
+            String path = "/control/take-end";
+            try (FakeTsfunnel server = new FakeTsfunnel().answer(path, 200, "{\"ok\":true}").hold(path)) {
+                FutureTask<Void> end = new FutureTask<>(() -> {
+                    ControlClient.endTakeControl();
+                    return null;
+                });
+                new Thread(end).start();
+                server.awaitHeld();
+                idle();
+                hidden();
+                // Go calls back with no session after the phone freezes the viewer.
+                assertTrue(dispatcher.dispatch("take_end", new JSONObject(), until, "", 0).getBoolean("ok"));
+                server.release();
+                end.get(2, TimeUnit.SECONDS);
+            }
+            visible();
+            assertEquals(state, rpc.localView().status().state());
+            assertEquals(id, BrowserRpc.taskId(app));
+        }
+    }
+
+    @Test public void taskCloseStillRequiresTheRemainingCompositorDelay() throws Exception {
+        open();
+        visible();
+        BrowserDisplay.close();
+        hidden();
+        long removed = ReflectionHelpers.getStaticField(BrowserDisplay.class, "hiddenAtUptimeMs");
+        assertEquals(SystemClock.uptimeMillis(), removed);
+        // An interrupted worker cannot complete even a 1 ms wait. Probe the boundary
+        // on the paused uptime clock without measuring wall time or scheduler latency.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(39));
+        assertEquals(39, SystemClock.uptimeMillis() - removed);
+        assertFalse(interruptedStart());
+        ShadowSystemClock.advanceBy(Duration.ofMillis(1));
+        assertEquals(40, SystemClock.uptimeMillis() - removed);
+        assertTrue(interruptedStart());
+    }
+
+    private boolean interruptedStart() throws Exception {
+        FutureTask<Boolean> call = new FutureTask<>(() -> {
+            Thread.currentThread().interrupt();
+            try {
+                return BrowserDisplay.phoneStarted();
+            } finally {
+                BrowserDisplay.phoneFinished();
+            }
+        });
+        new Thread(call).start();
+        return call.get(2, TimeUnit.SECONDS);
+    }
+
+    @Test public void concurrentViewerReleaseNeedsNoSecondTakeEndCallback() throws Exception {
+        open();
+        try (FakeTsfunnel server = new FakeTsfunnel().answer("/control/take-end", 200, "{\"ok\":true}")) {
+            ControlClient.endTakeControl();
+        }
         visible();
     }
 
@@ -314,6 +432,89 @@ public class BrowserPipOverlayTest {
         visible();
     }
 
+    @Test public void unknownSecondaryAppHidesAndRetriesEvenWithoutAnotherEvent() throws Exception {
+        Prefs.saveSensitiveApps(app, SensitiveApps.of("com.private"));
+        open();
+        A11y windows = new A11y();
+        windows.app("Public", Node.of("com.public", "View", 0, 0, 320, 470));
+        AccessibilityWindowInfo other = windows.window(AccessibilityWindowInfo.TYPE_APPLICATION,
+                "Changing", new Rect(0, 0, 100, 100), null);
+        shadowOf(ax).setWindows(windows.service.getWindows());
+        pip.windowsChanged(null);
+        idle();
+        hidden();
+        shadowOf(other).setRoot(Node.of("com.private", "View", 0, 0, 100, 100).info);
+        advance(250);
+        hidden();
+        shadowOf(other).setRoot(Node.of("com.public", "View", 0, 0, 100, 100).info);
+        advance(500);
+        visible();
+    }
+
+    @Test public void stalledScanCannotBlockTheUiOrExpandAndItsLateResultCannotReshow() throws Exception {
+        open();
+        int before = ax.scans;
+        ax.entered = new CountDownLatch(1);
+        ax.release = new CountDownLatch(1);
+        try {
+            assertTrue(card().performClick());
+            assertTrue(ax.entered.await(2, TimeUnit.SECONDS));
+            for (int i = 0; i < 30; i++) pip.windowsChanged(null);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+            hidden();
+            assertEquals(before + 1, ax.scans);
+            assertNull(shadowOf(TestApp.app()).getNextStartedActivity());
+        } finally {
+            ax.release.countDown();
+        }
+        idle();
+        hidden();
+        advance(250);
+        visible();
+        assertEquals(before + 2, ax.scans);
+        assertNull(shadowOf(TestApp.app()).getNextStartedActivity());
+    }
+
+    @Test public void eventsDuringScanRequireOneFreshPassBeforeShowing() throws Exception {
+        Prefs.saveSensitiveApps(app, SensitiveApps.of("com.private"));
+        open();
+        int before = ax.scans;
+        ax.entered = new CountDownLatch(1);
+        ax.release = new CountDownLatch(1);
+        try {
+            pip.windowsChanged(null);
+            assertTrue(ax.entered.await(2, TimeUnit.SECONDS));
+            foreground("com.private");
+            for (int i = 0; i < 30; i++) pip.windowsChanged(null);
+            hidden();
+        } finally {
+            ax.release.countDown();
+        }
+        idle();
+        hidden();
+        assertEquals(before + 2, ax.scans);
+        foreground("com.public");
+        visible();
+    }
+
+    @Test public void disablingGuardWhileScanningCannotStrandThePreview() throws Exception {
+        open();
+        ax.entered = new CountDownLatch(1);
+        ax.release = new CountDownLatch(1);
+        try {
+            pip.windowsChanged(null);
+            assertTrue(ax.entered.await(2, TimeUnit.SECONDS));
+            Prefs.setSensitiveGuard(app, false);
+            Prefs.setBrowserShowOnPhone(app, false);
+            Prefs.setBrowserShowOnPhone(app, true);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
+            assertTrue(pip.showing());
+        } finally {
+            ax.release.countDown();
+        }
+        visible();
+    }
+
     @Test public void screenBroadcastsAndKeyguardStopPolling() throws Exception {
         BridgeService bridge = TestApp.service();
         ReflectionHelpers.callInstanceMethod(bridge, "registerPowerReceivers");
@@ -325,6 +526,9 @@ public class BrowserPipOverlayTest {
             hidden();
             assertNull(engine.last().local);
             shadowOf(app.getSystemService(PowerManager.class)).turnScreenOn(true);
+            // A window change alone recovers from a missed SCREEN_ON.
+            pip.windowsChanged(null);
+            visible();
             shadowOf(app.getSystemService(KeyguardManager.class)).setKeyguardLocked(true);
             receiver.onReceive(bridge, new Intent(Intent.ACTION_SCREEN_ON));
             hidden();
@@ -332,7 +536,7 @@ public class BrowserPipOverlayTest {
             receiver.onReceive(bridge, new Intent(Intent.ACTION_USER_PRESENT));
             visible();
             shadowOf(app.getSystemService(KeyguardManager.class)).setKeyguardLocked(true);
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1100));
+            advance(5000);
             hidden();
         } finally {
             bridge.unregisterReceiver(receiver);
@@ -383,6 +587,7 @@ public class BrowserPipOverlayTest {
         assertFalse(old.isAttachedToWindow());
         assertNull(engine.last().local);
         ax = Robolectric.buildService(Service.class).create().get();
+        foreground("com.public");
         ax.onServiceConnected();
         pip = ax.browserPip;
         visible();
@@ -446,10 +651,9 @@ public class BrowserPipOverlayTest {
         Object image = ReflectionHelpers.getField(card(), "image");
         assertNotNull(image);
         assertFalse(ReflectionHelpers.getField(card(), "requested"));
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(900));
+        advance(5000);
         assertSame(first, engine.last().local);
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
-        assertTrue(ReflectionHelpers.getField(card(), "requested"));
+        assertFalse(ReflectionHelpers.getField(card(), "requested"));
         var watch = BrowserDisplay.actionStarted("agent", BrowserRpc.taskId(app));
         try {
             idle();
@@ -465,6 +669,61 @@ public class BrowserPipOverlayTest {
             idle();
         }
         assertFalse(BrowserDisplay.acting());
+        agent("browser_invite", "{page:'p1'}");
+        var waiting = engine.last().local;
+        pixels.rewind();
+        waiting.pixels(390, 844, pixels);
+        advance(5000);
+        advance(5000);
+        assertSame(waiting, engine.last().local);
+        assertFalse(ReflectionHelpers.getField(card(), "requested"));
+    }
+
+    private void touch(int action, float x, float y, int device) {
+        long now = SystemClock.uptimeMillis();
+        MotionEvent event = MotionEvent.obtain(now, now, action, x, y, 1, 1, 0, 1, 1, device, 0);
+        card().dispatchTouchEvent(event);
+        event.recycle();
+    }
+
+    @Test public void injectedTouchCannotMoveExpandOrDismissTheCard() throws Exception {
+        open();
+        int before = params().x;
+        for (int x : new int[]{20, params().width - 5}) {
+            touch(MotionEvent.ACTION_DOWN, x, 10, -1);
+            touch(MotionEvent.ACTION_UP, x, 10, -1);
+            visible();
+            assertNull(shadowOf(TestApp.app()).getNextStartedActivity());
+        }
+        touch(MotionEvent.ACTION_DOWN, 20, 80, -1);
+        touch(MotionEvent.ACTION_MOVE, -1000, 80, -1);
+        touch(MotionEvent.ACTION_UP, -1000, 80, -1);
+        advance(300);
+        assertEquals(before, params().x);
+    }
+
+    @Test public void interruptedSnapStillLandsOnAnEdge() throws Exception {
+        open();
+        Rect safe = ReflectionHelpers.getField(pip, "safe");
+        int right = safe.right - params().width;
+        for (int interrupt = 0; interrupt < 3; interrupt++) {
+            int distance = (right - safe.left) / 3;
+            touch(MotionEvent.ACTION_DOWN, 50, 80, 0);
+            touch(MotionEvent.ACTION_MOVE, 50 - distance, 80, 0);
+            touch(MotionEvent.ACTION_UP, 50 - distance, 80, 0);
+            assertTrue(params().x < right && params().x > safe.left);
+            if (interrupt == 0) {
+                pip.resize();
+            } else if (interrupt == 1) {
+                touch(MotionEvent.ACTION_DOWN, 50, 80, 0);
+                touch(MotionEvent.ACTION_CANCEL, 50, 80, 0);
+            } else {
+                Prefs.setBrowserShowOnPhone(app, false);
+                Prefs.setBrowserShowOnPhone(app, true);
+                visible();
+            }
+            assertEquals(right, params().x);
+        }
     }
 
     @Test public void dragClampsAndKeepsPositionAcrossSuppression() throws Exception {
@@ -486,6 +745,7 @@ public class BrowserPipOverlayTest {
         assertNull(shadowOf(TestApp.app()).getNextStartedActivity());
         assertTrue(BrowserDisplay.phoneStarted());
         BrowserDisplay.phoneFinished();
+        advance(1000);
         assertEquals(safe.left, params().x);
         assertEquals(safe.bottom, params().y + params().height);
     }

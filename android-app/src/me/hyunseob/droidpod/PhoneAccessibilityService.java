@@ -1430,6 +1430,23 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     // ---------------------------------------------------------------- protected screens
 
+    /** Worker only. A preview needs a positive result for every application window.
+     * Keep this pass independent of the node guard state used by concurrent phone RPCs. */
+    boolean safeForBrowserPip(long deadline) {
+        SensitiveApps apps = Prefs.sensitiveApps(this);
+        boolean foundApp = false;
+        for (AccessibilityWindowInfo window : windowsSafe(deadline)) {
+            if (now() >= deadline) return false;
+            String pkg = windowPackage(window);
+            if (apps.covers(pkg)) return false;
+            if (window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                if (pkg == null || pkg.trim().isEmpty()) return false;
+                foundApp = true;
+            }
+        }
+        return foundApp && now() < deadline;
+    }
+
     /**
      * The app covered by Sensitive App Guard that is on screen, or null. A
      * protected app in any window counts, not only the foreground one: a

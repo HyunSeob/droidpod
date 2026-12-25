@@ -6,10 +6,10 @@ import android.content.Intent;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine;
 
 /** The explicit viewer and the floating preview share one read-only display listener. */
@@ -17,7 +17,11 @@ final class BrowserDisplay {
     private BrowserDisplay() { }
 
     private static final Handler main = new Handler(Looper.getMainLooper());
-    private static final AtomicInteger phoneCalls = new AtomicInteger();
+    private static final int REMOVAL_MS = 40, RESHOW_MS = 1000;
+    private static volatile long hiddenAtUptimeMs = -REMOVAL_MS;
+    private static final Runnable restore = BrowserDisplay::refresh;
+    private static int phoneCalls;
+    private static long restoreAt;
     private static volatile WeakReference<BrowserActivity> current = new WeakReference<>(null);
     private static volatile WeakReference<BrowserActivity> last = current;
     private static volatile String task = "";
@@ -59,7 +63,7 @@ final class BrowserDisplay {
             return;
         }
         BrowserPipOverlay preview = pip();
-        if (preview != null) preview.windowsChanged(null);
+        if (preview != null) preview.guardChanged();
     }
 
     static void refresh() {
@@ -73,7 +77,7 @@ final class BrowserDisplay {
 
     static String eligibleTask(PhoneAccessibilityService ax) {
         String id = task;
-        if (id.isEmpty() || id.equals(dismissed) || current.get() != null || phoneCalls.get() != 0
+        if (id.isEmpty() || id.equals(dismissed) || current.get() != null || phoneBusy()
                 || ax != PhoneAccessibilityService.instance || ax.blackScreen != null
                 || Build.VERSION.SDK_INT < ManagedBrowserEngine.MIN_ANDROID_API
                 || !Prefs.browserEnabled(ax) || !Prefs.browserShowOnPhone(ax) || Prefs.isPaused(ax)
@@ -140,20 +144,40 @@ final class BrowserDisplay {
         if (activity != null) main.post(activity::finish);
     }
 
+    // Window events, guard results and browser activity can all refresh during the quiet period.
+    private static synchronized boolean phoneBusy() {
+        return phoneCalls != 0 || SystemClock.uptimeMillis() < restoreAt;
+    }
+
+    static void removed() {
+        hiddenAtUptimeMs = SystemClock.uptimeMillis();
+    }
+
     /** Callers must pair even a failed start with phoneFinished. Never inject through a late window. */
     static boolean phoneStarted() {
-        phoneCalls.incrementAndGet();
+        synchronized (BrowserDisplay.class) {
+            phoneCalls++;
+            main.removeCallbacks(restore);
+        }
         BrowserPipOverlay preview = pip();
-        if (preview == null || !preview.showing()) return true;
-        if (Looper.myLooper() == Looper.getMainLooper()) return preview.hide();
-        CountDownLatch gone = new CountDownLatch(1);
-        main.post(() -> {
-            if (phoneCalls.get() == 0 || preview.hide()) gone.countDown();
-        });
         try {
-            if (!gone.await(650, TimeUnit.MILLISECONDS)) return false;
-            // Let the compositor retire the layer before a capture or a coordinate gesture.
-            Thread.sleep(40);
+            if (preview != null && preview.showing()) {
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    if (!preview.hide()) return false;
+                } else {
+                    CountDownLatch gone = new CountDownLatch(1);
+                    main.post(() -> {
+                        synchronized (BrowserDisplay.class) {
+                            if (phoneCalls == 0) return; // The caller already timed out.
+                        }
+                        if (preview.hide()) gone.countDown();
+                    });
+                    if (!gone.await(650, TimeUnit.MILLISECONDS)) return false;
+                }
+            }
+            // Another call, a task close or even a disconnect may just have removed the layer.
+            long left = hiddenAtUptimeMs + REMOVAL_MS - SystemClock.uptimeMillis();
+            if (left > 0) Thread.sleep(left);
             return true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -161,7 +185,9 @@ final class BrowserDisplay {
         }
     }
 
-    static void phoneFinished() {
-        if (phoneCalls.decrementAndGet() == 0) refresh();
+    static synchronized void phoneFinished() {
+        if (--phoneCalls != 0) return;
+        restoreAt = SystemClock.uptimeMillis() + RESHOW_MS;
+        main.postAtTime(restore, restoreAt);
     }
 }

@@ -47,6 +47,8 @@ final class TestApp {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
         Locale.setDefault(Locale.US);
         settle();
+        ReflectionHelpers.setStaticField(BrowserDisplay.class, "restoreAt", 0L);
+        ReflectionHelpers.setStaticField(BrowserDisplay.class, "hiddenAtUptimeMs", -40L);
         FileTransferStore.shared().resetForTest();
         InboxStore.clear(app());
         GallerySave.setDownloadsStoreForTest(null);
@@ -198,6 +200,22 @@ final class TestApp {
             }
         }
         shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    /** Drain any preview guard passes and their main-thread continuations without advancing timers. */
+    static void settlePreview() {
+        ExecutorService worker = ReflectionHelpers.getStaticField(BrowserPipOverlay.class, "guardWorker");
+        for (int i = 0; i < 10; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+            if (ax == null || ax.browserPip == null || !ReflectionHelpers.<Boolean>getField(ax.browserPip, "checking")) return;
+            try {
+                worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new AssertionError("Preview scan did not finish", e);
+            }
+        }
+        throw new AssertionError("Preview kept requesting checks");
     }
 
     /** A BridgeService that Android has not started: its methods can be called, nothing runs in the background. */

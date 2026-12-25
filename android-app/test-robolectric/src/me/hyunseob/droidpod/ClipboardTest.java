@@ -7,9 +7,11 @@ import android.app.KeyguardManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.os.Looper;
 import android.os.PersistableBundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -87,12 +89,13 @@ public class ClipboardTest {
         assertEquals("unchanged", cm.getPrimaryClip().getItemAt(0).getText().toString());
     }
 
-    @Test public void writeLeavesFloatingBrowserWatchAndTaskIntact() throws Exception {
+    @Test public void writeRestoresFloatingBrowserWatchWithTheSameTask() throws Exception {
         BridgeState.update(e -> e.serviceRunning = true);
+        ax.app("Public", Node.of("com.public", "View", 0, 0, 320, 470));
         ax.service.onServiceConnected();
         try {
             assertTrue(bridge.dispatch("browser_open", "{url:'https://example.org'}").getBoolean("ok"));
-            TestApp.settle();
+            TestApp.settlePreview();
             assertNull(shadowOf(TestApp.app()).getNextStartedActivity());
             assertTrue(ax.service.browserPip.showing());
             assertFalse(BrowserDisplay.privateScreen());
@@ -100,6 +103,9 @@ public class ClipboardTest {
             JSONObject result = bridge.dispatch("clipboard", WRITE);
             assertEquals("sent", result.optString("outcome"));
             assertEquals("x", cm.getPrimaryClip().getItemAt(0).getText().toString());
+            assertFalse(ax.service.browserPip.showing());
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+            TestApp.settlePreview();
             assertTrue(ax.service.browserPip.showing());
             assertEquals(task, BrowserRpc.taskId(TestApp.app()));
         } finally {

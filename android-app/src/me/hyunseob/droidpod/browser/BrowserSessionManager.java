@@ -1213,6 +1213,14 @@ public final class BrowserSessionManager {
         @Override public String toString() { return "Preview"; }
     }
 
+    /** A local phone-only release froze the display, but left the browser task alive.
+     * Publish under the same lock as open and finish so a racing release cannot be undone. */
+    public synchronized void syncPreviewTask() {
+        if (task != null && (state == State.READY || state == State.WAITING) && !saved.locked()) {
+            host.taskChanged(task);
+        }
+    }
+
     public synchronized Preview preview(String id, ManagedBrowserEngine.LocalFrameListener listener) {
         if (!id.equals(task) || state != State.READY && state != State.WAITING
                 || saved.locked() || host.paused() || host.disabled()) return null;

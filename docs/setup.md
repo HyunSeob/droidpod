@@ -142,8 +142,9 @@ hide it until the next task. The task keeps running.
 
 The preview disappears during phone actions, screen captures, Take Control
 and Black screen, and while a protected app is visible with Sensitive App
-Guard on. It returns when the screen is available again. Turning off the
-preview leaves the full-screen viewer available.
+Guard on. It can return one second after the last phone action or capture,
+once the screen is available again. Turning off the preview leaves the
+full-screen viewer available.
 
 Launch **DroidPod Browser** from the app drawer or tap **Open browser** on
 the Home tab, in the ongoing notification or under **Settings → Managed Browser**.

@@ -314,12 +314,19 @@ None of this can be changed over this link or MCP.
   unlocked phone. Browser-only and mixed runs use the same path. No background
   activity launch or phone lease check is involved. The preview borrows raw
   off-screen pixels for the selected document and shows only its committed
-  host. Missing or sleeping renderers show a placeholder. Watching never
-  wakes a tab, renews a task or claims a turn.
+  host. Long hosts are truncated at the start to keep the suffix visible.
+  Missing or sleeping renderers show a placeholder. The preview requests
+  frames on watch changes and agent actions. Its border stays static at
+  rest. Watching never wakes a tab, renews a task or claims a turn.
   The preview is excluded from phone trees and removed before phone actions
   and captures, including nested calls. A removal timeout prevents the call.
+  The preview can return one second after the last call finishes.
   It stays hidden during Take Control, Black screen, capture consent, pause,
   lock, a protected app under Sensitive App Guard or a foreground browser.
+  With the guard enabled, a background check must identify every app window
+  before showing or expanding the card. A timeout or unknown app hides it
+  until a retry succeeds. Ending phone-only Take Control restores the preview
+  if the browser task is still ready or waiting.
   Tap to open the private viewer, drag to reposition or tap **×** to hide
   only this task. Ending the task or disconnecting Accessibility stops the
   frame listener and polling.

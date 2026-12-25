@@ -309,8 +309,7 @@ public class BridgeService extends Service {
                     String action = intent.getAction();
                     if (Intent.ACTION_SCREEN_OFF.equals(action) || Intent.ACTION_SCREEN_ON.equals(action)
                             || Intent.ACTION_USER_PRESENT.equals(action)) {
-                        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
-                        if (ax != null && ax.browserPip != null) ax.browserPip.screen(!Intent.ACTION_SCREEN_OFF.equals(action));
+                        BrowserDisplay.refresh();
                     }
                     if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                         PhoneAccessibilityService.dismissBlackScreenNow();

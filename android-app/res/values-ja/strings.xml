@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="browser_show">ブラウザのフローティングプレビュー</string>
-    <string name="browser_show_desc">小さなウィンドウでエージェントの操作を確認できます。タップで全画面表示、ドラッグで移動できます。</string>
-    <string name="browser_pip_expand">ブラウザのプレビューを全画面で開く</string>
-    <string name="browser_pip_hide">このタスクのプレビューを非表示にする</string>
-</resources>

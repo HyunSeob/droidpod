@@ -288,6 +288,8 @@ final class ControlClient {
         if (res.optInt("http_status") != 200 || !res.optBoolean("ok")) {
             throw new IOException("Could not end Take Control.");
         }
+        // If the remote viewer released concurrently, Go can succeed without a take_end callback.
+        BrowserRpc.phoneControlEnded();
         BridgeState.update(bs -> bs.takeBlocked = false);
     }
 

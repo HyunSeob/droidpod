@@ -197,6 +197,11 @@ final class BrowserRpc {
         if (rpc != null) rpc.manager.interruptAgent();
     }
 
+    static void phoneControlEnded() {
+        BrowserRpc rpc = existing();
+        if (rpc != null) rpc.manager.syncPreviewTask();
+    }
+
     static void serviceStopped() {
         BrowserRpc rpc = existing();
         if (rpc != null) rpc.manager.stopped();

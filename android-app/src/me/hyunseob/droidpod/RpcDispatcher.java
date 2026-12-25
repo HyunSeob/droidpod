@@ -139,7 +139,8 @@ final class RpcDispatcher {
             }
             return BridgeException.guarded("owner_control", "The owner has control.").toJson(true);
         }
-        boolean screen = usesScreen(action, p) && !InputPauseGuard.blocked(ctx);
+        // Even a clipboard write must dismiss automatic watching before the private-screen check.
+        boolean screen = OVERLAY_ACTIONS.contains(action) && !InputPauseGuard.blocked(ctx);
         try {
             if (screen) BrowserDisplay.phoneStarted();
             return dispatchAgent(action, p, deadline, callerName, leaseTtlMs);
@@ -275,7 +276,7 @@ final class RpcDispatcher {
     }
 
     // A write is still serialized and journaled, but takes no focus. Leave the
-    // viewer, overlay, screen hold and their current caller alone.
+    // overlay, screen hold and their current caller alone.
     private static boolean usesScreen(String action, JSONObject p) {
         return OVERLAY_ACTIONS.contains(action) && !isClipboardWrite(action, p);
     }

@@ -582,8 +582,10 @@
     <!-- Managed Browser -->
     <string name="settings_browser_title">Managed Browser</string>
     <string name="settings_browser_desc">Paired clients share this browser and its signed-in sites, one task at a time. It works with the screen off. Scripts previously run in an existing tab may still observe your input. Open a fresh tab before entering passwords or sensitive codes.</string>
-    <string name="browser_show">Show browser on phone screen</string>
-    <string name="browser_show_desc">Watch new tasks automatically when the phone is awake, unlocked and free.</string>
+    <string name="browser_show">Floating browser preview</string>
+    <string name="browser_show_desc">Watch agent tasks in a small window. Tap to open full screen or drag to move it.</string>
+    <string name="browser_pip_expand">Open browser preview full screen</string>
+    <string name="browser_pip_hide">Hide preview for this task</string>
     <string name="browser_app_name">DroidPod Browser</string>
     <string name="browser_disabled">Turn on the browser in DroidPod settings.</string>
     <string name="browser_open">Open browser</string>

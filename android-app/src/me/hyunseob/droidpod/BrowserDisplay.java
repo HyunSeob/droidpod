@@ -6,25 +6,23 @@ import android.content.Intent;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.PowerManager;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import me.hyunseob.droidpod.browser.BrowserSessionManager.State;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine;
-import org.json.JSONObject;
 
-/** Arbitrates foreground display only. Watching never takes a screen lease or an owner turn. */
+/** The explicit viewer and the floating preview share one read-only display listener. */
 final class BrowserDisplay {
     private BrowserDisplay() { }
 
-    static final String AUTO = "auto";
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final AtomicInteger phoneCalls = new AtomicInteger();
-    private static final AtomicInteger generation = new AtomicInteger();
     private static volatile WeakReference<BrowserActivity> current = new WeakReference<>(null);
     private static volatile WeakReference<BrowserActivity> last = current;
+    private static volatile String task = "";
+    private static String dismissed = "";
+    private static int actions;
 
     static Intent intent(Context context) {
         return new Intent(context, BrowserActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
@@ -38,69 +36,95 @@ final class BrowserDisplay {
         return BrowserRpc.glance(ctx).reason().isEmpty() ? 0 : R.string.browser_status_failed;
     }
 
-    static boolean allowed(Context ctx, boolean leaseFree) {
-        PowerManager power = ctx.getSystemService(PowerManager.class);
-        KeyguardManager keyguard = ctx.getSystemService(KeyguardManager.class);
-        return Build.VERSION.SDK_INT >= ManagedBrowserEngine.MIN_ANDROID_API
-                && leaseFree && phoneCalls.get() == 0 && !TakeControl.blocked(ctx)
-                && Prefs.browserEnabled(ctx) && Prefs.browserShowOnPhone(ctx) && !Prefs.isPaused(ctx)
-                && power != null && power.isInteractive() && keyguard != null && !keyguard.isKeyguardLocked();
+    private static BrowserPipOverlay pip() {
+        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+        return ax == null ? null : ax.browserPip;
     }
 
-    static void taskOpened(Context ctx, String task) {
-        int ticket = generation.get();
-        if (task.isEmpty() || !allowed(ctx, true) || current.get() != null) return;
-        ControlClient.controlPool.execute(() -> {
-            try {
-                // Ask after navigation. A mixed run can hold the lease without having sent any input yet.
-                JSONObject reply = ControlClient.controlCall("POST", "/control/browser-display", new JSONObject(), 1500);
-                if (reply.optInt("http_status") != 200 || !reply.optBoolean("free")) return;
-                main.post(() -> {
-                    if (current.get() != null || !valid(ctx, ticket) || !task.equals(BrowserRpc.taskId(ctx))) return;
-                    try {
-                        BridgeService.activityContext(ctx).startActivity(intent(ctx).putExtra(AUTO, ticket));
-                    } catch (RuntimeException ignored) {
-                        // Background launches are best effort. The task continues off screen.
-                    }
-                });
-            } catch (Exception ignored) {
-                // An unknown lease is never permission to bring the viewer forward.
-            }
-        });
+    /** Called under the manager lock. Never call back into it inline. */
+    static void taskChanged(String id) {
+        task = id;
+        changed();
     }
 
-    static boolean valid(Context ctx, int ticket) {
-        State state = BrowserRpc.glance(ctx).state();
-        return ticket == generation.get() && allowed(ctx, true) && (state == State.READY || state == State.WAITING);
+    private static final Runnable update = BrowserDisplay::refresh;
+
+    static void changed() {
+        if (pip() != null && !main.hasCallbacks(update)) main.post(update);
+    }
+
+    static void guardChanged() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(BrowserDisplay::guardChanged);
+            return;
+        }
+        BrowserPipOverlay preview = pip();
+        if (preview != null) preview.windowsChanged(null);
+    }
+
+    static void refresh() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            changed();
+            return;
+        }
+        BrowserPipOverlay preview = pip();
+        if (preview != null) preview.refresh();
+    }
+
+    static String eligibleTask(PhoneAccessibilityService ax) {
+        String id = task;
+        if (id.isEmpty() || id.equals(dismissed) || current.get() != null || phoneCalls.get() != 0
+                || ax != PhoneAccessibilityService.instance || ax.blackScreen != null
+                || Build.VERSION.SDK_INT < ManagedBrowserEngine.MIN_ANDROID_API
+                || !Prefs.browserEnabled(ax) || !Prefs.browserShowOnPhone(ax) || Prefs.isPaused(ax)
+                || TakeControl.blocked(ax) || LegacyScreenCapture.consentPending() || !ax.isScreenOn()) return "";
+        KeyguardManager keyguard = ax.getSystemService(KeyguardManager.class);
+        return keyguard != null && !keyguard.isKeyguardLocked() ? id : "";
+    }
+
+    static void dismiss(String id) {
+        dismissed = id;
+        refresh();
     }
 
     static void resumed(BrowserActivity activity) {
         last = current = new WeakReference<>(activity);
+        refresh();
     }
 
     static void paused(BrowserActivity activity) {
         if (current.get() == activity) current = new WeakReference<>(null);
+        refresh();
     }
 
-    static BrowserActivity actionStarted(String client, String task) {
+    static boolean acting() {
+        return actions > 0;
+    }
+
+    static BrowserActivity actionStarted(String client, String id) {
         BrowserActivity watching = current.get();
-        if (watching == null || task.isEmpty()) return null;
         main.post(() -> {
-            if (current.get() == watching) watching.actionStarted(client, task);
+            actions++;
+            if (watching != null && current.get() == watching && !id.isEmpty()) watching.actionStarted(client, id);
+            refresh();
         });
         return watching;
     }
 
     static void actionEnded(BrowserActivity watching) {
-        if (watching != null) main.post(() -> {
-            if (current.get() == watching) watching.actionEnded();
+        main.post(() -> {
+            actions--;
+            if (watching != null && current.get() == watching) watching.actionEnded();
+            refresh();
         });
     }
 
     static void pointer(String page, long document, int x, int y, int scroll) {
         BrowserActivity watching = current.get();
-        if (watching != null) main.post(() -> {
-            if (current.get() == watching) watching.pointer(page, document, x, y, scroll);
+        BrowserPipOverlay preview = pip();
+        main.post(() -> {
+            if (watching != null && current.get() == watching) watching.pointer(page, document, x, y, scroll);
+            else if (preview != null && pip() == preview) preview.pointer(page, document, x, y, scroll);
         });
     }
 
@@ -110,31 +134,34 @@ final class BrowserDisplay {
     }
 
     static void close() {
-        generation.incrementAndGet();
+        task = "";
+        refresh();
         BrowserActivity activity = last.get();
         if (activity != null) main.post(activity::finish);
     }
 
-    /** Invalidate even a launch still in Android's queue. Wait briefly for the old window to leave. */
-    static void phoneStarted() {
+    /** Callers must pair even a failed start with phoneFinished. Never inject through a late window. */
+    static boolean phoneStarted() {
         phoneCalls.incrementAndGet();
-        generation.incrementAndGet();
-        BrowserActivity activity = current.get();
-        if (activity == null) return;
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            activity.dismissWatch(null);
-            return;
-        }
+        BrowserPipOverlay preview = pip();
+        if (preview == null || !preview.showing()) return true;
+        if (Looper.myLooper() == Looper.getMainLooper()) return preview.hide();
         CountDownLatch gone = new CountDownLatch(1);
-        main.post(() -> activity.dismissWatch(gone));
+        main.post(() -> {
+            if (phoneCalls.get() == 0 || preview.hide()) gone.countDown();
+        });
         try {
-            gone.await(650, TimeUnit.MILLISECONDS);
+            if (!gone.await(650, TimeUnit.MILLISECONDS)) return false;
+            // Let the compositor retire the layer before a capture or a coordinate gesture.
+            Thread.sleep(40);
+            return true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return false;
         }
     }
 
     static void phoneFinished() {
-        phoneCalls.decrementAndGet();
+        if (phoneCalls.decrementAndGet() == 0) refresh();
     }
 }

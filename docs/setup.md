@@ -134,9 +134,17 @@ Once everything works, consider starring [DroidPod on GitHub](https://github.com
 
 ### Take Control
 
-**On the phone.** In **Settings → Managed Browser**, **Show browser on phone screen**
-is on by default. DroidPod tries to show new tasks only when the display is on,
-unlocked and free of phone control. Android may decline to open the viewer.
+**On the phone.** **Settings → Managed Browser → Floating browser preview**
+is on by default. When Accessibility is connected and the phone is awake and
+unlocked, a small window shows the agent’s browser above your current app.
+Drag the preview to either edge. Tap it to watch full screen. Tap **×** to
+hide it until the next task. The task keeps running.
+
+The preview disappears during phone actions, screen captures, Take Control
+and Black screen, and while a protected app is visible with Sensitive App
+Guard on. It returns when the screen is available again. Turning off the
+preview leaves the full-screen viewer available.
+
 Launch **DroidPod Browser** from the app drawer or tap **Open browser** on
 the Home tab, in the ongoing notification or under **Settings → Managed Browser**.
 Use the browser’s own entry in Recents to get back to it. Opening an idle

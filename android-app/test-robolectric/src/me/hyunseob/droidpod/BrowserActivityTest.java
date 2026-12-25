@@ -63,7 +63,7 @@ public class BrowserActivityTest {
         BrowserRpc.replace(rpc = new BrowserRpc(ctx, engine));
         shadowOf(ctx.getSystemService(PowerManager.class)).turnScreenOn(true);
         shadowOf(ctx.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
-        server = new FakeTsfunnel().answer("/control/browser-display", 200, "{\"free\":true}")
+        server = new FakeTsfunnel()
                 .answer("/control/browser-local", 200, "{\"ok\":true}")
                 .answer("/control/browser-ended", 200, "{\"ok\":true}");
     }
@@ -103,8 +103,8 @@ public class BrowserActivityTest {
         TestApp.settle();
     }
 
-    private BrowserActivity show(boolean automatic) {
-        Intent intent = automatic ? shadowOf(TestApp.app()).getNextStartedActivity() : BrowserDisplay.intent(ctx);
+    private BrowserActivity show() {
+        Intent intent = BrowserDisplay.intent(ctx);
         assertNotNull(intent);
         activity = Robolectric.buildActivity(BrowserActivity.class, intent).setup();
         assertFalse(activity.get().isFinishing());
@@ -132,7 +132,7 @@ public class BrowserActivityTest {
     @Test public void launcherDropsAllIncomingDataAndRespectsOwnerSettings() {
         Intent outside = new Intent(ctx, BrowserLauncherActivity.class)
                 .setData(Uri.parse("https://example.org/untrusted"))
-                .putExtra(BrowserDisplay.AUTO, 42).putExtra("ts_hostname", "outside");
+                .putExtra("auto", 42).putExtra("ts_hostname", "outside");
         try (var launcher = Robolectric.buildActivity(BrowserLauncherActivity.class, outside).create()) {
             assertTrue(launcher.get().isFinishing());
             assertManualLaunch(shadowOf(TestApp.app()).getNextStartedActivity());
@@ -163,7 +163,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void onlyTheOmniboxOptsOutOfAutofill() throws Exception {
-        BrowserActivity manual = show(false);
+        BrowserActivity manual = show();
         submit(manual, "example.org");
         EditText address = ReflectionHelpers.getField(manual, "address");
         assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO, address.getImportantForAutofill());
@@ -192,7 +192,7 @@ public class BrowserActivityTest {
     public void returnCancelsAutofillBeforeRemovingThePage() throws Exception {
         open();
         rpc.localTake(rpc.localView(), until());
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         settle();
         var nativeTab = engine.last();
         AtomicInteger cancellations = new AtomicInteger();
@@ -209,117 +209,31 @@ public class BrowserActivityTest {
         }
     }
 
-    @Test public void autoShowOnlyOnAnAvailableScreen() throws Exception {
-        assertTrue(Prefs.browserShowOnPhone(ctx));
-        assertTrue(BrowserDisplay.allowed(ctx, true));
-        assertFalse(BrowserDisplay.allowed(ctx, false));
-        Prefs.setBrowserShowOnPhone(ctx, false);
-        assertFalse(Prefs.browserShowOnPhone(ctx));
-        assertFalse(BrowserDisplay.allowed(ctx, true));
-        Prefs.setBrowserShowOnPhone(ctx, true);
-        InputPauseGuard.setPaused(ctx, true);
-        assertFalse(BrowserDisplay.allowed(ctx, true));
-        InputPauseGuard.setPaused(ctx, false);
-        shadowOf(ctx.getSystemService(KeyguardManager.class)).setKeyguardLocked(true);
-        assertFalse(BrowserDisplay.allowed(ctx, true));
-        shadowOf(ctx.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
-        shadowOf(ctx.getSystemService(PowerManager.class)).turnScreenOn(false);
+    @Test public void withoutAccessibilityOnlyExplicitLaunchShowsTheViewer() throws Exception {
         open();
         assertNull(shadowOf(TestApp.app()).getNextStartedActivity());
-        assertFalse(ctx.getSystemService(PowerManager.class).isInteractive());
-    }
-
-    @Test public void mixedRunNeverOpensViewer() throws Exception {
-        server.answer("/control/browser-display", 200, "{\"free\":false}");
-        open();
-        assertNull(shadowOf(TestApp.app()).getNextStartedActivity());
-    }
-
-    @Test public void autoWatchYieldsBeforeScreenRead() throws Exception {
-        open();
-        BrowserActivity watch = show(true);
+        BrowserActivity watch = show();
+        assertTrue(BrowserDisplay.privateScreen());
         new RpcDispatcher(TestApp.service()).dispatch("get_tree", new JSONObject(), until(), "", 0);
-        assertTrue(watch.isFinishing());
-        assertEquals(State.READY, rpc.localView().status().state());
-    }
-
-    @Test public void autoIntentUpgradesBackgroundManualViewer() throws Exception {
-        BrowserActivity watch = show(false);
-        settle();
-        activity.pause().stop();
-        open();
-        activity.restart().start().newIntent(shadowOf(TestApp.app()).getNextStartedActivity()).resume();
         assertFalse(watch.isFinishing());
-        new RpcDispatcher(TestApp.service()).dispatch("get_tree", new JSONObject(), until(), "", 0);
-        assertTrue(watch.isFinishing());
-    }
-
-    @Test public void queuedAutoIntentCannotReviveManualViewerAfterPhoneUse() throws Exception {
-        BrowserActivity watch = show(false);
-        settle();
+        assertEquals(State.READY, rpc.localView().status().state());
         activity.pause().stop();
-        open();
-        BrowserDisplay.phoneStarted();
-        BrowserDisplay.phoneFinished();
-        activity.restart().start().newIntent(shadowOf(TestApp.app()).getNextStartedActivity()).resume();
-        assertTrue(watch.isFinishing());
+        assertFalse(BrowserDisplay.privateScreen());
+        activity.restart().start().resume();
     }
 
-    @Test public void phoneUseBetweenCreateAndResumeCancelsAutoViewer() throws Exception {
+    @Test public void manualViewerSurvivesRelease() throws Exception {
         open();
-        activity = Robolectric.buildActivity(BrowserActivity.class,
-                shadowOf(TestApp.app()).getNextStartedActivity()).create();
-        assertFalse(activity.get().isFinishing());
-        BrowserDisplay.phoneStarted();
-        BrowserDisplay.phoneFinished();
-        activity.start().resume();
-        assertTrue(activity.get().isFinishing());
-    }
-
-    @Test public void recentsReopensExpiredAutoLaunchAsManual() throws Exception {
-        open();
-        Intent launch = shadowOf(TestApp.app()).getNextStartedActivity();
-        assertTrue(launch.hasExtra(BrowserDisplay.AUTO));
-        Intent history = new Intent(launch).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY);
-        activity = Robolectric.buildActivity(BrowserActivity.class, launch).setup();
-        assertFalse(activity.get().getIntent().hasExtra(BrowserDisplay.AUTO));
-        activity.pause().stop();
-        BrowserDisplay.phoneStarted();
-        BrowserDisplay.phoneFinished();
-        activity.restart().start().newIntent(history).resume();
-        BrowserActivity viewer = activity.get();
-        assertFalse(viewer.isFinishing());
-        assertFalse(viewer.getIntent().hasExtra(BrowserDisplay.AUTO));
-        viewer.dismissWatch(null);
-        assertFalse(viewer.isFinishing());
-        assertFalse(rpc.localOwner());
-    }
-
-    @Test public void recentsColdLaunchDoesNotCheckTheOldTicket() throws Exception {
-        Intent history = BrowserDisplay.intent(ctx).putExtra(BrowserDisplay.AUTO, -1)
-                .addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY);
-        activity = Robolectric.buildActivity(BrowserActivity.class, history).setup();
-        settle();
-        assertFalse(activity.get().isFinishing());
-        assertFalse(activity.get().getIntent().hasExtra(BrowserDisplay.AUTO));
+        BrowserActivity watch = show();
+        assertTrue(call("browser_release", "{}").getBoolean("ok"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        assertFalse(watch.isFinishing());
         assertEquals(State.IDLE, rpc.localView().status().state());
-        assertFalse(TakeControl.blocked(ctx));
     }
 
-    @Test public void remotePhoneTakeDismissesAutoViewer() throws Exception {
+    @Test public void reopeningKeepsLocalOwnerAfterPhoneUse() throws Exception {
         open();
-        BrowserActivity watch = show(true);
-        RpcDispatcher dispatcher = new RpcDispatcher(TestApp.service());
-        JSONObject request = new JSONObject().put("session", "phone");
-        assertTrue(dispatcher.dispatch("take_begin", request, until(), "", 0).getBoolean("ok"));
-        assertTrue(watch.isFinishing());
-        assertTrue(dispatcher.dispatch("take_end", request, until(), "", 0).getBoolean("ok"));
-        assertTrue(BrowserDisplay.allowed(ctx, true));
-    }
-
-    @Test public void recreationKeepsLocalOwnerEvenWithExpiredTicket() throws Exception {
-        open();
-        Intent intent = shadowOf(TestApp.app()).getNextStartedActivity();
+        Intent intent = BrowserDisplay.intent(ctx);
         rpc.localTake(rpc.localView(), until());
         BrowserDisplay.phoneStarted();
         BrowserDisplay.phoneFinished();
@@ -331,14 +245,6 @@ public class BrowserActivityTest {
         assertTrue(engine.last().visible);
         assertNull(engine.last().local);
         rpc.localFinish(rpc.localView(), false, until());
-    }
-
-    @Test public void releaseClosesOnlyAutomaticViewer() throws Exception {
-        open();
-        BrowserActivity watch = show(true);
-        assertTrue(call("browser_release", "{}").getBoolean("ok"));
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
-        assertTrue(watch.isFinishing());
     }
 
     @Test public void watchAndRemoteAreIndependent() throws Exception {
@@ -403,7 +309,7 @@ public class BrowserActivityTest {
 
     @Test public void pendingTakeSurvivesHomeUntilReturn() throws Exception {
         open();
-        BrowserActivity watch = show(true);
+        BrowserActivity watch = show();
         call("browser_invite", "{page:'p1'}");
         assertEquals(State.WAITING, rpc.localView().status().state());
         rpc.localTake(rpc.localView(), until());
@@ -416,7 +322,8 @@ public class BrowserActivityTest {
         assertEquals("owner_control", call("browser_owner_end", "{session:'local-phone'}").getString("error_code"));
         assertEquals("owner_control", call("browser_screenshot", "{page:'p1'}").getString("error_code"));
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
-        watch.dismissWatch(null);
+        assertTrue(BrowserDisplay.phoneStarted());
+        BrowserDisplay.phoneFinished();
         assertFalse(watch.isFinishing());
         activity.pause().stop();
         assertNull(engine.last().local);
@@ -449,7 +356,7 @@ public class BrowserActivityTest {
     @Test public void warningFollowsAgentUseAcrossReturnAndRelease() throws Exception {
         open();
         rpc.localTake(rpc.localView(), until());
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         settle();
         TextView warning = ReflectionHelpers.getField(viewer, "warning");
         assertEquals(TextView.VISIBLE, warning.getVisibility());
@@ -529,7 +436,7 @@ public class BrowserActivityTest {
 
     @Test public void offlineClaimRetriesAndRevokeAllClosesViewer() throws Exception {
         open();
-        BrowserActivity watch = show(true);
+        BrowserActivity watch = show();
         server.answer("/control/browser-local", 503, "{}");
         rpc.localTake(rpc.localView(), until());
         assertTrue(TakeControl.blocked(ctx));
@@ -548,7 +455,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void idleLaunchLeavesBothPhoneAndBrowserAvailableToAgents() throws Exception {
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         settle();
         assertEquals(State.IDLE, rpc.localView().status().state());
         assertTrue(engine.tabs.isEmpty());
@@ -565,7 +472,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void soloBrowsingLeavesThePhoneAvailableAndCloseAllRequiresConsent() throws Exception {
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         settle();
         assertTrue(ReflectionHelpers.<EditText>getField(viewer, "address").isFocused());
         submit(viewer, "example.org");
@@ -608,8 +515,9 @@ public class BrowserActivityTest {
     }
 
     @Test public void manualBrowsingFromIdleAndPause() throws Exception {
-        BrowserActivity manual = show(false);
-        manual.dismissWatch(null);
+        BrowserActivity manual = show();
+        assertTrue(BrowserDisplay.phoneStarted());
+        BrowserDisplay.phoneFinished();
         assertFalse(manual.isFinishing());
         submit(manual, "example.org");
         assertTrue(engine.last().surface());
@@ -645,7 +553,7 @@ public class BrowserActivityTest {
 
     @Test public void pushStatePreservesPixelsAndZoomButLoadClearsThem() throws Exception {
         open();
-        BrowserCanvasView canvas = ReflectionHelpers.getField(show(true), "canvas");
+        BrowserCanvasView canvas = ReflectionHelpers.getField(show(), "canvas");
         var tab = engine.last();
         canvas.layout(0, 0, 800, 600);
         tab.local.pixels(400, 300, ByteBuffer.allocate(400 * 300 * 4));
@@ -687,7 +595,7 @@ public class BrowserActivityTest {
             overlay.onActionEnd(3000);
             shadowOf(Looper.getMainLooper()).idle();
             int before = service.checks;
-            show(true);
+            show();
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(900));
             assertEquals(before + 1, service.checks);
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
@@ -740,7 +648,7 @@ public class BrowserActivityTest {
         try {
             Prefs.setBrowserShowOnPhone(ctx, false);
             open();
-            BrowserActivity watch = show(false);
+            BrowserActivity watch = show();
             assertSame(overlay, ReflectionHelpers.getField(watch, "overlay"));
             assertTrue(ReflectionHelpers.getField(overlay, "shownHint"));
             assertFalse(ReflectionHelpers.getField(overlay, "inFlight"));
@@ -778,7 +686,7 @@ public class BrowserActivityTest {
         try {
             open();
             Prefs.setShowOverlay(ctx, false);
-            BrowserActivity watch = show(true);
+            BrowserActivity watch = show();
             assertNull(ReflectionHelpers.getField(watch, "overlay"));
             Prefs.setShowOverlay(ctx, true);
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
@@ -847,7 +755,7 @@ public class BrowserActivityTest {
     @Test public void remotePillIsReadOnly() throws Exception {
         open();
         assertTrue(call("browser_owner_begin", "{session:'remote'}").getBoolean("ok"));
-        BrowserActivity watch = show(false);
+        BrowserActivity watch = show();
         assertEquals(View.GONE, ReflectionHelpers.<View>getField(watch, "primary").getVisibility());
         assertEquals(View.GONE, ReflectionHelpers.<View>getField(watch, "tip").getVisibility());
         assertEquals(watch.getString(R.string.browser_remote), ReflectionHelpers.<TextView>getField(watch, "agent").getText());
@@ -858,7 +766,7 @@ public class BrowserActivityTest {
     @Test public void singleBarWatchRequiresExplicitClaimAndHidesOnReturn() throws Exception {
         open();
         BridgeState.update(e -> e.connectedClients = List.of(new BridgeState.ConnectedClient("agent", "Test Agent", 0)));
-        BrowserActivity watch = show(true);
+        BrowserActivity watch = show();
         float density = watch.getResources().getDisplayMetrics().density;
         LinearLayout toolbar = ReflectionHelpers.getField(watch, "toolbar");
         assertEquals(3, toolbar.getChildCount());
@@ -910,7 +818,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void sheetNewTabPastThreeAndSystemBack() throws Exception {
-        BrowserActivity manual = show(false);
+        BrowserActivity manual = show();
         settle();
         TextView count = ReflectionHelpers.getField(manual, "count");
         for (int n = 0; n < 5; n++) {
@@ -942,7 +850,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void doubleBackDuringNavigationDoesNotCloseTheSurface() throws Exception {
-        BrowserActivity manual = show(false);
+        BrowserActivity manual = show();
         submit(manual, "example.org");
         var tab = engine.last();
         tab.back = true;
@@ -960,7 +868,7 @@ public class BrowserActivityTest {
         open();
         rpc.localTake(rpc.localView(), until());
         engine.failLoad = BrowserException.failed("navigation_failed", "offline");
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         settle();
         assertEquals(3, engine.tabs.size());
         assertTrue(engine.tabs.get(1).parked());
@@ -978,7 +886,7 @@ public class BrowserActivityTest {
                 engine.duringLoad = this;
             }
         };
-        show(false);
+        show();
         settle();
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
         assertEquals(4, engine.tabs.size());
@@ -994,7 +902,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void slowPageDoesNotOwnTheCommandQueue() throws Exception {
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         submit(viewer, "example.org");
         var tab = engine.last();
         tab.progress = 38;
@@ -1035,7 +943,7 @@ public class BrowserActivityTest {
         open();
         rpc.localTake(rpc.localView(), until());
         engine.failLoad = BrowserException.failed("navigation_timeout", "timeout");
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         settle();
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
         assertEquals(2, engine.tabs.size());
@@ -1048,9 +956,9 @@ public class BrowserActivityTest {
         assertTrue(engine.last().visible);
     }
 
-    @Test public void expiredAutoTicketStillYieldsAfterScreenOff() throws Exception {
+    @Test public void manualViewerStaysPrivateAfterScreenOff() throws Exception {
         open();
-        BrowserActivity viewer = show(true);
+        BrowserActivity viewer = show();
         activity.pause().stop();
         shadowOf(ctx.getSystemService(PowerManager.class)).turnScreenOn(false);
         shadowOf(ctx.getSystemService(PowerManager.class)).turnScreenOn(true);
@@ -1058,7 +966,8 @@ public class BrowserActivityTest {
         assertFalse(viewer.isFinishing());
         BrowserDisplay.phoneStarted();
         BrowserDisplay.phoneFinished();
-        assertTrue(viewer.isFinishing());
+        assertFalse(viewer.isFinishing());
+        assertTrue(BrowserDisplay.privateScreen());
     }
 
     @Test public void recoveryReopensAddressEvenIfOnlyThePhoneBlockSurvived() throws Exception {
@@ -1066,7 +975,7 @@ public class BrowserActivityTest {
         TakeControl.holdForBrowser(ctx, until());
         BrowserRpc.replace(rpc = new BrowserRpc(ctx, engine));
         assertFalse(rpc.localView().status().locked());
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         View recover = ReflectionHelpers.getField(viewer, "recover");
         EditText field = ReflectionHelpers.getField(viewer, "address");
         assertFalse(field.isEnabled());
@@ -1080,7 +989,7 @@ public class BrowserActivityTest {
 
     @Test public void releaseWithAnOwnerTabKeepsViewerOpenWithoutHoldingPhone() throws Exception {
         open();
-        BrowserActivity viewer = show(true);
+        BrowserActivity viewer = show();
         rpc.localTake(rpc.localView(), until());
         rpc.newTab(rpc.localView(), viewer, until());
         rpc.localNavigate(rpc.localView(), BrowserRpc.Navigation.GO, "https://keep.example", until());
@@ -1099,7 +1008,7 @@ public class BrowserActivityTest {
     @Test public void invalidAddressStaysEditableAndRestartHoldCanBeEnded() throws Exception {
         Prefs.saveBrowser(ctx, new me.hyunseob.droidpod.browser.BrowserSessionManager.Saved(1, true, true));
         BrowserRpc.replace(rpc = new BrowserRpc(ctx, engine));
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         View recovery = ReflectionHelpers.getField(viewer, "recover");
         assertEquals(View.VISIBLE, recovery.getVisibility());
         recovery.performClick();
@@ -1117,7 +1026,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void popupAddressWaitsForTheActualDocument() throws Exception {
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         submit(viewer, "example.org");
         EditText address = ReflectionHelpers.getField(viewer, "address");
         var child = engine.last().popup("https://bank.example/login", true, false);
@@ -1132,7 +1041,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void popupBackFollowsOpenerAndRootKeepsRendererThroughRecreation() throws Exception {
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         submit(viewer, "example.org");
         viewer.openTab("https://second.example");
         settle();
@@ -1161,7 +1070,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void foregroundDialogsAnswerOnceAndPickerReturnsOnlySelectedContent() throws Exception {
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         submit(viewer, "example.org");
         View source = ReflectionHelpers.getField(viewer, "surface");
         BrowserPrompts ui = viewer.prompts(source);
@@ -1197,7 +1106,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void staleBackFlagStillClosesPopupInsideTheOriginalCommand() throws Exception {
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         submit(viewer, "example.org");
         var child = engine.last().popup("https://popup.example");
         child.back = child.noHistory = true;
@@ -1210,7 +1119,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void unknownSenderNeverUsesAddressBarAndRepeatGuardResetsForNewDocument() throws Exception {
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         submit(viewer, "example.org");
         BrowserPrompts ui = viewer.prompts(ReflectionHelpers.getField(viewer, "surface"));
         List<Boolean> answers = new java.util.ArrayList<>();
@@ -1249,7 +1158,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void kakaoAndPaymentLinksKeepFallbackAndTargetChecks() throws Exception {
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         submit(viewer, "example.org");
         BrowserPrompts ui = viewer.prompts(ReflectionHelpers.getField(viewer, "surface"));
         for (String target : List.of("ispmobile://TID=123", "kakaotalk://launch", "supertoss://pay", "tel:123"))
@@ -1277,7 +1186,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void intentFallbackNeverOpensLocalLinksAndContextMenuCanOpenATab() throws Exception {
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         submit(viewer, "example.org");
         BrowserPrompts ui = viewer.prompts(ReflectionHelpers.getField(viewer, "surface"));
         String prefix = "intent://x/#Intent;scheme=example;package=invalid.example.app;S.browser_fallback_url=";
@@ -1297,7 +1206,7 @@ public class BrowserActivityTest {
 
     @Test @SuppressWarnings("deprecation")
     public void trimMemoryKeepsTheForegroundSurfaceAndAllLabels() throws Exception {
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         submit(viewer, "example.org");
         for (int level : new int[] { android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
                 android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND }) {
@@ -1319,7 +1228,7 @@ public class BrowserActivityTest {
     }
 
     @Test public void largeSheetRecyclesRowsAndWakesTheSelectedTab() throws Exception {
-        BrowserActivity viewer = show(false);
+        BrowserActivity viewer = show();
         submit(viewer, "example.org");
         var first = engine.last();
         for (int i = 1; i < 101; i++) rpc.newTab(rpc.localView(), viewer, until());
@@ -1354,7 +1263,7 @@ public class BrowserActivityTest {
 
     @Test public void tabTitleRefreshKeepsTheOpenSheet() throws Exception {
         open();
-        BrowserActivity viewer = show(true);
+        BrowserActivity viewer = show();
         TextView count = ReflectionHelpers.getField(viewer, "count");
         ((View) count.getParent()).performClick();
         View sheet = ReflectionHelpers.getField(viewer, "sheet");

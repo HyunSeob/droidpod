@@ -119,10 +119,11 @@ final class RpcDispatcher {
         if (action.startsWith("take_")) {
             boolean begin = "take_begin".equals(action);
             try {
-                if (begin) BrowserDisplay.phoneStarted();
+                if (begin && !BrowserDisplay.phoneStarted()) return previewBusy();
                 return TakeControl.dispatch(ctx, action, p, deadline, inputLock);
             } finally {
                 if (begin) BrowserDisplay.phoneFinished();
+                if ("take_end".equals(action)) BrowserDisplay.refresh();
             }
         }
         // Browser calls need no screen lease or input journal. Only the clipboard
@@ -139,15 +140,19 @@ final class RpcDispatcher {
             }
             return BridgeException.guarded("owner_control", "The owner has control.").toJson(true);
         }
-        // Even a clipboard write must dismiss automatic watching before the private-screen check.
-        boolean screen = OVERLAY_ACTIONS.contains(action) && !InputPauseGuard.blocked(ctx);
+        // Keep the preview out of the way for the entire call, including any attached screenshot.
+        boolean screen = (OVERLAY_ACTIONS.contains(action) || "find".equals(action)) && !InputPauseGuard.blocked(ctx);
         try {
-            if (screen) BrowserDisplay.phoneStarted();
+            if (screen && !BrowserDisplay.phoneStarted()) return previewBusy();
             return dispatchAgent(action, p, deadline, callerName, leaseTtlMs);
         } finally {
             if (screen) BrowserDisplay.phoneFinished();
             TakeControl.exitAgent();
         }
+    }
+
+    private static JSONObject previewBusy() {
+        return BridgeException.notSent("busy", "The browser preview is still closing.").toJson(true);
     }
 
     private JSONObject dispatchAgent(String action, JSONObject p, long deadline, String callerName, long leaseTtlMs) {

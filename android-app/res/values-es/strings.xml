@@ -564,8 +564,10 @@
     <!-- Managed Browser -->
     <string name="settings_browser_title">Navegador gestionado</string>
     <string name="settings_browser_desc">Los clientes vinculados comparten este navegador y sus sesiones abiertas, una tarea a la vez. Funciona con la pantalla apagada. Los scripts ejecutados antes en una pestaña pueden seguir viendo lo que escribes. Abre una pestaña nueva antes de introducir contraseñas o códigos confidenciales.</string>
-    <string name="browser_show">Mostrar el navegador en el teléfono</string>
-    <string name="browser_show_desc">Muestra las tareas nuevas si la pantalla está encendida, desbloqueada y libre.</string>
+    <string name="browser_show">Vista previa flotante del navegador</string>
+    <string name="browser_show_desc">Sigue al agente en una ventana pequeña. Tócala para abrirla a pantalla completa o arrástrala para moverla.</string>
+    <string name="browser_pip_expand">Abrir la vista previa del navegador a pantalla completa</string>
+    <string name="browser_pip_hide">Ocultar la vista previa de esta tarea</string>
     <string name="browser_app_name">Navegador DroidPod</string>
     <string name="browser_disabled">Activa el navegador en los ajustes de DroidPod.</string>
     <string name="browser_open">Abrir navegador</string>

@@ -37,9 +37,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import me.hyunseob.droidpod.BrowserRpc.Navigation;
@@ -59,11 +57,9 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     private static final int MAX_MOUNT_ATTEMPTS = 3;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> new Thread(r, "browser-phone"));
-    private final List<CountDownLatch> closing = new ArrayList<>();
     private ListView tabRows;
     private final BrowserPrompts prompts = new BrowserPrompts(this);
     private ActionMode selection;
-    private int autoTicket = -1;
     private boolean fullscreen, firstStart = true;
     private ProgressBar loading;
     private TextView stop, recover;
@@ -81,7 +77,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     private AgentOverlay overlay;
     private PhoneAccessibilityService overlayService;
     private long nextOverlayCheck;
-    private boolean auto, keyboardVisible, busy, returning, notice;
+    private boolean keyboardVisible, busy, returning, notice;
     private int mountAttempts;
     private volatile boolean resumed;
     private int bottomInset;
@@ -102,7 +98,6 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         rpc = BrowserRpc.get(this);
-        if (!acceptLaunch(getIntent())) return;
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -111,47 +106,17 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         build();
     }
 
-    @Override protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        if (automatic(intent) && rpc.localOwner()) return;
-        if (acceptLaunch(intent)) setIntent(intent);
-    }
-
-    private static boolean automatic(Intent intent) {
-        return (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
-                && intent.hasExtra(BrowserDisplay.AUTO);
-    }
-
-    private boolean acceptLaunch(Intent intent) {
-        auto = automatic(intent);
-        autoTicket = auto ? intent.getIntExtra(BrowserDisplay.AUTO, -1) : -1;
-        if (!auto || rpc.localOwner() || BrowserDisplay.valid(this, autoTicket)) {
-            // Keep the ticket through the create/resume race, then consume it once.
-            if (resumed || !auto) intent.removeExtra(BrowserDisplay.AUTO);
-            return true;
-        }
-        finish();
-        return false;
-    }
-
     @Override protected void onResume() {
         super.onResume();
         if (isFinishing()) return;
         resumed = true;
-        // Register first so a concurrent phone call either sees us or invalidates the ticket below.
         BrowserDisplay.resumed(this);
-        getIntent().removeExtra(BrowserDisplay.AUTO);
-        if (auto && !rpc.localOwner() && !BrowserDisplay.valid(this, autoTicket)) {
-            finish();
-            return;
-        }
         poll.run();
     }
 
     @Override protected void onPause() {
         resumed = false;
         main.removeCallbacks(poll);
-        BrowserDisplay.paused(this);
         if (canvas != null) {
             prompts.dismiss();
             if (fullscreen && view != null) rpc.exitFullscreen(view);
@@ -164,13 +129,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             canvas.clearFrame();
             view = null;
         }
+        BrowserDisplay.paused(this);
         super.onPause();
-    }
-
-    @Override protected void onStop() {
-        super.onStop();
-        for (CountDownLatch latch : closing) latch.countDown();
-        closing.clear();
     }
 
     @Override protected void onDestroy() {
@@ -178,13 +138,6 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         rpc.hideSurface(this, false);
         worker.shutdown();
         super.onDestroy();
-    }
-
-    void dismissWatch(CountDownLatch gone) {
-        if (auto && resumed && !rpc.localOwner()) {
-            if (gone != null) closing.add(gone);
-            finish();
-        } else if (gone != null) gone.countDown();
     }
 
     @Override public boolean active() { return resumed && !isFinishing() && !isDestroyed(); }
@@ -466,12 +419,11 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         if (!active()) return;
         LocalView next = rpc.attach(canvas);
         OwnerStatus s = next.status();
-        if (!s.available() || Prefs.isPaused(this) || auto && s.state() == State.IDLE) {
+        if (!s.available() || Prefs.isPaused(this)) {
             hideOverlay();
             finish();
             return;
         }
-        if (s.state() == State.OWNER_TABS || next.controlling()) auto = false;
         boolean owner = next.controlling();
         boolean tab = !next.page().isEmpty();
         boolean remote = !owner && s.state() == State.OWNER;
@@ -658,7 +610,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     }
 
     private boolean idle() {
-        return view.status().state() == State.IDLE && !view.status().locked() && !TakeControl.browserHeld(this) && !auto;
+        return view.status().state() == State.IDLE && !view.status().locked() && !TakeControl.browserHeld(this);
     }
 
     private void newTab() { openTab(null); }

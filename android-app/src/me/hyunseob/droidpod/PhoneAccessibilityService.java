@@ -133,6 +133,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private volatile String lastAppPackage = "";
     private volatile AgentOverlay overlay;
+    volatile BrowserPipOverlay browserPip;
     volatile BlackScreen blackScreen;
     final ControlScreenHold screenHold = new ControlScreenHold(this);
     private final VolumePause volumePause = new VolumePause();
@@ -140,10 +141,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /** Only MainActivity's local action starts this session. Never restore it on reconnect. */
     boolean startBlackScreen() {
         if (Build.VERSION.SDK_INT < 33 || blackScreen != null || overlay == null || !canCover()) return false;
+        if (browserPip != null && !browserPip.hide()) return false;
         BlackScreen screen = new BlackScreen(this);
         try {
             screen.show();
         } catch (RuntimeException unavailable) {
+            BrowserDisplay.refresh();
             return false;
         }
         blackScreen = screen;
@@ -187,6 +190,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             else overlay.hideNow();
         }
         updateHardwarePause();
+        BrowserDisplay.refresh();
     }
 
     static void dismissBlackScreenNow() {
@@ -253,11 +257,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         dismissBlackScreen(blackScreen);
         super.onServiceConnected();
+        PhoneAccessibilityService previous = instance;
+        if (previous != null) previous.removeBrowserPip();
         instance = this;
         Diagnostics.record(this, Diagnostics.Event.ACCESS_CONNECTED);
         BridgeService.accessibilityChanged();
         updateHardwarePause();
         overlay = new AgentOverlay(this);
+        if (Build.VERSION.SDK_INT >= 29) {
+            browserPip = new BrowserPipOverlay(this);
+            browserPip.refresh();
+        }
         // Loads the pairing code so it is redacted from the first tree on.
         Prefs.getPairingCode(this);
         // The system rebinds this service after boot, app updates and process
@@ -330,6 +340,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             // A protected secondary window can appear without changing the foreground package.
             screenHold.checkWindow(pkg);
+            if (browserPip != null) browserPip.windowsChanged(pkg);
             if (blackScreen != null && (!canCover()
                     || (Prefs.sensitiveGuardEnabled(this) && Prefs.sensitiveApps(this).covers(pkg)))) {
                 dismissBlackScreen(blackScreen);
@@ -352,7 +363,18 @@ public class PhoneAccessibilityService extends AccessibilityService {
         volumePause.reset();
     }
 
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (browserPip != null) browserPip.resize();
+    }
+
+    private void removeBrowserPip() {
+        if (browserPip != null) browserPip.hide();
+        browserPip = null;
+    }
+
     private void disconnected(Diagnostics.Event event) {
+        removeBrowserPip();
         dismissBlackScreen(blackScreen);
         volumePause.reset();
         Diagnostics.record(this, event);
@@ -1078,7 +1100,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private static boolean isOwnOverlay(AccessibilityWindowInfo w, long deadline) {
         if (w.getType() != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return false;
-        if (AgentOverlay.WINDOW_TITLE.equals(str(w.getTitle()))) return true;
+        String title = str(w.getTitle());
+        if (AgentOverlay.WINDOW_TITLE.equals(title) || BrowserPipOverlay.WINDOW_TITLE.equals(title)) return true;
         if (now() >= deadline) return true;
         return BridgeService.PACKAGE.equals(windowPackage(w));
     }
@@ -1116,8 +1139,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
             trace.rootNulls++;
             if (now() - activeStart >= SLOW_ROOT_NULL_MS) trace.slowRootNulls++;
         }
-        // A local tap can temporarily make our touchable curtain the active window.
-        if (root != null && (blackScreen == null || !BridgeService.PACKAGE.contentEquals(str(root.getPackageName())))) {
+        // A tap can briefly make one of our touchable overlays the active window.
+        if (root != null && !BROWSER_PRIVATE_ID.equals(root.getViewIdResourceName())
+                && (blackScreen == null || !BridgeService.PACKAGE.contentEquals(str(root.getPackageName())))) {
             return root;
         }
         if (now() >= deadline) return null;
@@ -1773,11 +1797,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private Screenshot.Encoded captureLegacy(Screenshot shot, int quality, boolean owner) throws Exception {
         AgentOverlay ov = overlay;
         Bitmap soft;
-        if (ov != null) ov.suppressForScreenshot(true);
         try {
+            if (!BrowserDisplay.phoneStarted()) throw BridgeException.notSent("busy", "The browser preview is still closing.");
+            if (ov != null) ov.suppressForScreenshot(true);
             soft = LegacyScreenCapture.capture(this, () -> checkCapture(owner));
         } finally {
             if (ov != null) ov.suppressForScreenshot(false);
+            BrowserDisplay.phoneFinished();
         }
         Screenshot.Encoded encoded;
         try {
@@ -3523,8 +3549,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
             checkCurtainWindow(ctx);
         }
         AgentOverlay ov = curtain == null ? overlay : null;
-        if (ov != null) ov.suppressForScreenshot(true);
         try {
+            if (!BrowserDisplay.phoneStarted()) throw BridgeException.notSent("busy", "The browser preview is still closing.");
+            if (ov != null) ov.suppressForScreenshot(true);
             // Copying, scaling and compressing a full-screen bitmap takes long
             // enough to stall the main thread, which also delivers this
             // service's accessibility events; the callback runs elsewhere.
@@ -3566,6 +3593,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
         } finally {
             if (ov != null) ov.suppressForScreenshot(false);
+            BrowserDisplay.phoneFinished();
         }
         if (errRef.get() != null) {
             throw errRef.get();

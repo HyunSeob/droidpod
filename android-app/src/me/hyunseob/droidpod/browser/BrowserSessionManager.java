@@ -131,6 +131,10 @@ public final class BrowserSessionManager {
 
         default void background(Runnable work) { new Thread(work, "DroidPod-browser").start(); }
 
+        /** Display notifications only. The host must not call back while the monitor is held. */
+        default void taskChanged(String task) {}
+        default void watchChanged() {}
+
         default void pointer(String page, long document, int x, int y, int scroll) {}
     }
 
@@ -467,6 +471,7 @@ public final class BrowserSessionManager {
     private Page viewed;
     private Page watched;
     private Page displayed;
+    private Tab displayedSource;
     private long displayedDocument;
     private ManagedBrowserEngine.LocalFrameListener display;
     private OwnerFrame frame;
@@ -628,6 +633,7 @@ public final class BrowserSessionManager {
                     task = "t" + token();
                     prepare = token();
                     state = State.READY;
+                    host.taskChanged(task);
                     active();
                     lastLabel = 0;
                     lastRef = 0;
@@ -652,6 +658,7 @@ public final class BrowserSessionManager {
                     if (ticket.began != epoch) throw interrupted();
                     page = add(tab, OpenedBy.AGENT, null);
                     executing = watched = page;
+                    host.watchChanged();
                     opening--;
                 }
                 tab.load(url, ticket);
@@ -1201,6 +1208,24 @@ public final class BrowserSessionManager {
         }
     }
 
+    /** No history, title, requested popup URL, owner operation or wake-up in a floating watch. */
+    public record Preview(String page, long document, Mode mode, String origin, boolean sleeping) {
+        @Override public String toString() { return "Preview"; }
+    }
+
+    public synchronized Preview preview(String id, ManagedBrowserEngine.LocalFrameListener listener) {
+        if (!id.equals(task) || state != State.READY && state != State.WAITING
+                || saved.locked() || host.paused() || host.disabled()) return null;
+        Page p = localPage();
+        boolean sleeping = p == null || p.tab == null || p.crashed;
+        if (listener != null) {
+            if (sleeping) detach(listener);
+            else display(listener, true);
+        }
+        return p == null ? new Preview("", 0, Mode.MOBILE, "", true)
+                : new Preview(p.label, p.document, p.mode(), BrowserUrls.origin(p.committedUrl()), sleeping);
+    }
+
     /** Called on the UI thread. A listener is valid for exactly one page and document. */
     public synchronized LocalView watch(ManagedBrowserEngine.LocalFrameListener next) {
         display(localOwner() ? null : next);
@@ -1208,18 +1233,29 @@ public final class BrowserSessionManager {
     }
 
     private void display(ManagedBrowserEngine.LocalFrameListener next) {
+        display(next, false);
+    }
+
+    private void display(ManagedBrowserEngine.LocalFrameListener next, boolean preview) {
         Page selected = next == null ? null : localPage();
-        Page p = selected == null || selected.tab == null ? null : selected;
-        if (display == next && displayed == p && (p == null || displayedDocument == p.document)) return;
-        if (displayed != null && displayed.tab != null) displayed.tab.setLocalListener(null);
+        Tab source = selected == null ? null : selected.tab;
+        // Reattaching a preview requests a repaint, even on an otherwise static page.
+        if (!preview && display == next && displayedSource == source
+                && (source == null || displayedDocument == selected.document)) return;
+        // A sleeping or replaced page has already lost its old renderer.
+        if (displayedSource != null && displayedSource != source) displayedSource.setLocalListener(null);
         display = next;
-        displayed = p;
-        if (p == null) return;
-        long document = displayedDocument = p.document;
-        p.tab.setLocalListener(new ManagedBrowserEngine.LocalFrameListener() {
+        displayedSource = source;
+        // Only the explicit viewer pins a renderer. A background preview cannot affect eviction.
+        displayed = preview || source == null ? null : selected;
+        if (source == null) return;
+        long document = displayedDocument = selected.document;
+        source.setLocalListener(new ManagedBrowserEngine.LocalFrameListener() {
             private boolean current() {
                 synchronized (BrowserSessionManager.this) {
-                    return display == next && p == localPage() && p.document == document
+                    return display == next && selected == localPage() && selected.tab == source
+                            && selected.document == document
+                            && (!preview || state == State.READY || state == State.WAITING)
                             && !host.paused() && !host.disabled();
                 }
             }
@@ -1872,7 +1908,10 @@ public final class BrowserSessionManager {
             synchronized (this) {
                 ticket.check();
                 if (pages.get(label) != page) throw pageChanged();
-                watched = page;
+                if (watched != page) {
+                    watched = page;
+                    host.watchChanged();
+                }
             }
             return work.run(page, ticket);
         });
@@ -2331,6 +2370,7 @@ public final class BrowserSessionManager {
         page.crashed = false;
         refs.values().removeIf(ref -> ref.page == page);
         if (page == viewed) frame = null;
+        if (page == watched || page == viewed) host.watchChanged();
     }
 
     private List<Tab> allTabs() {
@@ -2358,6 +2398,7 @@ public final class BrowserSessionManager {
         recent.remove(page.lastUsed);
         dropHistory(page);
         invalidateTabs();
+        if (watched == page || viewed == page) host.watchChanged();
         if (watched == page) watched = recent.isEmpty() ? null : recent.lastEntry().getValue();
         newPages.remove(page.label);
         refs.values().removeIf(ref -> ref.page == page);
@@ -2374,6 +2415,7 @@ public final class BrowserSessionManager {
         epoch++;
         refs.clear();
         state = State.WAITING;
+        host.watchChanged();
         localWait = local;
         if (label != null) viewed = pages.get(label);
         notifyAll();
@@ -2391,6 +2433,7 @@ public final class BrowserSessionManager {
             finish();
         } else {
             state = State.OWNER_TABS;
+            host.taskChanged("");
             task = null;
             taskClient = "";
             prepare = token();
@@ -2402,6 +2445,7 @@ public final class BrowserSessionManager {
 
     private void finish() {
         state = State.IDLE;
+        host.taskChanged("");
         task = null;
         taskClient = "";
         pages.clear();

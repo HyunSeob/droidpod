@@ -309,14 +309,20 @@ None of this can be changed over this link or MCP.
   a turn of the owner's included. `available` is then `false` with the `reason`
   `disabled_by_owner`, and `browser_open`, `browser_owner_begin` and opening a tab
   fail with `browser_unavailable`.
-- **Show browser on phone screen** defaults to on. The first successful open
-  checks the sealed `POST /control/browser-display` for a free screen lease.
-  A mixed run stays off screen even if it opens a tab before its first phone action.
-  The app checks the screen, keyguard, pause state and concurrent UI calls again
-  before opening and on resume. An automatic launch, even of a previously
-  manual viewer, yields to phone actions and remote phone Take Control and
-  closes on idle. Recents reopens the viewer manually, even after an automatic
-  launch. A local owner turn survives these launches.
+- **Floating browser preview** defaults to on. While an agent task is ready
+  or waiting, Accessibility can show a secure, card-sized overlay on an awake,
+  unlocked phone. Browser-only and mixed runs use the same path. No background
+  activity launch or phone lease check is involved. The preview borrows raw
+  off-screen pixels for the selected document and shows only its committed
+  host. Missing or sleeping renderers show a placeholder. Watching never
+  wakes a tab, renews a task or claims a turn.
+  The preview is excluded from phone trees and removed before phone actions
+  and captures, including nested calls. A removal timeout prevents the call.
+  It stays hidden during Take Control, Black screen, capture consent, pause,
+  lock, a protected app under Sensitive App Guard or a foreground browser.
+  Tap to open the private viewer, drag to reposition or tap **×** to hide
+  only this task. Ending the task or disconnecting Accessibility stops the
+  frame listener and polling.
 - **DroidPod Browser** in the launcher and **Open browser** on Home, in Settings
   and in the ongoing notification open the same private activity in its own
   task. The launcher discards all incoming data and extras. Phone tools see

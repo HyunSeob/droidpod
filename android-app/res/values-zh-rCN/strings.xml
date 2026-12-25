@@ -559,8 +559,10 @@
     <!-- Managed Browser -->
     <string name="settings_browser_title">托管浏览器</string>
     <string name="settings_browser_desc">已配对的客户端共享此浏览器及其中已登录的网站，每次只能执行一个任务。屏幕关闭时也能使用。现有标签页中先前运行的脚本仍可能监视你的输入。输入密码或敏感验证码前，请先打开新标签页。</string>
-    <string name="browser_show">在手机屏幕上显示浏览器</string>
-    <string name="browser_show_desc">屏幕亮起、已解锁且空闲时自动显示新任务。</string>
+    <string name="browser_show">浏览器悬浮预览</string>
+    <string name="browser_show_desc">在小窗中查看智能体的操作。点按可全屏打开，拖动可移动小窗。</string>
+    <string name="browser_pip_expand">全屏打开浏览器预览</string>
+    <string name="browser_pip_hide">隐藏此任务的预览</string>
     <string name="browser_app_name">DroidPod 浏览器</string>
     <string name="browser_disabled">请在 DroidPod 设置中启用浏览器。</string>
     <string name="browser_open">打开浏览器</string>

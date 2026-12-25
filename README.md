@@ -141,9 +141,11 @@ DroidPod’s Home tab or ongoing notification. The browser has its own entry
 in Recents. Type a web address or search Google. Home and root Back keep
 your tabs open while DroidPod runs. Use **⋮ → Close all tabs** to close them
 after confirmation. Solo browsing leaves agents free to use other phone apps.
-New tasks can appear automatically while the
-phone is awake, unlocked and free. Turn off **Show browser on phone screen** to
-keep them in the background. **Take control** pauses agent access until you
+With Accessibility connected and the phone awake and unlocked, a floating
+preview shows the agent’s browser. Drag it to move it, tap to watch full screen,
+or tap **×** to hide it for this task. Turn off **Floating browser preview** in
+**Settings → Managed Browser** to hide future previews.
+**Take control** pauses agent access until you
 choose **Return to agent** or **End task**. Tap the tab count and choose
 **New tab** before signing in.
 

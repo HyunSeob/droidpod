@@ -1551,36 +1551,12 @@ func TestBrowserPhoneViewer(t *testing.T) {
 	}
 }
 
-func TestBrowserDisplayLease(t *testing.T) {
-	a, _, _ := browserApp(t)
-	ctl := newControlServer(t, a)
-	check := func(free bool) {
-		t.Helper()
-		status, out := control(t, ctl, "secret", "POST", "/control/browser-display", "{}")
-		if status != 200 || out["free"] != free {
-			t.Fatal(status, out)
-		}
-	}
-	check(true)
-	release, _, _ := a.lease.acquire(bothCaller, "run", screenControl)
-	check(false)
-	release()
-	check(false)
-	a.lease.clear()
-	check(true)
-}
-
-func TestMixedBrowserFirstStaysOffScreen(t *testing.T) {
+func TestBrowserFirstDoesNotAcquirePhoneLease(t *testing.T) {
 	for _, target := range []string{"both", "browser"} {
 		a, _, _ := browserApp(t)
-		ctl := newControlServer(t, a)
 		out := checkedRun(t, a, bothCaller, target, "", `return browser.open("https://example.org").label`)
 		if out["ok"] != true || a.lease.snapshot("") != nil {
-			t.Fatal(out)
-		}
-		status, display := control(t, ctl, "secret", "POST", "/control/browser-display", "{}")
-		if status != 200 || display["free"] != (target == "browser") {
-			t.Fatal(target, display)
+			t.Fatal(target, out)
 		}
 	}
 }

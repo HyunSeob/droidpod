@@ -165,6 +165,7 @@ final class Prefs {
 
     static void setBrowserShowOnPhone(Context ctx, boolean show) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_BROWSER_SHOW_ON_PHONE, show).apply();
+        BrowserDisplay.refresh();
     }
 
     static boolean browserEnabled(Context ctx) {
@@ -173,7 +174,9 @@ final class Prefs {
 
     /** For {@link BrowserRpc#setEnabled}, which also ends what the browser is doing. False when it could not be written. */
     static boolean setBrowserEnabled(Context ctx, boolean enabled) {
-        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_BROWSER_ENABLED, enabled).commit();
+        boolean saved = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_BROWSER_ENABLED, enabled).commit();
+        BrowserDisplay.refresh();
+        return saved;
     }
 
     public static boolean isPaused(Context ctx) {
@@ -207,6 +210,7 @@ final class Prefs {
 
     public static void setSensitiveGuard(Context ctx, boolean enabled) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_SENSITIVE_GUARD, enabled).apply();
+        BrowserDisplay.guardChanged();
         Log.i(TAG, "sensitive_guard=" + enabled);
     }
 
@@ -223,6 +227,7 @@ final class Prefs {
     static void saveSensitiveApps(Context ctx, SensitiveApps list) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_GUARD_APPS, list.saved).commit();
         NotificationBridgeService.protectedAppsChanged(ctx);
+        BrowserDisplay.guardChanged();
         PhoneAccessibilityService.clearScreenshotsNow();
         // Numbers only: which apps someone protects says a lot about them.
         Log.i(TAG, "guard_apps added=" + list.added().size() + " allowed=" + list.allowed().size());

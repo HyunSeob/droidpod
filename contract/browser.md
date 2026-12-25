@@ -291,6 +291,15 @@ arrive when a page has only changed its own address.
 
 ## Local rendering and handoff
 
+With **Floating browser preview** enabled, a ready or waiting agent task
+can appear in a small read-only Accessibility window. This also works in
+mixed runs. The overlay takes no phone lease or owner turn, never wakes
+a sleeping tab and displays only a committed host. It is excluded from
+phone trees and removed before phone actions and screenshots. Tap to open
+the private viewer, drag to reposition, or use **×** to dismiss it for the
+current task. The preview yields to the viewer, owner control, pause, lock,
+Black screen, capture consent and apps protected by Sensitive App Guard.
+
 Opening the private Android viewer from idle is passive. The first URL,
 Google search or **New tab** starts solo browsing. With no agent task there
 is no control pill, persisted takeover or phone block. The foreground browser
@@ -349,7 +358,7 @@ and its touch and keyboard events stay on the phone.
 - A pause refuses every agent action and `browser_owner_begin`, and
   disconnects a takeover viewer. A stopped agent run cannot resume. JavaScript already
   sent to Chromium may finish even after its caller has been interrupted.
-- Browser actions never wake or unlock the phone. Automatic viewing requires an awake, unlocked display.
+- Browser actions never wake or unlock the phone. The floating preview requires an awake, unlocked display and a connected accessibility service.
 - Addresses: `http` and `https` only, never DroidPod's own host
   (`protected_ui`), loopback, link-local or unspecified addresses
   (`blocked_address`). This also holds for links, redirects, frames, windows and

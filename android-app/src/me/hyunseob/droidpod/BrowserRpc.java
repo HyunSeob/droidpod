@@ -82,6 +82,14 @@ final class BrowserRpc {
                 new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(work, delayMs);
             }
 
+            @Override public void taskChanged(String id) {
+                BrowserDisplay.taskChanged(id);
+            }
+
+            @Override public void watchChanged() {
+                BrowserDisplay.changed();
+            }
+
             @Override
             public void pointer(String page, long document, int x, int y, int scroll) {
                 BrowserDisplay.pointer(page, document, x, y, scroll);
@@ -151,7 +159,10 @@ final class BrowserRpc {
 
     static void resumeTrim() {
         BrowserRpc rpc = existing();
-        if (rpc != null) rpc.manager.resumeTrim();
+        if (rpc != null) {
+            rpc.manager.resumeTrim();
+            BrowserDisplay.taskChanged(rpc.manager.ownerStatus().task());
+        }
     }
 
     private static synchronized BrowserRpc existing() {
@@ -297,6 +308,10 @@ final class BrowserRpc {
 
     LocalView attach(ManagedBrowserEngine.LocalFrameListener listener) {
         return manager.watch(listener);
+    }
+
+    BrowserSessionManager.Preview preview(String task, ManagedBrowserEngine.LocalFrameListener listener) {
+        return manager.preview(task, listener);
     }
 
     void detach(ManagedBrowserEngine.LocalFrameListener listener) {
@@ -485,6 +500,7 @@ final class BrowserRpc {
             return change.run();
         } finally {
             transitions.unlock();
+            BrowserDisplay.changed();
         }
     }
 
@@ -577,9 +593,6 @@ final class BrowserRpc {
                 answer = act(action, a, call);
             } finally {
                 BrowserDisplay.actionEnded(watching);
-            }
-            if (action.equals("browser_open") && call.task().isEmpty()) {
-                BrowserDisplay.taskOpened(ctx, manager.ownerStatus().task());
             }
             // After a script that failed, the next answer tells of the task.
             if (answer.has("task") || answer.has("error_code")) return answer;

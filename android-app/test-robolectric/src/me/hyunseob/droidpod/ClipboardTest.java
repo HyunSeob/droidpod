@@ -87,21 +87,23 @@ public class ClipboardTest {
         assertEquals("unchanged", cm.getPrimaryClip().getItemAt(0).getText().toString());
     }
 
-    @Test public void writeDismissesAutomaticBrowserWatch() throws Exception {
-        try (FakeTsfunnel server = new FakeTsfunnel()) {
-            server.answer("/control/browser-display", 200, "{\"free\":true}");
+    @Test public void writeLeavesFloatingBrowserWatchAndTaskIntact() throws Exception {
+        BridgeState.update(e -> e.serviceRunning = true);
+        ax.service.onServiceConnected();
+        try {
             assertTrue(bridge.dispatch("browser_open", "{url:'https://example.org'}").getBoolean("ok"));
             TestApp.settle();
-            Intent launch = shadowOf(TestApp.app()).getNextStartedActivity();
-            assertNotNull(launch);
-            assertTrue(launch.hasExtra(BrowserDisplay.AUTO));
-            try (var viewer = Robolectric.buildActivity(BrowserActivity.class, launch).setup()) {
-                assertTrue(BrowserDisplay.privateScreen());
-                JSONObject result = bridge.dispatch("clipboard", WRITE);
-                assertEquals(result.toString(), "sent", result.optString("outcome"));
-                assertTrue(viewer.get().isFinishing());
-                assertEquals("x", cm.getPrimaryClip().getItemAt(0).getText().toString());
-            }
+            assertNull(shadowOf(TestApp.app()).getNextStartedActivity());
+            assertTrue(ax.service.browserPip.showing());
+            assertFalse(BrowserDisplay.privateScreen());
+            String task = BrowserRpc.taskId(TestApp.app());
+            JSONObject result = bridge.dispatch("clipboard", WRITE);
+            assertEquals("sent", result.optString("outcome"));
+            assertEquals("x", cm.getPrimaryClip().getItemAt(0).getText().toString());
+            assertTrue(ax.service.browserPip.showing());
+            assertEquals(task, BrowserRpc.taskId(TestApp.app()));
+        } finally {
+            ax.service.onDestroy();
         }
     }
 

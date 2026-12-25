@@ -306,7 +306,13 @@ public class BridgeService extends Service {
             powerReceiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
-                    if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                    String action = intent.getAction();
+                    if (Intent.ACTION_SCREEN_OFF.equals(action) || Intent.ACTION_SCREEN_ON.equals(action)
+                            || Intent.ACTION_USER_PRESENT.equals(action)) {
+                        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+                        if (ax != null && ax.browserPip != null) ax.browserPip.screen(!Intent.ACTION_SCREEN_OFF.equals(action));
+                    }
+                    if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                         PhoneAccessibilityService.dismissBlackScreenNow();
                         PhoneAccessibilityService.releaseScreenHold();
                         PhoneAccessibilityService.clearScreenshotsNow();
@@ -318,6 +324,8 @@ public class BridgeService extends Service {
             };
             IntentFilter filter = new IntentFilter();
             filter.addAction(Intent.ACTION_SCREEN_OFF);
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+            filter.addAction(Intent.ACTION_USER_PRESENT);
             filter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
             filter.addAction(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED);
             if (Build.VERSION.SDK_INT >= 33) {

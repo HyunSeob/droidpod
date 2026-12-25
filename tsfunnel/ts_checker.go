@@ -4,21 +4,24 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo"
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/ast"
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/checker"
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/compiler"
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/core"
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/evaluator"
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/parser"
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/scanner"
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/tsoptions"
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/vfs"
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/vfs/iovfs"
+	"github.com/HyunSeob/droidpod/tsfunnel/tslibs"
+	"github.com/HyunSeob/libtsgo/ast"
+	"github.com/HyunSeob/libtsgo/checker"
+	"github.com/HyunSeob/libtsgo/compiler"
+	"github.com/HyunSeob/libtsgo/core"
+	"github.com/HyunSeob/libtsgo/diagnostics"
+	"github.com/HyunSeob/libtsgo/evaluator"
+	"github.com/HyunSeob/libtsgo/parser"
+	"github.com/HyunSeob/libtsgo/scanner"
+	"github.com/HyunSeob/libtsgo/tsoptions"
+	"github.com/HyunSeob/libtsgo/tspath"
+	"github.com/HyunSeob/libtsgo/vfs"
+	"github.com/HyunSeob/libtsgo/vfs/iovfs"
 	"github.com/dop251/goja"
 	"tailscale.com/util/lru"
 )
@@ -239,15 +242,15 @@ func (c *tsChecker) check(parent context.Context, req tsRequest) (script checked
 // system, Node package lookup, content mapper or external compiler is used.
 type tsFiles struct {
 	vfs.FS
-	roots map[string]string
+	roots map[tspath.RootedFilePath]string
 }
 
-func (f tsFiles) FileExists(name string) bool {
+func (f tsFiles) FileExists(name tspath.RootedFilePath) bool {
 	_, ok := f.roots[name]
 	return ok || f.FS.FileExists(name)
 }
 
-func (f tsFiles) ReadFile(name string) (string, bool) {
+func (f tsFiles) ReadFile(name tspath.RootedFilePath) (string, bool) {
 	if text, ok := f.roots[name]; ok {
 		return text, true
 	}
@@ -268,12 +271,12 @@ func (h tsHost) GetSourceFile(opts ast.SourceFileParseOptions) *ast.SourceFile {
 		if !ok {
 			return nil
 		}
-		return parser.ParseScript(h.scriptCtx, opts, text)
+		return parser.ParseSourceFileWithLimits(h.scriptCtx, opts, text, core.ScriptKindTS, parser.ParseLimits{MaxSteps: 25_000, MaxDepth: 256})
 	}
 	if name == tsGlobalsPath {
 		return h.CompilerHost.GetSourceFile(opts)
 	}
-	key := name
+	key := name.AsString()
 	if name == tsAPIPath {
 		key = h.apiKey
 	}
@@ -289,10 +292,10 @@ func (h tsHost) GetSourceFile(opts ast.SourceFileParseOptions) *ast.SourceFile {
 
 func (c *tsChecker) host(ctx context.Context, globals, body string, target string) tsHost {
 	key := tsAPIPath + ":" + target
-	fs := tsFiles{iovfs.From(tsgo.Libraries, true), map[string]string{
+	fs := tsFiles{iovfs.From(tslibs.Libraries, tspath.CaseSensitive), map[tspath.RootedFilePath]string{
 		tsScriptPath: tsPrefix + body + tsSuffix, tsAPIPath: apiDeclarations(target), tsGlobalsPath: globals,
 	}}
-	return tsHost{compiler.NewCompilerHost("/", fs, "/libs", nil, nil, nil), c.declarations, ctx, key}
+	return tsHost{compiler.NewCompilerHost(fs, "/", nil, nil, nil), c.declarations, ctx, key}
 }
 
 var errTSEmitLimit = errors.New("Emitted JavaScript exceeds 512 KiB.")
@@ -326,19 +329,26 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 	// allocates a fresh checker, even after a prior request was cancelled.
 	base := c.bases.Get(sig)
 	if base == nil {
-		base = compiler.NewProgram(compiler.ProgramOptions{
-			Host: c.host(context.Background(), globals, "", sig.target), SingleThreaded: core.TSTrue,
-			Config: &tsoptions.ParsedCommandLine{ParsedConfig: &tsoptions.ParsedOptions{
-				FileNames: []string{tsAPIPath, tsGlobalsPath, tsScriptPath},
-				CompilerOptions: &core.CompilerOptions{
-					Strict: core.TSTrue, NoUncheckedIndexedAccess: core.TSTrue, SkipLibCheck: core.TSTrue,
-					Target: core.ScriptTargetES2018, Lib: []string{"lib.es2020.d.ts"},
-					ModuleDetection: core.ModuleDetectionKindLegacy, RemoveComments: core.TSTrue,
-					SingleThreaded: core.TSTrue,
-				},
-			}},
+		opts := &core.CompilerOptions{
+			Strict: core.TSTrue, NoUncheckedIndexedAccess: core.TSTrue, SkipLibCheck: core.TSTrue,
+			Target: core.ScriptTargetES2018, Lib: []string{"lib.es2020.d.ts"},
+			ModuleDetection: core.ModuleDetectionKindLegacy, RemoveComments: core.TSTrue,
+			SingleThreaded: core.TSTrue,
+			CheckerLimits: core.CheckerLimits{
+				MaxTypes: 25_000, MaxTypeElements: 250_000,
+				MaxLiteralBytes: 64 << 10, MaxTotalLiteralBytes: 4 << 20,
+			},
+		}
+		roots := []tspath.RootedFilePath{tsAPIPath, tsGlobalsPath, tsScriptPath}
+		var err error
+		base, err = compiler.NewProgram(ctx, compiler.ProgramOptions{
+			ProgramHosts: compiler.ProgramHosts{Host: c.host(context.Background(), globals, "", sig.target)},
+			ProgramConfig: compiler.ProgramConfig{
+				SingleThreaded: core.TSTrue,
+				Config:         tsoptions.NewParsedCommandLine(opts, roots, nil, "/", tspath.CaseSensitive),
+			},
 		})
-		if ctx.Err() != nil {
+		if err != nil || ctx.Err() != nil {
 			return tsCompiled{}, tsCanceled(ctx)
 		}
 		if len(base.GetProgramDiagnostics()) != 0 || len(base.GetSyntacticDiagnostics(ctx, nil)) != 0 {
@@ -350,7 +360,10 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 	if ctx.Err() != nil {
 		return tsCompiled{}, tsCanceled(ctx)
 	}
-	p, _, _ := base.UpdateProgram(tsScriptPath, c.host(ctx, globals, body, sig.target), nil)
+	p, _, _, err := base.UpdateProgram(ctx, tsScriptPath, c.host(ctx, globals, body, sig.target), nil, nil)
+	if err != nil {
+		return tsCompiled{}, tsCanceled(ctx)
+	}
 	sf := p.GetSourceFile(tsScriptPath)
 	if ds := p.GetSyntacticDiagnostics(ctx, sf); len(ds) != 0 {
 		return tsCompiled{}, tsErrors(sf, ds)
@@ -361,7 +374,7 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 	if ctx.Err() != nil {
 		return tsCompiled{}, tsCanceled(ctx)
 	}
-	ds := p.GetSemanticDiagnostics(ctx, sf)
+	ds := tsSemanticDiagnostics(ctx, p, sf)
 	if ctx.Err() != nil {
 		return tsCompiled{}, tsCanceled(ctx)
 	}
@@ -383,8 +396,8 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 				panic(errTSEmitLimit)
 			}
 		},
-		WriteFile: func(name, text string, _ *compiler.WriteFileData) error {
-			if strings.HasSuffix(name, ".js") {
+		WriteFile: func(name tspath.RootedFilePath, text string, _ *compiler.WriteFileData) error {
+			if strings.HasSuffix(name.AsString(), ".js") {
 				js = text
 			}
 			return nil
@@ -410,6 +423,15 @@ func (c *tsChecker) compile(ctx context.Context, sig tsSignature, globals, body 
 	return tsCompiled{prog, len(js)}, nil
 }
 
+// Goja supports native BigInt literals. Keep ES2018 lowering for optional
+// chaining and nullish coalescing, and retain every other type diagnostic.
+func tsSemanticDiagnostics(ctx context.Context, p *compiler.Program, sf *ast.SourceFile) []*ast.Diagnostic {
+	ds := p.GetSemanticDiagnostics(ctx, sf)
+	return slices.DeleteFunc(ds, func(d *ast.Diagnostic) bool {
+		return d.Code() == diagnostics.BigInt_literals_are_not_available_when_targeting_lower_than_ES2020.Code()
+	})
+}
+
 func tsPosition(sf *ast.SourceFile, pos int, message string) tsDiagnostic {
 	// The wrapper's single opening line cancels the conversion to one-based
 	// lines. Clamp EOF errors in the suffix to the end of the submitted body.
@@ -430,9 +452,11 @@ func tsErrors(sf *ast.SourceFile, ds []*ast.Diagnostic) map[string]any {
 	return failure
 }
 
+const tsSuppressionMessage = "TypeScript diagnostic suppression directives are disabled."
+
 func tsForbidden(sf *ast.SourceFile) *tsDiagnostic {
 	if len(sf.CommentDirectives) > 0 {
-		d := tsPosition(sf, sf.CommentDirectives[0].Loc.Pos(), "TypeScript diagnostic suppression directives are disabled.")
+		d := tsPosition(sf, sf.CommentDirectives[0].Loc.Pos(), tsSuppressionMessage)
 		return &d
 	}
 	stmts := sf.Statements.Nodes
@@ -441,6 +465,13 @@ func tsForbidden(sf *ast.SourceFile) *tsDiagnostic {
 	if len(stmts) != 2 || !ast.IsFunctionDeclaration(stmts[0]) || stmts[0].Body().End() != len(sf.Text())-len(tsCall) {
 		return &tsDiagnostic{1, 1, "Submit only a function body."}
 	}
+	// The wrapper moves @ts-nocheck past the file prologue. Use the parsed
+	// regexp and template boundaries when scanning for comments, since a
+	// standalone scanner cannot disambiguate / or template continuations.
+	var literals map[int]int
+	if strings.Contains(sf.Text(), "@ts-nocheck") {
+		literals = make(map[int]int)
+	}
 	var depth int
 	var bad *tsDiagnostic
 	var walk ast.Visitor
@@ -448,6 +479,9 @@ func tsForbidden(sf *ast.SourceFile) *tsDiagnostic {
 		if depth >= tsMaxDepth {
 			bad = &tsDiagnostic{1, 1, "Script nesting or expression chain is too deep."}
 			return true
+		}
+		if literals != nil && (ast.IsRegularExpressionLiteral(n) || ast.IsTemplateLiteralToken(n)) {
+			literals[scanner.GetTokenPosOfNode(n, sf, false)] = n.End()
 		}
 		message := ""
 		switch n.Kind {
@@ -471,7 +505,33 @@ func tsForbidden(sf *ast.SourceFile) *tsDiagnostic {
 		return stop
 	}
 	walk(stmts[0].Body())
+	if bad == nil && literals != nil {
+		return tsNoCheckDirective(sf, literals)
+	}
 	return bad
+}
+
+func tsNoCheckDirective(sf *ast.SourceFile, literals map[int]int) *tsDiagnostic {
+	s := scanner.NewScanner()
+	s.SetText(sf.Text())
+	s.SetSkipTrivia(false)
+	for kind := s.Scan(); kind != ast.KindEndOfFile; kind = s.Scan() {
+		if end, ok := literals[s.TokenStart()]; ok {
+			s.ResetPos(end)
+			continue
+		}
+		if kind != ast.KindSingleLineCommentTrivia && kind != ast.KindMultiLineCommentTrivia {
+			continue
+		}
+		comment := s.TokenText()
+		for offset := range core.ComputeECMALineStartsSeq(comment) {
+			if strings.HasPrefix(strings.TrimLeft(comment[offset:], "/ *\t"), "@ts-nocheck") {
+				d := tsPosition(sf, s.TokenStart()+int(offset), tsSuppressionMessage)
+				return &d
+			}
+		}
+	}
+	return nil
 }
 
 // A property name on user data is harmless. Check bare values and direct

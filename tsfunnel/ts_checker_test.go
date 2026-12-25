@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo"
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/ast"
-	"github.com/HyunSeob/droidpod/tsfunnel/internal/tsgo/compiler"
+	"github.com/HyunSeob/droidpod/tsfunnel/tslibs"
+	"github.com/HyunSeob/libtsgo/ast"
+	"github.com/HyunSeob/libtsgo/compiler"
+	"github.com/HyunSeob/libtsgo/tspath"
 	"github.com/dop251/goja"
 )
 
@@ -150,6 +151,8 @@ func TestTSGoja(t *testing.T) {
 			const sum: number = page.evaluate("async (sel) => { const r = await fetch(sel); return eval(window.x) }", "#a")
 			const {root} = page.cdp("DOM.getDocument", {depth: 1}) as {root: {nodeId: number}}
 			return title.length + sum + root.nodeId`, nil, int64(12)},
+		{"phone", `return "// @ts-nocheck"`, nil, "// @ts-nocheck"},
+		{"phone", "return \x60${1}/* @ts-nocheck */\x60", nil, "1/* @ts-nocheck */"},
 		{"phone", `return "// @ts-ignore"`, nil, "// @ts-ignore"},
 		{"phone", `return Object.entries({a:1}).length`, nil, int64(1)},
 		{"phone", `const f: Function = () => 1; const obj = { eval: 1, Function: 2 }; return obj.eval + obj["Function"] + f()`, nil, int64(4)},
@@ -209,6 +212,11 @@ func TestTSRejections(t *testing.T) {
 		{"ignore", "phone", "// @ts-ignore\nphone.clik()", "suppression"},
 		{"expect", "phone", "// @ts-expect-error\nphone.clik()", "suppression"},
 		{"nocheck", "both", "// @ts-nocheck\nreturn 1", "suppression"},
+		{"block nocheck", "phone", "/* @ts-nocheck */\nreturn 1", "suppression"},
+		{"multiline nocheck", "phone", "/* note\u2028 * @ts-nocheck */ return 1", "suppression"},
+		{"after regexp", "phone", "const x = /['\"]/; // @ts-nocheck\nreturn x", "suppression"},
+		{"template nocheck", "phone", "return \x60${/* @ts-nocheck */ 1}\x60", "suppression"},
+		{"bigint type mismatch", "phone", "const x:string=1n; return x", "bigint"},
 		{"block directive", "phone", "/* @ts-ignore */\nreturn 1", "suppression"},
 		{"eval", "phone", `eval("1")`, "Dynamic"},
 		{"new Function", "browser", `new Function("return 1")()`, "Dynamic"},
@@ -391,22 +399,22 @@ func TestTSDeclarations(t *testing.T) {
 	if _, fail := c.check(t.Context(), tsRequest{Target: "phone", Code: "return 1"}); fail != nil {
 		t.Fatal(fail)
 	}
-	entries, err := tsgo.Libraries.ReadDir("libs")
-	if err != nil || len(entries) == 0 {
-		t.Fatalf("missing ES2020 libraries: %v", err)
+	entries, err := tslibs.Libraries.ReadDir(".")
+	if err != nil || len(entries) != 36 {
+		t.Fatalf("expected 36 ES2020 libraries, got %d: %v", len(entries), err)
 	}
 	vm := goja.New()
 	seen := make(map[string]bool)
 	for _, f := range entries {
-		sf := c.declarations["/libs/"+f.Name()]
+		sf := c.declarations["/"+f.Name()]
 		if sf == nil {
 			t.Errorf("unused library %s", f.Name())
 			continue
 		}
 		// Binding includes value namespaces (e.g. Reflect), declarations
 		// split across libraries, and globals declared with any syntax.
-		for name, sym := range ast.GetLocals(sf.AsNode()) {
-			if sym.Flags&ast.SymbolFlagsValue == 0 {
+		for name, sym := range ast.GetLocals(sf.AsNode()).All() {
+			if sym.Flags()&ast.SymbolFlagsValue == 0 {
 				continue
 			}
 			seen[name] = true
@@ -708,10 +716,13 @@ func TestTSEmitContextAndLowering(t *testing.T) {
 	}
 	body := `return /(?<a>x)/.exec("x")?.groups?.a ?? 10n`
 	for _, interrupt := range []bool{false, true} {
-		p, _, _ := c.bases.Get(sig).UpdateProgram(tsScriptPath, c.host(t.Context(), "", body, sig.target), nil)
+		p, _, _, err := c.bases.Get(sig).UpdateProgram(t.Context(), tsScriptPath, c.host(t.Context(), "", body, sig.target), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		sf := p.GetSourceFile(tsScriptPath)
 		ctx, cancel := context.WithCancel(t.Context())
-		if ds := p.GetSemanticDiagnostics(ctx, sf); len(ds) != 0 {
+		if ds := tsSemanticDiagnostics(ctx, p, sf); len(ds) != 0 {
 			cancel()
 			t.Fatal(ds)
 		}
@@ -723,7 +734,7 @@ func TestTSEmitContextAndLowering(t *testing.T) {
 					cancel()
 				}
 			},
-			WriteFile: func(_ string, text string, _ *compiler.WriteFileData) error { js = text; return nil },
+			WriteFile: func(_ tspath.RootedFilePath, text string, _ *compiler.WriteFileData) error { js = text; return nil },
 		})
 		ch, done := p.GetTypeCheckerForFileExclusive(t.Context(), sf)
 		stopped := ch.WasCanceled()

@@ -457,8 +457,10 @@ on the phone.
   closed on the phone, and the way a page's process ended: never an address, a
   page's content or an input, and nothing of a script, its `arg`, `params`, a
   result or a page's error. Cefrium 0.23 logs addresses passed to
-  `loadUrl`, so only the initial `about:blank` goes through it. Real addresses
-  go through `Page.navigate` with the same navigation and request checks.
+  `loadUrl`, so it receives only constants. A new tab starts with `about:blank`.
+  Off-screen history restore uses an empty string to create the renderer
+  without adding a history entry. Explicit addresses go through
+  `Page.navigate` with the same navigation and request checks.
 
 ## What scripts and DevTools methods give up
 

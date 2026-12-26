@@ -52,3 +52,18 @@ fixture page and a small `droidpod-*.csv` in Downloads for inspection. Use
 `--cleanup` to close the sole verified fixture tab and remove that run’s CSV
 after success. Start the next run with a cold, idle viewer. Slow-load timeouts
 include adb transport and do not measure the 200 ms UI response target.
+
+## Off-screen history over MCP
+
+The phone viewer uses a native surface. Test the agent's off-screen renderer
+separately with an idle managed browser and an authorized MCP client. Start
+`server.py` as above and pass its printed base URL, including the trailing
+slash, as `args.base`. Call `run` with `target:"browser"` and the contents of
+[offscreen-history.ts](offscreen-history.ts) as `code`.
+
+Expect `ok:true` and `result:true`. The script opens five tabs, checks that
+the first renderer was discarded, compares Chromium history before and after
+wake, goes back and checks forward history after a second wake. On success
+or failure, call `release` with `target:"browser"` and the returned `task_id`.
+If the response was lost, check `status` for the task before continuing.
+Stop the fixture server when done.

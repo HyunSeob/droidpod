@@ -729,6 +729,10 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 String reason = policy.refusal(target, true);
                 if (reason != null) throw BrowserUrls.refused(reason);
                 try {
+                    // Cefrium creates the off-screen browser on its first loadUrl.
+                    // An empty initial URL creates it without committing another
+                    // about:blank or shifting the saved history index.
+                    if (!surface) browser.loadUrl("");
                     browser.restoreNavigationState(state);
                     List<CefriumBrowser.NavigationEntry> entries = browser.getNavigationEntries();
                     for (var entry : entries) {

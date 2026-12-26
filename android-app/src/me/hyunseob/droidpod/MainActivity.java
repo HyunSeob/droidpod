@@ -2188,12 +2188,14 @@ public class MainActivity extends Activity {
         }, "droidpod-browser").start();
     }
 
-    /** What the browser's engine is shipped with, by name; the texts are in assets/. */
+    /** Open-source licenses and notices in assets/. */
     private static final String[][] LICENSES = {
-        {"Cefrium, CEF, Chromium", "THIRD_PARTY_NOTICES.md"},
+        {"Cefrium, CEF, Chromium, libtsgo", "THIRD_PARTY_NOTICES.md"},
         {"GNU LGPL 3.0", "LGPL-3.0.txt"},
         {"GNU GPL 3.0", "GPL-3.0.txt"},
         {"Cefrium NOTICE", "CEFRIUM_NOTICE.txt"},
+        {"libtsgo (Apache 2.0)", "LIBTSGO_LICENSE.txt"},
+        {"libtsgo NOTICE", "LIBTSGO_NOTICE.txt"},
     };
 
     private void chooseLicense() {

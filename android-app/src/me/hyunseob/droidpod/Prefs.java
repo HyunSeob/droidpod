@@ -50,7 +50,7 @@ final class Prefs {
     static final String KEY_LAST_EXIT_TS = "last_seen_exit_ts";
     /** Whether the app asks GitHub once a day for a newer release, on by default. */
     static final String KEY_UPDATE_CHECKS = "update_checks";
-    /** Whether a paired client with control access may start an update, on by default. */
+    /** Whether any paired client may start an update, on by default. */
     static final String KEY_AGENT_UPDATES = "agent_updates";
     /** What the last check found: a version newer than the app had then, or empty. */
     static final String KEY_UPDATE_LATEST = "update_latest";

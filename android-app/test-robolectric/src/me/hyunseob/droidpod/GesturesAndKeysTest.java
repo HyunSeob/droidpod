@@ -7,6 +7,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.PathMeasure;
 import android.graphics.Rect;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.KeyEvent;
@@ -76,7 +77,17 @@ public class GesturesAndKeysTest {
                 if (failSecondDispatch && completed == 1) {
                     shadow.setCanDispatchGestures(false);
                 }
-                d.callback().onCompleted(d.description());
+                if ("drag".equals(action) && d.description().getStroke(0).willContinue()) {
+                    // Android can finish the stationary stroke as soon as DOWN lands.
+                    long hold = d.description().getStroke(0).getDuration();
+                    shadowOf(Looper.getMainLooper()).idleFor(hold / 2, TimeUnit.MILLISECONDS);
+                    d.callback().onCompleted(d.description());
+                    shadowOf(Looper.getMainLooper()).idleFor(hold - hold / 2 - 1, TimeUnit.MILLISECONDS);
+                    assertEquals("Moved before hold_ms elapsed", 1, list.size());
+                    shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.MILLISECONDS);
+                } else {
+                    d.callback().onCompleted(d.description());
+                }
             } else {
                 Thread.sleep(5);
             }
@@ -278,14 +289,15 @@ public class GesturesAndKeysTest {
                 Thread.sleep(5);
             }
             assertEquals(1, shadow.getGesturesDispatched().size());
+            ShadowAccessibilityService.GestureDispatch hold = shadow.getGesturesDispatched().get(0);
+            hold.callback().onCompleted(hold.description());
             if (pauseCase) {
                 InputPauseGuard.setPaused(a.service, true);
                 if (scenario == 2) InputPauseGuard.setPaused(a.service, false);
             } else {
                 a.clear().app("Vault", Node.of("com.x8bit.bitwarden", "View", 0, 0, 320, 470));
             }
-            ShadowAccessibilityService.GestureDispatch hold = shadow.getGesturesDispatched().get(0);
-            hold.callback().onCompleted(hold.description());
+            shadowOf(Looper.getMainLooper()).idleFor(400, TimeUnit.MILLISECONDS);
 
             JSONObject res = task.get(5, TimeUnit.SECONDS);
             assertEquals(res.toString(), "unknown", res.getString("outcome"));

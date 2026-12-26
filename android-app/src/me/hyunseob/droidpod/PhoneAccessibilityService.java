@@ -3329,7 +3329,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /**
      * Press-hold-drag: when holdMs > 0, uses StrokeDescription(willContinue=true)
-     * followed immediately in onCompleted by continueStroke() so the finger stays
+     * followed by continueStroke() after the hold so the finger stays
      * down continuously from the long-press into the move. If the second stroke is
      * refused after the hold already landed, reports CANCELLED (outcome=unknown),
      * never REJECTED (outcome=not_sent).
@@ -3369,9 +3369,20 @@ public class PhoneAccessibilityService extends AccessibilityService {
         InputPauseGuard request = InputPauseGuard.request(this);
         checkGestureTarget(pass);
         InputPauseGuard.beforeInput(this);
+        long moveAt = now() + holdMs;
         boolean dispatched = dispatchGesture(holdGd, new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription gestureDescription) {
+                // A stationary, continuing stroke can complete on DOWN alone. Keep the
+                // pointer down until the deadline, then recheck the screen and pause state.
+                if (now() < moveAt) {
+                    new Handler(getMainLooper()).postAtTime(this::move, moveAt);
+                } else {
+                    move();
+                }
+            }
+
+            private void move() {
                 if (expired.get()) return;
                 String stop = stepStop();
                 if (stop != null) {
@@ -3417,6 +3428,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     latch.countDown();
                     return;
                 }
+                if (expired.get()) return;
                 boolean moved = dispatchGesture(moveGd, new GestureResultCallback() {
                     @Override
                     public void onCompleted(GestureDescription gd2) {

@@ -10,7 +10,7 @@ Existing tokens gain full access on upgrade to 1.0. Ask the owner to revoke untr
 
 1. On a spare device running Android 9 or newer, open the [installer](https://hyunseob.github.io/droidpod/install.html) and install the matching APK (`arm64-v8a` by default, or `armeabi-v7a` for 32-bit ARM). For `x86_64`, get the `-x86_64.apk` file from [Releases](https://github.com/HyunSeob/droidpod/releases/latest).
 2. Follow the in-app checks for notifications, Accessibility, notification access and battery optimization. If Android blocks a permission, see [restricted settings](https://github.com/HyunSeob/droidpod/blob/main/docs/setup.md#2-allow-restricted-settings-android-13).
-3. Sign in to Tailscale and enable MagicDNS and HTTPS certificates. Choose Tailnet Only if the MCP client runs inside the tailnet. A cloud connector outside the tailnet needs Public Funnel and [Funnel permission](https://github.com/HyunSeob/droidpod/blob/main/docs/setup.md#4-sign-in-to-tailscale-and-enable-funnel-once-per-tailnet). Wait for **LIVE**.
+3. Sign in to Tailscale and enable MagicDNS and HTTPS certificates. Choose Tailnet Only if the MCP client runs inside the tailnet. A cloud connector outside the tailnet needs Public Funnel and [Funnel permission](https://github.com/HyunSeob/droidpod/blob/main/docs/setup.md#4-sign-in-to-tailscale-and-enable-funnel-once-per-tailnet). Wait for **Live**.
 4. Before pairing, have the owner choose **Home → Protected apps**. New installs start with an empty list.
 
 ## Connect the client
@@ -33,7 +33,7 @@ Give the last successful step, the failed step, a safe HTTP status or standard e
 - If blocked before sending, identify missing HTTPS support, private storage or permission.
   Respect denials. Do not report an unsent request as a connection failure.
 - For DNS errors check hostname suffixes, for TLS check certificate issuance, and for timeouts
-  check LIVE and tailnet reachability. Explain exposure before suggesting Public Funnel.
+  check **Live** and tailnet reachability. Explain exposure before suggesting Public Funnel.
 - Separate connector, discovery, registration, authorization, consent, token and MCP failures.
   Check the tool result even on HTTP 200. Stop on denial.
 

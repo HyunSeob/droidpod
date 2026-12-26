@@ -46,9 +46,10 @@ according to where the client runs.
 - Follow the [security model](docs/security.md) and [implementation constraints](AGENTS.md).
   Use native Android framework views and self-contained browser pages for consent.
   The [Gradle build](docs/development.md#build-from-source) packages Cefrium.
-- Keep the [interface design](plans/droidpod-1.0.md), [owner handoff](plans/take-control.md)
-  and [browser design](plans/droidpod-browser.md) separate from the current [API contract](contract/README.md).
-  Owners can watch a floating preview or take control of a browser task from another device.
+- See [Take Control](docs/take-control.md) for the floating preview and browser handoff
+  and the [API contract](contract/README.md) for current behavior. The plans for the
+  [interface](plans/droidpod-1.0.md), [owner handoff](plans/take-control.md)
+  and [browser](plans/droidpod-browser.md) are historical.
 
 ## Brand Commitments
 

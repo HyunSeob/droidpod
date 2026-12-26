@@ -433,7 +433,7 @@ h3{font-size:18px;line-height:1.35;font-weight:600;letter-spacing:-.005em}
 .flow-phone h3{margin-top:10px;font-size:17px}
 .flow-apk{margin-top:2px;font-size:13.5px;color:var(--dim)}
 .flow-mods{list-style:none;margin:16px 0 0;padding:0;width:100%;display:grid;gap:6px}
-.flow-mods li{display:flex;align-items:center;gap:10px;height:40px;padding:0 12px;border-radius:12px;background:var(--surface);font-size:14px;font-weight:500;text-align:left}
+.flow-mods li{display:flex;align-items:center;gap:10px;min-height:40px;padding:8px 12px;border-radius:12px;background:var(--surface);font-size:14px;font-weight:500;text-align:left}
 .flow-mods svg{font-size:17px;color:var(--green)}
 .flow-phone .gest{margin-top:10px;height:14px;color:#4A515A}
 .flow-phone .gest::after{width:72px}
@@ -454,6 +454,15 @@ h3{font-size:18px;line-height:1.35;font-weight:600;letter-spacing:-.005em}
 .modes-foot svg{font-size:18px;color:var(--hint)}
 
 /* tools: phone -> tree */
+.browser-feature{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:16px;margin-top:36px;padding:24px}
+.browser-feature svg{color:var(--green);font-size:28px}
+.browser-feature p{margin-top:4px;color:var(--dim)}
+.browser-feature a{color:var(--green);font-weight:500}
+.browser-feature a:hover{text-decoration:underline}
+@media(max-width:760px){
+  .browser-feature{grid-template-columns:auto 1fr;align-items:start;padding:18px;gap:12px}
+  .browser-feature a{grid-column:2}
+}
 .lens{margin-top:26px;display:grid;grid-template-columns:240px minmax(0,1fr);gap:28px;align-items:center}
 .lens-phone{border-radius:28px;border:2px solid #3A3E45;background:#0E1013;padding:16px 12px 18px;font-family:var(--app);color:#E3E6EA}
 .lp-title{padding:4px 8px 12px;font-size:20px}
@@ -750,6 +759,7 @@ footer{border-top:1px solid var(--stroke);padding:28px 0 40px;font-size:13.5px;c
 }
 @media(max-width:760px){
   .scene-controls .tab{padding:0 3px;text-align:center}
+  .stage .call-name{line-height:1.35}
   .stage .signal{display:none}
   .transport{gap:4px}
   .call-name,.clock{font-size:11px}
@@ -765,14 +775,78 @@ footer{border-top:1px solid var(--stroke);padding:28px 0 40px;font-size:13.5px;c
   .stage.play :is(.m-a,.m-u,.d-a,.d-u,.g-u,.g-a){max-width:100%;font-size:13px}
   .stage-body{gap:12px;margin-top:10px}
 }
-@media(max-width:480px){.scene-controls .logo{display:none}}
+/* Managed browser walkthrough */
+.stage[data-scene=browser] :is(.ui-gpt,.story-app,.browser-window){display:flex}
+.ui-gpt{flex-direction:column;padding:20px;border-radius:22px;background:#171717;color:#fafafa}
+.gpt-head,.gpt-thread{display:flex;gap:12px}
+.gpt-head{align-items:center;font-weight:600}
+.gpt-head svg{font-size:24px}
+.gpt-thread{flex:1;flex-direction:column;padding:26px 0 12px}
+.gpt-thread .m-u,.ui-gpt .muse-comp{background:#303030}
+.gpt-thread .m-a{background:none;padding:0;max-width:96%}
+.gpt-thread .m-card{background:none;border:1px solid #414141;border-radius:15px}
+.stage[data-scene=browser] .story-app .launcher{display:block}
+.browser-window{position:absolute;inset:40px 0 22px;flex-direction:column;display:none;overflow:hidden;background:#141619;transform-origin:right center}
+.browser-bar{display:flex;align-items:center;gap:10px;margin:6px 12px 10px;padding:11px 14px;border-radius:24px;background:#262c34;font-size:16px;color:#dbe8ff}
+.browser-menu,.pip-close{font-size:22px}
+.shop-tabs,.pip-close{margin-left:auto}
+.shop-tabs{border:2px solid;border-radius:5px;width:22px;text-align:center;font-size:13px}
+.shop-tabs::before{content:"1"}
+.stage:is([data-view=signin],[data-view=signed],[data-view=orders],[data-view=tracking],[data-view=done]) .shop-tabs::before{content:"2"}
+.pip-close,.pip-touch,.browser-tip,.browser-pill>*,.shop>div{display:none}
+.stage:is([data-view=preview],[data-view=invite]) .browser-window{right:12px;left:-12px;transform:scale(.56);border:5px solid #3888ff;border-radius:32px;background:#0b1220;box-shadow:0 20px 50px #06132780}
+.stage:is([data-view=preview],[data-view=invite]) .browser-bar{background:none;font-size:21px;margin:0;padding:16px 22px}
+.stage:is([data-view=preview],[data-view=invite]) :is(.shop-tabs,.browser-menu,.browser-pill){display:none}
+.stage:is([data-view=preview],[data-view=invite]) .pip-close{display:block;font-size:32px}
+[data-view=invite] .pip-touch{display:block;position:absolute;inset:0}
+.shop{order:2;flex:1;padding:0 24px;background:#fbfaf5;color:#183d33;text-align:center}
+.shop-name{display:flex;justify-content:center;align-items:center;gap:8px;font-size:23px;padding:20px 0;border-bottom:1px solid #d1dad1;letter-spacing:-.04em}
+.parcel{width:100%;height:auto;margin:26px 0}
+.shop h3{font-size:24px;margin:8px auto 24px}
+.shop-start,.shop-login>b,.shop-orders>b{display:block;background:#184d40;color:white;border-radius:12px;padding:16px;font-weight:600;font-size:19px}
+[data-view=preview] .shop-start,.stage:is([data-view=invite],[data-view=watch],[data-view=owner],[data-view=signin]) .shop-login,
+.stage:is([data-view=signed],[data-view=orders]) .shop-orders,.stage:is([data-view=tracking],[data-view=done]) .shop-tracking{display:block}
+.delivery-steps{display:flex;justify-content:space-between;position:relative;margin-top:38px;font-size:14px;color:#52655e}
+.delivery-steps::before{content:"";position:absolute;top:6px;left:10%;right:10%;height:3px;background:linear-gradient(to right,#1f7556 50%,#c7d5cc 50%)}
+.delivery-steps>*::before{content:"";display:block;position:relative;margin:0 auto 10px;width:15px;height:15px;border-radius:50%;background:#1f7556}
+.delivery-steps strong{color:#1f7556}
+.delivery-steps strong::before{box-shadow:0 0 0 6px #1f755624}
+.delivery-steps span:last-child::before{background:#c7d5cc}
+[data-view=owner] .browser-tip{display:flex;align-items:center;gap:10px;order:1;padding:14px;background:#292014;color:#f0b072;font-size:14px}
+.browser-tip b{white-space:nowrap;color:var(--blue)}
+.browser-pill{display:flex;align-items:center;gap:12px;position:absolute;bottom:24px;left:50%;transform:translateX(-50%);white-space:nowrap;background:#0b1220ef;border-radius:24px;box-shadow:0 3px 10px #0003;color:#f3f7ff;padding:12px 16px;font-size:14px}
+.browser-pill::before{content:"";width:8px;height:8px;border-radius:50%;background:#5ab0ff}
+.browser-pill b{color:#85c5ff}
+.stage:is([data-view=owner],[data-view=signin],[data-view=signed]) .browser-pill::before{background:var(--green)}
+[data-view=watch] .pill-wait,.stage:is([data-view=owner],[data-view=signin],[data-view=signed]) .pill-owner,
+.stage:is([data-view=orders],[data-view=tracking]) .pill-agent{display:contents}
+.stage.play[data-view=done] .browser-window,[data-view=done] .browser-pill{display:none}
+.stage:is([data-view=invite],[data-view=watch],[data-view=owner],[data-view=signin],[data-view=signed]) .cur.tap svg{display:none}
+@media(prefers-reduced-motion:no-preference){
+  .play[data-view=preview] .browser-window{animation:ctl-in .35s var(--ease) backwards}
+  .play[data-view=watch] .browser-window{animation:expand-preview .45s var(--ease) backwards}
+  @keyframes expand-preview{from{transform:translateX(-12px) scale(.56);border-radius:32px}}
+  .play .shop>div,.play .browser-tip{animation:step .36s var(--ease) backwards}
+}
+@media(max-width:760px){
+  .stage.play .gpt-head{font-size:12px;justify-content:center;gap:5px}
+  .stage.play .gpt-head svg{font-size:15px}
+  .stage.play .gpt-thread{padding:6px 0;justify-content:center}
+  .stage.play .gpt-thread .m-card{align-self:center}
+}
+@media(max-width:600px){
+  .scene-controls .tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .scene-controls .tab{white-space:nowrap}
+}
+@media(max-width:380px){.scene-controls .logo{display:none}}
+
 @media(prefers-reduced-motion:reduce){.transport{display:none}}
 
 /* Android surfaces. Local assets and their sources are listed in assets/android/credits.txt. */
 .example{font:500 11px var(--app);border:1px solid var(--stroke-2);border-radius:6px;padding:3px 6px;color:var(--dim)}
 .sb .r{align-items:center}
 .sb .r::after{content:"83%";font-size:12px;font-weight:500}
-.stage[data-view=home] .story-app,.app-lock{background:linear-gradient(#07182d73,#172f490d 50%,#0b203b8c),url(assets/android/wall.webp) center/cover;color:#fff}
+.stage:is([data-view=home],[data-scene=browser]) .story-app,.app-lock{background:linear-gradient(#07182d73,#172f490d 50%,#0b203b8c),url(assets/android/wall.webp) center/cover;color:#fff}
 .app-lock{background-image:linear-gradient(#15203599,#1019294d 65%,#1418288c),url(assets/android/wall.webp)}
 .launcher{padding:14px 18px;text-shadow:0 1px 4px #071c38aa;font-size:16px}
 .glance{padding:8px 6px;font-weight:500}
@@ -1049,6 +1123,7 @@ html.og .stage-body{margin:0}
         <button class="tab" type="button" role="tab" id="tab-reply" data-scene="reply" aria-selected="true" aria-controls="demo"><span class="logo logo-muse"><svg aria-hidden="true"><use href="#i-muse"/></svg></span><span data-i18n="tab_reply">Reply to family</span></button>
         <button class="tab" type="button" role="tab" id="tab-apps" data-scene="apps" aria-selected="false" aria-controls="demo" tabindex="-1"><span class="logo logo-dots"><svg aria-hidden="true"><use href="#i-dots"/></svg></span><span data-i18n="tab_apps">Share a booking</span></button>
         <button class="tab" type="button" role="tab" id="tab-order" data-scene="order" aria-selected="false" aria-controls="demo" tabindex="-1"><span class="logo logo-bot"><svg aria-hidden="true"><use href="#i-bot"/></svg></span><span data-i18n="tab_order">Find a coupon</span></button>
+        <button class="tab" type="button" role="tab" id="tab-browser" data-scene="browser" aria-selected="false" aria-controls="demo" tabindex="-1"><span class="logo logo-gpt"><svg aria-hidden="true"><use href="#i-openai"/></svg></span><span data-i18n="tab_browser">Check an order</span></button>
       </div>
 
       </div>
@@ -1103,6 +1178,19 @@ html.og .stage-body{margin:0}
             </div>
             <div class="grok-comp"><i class="plus"><svg aria-hidden="true"><use href="#m-add"/></svg></i><span data-i18n="gr_draft">Message</span><i class="go"><svg aria-hidden="true"><use href="#m-up"/></svg></i></div>
           </div>
+
+          <!-- ChatGPT -->
+          <div class="agent ui-gpt" role="img" aria-label="ChatGPT checks an order in the managed browser. You tap the floating preview, take control, sign in on a new tab and return the task. Your parcel arrives Friday." data-i18n-label="aria_browser">
+            <div class="gpt-head"><svg aria-hidden="true"><use href="#i-openai"/></svg>ChatGPT</div>
+            <div class="gpt-thread">
+              <div class="m-u" data-at="0" data-i18n="br_user">When will my latest Pine Supply order arrive?</div>
+              <div class="m-card" data-at=".6"><img src="assets/droidpod-icon.png" alt="" width="38" height="38"><div><b data-i18n="kt_browser">Managed Browser</b><span>pine.example</span></div></div>
+              <div class="m-a" data-at="3" data-i18n="br_ask">Please take control and sign in to Pine Supply in a new tab. Then return control to me.</div>
+              <div class="m-u" data-at="17.5" data-i18n="br_back">I’m signed in. Go ahead.</div>
+              <div class="m-a" data-at="21.4" data-i18n="br_result">Order #1042 is on its way. It’s due Friday, December 11.</div>
+            </div>
+            <div class="muse-comp"><svg aria-hidden="true"><use href="#m-add"/></svg><span data-i18n="gr_draft">Message</span><svg aria-hidden="true"><use href="#m-mic"/></svg></div>
+          </div>
         </div>
 
         <div class="signal" aria-hidden="true"><i></i></div>
@@ -1136,6 +1224,45 @@ html.og .stage-body{margin:0}
                 </div>
                 <div class="dock"><img alt="" width="52" height="52" src="assets/android/dial.webp"><img alt="" width="52" height="52" src="assets/android/messages.webp"><img alt="" width="52" height="52" src="assets/android/chrome.webp"><img alt="" width="52" height="52" src="assets/android/camera.webp"></div>
                 <div class="google-bar"><img alt="" width="52" height="52" src="assets/android/google.webp"><svg aria-hidden="true"><use href="#m-mic"/></svg><svg aria-hidden="true"><use href="#m-camera"/></svg></div>
+              </div>
+              <!-- A single shop page expands from the floating preview into the private viewer. -->
+              <div class="browser-window">
+                <div class="browser-bar"><svg aria-hidden="true"><use href="#m-lock"/></svg>pine.example<span class="pip-close">×</span><span class="shop-tabs"></span><svg class="browser-menu" aria-hidden="true"><use href="#m-more"/></svg></div>
+                <div class="shop">
+                  <b class="shop-name"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M16 0 5 14h5L1 26h13v6h4v-6h13L22 14h5Z"/></svg><span data-i18n="br_site">Pine Supply</span></b>
+                  <svg class="parcel" viewBox="0 0 300 194" aria-hidden="true">
+                    <rect width="300" height="194" rx="16" fill="#e0eadc"/>
+                    <circle cx="229" cy="48" r="25" fill="#fff8d5"/>
+                    <path fill="#b6d1be" d="M0 113 62 54l74 47 46-24 54 25 64-38v112H0Z"/>
+                    <path fill="#8fb29e" d="M0 96q100 66 188 21t112-3v64q0 16-16 16H16q-16 0-16-16Z"/>
+                    <ellipse cx="157" cy="159" rx="81" ry="11" fill="#365d4c" opacity=".27"/>
+                    <path fill="#c57d43" d="m86 66 64-26 64 26v73l-64 25-64-25Z"/>
+                    <path fill="#e5a565" d="m86 66 64 25v73l-64-25Z"/>
+                    <path fill="#ffce8b" d="m86 66 64-26 64 26-64 25Z"/>
+                    <path fill="#ffe6b9" d="m111 56 15-6 64 26v24l-15 6V81Z"/>
+                    <path fill="#fff4de" d="m98 98 30 12v24l-30-12Z"/>
+                    <path stroke="#64472a" stroke-width="2" d="m103 106 16 6m-16 0 21 8"/>
+                  </svg>
+                  <div class="shop-start" data-tap="orders"><span data-i18n="br_orders">My orders</span> ›</div>
+                  <div class="shop-login"><h3 data-i18n="br_sign">Sign in to see your orders</h3><b data-tap="signin"><span data-i18n="br_login">Sign in</span></b></div>
+                  <div class="shop-orders">
+                    <span data-i18n="br_signed">Signed in</span>
+                    <h3 data-i18n="br_order">Order #1042</h3>
+                    <b data-tap="track"><span data-i18n="br_track">Track package</span></b>
+                  </div>
+                  <div class="shop-tracking">
+                    <span data-i18n="br_order">Order #1042</span>
+                    <h3 data-i18n="br_arrives">Arrives Friday, Dec 11</h3>
+                    <div class="delivery-steps"><span data-i18n="br_placed">Ordered</span><strong data-i18n="br_ship">In transit</strong><span data-i18n="br_delivered">Delivered</span></div>
+                  </div>
+                </div>
+                <div class="pip-touch" data-tap="preview"></div>
+                <div class="browser-tip"><span data-i18n="br_notice">Scripts may see input. Use a new tab.</span><b data-tap="new-tab">+ <span data-i18n="br_new">New tab</span></b></div>
+                <div class="browser-pill">
+                  <div class="pill-wait"><span data-i18n="br_wait">Waiting for you</span><b data-tap="take"><span data-i18n="br_take">Take control</span></b></div>
+                  <div class="pill-owner"><span data-i18n="br_owner">Your turn</span><b data-tap="return"><span data-i18n="br_return">Return to agent</span></b><b data-i18n="br_end">End</b></div>
+                  <span class="pill-agent" data-i18n="br_agent">ChatGPT is controlling</span>
+                </div>
               </div>
               <div class="booking">
                 <div class="story-head"><svg aria-hidden="true"><use href="#m-back"/></svg><span data-i18n="trips">My reservations</span><img class="theme-default" alt="" width="52" height="52" src="assets/android/table.webp"><img class="theme-kr" alt="" width="52" height="52" src="assets/android/catch.webp"></div>
@@ -1322,7 +1449,11 @@ html.og .stage-body{margin:0}
       </div>
     </div>
 
-
+    <article class="card browser-feature">
+      <svg aria-hidden="true"><use href="#m-public"/></svg>
+      <div><h3 data-i18n="kt_browser">Managed Browser</h3><p data-i18n="kt_browser_p">A managed browser works with the screen off. Watch it in a floating preview and take over for sign-ins. Requires Android 10+.</p></div>
+      <a href="?scene=browser#stage" data-keep-lang><span data-i18n="kt_browser_demo">Watch the order demo</span> ↗</a>
+    </article>
   </div>
 </section>
 
@@ -1347,10 +1478,10 @@ html.og .stage-body{margin:0}
       </div>
       <div class="flow-link">
         <span class="flow-sub" data-i18n="fl_sub">HTTPS all the way. TLS ends on the phone.</span>
-        <span class="flow-badge"><svg aria-hidden="true"><use href="#m-lock"/></svg><span data-i18n="fl_badge">Direct encrypted tunnel</span></span>
+        <span class="flow-badge"><svg aria-hidden="true"><use href="#m-lock"/></svg><span data-i18n="fl_badge">End-to-end encrypted</span></span>
         <ul class="flow-no">
           <li><span class="x"><svg aria-hidden="true"><use href="#m-computer"/></svg></span><span data-i18n="fl_no1">No PC</span></li>
-          <li><span class="x"><svg aria-hidden="true"><use href="#m-dns"/></svg></span><span data-i18n="fl_no2">No relay server</span></li>
+          <li><span class="x"><svg aria-hidden="true"><use href="#m-dns"/></svg></span><span data-i18n="fl_no2">No DroidPod server</span></li>
           <li><span class="x"><svg aria-hidden="true"><use href="#m-terminal"/></svg></span><span data-i18n="fl_no3">No root</span></li>
         </ul>
       </div>
@@ -1361,7 +1492,7 @@ html.og .stage-body{margin:0}
         <ul class="flow-mods">
           <li><svg aria-hidden="true"><use href="#m-check"/></svg><span data-i18n="fl_m1">Tailscale tunnel</span></li>
           <li><svg aria-hidden="true"><use href="#m-check"/></svg><span data-i18n="fl_m2">OAuth login</span></li>
-          <li><svg aria-hidden="true"><use href="#m-check"/></svg><span data-i18n="fl_m3">MCP tools</span></li>
+          <li><svg aria-hidden="true"><use href="#m-check"/></svg><span data-i18n="fl_m3">MCP tools and managed browser</span></li>
         </ul>
         <div class="gest"></div>
       </div>
@@ -1412,7 +1543,7 @@ html.og .stage-body{margin:0}
 <section id="security" class="band">
   <div class="wrap">
     <div class="head">
-      <h2 data-i18n="sc_h">Locked down by default</h2>
+      <h2 data-i18n="sc_h">You stay in control</h2>
       <p data-i18n="sc_p">Enforced on the phone, where an agent can’t switch it off.</p>
     </div>
     <div class="sec">
@@ -1429,7 +1560,7 @@ html.og .stage-body{margin:0}
           </div>
         </div>
         <h3 data-i18n="sc_1_t">No keys to leak</h3>
-        <p data-i18n="sc_1_p">Each agent is approved with the code on the phone. Wrong guesses lock pairing.</p>
+        <p data-i18n="sc_1_p">Each agent is approved with the code on the phone. Pairing grants full access to the phone and signed-in browser sites. Wrong guesses lock pairing.</p>
       </article>
       <article class="sec-card">
         <div class="sec-ui" lang="en" aria-hidden="true">
@@ -1479,7 +1610,7 @@ html.og .stage-body{margin:0}
       </figure>
       <figure>
         <div class="shot"><img src="screenshots/oauth-consent.png" width="440" height="680" loading="lazy" alt="Browser consent page asking for the 6-digit pairing code shown in the DroidPod app" data-i18n-alt="su_2_alt"></div>
-        <figcaption><h3 data-i18n="su_2_t">Pair with six digits</h3><p data-i18n="su_2_p">Type the code on the phone. No account, no password.</p></figcaption>
+        <figcaption><h3 data-i18n="su_2_t">Pair with six digits</h3><p data-i18n="su_2_p">Type the code shown on the phone. No account, no password.</p></figcaption>
       </figure>
       <figure>
         <div class="shot"><img src="screenshots/droidpod-settings.png" width="1080" height="2190" loading="lazy" alt="DroidPod Settings screen: Public Funnel or Tailnet Only switch, hostname and notification webhook" data-i18n-alt="su_3_alt"></div>
@@ -1534,7 +1665,7 @@ html.og .stage-body{margin:0}
 
 <footer>
   <div class="wrap foot">
-    <p data-i18n="ft">MIT License © 2026 HyunSeob. DroidPod embeds Tailscale (BSD-3-Clause). Muse, Dots, Grok Bot, Claude, ChatGPT, WhatsApp and KakaoTalk are trademarks of their owners; DroidPod is not affiliated with them. Screens shown are illustrative.</p>
+    <p data-i18n="ft">MIT License © 2026 HyunSeob. DroidPod embeds Tailscale (BSD-3-Clause) and Cefrium (LGPL-3.0-or-later). Muse, Dots, Grok Bot, Claude, ChatGPT, WhatsApp and KakaoTalk are trademarks of their owners; DroidPod is not affiliated with them. Screens shown are illustrative.</p>
     <nav aria-label="Project" data-i18n-label="nav_project"><a href="https://github.com/HyunSeob/droidpod" rel="noopener">GitHub</a><a href="https://github.com/HyunSeob/droidpod/releases" rel="noopener" data-i18n="ft_rel">Releases</a><a href="https://github.com/HyunSeob/droidpod/issues" rel="noopener" data-i18n="ft_iss">Issues</a></nav>
   </div>
 </footer>
@@ -1581,7 +1712,17 @@ html.og .stage-body{margin:0}
     cue_order_3:"Comparing two offers",
     cue_order_4:"Applying the larger discount",
     cue_order_5:"Checking the total",
-    cue_order_6:"Waiting for your approval"
+    cue_order_6:"Waiting for your approval",
+    shot_result:"Settings → JPEG · 720 × 1560",
+    cue_browser_0:"Watching the floating preview",
+    cue_browser_1:"Tap the preview to watch",
+    cue_browser_2:"Take control to sign in",
+    cue_browser_3:"Open the site in a new tab",
+    cue_browser_4:"Sign in on the new tab",
+    cue_browser_5:"Signed in · Return to agent",
+    cue_browser_6:"Checking the latest order",
+    cue_browser_7:"Delivery due Friday",
+    cue_browser_8:"Browser task finished"
   };
   var FALLBACK_META={
     code:"en",demoTheme:"default",
@@ -1595,7 +1736,7 @@ html.og .stage-body{margin:0}
     getMeta:function(){return FALLBACK_META;}
   };
   I18n.registerBase(BASE_STRINGS);
-  var ORDER=["reply","apps","order"];
+  var ORDER=["reply","apps","order","browser"];
   var doc=document.documentElement, stage=document.getElementById("stage"), demo=document.getElementById("demo");
   var tabs=[].slice.call(stage.querySelectorAll(".tab"));
   var params=new URLSearchParams(location.search);
@@ -1635,6 +1776,17 @@ html.og .stage-body{margin:0}
       [11,"chosen","cue_order_4","apply"],
       [13,"total","cue_order_5"],
       [15.5,"total","cue_order_6"]
+    ]},
+    browser:{duration:26,cues:[
+      [0,"preview","cue_browser_0","orders"],
+      [3,"invite","cue_browser_1","preview"],
+      [5.5,"watch","cue_browser_2","take"],
+      [8.5,"owner","cue_browser_3","new-tab"],
+      [11.5,"signin","cue_browser_4","signin"],
+      [14.5,"signed","cue_browser_5","return"],
+      [17.5,"orders","cue_browser_6","track"],
+      [20.5,"tracking","cue_browser_7"],
+      [24,"done","cue_browser_8"]
     ]}
   };
   var rotation=stage.querySelector(".rotation"), replay=stage.querySelector(".replay");
@@ -1779,7 +1931,6 @@ html.og .stage-body{margin:0}
   // Fixed, local examples. Read-only tools leave the underlying screen intact.
   var message=["person","Mina","Still on for lunch at noon?"];
   var examples={
-    shot:{text:"Settings → JPEG · 1080 × 2340"},
     status:{text:"Screen on · Unlocked\nAccessibility connected\nNotification access enabled"},
     wait:{title:"Notifications",rows:[message],text:"Wait for “Mina”\nMatch found · 1.2 s"},
     click:{title:"Network & internet",rows:[["wifi","Internet","Home Wi-Fi"],["cell","SIMs","Mobile data"],["link","Hotspot & tethering","Off"]],text:"Tap [7004] · Network & internet\nsent"},
@@ -1802,7 +1953,7 @@ html.og .stage-body{margin:0}
     var ex=examples[tool]||{};
     sample.hidden=tool==="tree";
     sample.nextElementSibling.hidden=!sample.hidden;
-    sample.textContent=ex.text||"";
+    sample.textContent=tool==="shot"?t("shot_result"):ex.text||"";
     lens.dataset.preview=tool;
     var phoneLabel=tool==="tree"?t("lens_alt"):desc;
     if(phoneLabel)phone.setAttribute("aria-label",phoneLabel);

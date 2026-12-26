@@ -106,7 +106,12 @@ Agents cannot open the phone’s DroidPod host (`protected_ui`).
 [Browser tasks](tools.md#browser-tasks) belong to one client at a time. All
 paired clients share the same site data. **Take control** blocks both targets
 and webhooks. Browser turns never return on a timer, even after a disconnect.
-**End task** closes tabs. **Clear** on the phone also removes saved sign-ins.
+**End** (**End task** in the remote viewer) closes tabs but keeps saved sign-ins.
+
+On the phone, **Settings → Managed Browser** controls access for all clients.
+Turning off **Let agents use the browser** closes every tab and blocks new tasks.
+**Stop** closes all tabs but allows new tasks. Both keep site data.
+**Cookies and site data → Clear** also deletes saved sign-ins from this browser.
 
 - **A paired agent has a browser's developer tools.** `page.evaluate` runs JavaScript in a page of the
   managed browser and `page.cdp` calls Chromium's DevTools methods on it. They can read password fields, and

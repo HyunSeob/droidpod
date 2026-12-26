@@ -27,6 +27,12 @@ at the latest, or one second before the deadline.
 
 ## Answers
 
+When `browser_status` reports `available: false`, check `reason`:
+
+- `android_version` means the phone runs a version below Android 10.
+- `engine_failed` means the engine could not load.
+- `disabled_by_owner` means the owner switched off **Let agents use the browser**.
+
 Success is `{"ok": true, ...}`. Failure is `{"error_code", "error", "outcome"?}`:
 
 - `outcome: "sent"`: `browser_click`, `browser_type`, `browser_paste`, `browser_press`, `browser_scroll`,
@@ -127,7 +133,8 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   Chromium inserts at the selection. It never submits. Focus can change before
   an `unknown` result. Never retry automatically. Android may briefly take focus
   for the read. It requires accessibility and an awake, unlocked phone.
-  If a phone input is running, the read returns `busy` without taking focus.
+  If a phone input is running, `browser_paste` returns `busy` with
+  `outcome: "not_sent"` before the clipboard read takes focus.
   An empty clip gives `clipboard_empty`. Non-text, multiple or over 64 KiB
   (UTF-8) gives `invalid_state`. An inaccessible clip gives `clipboard_unavailable`.
   Sensitive App Guard defaults on and refuses marked clips (`clipboard_protected`)
@@ -226,7 +233,7 @@ port. The engine is asked inside the app.
 | `browser_owner_input` | `session`, `page`, `document`, `seq`, `kind`, ... | One input, see below. |
 | `browser_owner_tab` | `session`, `op`, ... | `select`, `back`, `reload` or `close` with `page`; `goto` with `page`, `url`; `resize` with `page`, `mode`; `open` with `url`, `mode?="mobile"`. |
 | `browser_owner_disconnect` | `session`, `takeover?` | Nobody has the browser until the owner comes back or ends the task. |
-| `browser_owner_return` | `session`, `page`, `takeover?` | Gives the task back. The client has to take a snapshot before it acts. |
+| `browser_owner_return` | `session`, `page`, `takeover?` | Gives the task back. Take a snapshot before input. A sleeping tab may first be replaced or closed under the [agent action rules](#agent-actions). |
 | `browser_owner_end` | `session?`, `takeover?` | Ends the task, closes all tabs and preserves site data. Any paired client may start a new task. |
 | `browser_revoke` | `client_id?` | Detaches that client, or all clients when omitted. A single revoke preserves the owner viewer. Revoke All also sends an unbound `take_end`. |
 
@@ -303,7 +310,7 @@ arrive when a page has only changed its own address.
 
 ## On the phone
 
-The owner has a card in the app's Settings, which calls `BrowserRpc` directly.
+The owner has a **Settings → Managed Browser** card, which calls `BrowserRpc` directly.
 None of this can be changed over this link or MCP.
 
 - **Let agents use the browser** is on by default. Off closes everything at once,
@@ -355,9 +362,9 @@ None of this can be changed over this link or MCP.
   or heartbeat. Leaving the activity detaches the display and preserves the hold. If a local claim
   fails before control changes hands, a previously ready task resumes and
   requires a fresh snapshot. An existing invitation stays pending.
-  Failed receipts are retried at control sync. **Return** and **End task**
+  Failed receipts are retried at control sync. **Return to agent** and **End**
   also retry after one second, doubling the delay up to 30 seconds.
-  **End task** and a return whose task has since expired use
+  **End** and a return whose task has since expired use
   `/control/browser-ended` with the original task ID.
 - **Stop** ends what is open like `browser_owner_end` without a `session`.
 - **Clear** does the same, then deletes cookies and site data.
@@ -406,9 +413,9 @@ retries the checked target URL. A failure to restore the selected page keeps
 the owner hold. A background tab can retain a load error without blocking
 the return. A blocked background address is never loaded and its tab stays
 blank. The returned page keeps its label and the agent needs a new snapshot.
-Leaving the viewer or locking the phone never returns control. **End task**
-closes all tabs. The native surface and its touch and keyboard events stay
-on the phone.
+Leaving the viewer or locking the phone never returns control. **End**
+(**End task** in the remote viewer) closes all tabs. The native surface and
+its touch and keyboard events stay on the phone.
 
 ## What always holds
 
@@ -426,7 +433,7 @@ on the phone.
   return `busy`. A client ID is never saved with the profile.
 - `locked` records an owner hold before the first frame. A disconnect or restart
   never returns control. Explicit return requires a fresh snapshot. Ending the
-  task retires its ID. **Clear site data** on the phone also wipes cookies and
+  task retires its ID. **Cookies and site data → Clear** on the phone also wipes cookies and
   site storage. After Stop, Clear or disabling the browser, the app sends a
   sealed `POST /control/browser-ended`. Go checks for an idle browser with no
   owner hold before discarding its cached task and browser invitations.
@@ -442,8 +449,8 @@ on the phone.
   | Where | Schemes |
   | --- | --- |
   | `url` in an action | `http`, `https` |
-  | Links, redirects, windows and frames | `http`, `https`, `about:blank`, `about:srcdoc` |
-  | What a page loads into itself | `http`, `https`, `ws`, `wss`, `data`, `blob` |
+  | Page and frame navigations, including redirects and popups | `http`, `https`, `about:blank` (including fragments), `about:srcdoc` |
+  | Subresources and WebSockets | `http`, `https`, `ws`, `wss`, `data`, `blob` |
 
   A page or frame made of `blob:` or `data:` is refused, since it has no host
   that the owner could judge it by.
@@ -515,7 +522,3 @@ Failures: `navigation_failed`, `navigation_timeout`, `page_changed`,
 `page_too_large`, `evaluate_failed`, `cdp_failed`, `output_too_large`,
 `wait_timeout`, `screenshot_failed`, `browser_failed`, `deadline_exceeded`,
 `request_cancelled`, `storage_error`, `internal_error`.
-
-`reason` is `android_version` below Android 10, `engine_failed` when the engine
-could not be loaded, and `disabled_by_owner` when the owner has switched the
-browser off.

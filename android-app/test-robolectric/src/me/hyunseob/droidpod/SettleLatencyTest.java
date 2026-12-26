@@ -187,7 +187,10 @@ public class SettleLatencyTest {
         a.service.finishAction(out, a.service.snapshot(), startAt, new JSONObject());
         long elapsed = SystemClock.uptimeMillis() - startAt;
         assertTrue("must wait until window finishes sliding in", settled.get());
-        assertTrue("must wait past pane appearance quiet window (was " + elapsed + "ms)", elapsed >= 450);
+        // Default settle is FAST now: it waits until the window lands at 300ms, then returns at the
+        // 300ms FAST budget (NORMAL's 220ms pane quiet window used to extend this past 450ms).
+        assertTrue("must wait for the sliding window, not the old 450ms NORMAL quiet (was " + elapsed + "ms)",
+                elapsed >= 300 && elapsed < 600);
         assertTrue(out.has("screen"));
     }
 
@@ -212,8 +215,9 @@ public class SettleLatencyTest {
         long fastSettleMs = SystemClock.uptimeMillis() - t1;
         assertEquals(BridgeException.SENT, fastSettle.getString("outcome"));
         assertFalse("explicit settle with return_tree:false still skips tree", fastSettle.has("screen"));
+        // FAST quiet is 100ms -> 50ms.
         assertTrue("explicit settle:fast waits at least quiet period (was " + fastSettleMs + "ms)",
-                fastSettleMs >= 90);
+                fastSettleMs >= 40);
         assertTrue("explicit settle:fast stays bounded (was " + fastSettleMs + "ms)", fastSettleMs < 500);
     }
 
@@ -402,10 +406,12 @@ public class SettleLatencyTest {
     public void openUrlWaitsAgainWhenTheAppIsCoveredWhileItSettles() throws Exception {
         A11y a = new A11y();
         RpcDispatcher rpc = linkPhone(a);
+        // The cover comes 100ms after CHAT appears, so ask for the NORMAL settle explicitly:
+        // the default FAST settle (50ms quiet) returns before the cover.
         show(a, APP);
         timeline(a, 150, BROWSER, 600, CHAT, 700, BROWSER, 2000, CHAT);
         JSONObject r = send(rpc, "open_url", "{\"url\":\"https://chat.example.com/room\",\"wait_package\":\""
-                + CHAT + "\"}", 15_000);
+                + CHAT + "\",\"settle\":\"normal\"}", 15_000);
         assertTrue(r.toString(), r.getBoolean("launched"));
         assertEquals(CHAT, r.getJSONObject("screen").getString("package"));
 
@@ -413,7 +419,7 @@ public class SettleLatencyTest {
         show(a, APP);
         timeline(a, 150, BROWSER, 600, CHAT, 700, BROWSER);
         r = send(rpc, "open_url", "{\"url\":\"https://chat.example.com/room\",\"wait_package\":\""
-                + CHAT + "\",\"timeout_ms\":1500}", 15_000);
+                + CHAT + "\",\"timeout_ms\":1500,\"settle\":\"normal\"}", 15_000);
         assertFalse(r.toString(), r.getBoolean("launched"));
         assertEquals(BROWSER, r.getJSONObject("screen").getString("package"));
     }
@@ -459,7 +465,9 @@ public class SettleLatencyTest {
         JSONObject still = send(rpc, "open_url", params, 15_000);
         elapsed = SystemClock.uptimeMillis() - t0;
         assertTrue(still.toString(), still.getBoolean("launched"));
-        assertTrue("the very same screen (was " + elapsed + "ms)", elapsed >= 2400 && elapsed < 3000);
+        // Default settle is now FAST, so a link that lands on the very same screen waits FAST's
+        // 1200ms change wait (2500ms under NORMAL) before giving up on a change.
+        assertTrue("the very same screen (was " + elapsed + "ms)", elapsed >= 1150 && elapsed < 1900);
     }
 
     @Test
@@ -722,7 +730,8 @@ public class SettleLatencyTest {
         long t0 = SystemClock.uptimeMillis();
         JSONObject res;
         try {
-            res = a.service.getTree(new JSONObject(), t0 + 15_000);
+            // Content-only churn is sampled under NORMAL; the FAST default returns without a layout sample.
+            res = a.service.getTree(new JSONObject("{\"settle\":\"normal\"}"), t0 + 15_000);
         } finally {
             trace.finish(TestApp.app());
         }

@@ -380,7 +380,17 @@ Only the selected foreground tab receives touch and keyboard input. The
 canvas fits the viewport above the keyboard, maps one finger to page
 coordinates and cancels that touch for two-finger zoom and pan. Local frames
 are paced at 16 ms during control and 66 ms while watching. Input is ordered
-per turn and checked again against the selection and document at delivery.
+per turn and checked again against the selection, document and screen lock at
+delivery. An address change can leave the previous picture visible until the
+next paint. Touch waits for a frame from the current document and viewport.
+A change of owner alone can reuse the same picture.
+
+On the off-screen canvas, changing fields starts a fresh editing session.
+Each paste or composition accepts up to 10,000 UTF-16 units. The keyboard
+bridge keeps no copy of the page text. It declines requests to delete more
+than one UTF-16 unit on either side of the cursor because a surrogate pair
+can represent one character. Explicit code point requests are limited to 64
+per side. A failed delivery resets the input connection without replaying text.
 
 **New tab** and solo browsing use a native Android surface for Autofill and
 fullscreen video. Switching between live tabs preserves both renderers.
@@ -390,10 +400,15 @@ profile, four renderer slots and the same URL checks. Popups from the
 selected page become active and inherit its warning about prior agent use.
 
 Only the foreground, unlocked local owner gets audio, page dialogs, file
-selection, context menus and confirmed external app links. A missing app can fall back to
-a checked web URL. A dialog shows the calling frame’s verified origin or a
-generic embedded-content label. From the second dialog in a document, the
-owner can suppress further dialogs until the next navigation. The browser
+selection, context menus and confirmed external app links. A missing app can
+fall back to a checked web URL. Single and multiple selection lists use the
+viewer's secure dialog. Native date, time and color pickers are cancelled.
+Pages cannot launch Android printing or the engine's account chooser.
+A file choice can return before the viewer resumes. Only the original
+activity, renderer, turn and document can receive it. A script dialog shows
+the calling frame’s verified origin or a generic embedded-content label.
+From the second script dialog in a document, the owner can suppress further
+dialogs until the next navigation. The browser
 uses the device languages by default and preserves explicit request headers.
 Completed HTTP and HTTPS downloads appear in Android Downloads. Downloads
 from `blob:` and `data:` URLs are unsupported.
@@ -409,7 +424,8 @@ This preserves later history entries. **Close all tabs** requires confirmation. 
 keeps owner-opened tabs and their native popups. Process death can lose live tabs.
 
 **Return to agent** detaches the local host, flushes cookies and rechecks
-committed or pending restore addresses before releasing the hold. Live
+committed or pending restore addresses before releasing the hold. Reopening
+the viewer during this step cannot restore local input or dialogs. Live
 off-screen tabs stay in place. Native tabs reopen off screen at their
 checked addresses and can lose edits, scroll position, POST bodies and
 history. If a renderer closes before its first navigation commits, the next renderer

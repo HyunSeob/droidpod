@@ -101,6 +101,7 @@ public final class FramePumpTest {
     public static void run() {
         new FramePumpTest().localAndRemote();
         new FramePumpTest().interactive();
+        new FramePumpTest().switchToWatch();
         new FramePumpTest().pace();
         new FramePumpTest().resizeWhileEncoding();
         new FramePumpTest().navigationWhileEncoding();
@@ -165,6 +166,23 @@ public final class FramePumpTest {
         machine.pass(1);
         pump.displayDrawn(1440, 900, raw);
         eq(List.of(1, 1, 2), frames, "watch can paint after 66 ms");
+    }
+
+    private void switchToWatch() {
+        var raw = java.nio.ByteBuffer.allocate(4);
+        pump.display((w, h, pixels) -> {}, true);
+        machine.pass(0);
+        pump.displayDrawn(1440, 900, raw);
+        machine.pass(1);
+        pump.displayDrawn(1440, 900, raw);
+        pump.display((w, h, pixels) -> {}, false);
+        machine.pass(0);
+        pump.displayDrawn(1440, 900, raw);
+        int before = machine.repaints;
+        machine.pass(FramePump.FRAME_MS - 2);
+        eq(before, machine.repaints, "the 16 ms timer respects watch pacing");
+        machine.pass(1);
+        eq(before + 1, machine.repaints, "a static page still gets its final repaint");
     }
 
     private void pace() {

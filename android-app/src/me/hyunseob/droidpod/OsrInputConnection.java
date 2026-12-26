@@ -4,6 +4,7 @@ import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
+import me.hyunseob.droidpod.browser.BrowserSessionManager;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput.Key;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.TextInput;
@@ -41,6 +42,7 @@ final class OsrInputConnection extends BaseInputConnection {
 
     @Override public boolean setComposingText(CharSequence text, int cursor) {
         if (text == null || text.length() == 0) return end(false);
+        if (text.length() > BrowserSessionManager.MAX_TEXT) return false;
         if (!send(OwnerInput.compose(text.toString()))) return false;
         composing = true;
         return true;
@@ -48,6 +50,7 @@ final class OsrInputConnection extends BaseInputConnection {
 
     @Override public boolean commitText(CharSequence text, int cursor) {
         if (text == null || text.length() == 0) return end(false);
+        if (text.length() > BrowserSessionManager.MAX_TEXT) return false;
         if ("\n".contentEquals(text)) return key(Key.ENTER);
         if (!send(OwnerInput.commit(text.toString()))) return false;
         composing = false;
@@ -59,13 +62,17 @@ final class OsrInputConnection extends BaseInputConnection {
     private boolean key(Key key) { return end(true) && send(OwnerInput.key(key)); }
 
     @Override public boolean deleteSurroundingText(int before, int after) {
-        for (int i = 0; i < Math.min(64, before); i++) if (!key(Key.BACKSPACE)) return false;
-        for (int i = 0; i < Math.min(64, after); i++) if (!key(Key.DELETE)) return false;
-        return true;
+        // These are UTF-16 units. Without reading page text, two units might mean one
+        // emoji or two letters. Refuse ambiguous spans instead of deleting an extra character.
+        if (before > 1 || after > 1) return false;
+        return deleteSurroundingTextInCodePoints(before, after);
     }
 
     @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
-        return deleteSurroundingText(before, after);
+        if (before < 0 || after < 0 || before > 64 || after > 64) return false;
+        for (int i = 0; i < before; i++) if (!key(Key.BACKSPACE)) return false;
+        for (int i = 0; i < after; i++) if (!key(Key.DELETE)) return false;
+        return true;
     }
 
     @Override public boolean performEditorAction(int action) {

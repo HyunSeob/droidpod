@@ -13,11 +13,11 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import java.nio.ByteBuffer;
-import java.util.function.BooleanSupplier;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.LocalView;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.LocalFrameListener;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput.Phase;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Presentation;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.TextInput;
 
 /** Inspection only until the activity supplies a foreground local turn. Never claims one. */
@@ -26,6 +26,7 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
     private final RectF dest = new RectF();
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private Bitmap image;
+    private long frameRevision;
     private float lastX, lastY, span;
 
     private final OsrInputQueue inputs;
@@ -35,13 +36,39 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
     private float downX, downY;
     private boolean tap;
     private LocalView target;
-    private volatile Binding binding;
+    private Presentation presentation;
+    private volatile Binding touches, edits;
+    private long focus;
     private TextInput textInput = TextInput.NONE;
     private OsrInputConnection editor;
 
-    // A queued call cannot survive leaving and re-entering the same tab.
-    private final class Binding implements BooleanSupplier {
-        @Override public boolean getAsBoolean() { return binding == this; }
+    // A focus change invalidates queued edits without cutting off the touch that caused it.
+    private final class Binding implements OsrInputQueue.Binding {
+        private final Presentation token = presentation;
+        private volatile boolean failed;
+
+        @Override public boolean getAsBoolean() {
+            return !failed && (touches == this || edits == this) && inputs.current(token);
+        }
+
+        @Override public void failed() {
+            failed = true;
+            post(() -> {
+                if (touches != this && edits != this) return;
+                pointer = -1;
+                editor = null;
+                touches = new Binding();
+                edits = new Binding();
+                if (controlled()) {
+                    inputs.reset(token);
+                    ime().restartInput(BrowserCanvasView.this);
+                }
+            });
+        }
+    }
+
+    private boolean controlled() {
+        return target != null && ((BrowserActivity) getContext()).acceptsPrompt(presentation, false);
     }
 
     BrowserCanvasView(Context context, OsrInputQueue inputs) {
@@ -53,32 +80,46 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
         setBackgroundColor(0xff15191f);
     }
 
-    void control(LocalView next) { control(next, false); }
+    void clearControl() { control(null, null, false); }
+
+    void control(LocalView next, Presentation token) {
+        control(token == null ? null : next, token, false);
+    }
 
     /** Stop accepting events immediately, but let the input worker finish accepted edits before return. */
     void finishInput() {
-        cancelTouch();
-        dismissKeyboard();
-        control(null, true);
+        control(null, null, true);
     }
 
-    private void control(LocalView next, boolean drain) {
+    private void control(LocalView next, Presentation token, boolean drain) {
         if (target == null && next == null) {
-            binding = null;
+            touches = edits = null;
             return;
         }
         if (target != null && next != null && target.status().takeover() == next.status().takeover()
                 && target.page().equals(next.page()) && target.loaded() == next.loaded()) {
-            if (target.document() != next.document()) cancelTouch();
-            target = next;
-            return;
+            if (presentation == token) return;
+            if (target.document() != next.document()) {
+                // pushState keeps the focused editor but revokes queued work and old pixels.
+                cancelTouch();
+                target = next;
+                presentation = token;
+                touches = new Binding();
+                edits = new Binding();
+                return;
+            }
         }
-        if (!drain) binding = null;
-        pointer = -1;
-        span = 0;
+        cancelTouch();
         dismissKeyboard();
+        if (!drain) touches = edits = null;
+        span = 0;
+        focus = 0;
         target = next;
-        if (next != null) binding = new Binding();
+        presentation = token;
+        if (next != null) {
+            touches = new Binding();
+            edits = new Binding();
+        }
         setFocusableInTouchMode(next != null);
         setFocusable(next != null);
         if (image != null) {
@@ -88,25 +129,26 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
     }
 
     private boolean send(OwnerInput input) {
-        return target != null && inputs.offer(target, input, binding);
+        Binding stream = input.pointed() ? touches : edits;
+        return controlled() && stream != null && stream.getAsBoolean() && inputs.offer(target, input, stream);
     }
 
     boolean edit(OsrInputConnection from, OwnerInput input) {
         return from == editor && send(input);
     }
 
-    @Override public boolean onCheckIsTextEditor() { return target != null; }
+    @Override public boolean onCheckIsTextEditor() { return controlled(); }
 
     @Override public InputConnection onCreateInputConnection(EditorInfo info) {
-        if (target == null) return null;
+        if (!controlled()) return null;
         if (editor != null) editor.finishComposingText();
         return editor = new OsrInputConnection(this, info, textInput);
     }
 
     @Override public boolean onKeyDown(int code, KeyEvent event) {
-        if (target != null && isFocused()) {
+        if (controlled() && isFocused()) {
             if (editor == null) onCreateInputConnection(new EditorInfo());
-            if (editor.sendKeyEvent(event)) return true;
+            if (editor != null && editor.sendKeyEvent(event)) return true;
         }
         return super.onKeyDown(code, event);
     }
@@ -114,7 +156,7 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
     private InputMethodManager ime() { return getContext().getSystemService(InputMethodManager.class); }
 
     void dismissKeyboard() {
-        if (editor != null && binding != null) editor.finishComposingText();
+        if (editor != null && edits != null) editor.finishComposingText();
         editor = null;
         textInput = TextInput.NONE;
         if (isFocused()) {
@@ -126,18 +168,25 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
     void toggleKeyboard(boolean visible) {
         if (target == null) return;
         if (visible) ime().hideSoftInputFromWindow(getWindowToken(), 0);
-        else keyboard(textInput == TextInput.NONE ? TextInput.TEXT : textInput);
+        else keyboard(textInput == TextInput.NONE ? TextInput.TEXT : textInput, focus);
     }
 
-    @Override public void keyboard(TextInput mode) {
-        if (target == null) return;
+    @Override public void keyboard(TextInput mode, long generation) {
+        if (!controlled()) return;
+        boolean moved = generation != focus;
+        if (moved) {
+            // Chromium already ended the old composition when focus moved.
+            focus = generation;
+            editor = null;
+            edits = new Binding();
+        }
         if (mode == TextInput.NONE) {
             dismissKeyboard();
             return;
         }
         BrowserActivity activity = (BrowserActivity) getContext();
         if (activity.editingAddress() || activity.canvasPrompts() == null) return;
-        boolean restart = mode != textInput;
+        boolean restart = moved || mode != textInput;
         textInput = mode;
         if (requestFocus()) {
             if (restart) ime().restartInput(this);
@@ -146,6 +195,10 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
     }
 
     @Override public void pixels(int width, int height, ByteBuffer pixels) {
+        pixels(width, height, pixels, 0);
+    }
+
+    @Override public void pixels(int width, int height, ByteBuffer pixels, long revision) {
         // One reusable buffer, owned by the UI thread. No posted copies, JPEG or bitmap queue.
         if (width < 1 || height < 1 || (long) width * height > 2_000_000
                 || pixels.remaining() < width * height * 4) return;
@@ -155,6 +208,7 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
             viewport.reset();
         }
         image.copyPixelsFromBuffer(pixels);
+        frameRevision = revision;
         invalidate();
     }
 
@@ -177,6 +231,7 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
 
     void clearFrame() {
         image = null;
+        frameRevision = 0;
         span = 0;
         invalidate();
     }
@@ -237,7 +292,11 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
 
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (image == null) return false;
-        if (target != null) return interact(event);
+        if (target != null) {
+            return controlled() && frameRevision == target.revision()
+                    && Math.abs(image.getWidth() - target.mode().width) <= 1
+                    && Math.abs(image.getHeight() - target.mode().height) <= 1 && interact(event);
+        }
         if (event.getPointerCount() == 2) {
             pinch(event, event.getActionMasked() != MotionEvent.ACTION_MOVE);
         } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE && span == 0) {

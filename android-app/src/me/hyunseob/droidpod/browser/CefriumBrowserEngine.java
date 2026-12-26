@@ -25,6 +25,7 @@ import com.cefrium.CefriumLoadError;
 import com.cefrium.CefriumNavigationClient;
 import com.cefrium.CefriumNavigationRequest;
 import com.cefrium.CefriumPermissionRequest;
+import com.cefrium.CefriumPickerHandler;
 import com.cefrium.CefriumProfile;
 import com.cefrium.CefriumRenderHandler;
 import com.cefrium.CefriumRendererTerminationStatus;
@@ -532,6 +533,9 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private final boolean surface;
         private volatile boolean shown;
         private BrowserActivity localHost;
+        private final java.util.concurrent.atomic.AtomicReference<Presentation> binding =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        private long focus;
         private TextInput focused = TextInput.NONE;
         private TextInput keyboard = TextInput.NONE;
         private boolean composing;
@@ -621,6 +625,9 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     }
 
                     @Override public void onFocusedNodeChanged(boolean editable, String tag, String type, String ignored) {
+                        if (closed) return;
+                        finishComposition();
+                        focus++;
                         focused = editable ? fieldType(type) : TextInput.NONE;
                         requestKeyboard(focused);
                     }
@@ -649,15 +656,60 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private void requestKeyboard(TextInput mode) {
             if (!shown) return;
             keyboard = focused == TextInput.PASSWORD && mode != TextInput.NONE ? focused : mode;
-            pump.keyboard(keyboard);
+            pump.keyboard(keyboard, focus);
         }
 
         private BrowserPrompts human() {
             if (!shown || localHost == null || closed || browser.isClosed()) return null;
-            return surface ? localHost.prompts(browser.getSurfaceContainer()) : localHost.canvasPrompts();
+            return localHost.pagePrompts(binding.get());
         }
 
         private void configureHuman() {
+            // Surface browsers retain an Activity even while hidden. Consume every
+            // request that would otherwise open an unmanaged SDK or system dialog.
+            browser.setPrintHandler(() -> true);
+            browser.setIdentityHandler((site, accounts, request) -> {
+                request.cancel();
+                return true;
+            });
+            browser.setPickerHandler(new CefriumPickerHandler() {
+                @Override public boolean onShowSelect(SelectItem[] items, int selected, boolean multiple,
+                        SelectCallback answer) {
+                    BrowserPrompts ui = human();
+                    if (ui == null) {
+                        answer.cancel();
+                        return true;
+                    }
+                    int[] indices = java.util.stream.IntStream.range(0, items.length)
+                            .filter(i -> items[i].enabled && (items[i].type == SelectItem.OPTION
+                                    || items[i].type == SelectItem.CHECKABLE_OPTION)).toArray();
+                    String[] labels = new String[indices.length];
+                    boolean[] checked = multiple ? new boolean[indices.length] : null;
+                    int row = -1;
+                    for (int i = 0; i < indices.length; i++) {
+                        SelectItem item = items[indices[i]];
+                        labels[i] = item.label;
+                        if (multiple) checked[i] = item.checked;
+                        if (indices[i] == selected) row = i;
+                    }
+                    ui.select(labels, row, checked, rows -> {
+                        if (rows == null || human() != ui) answer.cancel();
+                        else answer.select(java.util.Arrays.stream(rows).map(i -> indices[i]).toArray());
+                    });
+                    return true;
+                }
+
+                @Override public boolean onShowDateTime(int type, double value, double min, double max,
+                        double step, DateTimeCallback answer) {
+                    answer.cancel();
+                    return true;
+                }
+
+                @Override public boolean onShowColor(int color, int[] suggestions, ColorCallback answer) {
+                    answer.cancel();
+                    return true;
+                }
+            });
             downloads = new BrowserDownloads(app);
             browser.setDevToolsEventListener(origin::event);
             browser.executeDevToolsMethod("Page.enable", "{}", (ok, json) -> {});
@@ -803,14 +855,14 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             return loaded != 0 && !url.isEmpty() && !url.startsWith("about:");
         }
 
-        @Override public Object present(SurfaceHost host) {
+        @Override public Object present(Presentation token) {
             if (closed || browser.isClosed()) return null;
-            BrowserActivity activity = (BrowserActivity) host;
+            BrowserActivity activity = (BrowserActivity) token.host();
+            if (localHost != null && (localHost != activity || binding.get() == null)) hideOnMain(localHost, false);
+            binding.set(token);
             if (localHost != activity) {
-                if (localHost != null) hide(localHost, false);
                 if (surface && browser.getSurfaceContainer().getContext() != activity) browser.moveToActivity(activity);
                 localHost = activity;
-                browser.setDialogActivity(activity);
                 if (surface) {
                     browser.onResume();
                     browser.setPageVisible(true);
@@ -822,16 +874,20 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         }
 
         @Override public void hide(SurfaceHost host, boolean destroy) {
-            if (Looper.myLooper() != main.getLooper()) {
-                main.post(() -> hide(host, destroy));
-                return;
-            }
+            Presentation old = binding.get();
+            if (old != null && old.host() == host) binding.compareAndSet(old, null);
+            if (Looper.myLooper() == main.getLooper()) hideOnMain(host, destroy);
+            else main.post(() -> {
+                if (binding.get() == null) hideOnMain(host, destroy);
+            });
+        }
+
+        private void hideOnMain(SurfaceHost host, boolean destroy) {
             if (closed || browser.isClosed()) return;
             if (localHost == host) {
                 shown = false;
                 localHost = null;
                 main.removeCallbacks(checkHistory);
-                browser.setDialogActivity(null);
                 if (surface) {
                     browser.setPageVisible(false);
                     browser.onPause();
@@ -1084,10 +1140,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         }
 
         private void blockedNavigation(String target, String code) {
+            Presentation source = binding.get();
             long seen = document;
             main.post(() -> {
                 BrowserPrompts ui = human();
-                if (ui == null || seen != document) return;
+                if (ui == null || source != binding.get() || seen != document) return;
                 if ("blocked_scheme".equals(code)) ui.external(target);
                 else ui.invalid();
             });
@@ -1448,6 +1505,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         @Override
         public void resize(Mode next, Op op) throws BrowserException {
             use(op, () -> {
+                if (!surface) lift();
                 mode = next;
                 introduce(next);
                 // Told before the size changes: from here on, neither a picture nor
@@ -1536,10 +1594,19 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         }
 
         /** Lets go of whatever the owner still holds down. Main thread. */
+        @Override public void resetInput() {
+            if (!closed && !browser.isClosed() && !surface) lift();
+        }
+
         private void lift() {
             liftPointers();
-            if (composing) browser.imeFinishComposingText(false);
+            finishComposition();
+        }
+
+        private void finishComposition() {
+            if (!composing) return;
             composing = false;
+            browser.imeFinishComposingText(false);
         }
 
         private void liftPointers() {
@@ -1623,7 +1690,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         public void setLocalListener(LocalFrameListener listener, boolean interactive) {
             pump.display(listener, interactive);
             if (interactive) main.post(() -> {
-                if (shown && !closed && keyboard != TextInput.NONE) pump.keyboard(keyboard);
+                if (shown && !closed && keyboard != TextInput.NONE) pump.keyboard(keyboard, focus);
             });
         }
 
@@ -1769,6 +1836,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         private void ended() {
             closed = true;
+            binding.set(null);
             localHost = null;
             main.removeCallbacks(checkHistory);
             if (downloads != null) main.post(downloads::cancel);

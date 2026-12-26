@@ -289,6 +289,14 @@ public final class BrowserSessionManagerTest {
             m.ensureLocal(turns, page, host, soon());
             eq(4, engine.tabs.size(), "switching preserves both renderers");
         }
+        m.ownerSelect(session, "p4", soon());
+        engine.failLoad = BrowserException.failed("navigation_failed", "offline");
+        refused("navigation_failed", () -> m.prepareReturn(turns, "p4", soon()), "failed conversion in a full pool");
+        that(nativeTab.parked() && m.localView().controlling(), "a failed return restores control");
+        m.ensureLocal(turns, "p4", host, soon());
+        that(engine.last().surface() && m.localView().live(), "remount in the parked slot");
+        for (FakeTab original : originals) that(!original.closed, "remount must preserve every off-screen tab");
+        m.ownerSelect(session, "p3", soon());
         m.prepareReturn(turns, "p3", soon());
         m.ownerReturn(session, "p3", turns, soon());
         for (FakeTab original : originals) {

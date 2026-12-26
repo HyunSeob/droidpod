@@ -87,9 +87,9 @@ final class FramePump<P> {
 
     private long localInterval() { return interactive ? 16 : FRAME_MS; }
 
-    void keyboard(ManagedBrowserEngine.TextInput mode) {
+    void keyboard(ManagedBrowserEngine.TextInput mode, long focus) {
         LocalFrameListener to = local;
-        if (to != null && interactive) to.keyboard(mode);
+        if (to != null && interactive) to.keyboard(mode, focus);
     }
 
     /** The phone consumes the borrowed buffer synchronously. A slow JPEG never stalls it. */
@@ -100,10 +100,7 @@ final class FramePump<P> {
         if (wait > 0) {
             if (!localWaiting) {
                 localWaiting = true;
-                machine.later(wait, () -> {
-                    localWaiting = false;
-                    if (local != null && machine.now() - lastLocal >= localInterval()) machine.repaint();
-                });
+                machine.later(wait, this::catchUpLocal);
             }
             return;
         }
@@ -111,6 +108,16 @@ final class FramePump<P> {
         ByteBuffer copy = pixels.asReadOnlyBuffer();
         copy.rewind();
         to.pixels(w, h, copy);
+    }
+
+    private void catchUpLocal() {
+        long remaining = lastLocal + localInterval() - machine.now();
+        if (local != null && remaining > 0) {
+            machine.later(remaining, this::catchUpLocal);
+            return;
+        }
+        localWaiting = false;
+        if (local != null) machine.repaint();
     }
 
     /** The page has another size now. What was drawn before is of no use, and neither is what still comes in the old size. */

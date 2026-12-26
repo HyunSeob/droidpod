@@ -944,6 +944,267 @@ public class BrowserActivityTest {
         assertTrue(tab.flushes > 0);
     }
 
+    private void waitForInputWorker() throws Exception {
+        CountDownLatch idle = new CountDownLatch(1);
+        OsrInputQueue.WORKER.execute(idle::countDown);
+        assertTrue(idle.await(2, TimeUnit.SECONDS));
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private static void hold(CountDownLatch entered, CountDownLatch release) {
+        entered.countDown();
+        try { assertTrue(release.await(5, TimeUnit.SECONDS)); }
+        catch (InterruptedException e) { throw new AssertionError(e); }
+    }
+
+    private BrowserCanvasView localCanvas() throws Exception {
+        open();
+        rpc.localTake(rpc.localView(), until());
+        BrowserCanvasView canvas = ReflectionHelpers.getField(show(), "canvas");
+        canvas.layout(0, 0, 390, 844);
+        engine.last().local.pixels(390, 844, ByteBuffer.allocate(390 * 844 * 4));
+        return canvas;
+    }
+
+    @Test public void selectIsPrivateAndCancelsOnPauseSwitchAndRevocation() throws Exception {
+        localCanvas();
+        BrowserActivity viewer = activity.get();
+        var first = engine.last();
+        List<int[]> results = new java.util.ArrayList<>();
+        String[] options = {"one", "two"};
+        viewer.canvasPrompts().select(options, 0, null, results::add);
+        var dialog = latest();
+        assertTrue((dialog.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
+        assertEquals(R.id.browser_private, dialog.getWindow().getDecorView().getId());
+        activity.pause().stop();
+        assertFalse(dialog.isShowing());
+        activity.restart().start().resume();
+        viewer.canvasPrompts().select(options, -1, new boolean[] {false, true}, results::add);
+        dialog = latest();
+        first.popup("https://second.example");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160));
+        assertFalse(dialog.isShowing());
+        viewer.canvasPrompts().select(options, 1, null, results::add);
+        dialog = latest();
+        BrowserRpc.revoked(ctx, "agent");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160));
+        assertFalse(dialog.isShowing());
+        assertEquals(java.util.Arrays.asList(null, null, null), results);
+    }
+
+    @Test public void selectReturnsOnlyTheConfirmedRows() throws Exception {
+        localCanvas();
+        var ui = activity.get().canvasPrompts();
+        List<int[]> results = new java.util.ArrayList<>();
+        ui.select(new String[] {"one", "two"}, 0, null, results::add);
+        shadowOf(latest()).clickOnItem(1);
+        shadowOf(Looper.getMainLooper()).idle();
+        ui.select(new String[] {"one", "two"}, -1, new boolean[] {true, false}, results::add);
+        latest().getButton(-1).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(2, results.size());
+        assertArrayEquals(new int[] {1}, results.get(0));
+        assertArrayEquals(new int[] {0}, results.get(1));
+    }
+
+    @Test public void previousRendererCannotBorrowTheNewPresentationEvenWhenHideIsDelayed() throws Exception {
+        localCanvas();
+        var viewer = activity.get();
+        var first = engine.last();
+        var old = first.presentation;
+        var ui = viewer.pagePrompts(old);
+        List<String[]> files = new java.util.ArrayList<>();
+        ui.choose(List.of(), false, files::add);
+        int code = shadowOf(viewer).getNextStartedActivityForResult().requestCode;
+        first.delayHide = true;
+        var second = first.popup("https://second.example");
+        assertNull(viewer.pagePrompts(old));
+        viewer.onActivityResult(code, -1, new Intent().setData(Uri.parse("content://picker/late")));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160));
+        assertTrue(first.visible && second.visible);
+        assertNotNull(viewer.pagePrompts(second.presentation));
+        assertNull(viewer.pagePrompts(first.presentation));
+        ui.choose(List.of(), false, files::add);
+        assertNull(shadowOf(viewer).getNextStartedActivityForResult());
+        assertEquals(java.util.Arrays.asList(null, null), files);
+        List<int[]> results = new java.util.ArrayList<>();
+        ui.select(new String[] {"old"}, 0, null, results::add);
+        assertEquals(1, results.size());
+        assertNull(results.get(0));
+        rpc.localNavigate(rpc.localView(), BrowserRpc.Navigation.SELECT, "p1", until());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160));
+        assertNotSame(old, first.presentation);
+        assertNull(viewer.pagePrompts(old));
+        assertNotNull(viewer.pagePrompts(first.presentation));
+    }
+
+    @Test public void navigationRejectsPendingFileAndSelectResultsBeforeRefresh() throws Exception {
+        localCanvas();
+        var viewer = activity.get();
+        var tab = engine.last();
+        var ui = viewer.canvasPrompts();
+        List<String[]> files = new java.util.ArrayList<>();
+        ui.choose(List.of(), false, files::add);
+        int code = shadowOf(viewer).getNextStartedActivityForResult().requestCode;
+        List<int[]> rows = new java.util.ArrayList<>();
+        ui.select(new String[] {"old"}, 0, null, rows::add);
+        tab.listener.onDocument(tab, false);
+        shadowOf(latest()).clickOnItem(0);
+        viewer.onActivityResult(code, -1, new Intent().setData(Uri.parse("content://picker/late")));
+        assertEquals(1, rows.size());
+        assertNull(rows.get(0));
+        assertEquals(1, files.size());
+        assertNull(files.get(0));
+    }
+
+    @Test public void recreationCannotReattachDuringCookieFlush() throws Exception {
+        localCanvas();
+        var tab = engine.last();
+        var seen = rpc.localView();
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        tab.whileFlushing = () -> hold(entered, release);
+        FutureTask<Void> returning = new FutureTask<>(() -> {
+            rpc.localFinish(seen, true, until());
+            return null;
+        });
+        new Thread(returning).start();
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            activity.recreate();
+            var viewer = activity.get();
+            BrowserCanvasView canvas = ReflectionHelpers.getField(viewer, "canvas");
+            assertFalse(canvas.onCheckIsTextEditor());
+            assertNull(canvas.onCreateInputConnection(new EditorInfo()));
+            assertNull(viewer.canvasPrompts());
+            assertNull(tab.local);
+            assertTrue(rpc.localView().returning());
+            assertTrue(call("browser_owner_status", "{}").getBoolean("local"));
+            rpc.surface(viewer, seen);
+            assertFalse(tab.visible);
+            assertThrows(BrowserException.class, () -> rpc.ensureLocal(seen, viewer, until()));
+            assertThrows(BrowserException.class, () -> rpc.localInput(seen, 1, OwnerInput.commit("x"), () -> true));
+        } finally { release.countDown(); }
+        returning.get(2, TimeUnit.SECONDS);
+        assertEquals(State.READY, rpc.localView().status().state());
+        assertTrue(tab.inputs.isEmpty());
+    }
+
+    @Test public void lockRejectsNewImeAndTouchAndAlreadyQueuedInputBeforePoll() throws Exception {
+        var canvas = localCanvas();
+        var tab = engine.last();
+        var ime = canvas.onCreateInputConnection(new EditorInfo());
+        var lock = shadowOf(ctx.getSystemService(KeyguardManager.class));
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        tab.before = () -> hold(entered, release);
+        try {
+            assertTrue(ime.commitText("queued", 1));
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            lock.setKeyguardLocked(true);
+            assertTrue(BrowserDisplay.privateScreen());
+            assertNull(canvas.onCreateInputConnection(new EditorInfo()));
+            assertFalse(ime.commitText("late", 1));
+            assertFalse(touch(canvas, MotionEvent.ACTION_DOWN, 40, 40));
+        } finally { release.countDown(); }
+        waitForInputWorker();
+        assertTrue(tab.inputs.isEmpty());
+        lock.setKeyguardLocked(false);
+        shadowOf(ctx.getSystemService(PowerManager.class)).turnScreenOn(false);
+        assertNull(canvas.onCreateInputConnection(new EditorInfo()));
+        shadowOf(ctx.getSystemService(PowerManager.class)).turnScreenOn(true);
+    }
+
+    @Test public void pushStateKeepsImageButRequiresNewPixelsForTouch() throws Exception {
+        var canvas = localCanvas();
+        var tab = engine.last();
+        var old = tab.local;
+        Object image = ReflectionHelpers.getField(canvas, "image");
+        tab.url = "https://example.org/new";
+        tab.listener.onDocument(tab, false);
+        assertFalse(touch(canvas, MotionEvent.ACTION_DOWN, 40, 40));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160));
+        assertSame(image, ReflectionHelpers.getField(canvas, "image"));
+        old.pixels(390, 844, ByteBuffer.allocate(390 * 844 * 4));
+        assertFalse(touch(canvas, MotionEvent.ACTION_DOWN, 40, 40));
+        tab.local.pixels(390, 844, ByteBuffer.allocate(390 * 844 * 4));
+        assertTrue(touch(canvas, MotionEvent.ACTION_DOWN, 40, 40));
+        assertTrue(touch(canvas, MotionEvent.ACTION_UP, 40, 40));
+        awaitInputs(tab, 2);
+    }
+
+    @Test public void sameTypeFocusAndResizeInvalidateOldCompositionAndQueuedEdits() throws Exception {
+        var canvas = localCanvas();
+        var tab = engine.last();
+        tab.local.keyboard(TextInput.TEXT, 1);
+        var first = canvas.onCreateInputConnection(new EditorInfo());
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        tab.before = () -> hold(entered, release);
+        try {
+            assertTrue(first.setComposingText("ㅎ", 1));
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            assertTrue(first.commitText("한", 1));
+            tab.local.keyboard(TextInput.TEXT, 2);
+            assertFalse(first.commitText("late", 1));
+        } finally { release.countDown(); }
+        waitForInputWorker();
+        assertTrue(tab.inputs.isEmpty());
+        var second = canvas.onCreateInputConnection(new EditorInfo());
+        assertTrue(second.setComposingText("하", 1));
+        awaitInputs(tab, 1);
+        rpc.localNavigate(rpc.localView(), BrowserRpc.Navigation.MODE, "", until());
+        assertFalse(second.commitText("late", 1));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160));
+        assertFalse(second.finishComposingText());
+        var fresh = canvas.onCreateInputConnection(new EditorInfo());
+        assertTrue(fresh.commitText("한", 1));
+        awaitInputs(tab, 2);
+    }
+
+    @Test public void oversizedPasteAmbiguousUtf16AndSaturatedQueueAreRejected() throws Exception {
+        var canvas = localCanvas();
+        var tab = engine.last();
+        var ime = canvas.onCreateInputConnection(new EditorInfo());
+        assertFalse(ime.commitText("a".repeat(10001), 1));
+        assertFalse(ime.setComposingText("a".repeat(10001), 1));
+        assertTrue(ime.commitText("a😀", 1));
+        assertFalse(ime.deleteSurroundingText(2, 0));
+        assertTrue(ime.deleteSurroundingTextInCodePoints(1, 0));
+        assertFalse(ime.deleteSurroundingTextInCodePoints(65, 0));
+        waitForInputWorker();
+        assertEquals(List.of(OwnerInput.commit("a😀"), OwnerInput.key(Key.BACKSPACE)), tab.inputs);
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        tab.before = () -> hold(entered, release);
+        try {
+            assertTrue(ime.setComposingText("ㄱ", 1));
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            for (int i = 0; i < 253; i++) assertTrue(ime.commitText("a", 1));
+            assertTrue(ime.setComposingText("가", 1));
+            assertFalse(ime.commitText("overflow", 1));
+            assertTrue(ime.finishComposingText());
+        } finally { release.countDown(); }
+        waitForInputWorker();
+        assertEquals(OwnerInput.endComposing(true), tab.inputs.get(tab.inputs.size() - 1));
+    }
+
+    @Test public void failedDeliveryResetsTouchAndEditorWithoutReplaying() throws Exception {
+        var canvas = localCanvas();
+        var tab = engine.last();
+        var ime = canvas.onCreateInputConnection(new EditorInfo());
+        assertTrue(touch(canvas, MotionEvent.ACTION_DOWN, 40, 40));
+        assertTrue(ime.setComposingText("ㄱ", 1));
+        awaitInputs(tab, 2);
+        tab.before = () -> ShadowSystemClock.advanceBy(Duration.ofSeconds(6));
+        assertTrue(ime.commitText("가", 1));
+        waitForInputWorker();
+        assertEquals(1, tab.inputResets);
+        assertEquals(-1, (int) ReflectionHelpers.<Integer>getField(canvas, "pointer"));
+        assertFalse(ime.commitText("late", 1));
+        assertEquals(2, tab.inputs.size());
+        var fresh = canvas.onCreateInputConnection(new EditorInfo());
+        assertTrue(fresh.commitText("next", 1));
+        awaitInputs(tab, 3);
+        assertEquals(OwnerInput.commit("next"), tab.inputs.get(2));
+    }
+
     @Test public void queuedInputCoalescesWithoutBlockingOrCrossingDocuments() throws Exception {
         open();
         rpc.localTake(rpc.localView(), until());
@@ -1043,6 +1304,7 @@ public class BrowserActivityTest {
         shadowOf(ctx.getSystemService(KeyguardManager.class)).setKeyguardLocked(true);
         assertNull(viewer.canvasPrompts());
         shadowOf(ctx.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
+        ui = viewer.canvasPrompts();
         ui.external("intent://x/#Intent;scheme=ispmobile;package=invalid.example.app;S.browser_fallback_url="
                 + Uri.encode("https://fallback.example/page") + ";end");
         settle();
@@ -1365,6 +1627,7 @@ public class BrowserActivityTest {
         assertNull(viewer.prompts(source));
         activity.restart().start().resume();
         List<String[]> files = new java.util.ArrayList<>();
+        ui = viewer.prompts(source);
         ui.choose(List.of("image/png", "image/jpeg"), true, files::add);
         var request = shadowOf(viewer).getNextStartedActivityForResult();
         assertEquals(Intent.ACTION_OPEN_DOCUMENT, request.intent.getAction());
@@ -1375,7 +1638,9 @@ public class BrowserActivityTest {
         data.addItem(new android.content.ClipData.Item(Uri.parse("content://picker/2")));
         var picked = new Intent();
         picked.setClipData(data);
+        activity.pause().stop();
         viewer.onActivityResult(request.requestCode, -1, picked);
+        activity.restart().start().resume();
         assertArrayEquals(new String[] {"content://picker/1", "content://picker/2"}, files.get(0));
     }
 
@@ -1447,6 +1712,7 @@ public class BrowserActivityTest {
             ui.external(prefix + "package=invalid.example.app;S.browser_fallback_url=" + Uri.encode(url) + ";end");
             settle();
             assertEquals(url, engine.last().url);
+            ui = viewer.prompts(ReflectionHelpers.getField(viewer, "surface"));
         }
         ui.external("intent:#Intent;package=" + viewer.getPackageName()
                 + ";S.browser_fallback_url=https%3A%2F%2Fblocked.test;end");
@@ -1470,6 +1736,7 @@ public class BrowserActivityTest {
         ui.external(prefix + Uri.encode("https://fallback.example/page") + ";end");
         settle();
         assertEquals("https://fallback.example/page", engine.last().url);
+        ui = viewer.prompts(ReflectionHelpers.getField(viewer, "surface"));
         ui.context("https://next.example", "https://example.org/image", url -> fail());
         assertEquals(4, shadowOf(latest()).getItems().length);
         shadowOf(latest()).clickOnItem(0);

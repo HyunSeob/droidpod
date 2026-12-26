@@ -19,6 +19,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Presentation;
 
 /** One foreground window owns the answers. No page input goes to an implicit intent unchecked. */
 public final class BrowserPrompts {
@@ -26,10 +27,18 @@ public final class BrowserPrompts {
     private AlertDialog dialog;
     private Runnable cancel;
     private Consumer<String[]> picker;
-    private int request = 3200;
+    private int request;
     private boolean multiple;
 
-    BrowserPrompts(BrowserActivity activity) { this.activity = activity; }
+    final Presentation token;
+
+    BrowserPrompts(BrowserActivity activity, Presentation token) {
+        this.activity = activity;
+        this.token = token;
+    }
+
+    Presentation pendingPicker() { return picker == null ? null : token; }
+    private boolean valid() { return activity.acceptsPrompt(token, false); }
 
     void dismiss() {
         if (dialog == null) return;
@@ -84,7 +93,7 @@ public final class BrowserPrompts {
 
     private void script(String origin, String message, boolean alert, String initial, CheckBox stop,
             BiConsumer<Boolean, String> answer) {
-        if (dialog != null) {
+        if (!valid() || dialog != null) {
             answer.accept(false, "");
             return;
         }
@@ -108,14 +117,44 @@ public final class BrowserPrompts {
         show(builder.setPositiveButton(android.R.string.ok, (d, which) -> {
             if (dialog != d || cancel == null) return;
             cancel = null;
-            answer.accept(true, input == null ? "" : input.getText().toString());
+            if (valid()) answer.accept(true, input == null ? "" : input.getText().toString());
+            else answer.accept(false, "");
         }));
         if (dialog == null) answer.accept(false, "");
         else cancel = () -> answer.accept(false, "");
     }
 
+    /** Row positions are mapped back to the original HTML option indices by the engine. */
+    public void select(String[] labels, int selected, boolean[] checked, Consumer<int[]> answer) {
+        if (!valid() || dialog != null || labels.length == 0) {
+            answer.accept(null);
+            return;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity)
+                .setNegativeButton(android.R.string.cancel, null);
+        if (checked == null) {
+            builder.setSingleChoiceItems(labels, selected, (d, row) -> {
+                if (d != dialog || cancel == null) return;
+                cancel = null;
+                d.dismiss();
+                answer.accept(valid() ? new int[] {row} : null);
+            });
+        } else {
+            builder.setMultiChoiceItems(labels, checked, (d, row, yes) -> checked[row] = yes)
+                    .setPositiveButton(android.R.string.ok, (d, which) -> {
+                        if (d != dialog || cancel == null) return;
+                        cancel = null;
+                        answer.accept(valid() ? java.util.stream.IntStream.range(0, checked.length)
+                                .filter(i -> checked[i]).toArray() : null);
+                    });
+        }
+        show(builder);
+        if (dialog == null) answer.accept(null);
+        else cancel = () -> answer.accept(null);
+    }
+
     public void choose(List<String> accepted, boolean many, Consumer<String[]> answer) {
-        if (picker != null) {
+        if (!valid() || picker != null) {
             answer.accept(null);
             return;
         }
@@ -130,10 +169,11 @@ public final class BrowserPrompts {
                 .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
         if (types.size() > 1) intent.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
         multiple = many;
-        var seen = activity.promptPage();
-        picker = values -> answer.accept(activity.acceptsPrompt(seen) ? values : null);
+        picker = values -> answer.accept(activity.acceptsPrompt(token, true) ? values : null);
         try {
-            activity.startActivityForResult(intent, ++request);
+            // Do not reuse a previous activity's outstanding request after recreation.
+            request = android.view.View.generateViewId();
+            activity.startActivityForResult(intent, request);
         } catch (RuntimeException unavailable) {
             complete(null);
             activity.hint(R.string.browser_no_app);
@@ -189,7 +229,7 @@ public final class BrowserPrompts {
     }
 
     public void external(String raw) {
-        if (dialog != null) {
+        if (!valid() || dialog != null) {
             activity.hint(R.string.browser_no_app);
             return;
         }
@@ -222,12 +262,11 @@ public final class BrowserPrompts {
                 fallback(fallback);
                 return;
             }
-            var seen = activity.promptPage();
             show(new AlertDialog.Builder(activity).setTitle(R.string.browser_open_external)
                     .setMessage(packageOnly ? resolved.getPackageName() : scheme + " · " + resolved.getPackageName())
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(android.R.string.ok, (d, which) -> {
-                        if (!activity.active() || !activity.acceptsPrompt(seen) || dialog != d
+                        if (!valid() || dialog != d
                                 || !packageOnly && !validTarget(target)) return;
                         try {
                             activity.startActivity(launch);
@@ -254,11 +293,13 @@ public final class BrowserPrompts {
     }
 
     private void fallback(String url) {
+        if (!valid()) return;
         if (url == null) activity.hint(R.string.browser_no_app);
         else activity.follow(url);
     }
 
     public void context(String link, String image, Consumer<String> download) {
+        if (!valid()) return;
         List<String> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
         if (activity.allowed(link)) {
@@ -278,9 +319,8 @@ public final class BrowserPrompts {
             invalidDownload(image);
             return;
         }
-        var seen = activity.promptPage();
         show(new AlertDialog.Builder(activity).setItems(labels.toArray(new String[0]), (d, index) -> {
-            if (dialog != d || !activity.active() || !activity.acceptsPrompt(seen)) return;
+            if (dialog != d || !valid()) return;
             try {
                 actions.get(index).run();
             } catch (RuntimeException unavailable) {

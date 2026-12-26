@@ -80,6 +80,9 @@ public interface ManagedBrowserEngine {
         boolean active();
     }
 
+    /** Identity is significant, even when reattaching the same renderer to the same host. */
+    record Presentation(SurfaceHost host, Tab tab, long turn, long document) {}
+
     /** What happens to tabs on its own. Called on the engine's thread; must not block. */
     interface TabListener {
         /**
@@ -118,7 +121,9 @@ public interface ManagedBrowserEngine {
     /** Borrowed on the engine's UI thread only. Never retain the buffer past this call. */
     interface LocalFrameListener {
         void pixels(int width, int height, ByteBuffer bgra);
-        default void keyboard(TextInput mode) {}
+        default void pixels(int width, int height, ByteBuffer bgra, long revision) { pixels(width, height, bgra); }
+        default void keyboard(TextInput mode) { keyboard(mode, 0); }
+        default void keyboard(TextInput mode, long focus) {}
     }
 
     /** Something on a page. {@code handle} is the engine's own, or null for what cannot be acted on. */
@@ -243,7 +248,7 @@ public interface ManagedBrowserEngine {
         }
 
         /** UI thread only. The platform container stays opaque to the plain Java session. */
-        default Object present(SurfaceHost host) { return null; }
+        default Object present(Presentation presentation) { return null; }
         /** Any thread. Unbind only this host, without destroying an off-screen renderer. */
         default void hide(SurfaceHost host, boolean destroy) {}
 
@@ -312,6 +317,9 @@ public interface ManagedBrowserEngine {
         /** Independent of the encoded stream. Attaching requests a fresh repaint, never changes focus. */
         default void setLocalListener(LocalFrameListener listener) { setLocalListener(listener, false); }
         void setLocalListener(LocalFrameListener listener, boolean interactive);
+
+        /** UI thread only. Release any touch or composition left by a failed local delivery. */
+        default void resetInput() {}
 
         void input(OwnerInput input, Op op) throws BrowserException;
 

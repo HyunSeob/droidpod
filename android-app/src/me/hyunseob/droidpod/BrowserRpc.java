@@ -211,7 +211,7 @@ final class BrowserRpc {
     static long nextGeneration(Context ctx) {
         BrowserRpc rpc = get(ctx);
         LocalView view = rpc.localView();
-        if (view.controlling() && view.status().locked()) {
+        if (view.localOwner() && view.status().locked()) {
             OwnerStatus s = view.status();
             rpc.pending.compareAndSet(null, new LocalChange("claim", s.task(), s.prepare(), ""));
         }
@@ -408,8 +408,14 @@ final class BrowserRpc {
                 return manager.ownerEnd(session, turn);
             }
             if (giveBack) manager.prepareReturn(turn, seen.page(), deadline);
-            OwnerStatus result = TakeControl.endBrowserTurn(ctx, turn, deadline, () -> giveBack
-                    ? manager.ownerReturn(session, seen.page(), turn, deadline) : manager.ownerEnd(session, turn));
+            OwnerStatus result;
+            try {
+                result = TakeControl.endBrowserTurn(ctx, turn, deadline, () -> giveBack
+                        ? manager.ownerReturn(session, seen.page(), turn, deadline) : manager.ownerEnd(session, turn));
+            } finally {
+                // The phone gate can fail before ownerReturn even runs.
+                if (giveBack) manager.cancelReturn(turn);
+            }
             pending.set(new LocalChange(giveBack ? "return" : "end", seen.status().task(), result.prepare(), seen.page()));
             return result;
         });
@@ -445,6 +451,22 @@ final class BrowserRpc {
 
     android.view.View surface(ManagedBrowserEngine.SurfaceHost host, LocalView seen) {
         return (android.view.View) manager.present(host, seen);
+    }
+
+    ManagedBrowserEngine.Presentation presentation(ManagedBrowserEngine.SurfaceHost host, LocalView seen) {
+        return manager.presentation(host, seen);
+    }
+
+    boolean accepts(ManagedBrowserEngine.Presentation token, boolean file) {
+        return manager.accepts(token, file);
+    }
+
+    void resetInput(ManagedBrowserEngine.Presentation token) {
+        manager.resetInput(token);
+    }
+
+    void pauseSurface(ManagedBrowserEngine.SurfaceHost host, ManagedBrowserEngine.Presentation picker) {
+        manager.hide(host, false, picker);
     }
 
     void hideSurface(ManagedBrowserEngine.SurfaceHost host, boolean destroy) {
@@ -735,7 +757,7 @@ final class BrowserRpc {
                 a.only();
                 LocalView view = manager.localView();
                 JSONObject status = owner(view.status());
-                if (view.controlling()) status.put("local", true);
+                if (view.localOwner()) status.put("local", true);
                 return status;
             case "browser_owner_invite": {
                 a.only("page");
@@ -815,7 +837,7 @@ final class BrowserRpc {
                 long claimed = a.number("takeover", 0);
                 return owner(transition(deadline, () -> {
                     if (session.isEmpty()) {
-                        if (manager.localView().controlling()) throw denied();
+                        if (manager.localOwner()) throw denied();
                         return endHere(deadline);
                     }
                     long turn = turn(session, claimed);

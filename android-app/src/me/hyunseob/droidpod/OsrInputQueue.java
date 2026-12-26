@@ -5,7 +5,9 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
 import me.hyunseob.droidpod.browser.BrowserException;
+import me.hyunseob.droidpod.browser.BrowserSessionManager;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.LocalView;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Presentation;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput.Kind;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.OwnerInput.Phase;
@@ -21,7 +23,14 @@ final class OsrInputQueue {
 
     OsrInputQueue(BrowserRpc rpc) { this.rpc = rpc; }
 
-    private record Pending(LocalView view, OwnerInput input, BooleanSupplier active) {
+    boolean current(Presentation token) { return rpc.accepts(token, false); }
+    void reset(Presentation token) { rpc.resetInput(token); }
+
+    interface Binding extends BooleanSupplier {
+        void failed();
+    }
+
+    private record Pending(LocalView view, OwnerInput input, Binding active) {
         boolean replaces(Pending last) {
             return last != null && active == last.active && view.document() == last.view.document()
                     && view.page().equals(last.view.page()) && input.kind() == last.input.kind()
@@ -31,14 +40,18 @@ final class OsrInputQueue {
         }
     }
 
-    synchronized boolean offer(LocalView view, OwnerInput input, BooleanSupplier active) {
+    synchronized boolean offer(LocalView view, OwnerInput input, Binding active) {
+        if (input.text() != null && input.text().length() > BrowserSessionManager.MAX_TEXT) return false;
         Pending next = new Pending(view, input, active);
         boolean replace = next.replaces(queue.peekLast());
         // Refuse new work at saturation, reserving room to end both a gesture and a composition.
         boolean terminal = input.phase() == Phase.UP || input.phase() == Phase.CANCEL
                 || input.kind() == Kind.FINISH_COMPOSING || input.kind() == Kind.CANCEL_COMPOSING;
         if (replace) queue.removeLast();
-        else if (queue.size() >= (terminal ? LIMIT : LIMIT - 2)) return false;
+        else if (queue.size() >= (terminal ? LIMIT : LIMIT - 2)) {
+            if (terminal) active.failed();
+            return false;
+        }
         queue.addLast(next);
         if (!running) {
             running = true;
@@ -66,7 +79,8 @@ final class OsrInputQueue {
             try {
                 rpc.localInput(next.view, ++sequence, next.input, next.active);
             } catch (BrowserException | BridgeException | RuntimeException ignored) {
-                // Navigation can invalidate an entire gesture. Never log or replay input.
+                // Never replay input, or deliver the rest of a broken gesture/composition.
+                if (next.active.getAsBoolean()) next.active.failed();
             }
         }
     }

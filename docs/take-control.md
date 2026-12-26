@@ -85,8 +85,10 @@ with **×**, or choose **⋮ → Close all tabs** and confirm. A new browser
 task waits for your tabs to close. If a previous takeover is still on hold
 after a restart, tap **End previous session** on the start screen.
 
-On the phone you can choose files, download to Downloads and respond to site
-dialogs. Open a **New tab** for fullscreen video. Long-press links or images for more actions.
+On the phone you can choose files, download to Downloads, respond to site
+dialogs and select one or more options from a list. Native date, time and
+color pickers are unavailable. Use the site's text fields if offered.
+Open a **New tab** for fullscreen video. Long-press links or images for more actions.
 DroidPod asks before opening an external app.
 
 While watching, pinch and pan to inspect the page. Choose **⋮ → Reset zoom**

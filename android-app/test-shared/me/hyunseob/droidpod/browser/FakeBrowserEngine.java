@@ -82,7 +82,8 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public boolean interactive;
         public final List<OwnerInput> inputs = new java.util.concurrent.CopyOnWriteArrayList<>();
         private Object view;
-        public int flushes;
+        public int flushes, inputResets;
+        @Override public void resetInput() { inputResets++; }
         public boolean back, forward, visible, noHistory;
         public int progress = 100, fullscreenExits, tabLimits;
         @Override public int progress() { return progress; }
@@ -125,7 +126,11 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
             return true;
         }
 
-        @Override public Object present(SurfaceHost host) {
+        public Presentation presentation;
+        public boolean delayHide;
+        @Override public Object present(Presentation binding) {
+            presentation = binding;
+            SurfaceHost host = binding.host();
             visible = true;
             localHost = host;
             if (!surface()) return null;
@@ -134,7 +139,9 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
             return view;
         }
         @Override public void hide(SurfaceHost host, boolean destroy) {
+            if (delayHide) return;
             if (localHost == host) {
+                presentation = null;
                 localHost = null;
                 visible = false;
             }

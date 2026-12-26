@@ -178,6 +178,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
+    env:
+      # Gradle retries transient repository errors (including HTTP 429) after 10s and 20s.
+      GRADLE_OPTS: -Dorg.gradle.internal.repository.initial.backoff=10000
     steps:
       - uses: actions/checkout@v7
         with:
@@ -239,6 +242,8 @@ jobs:
 
       - name: Test app code on the JVM
         run: ./android-app/test.sh
+
+      - uses: gradle/actions/setup-gradle@v6
 
       - uses: android-actions/setup-android@v4
         with:

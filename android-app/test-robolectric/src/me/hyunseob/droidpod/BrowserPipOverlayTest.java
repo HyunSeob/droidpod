@@ -156,6 +156,7 @@ public class BrowserPipOverlayTest {
                 .hasCallbacks(ReflectionHelpers.getField(pip, "poll")));
     }
 
+    @Config(sdk = {30, 35})
     @Test public void cardIsBoundedSecureAndPassiveAndNeverLaunchesByItself() throws Exception {
         open();
         visible();

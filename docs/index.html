@@ -493,7 +493,7 @@ h3{font-size:18px;line-height:1.35;font-weight:600;letter-spacing:-.005em}
 
 /* tools: grouped */
 .kit-wrap{margin-top:36px}
-.kit{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px}
+.kit{display:grid;grid-template-columns:repeat(5,minmax(max-content,1fr));gap:20px}
 .kit h3{display:flex;align-items:center;gap:9px;padding-bottom:12px;border-bottom:1px solid var(--stroke);font-size:16px}
 .kit h3 svg{font-size:18px;color:var(--green)}
 .kit h3 .n{margin-left:auto;font:400 13px var(--mono);color:var(--hint)}
@@ -596,7 +596,11 @@ footer{border-top:1px solid var(--stroke);padding:28px 0 40px;font-size:13.5px;c
   .stage-body{grid-template-columns:360px 280px;gap:24px}
   .flow{grid-template-columns:minmax(0,260px) minmax(0,1fr) 230px}
   .lens{grid-template-columns:240px minmax(0,1fr);gap:20px}
-  .kit{grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 24px}
+  .kit{grid-template-columns:repeat(4,minmax(max-content,1fr));gap:24px 16px}
+  .kit-browser{grid-column:1/-1;display:grid;grid-template-columns:subgrid}
+  .kit-browser h3{grid-column:1/-1}
+  .kit-browser .kit-chips{display:grid;grid-column:1/-1;grid-template-columns:repeat(4,1fr);column-gap:inherit}
+  @supports (grid-template-columns:subgrid){.kit-browser .kit-chips{grid-template-columns:subgrid}}
   .start{grid-template-columns:minmax(0,1fr);gap:44px}
   .sec-card,.sec-card.wide{grid-column:span 6}
   .ui-to{display:none}
@@ -614,6 +618,7 @@ footer{border-top:1px solid var(--stroke);padding:28px 0 40px;font-size:13.5px;c
   .flow-phone{width:250px}
   .lens{grid-template-columns:minmax(0,1fr);justify-items:center;gap:18px}
   .lens-phone{width:240px}
+  .kit-wrap .tool{font-size:13px;padding:0 9px}
   .lens-out{width:100%}
 }
 @media (max-width:760px){
@@ -953,8 +958,34 @@ html[data-demo-theme="kr"] .filters b{color:#222;background:#fee500}
 .lp-result .lp-row{margin:4px 0}
 [data-preview=reply] .lp-result .lp-row:last-child{background:var(--green-bg);border-radius:14px}
 [data-preview=global] .lp-result .lp-title{font-size:38px}
+.lp-web{height:100%;position:relative}
+.lp-home,.lp-handoff,.lp-ref,[data-preview=request_control] .lp-tab{display:none}
+.lp-tab,.lp-handoff{position:relative;height:100%;border-radius:18px;overflow:hidden;background:#fbfaf5;color:#183d33}
+.lp-address,.lp-invite,[data-preview=page_click] .lp-popup{display:flex;align-items:center;gap:6px;height:34px;padding:0 12px;font-size:12px;background:#202b39;color:#dbe8ff}
+.lp-address span{margin-left:auto;font:12px var(--mono);color:var(--blue)}
+.lp-shop{text-align:center;padding:0 16px}
+.lp-shop .shop-name{font-size:16px;padding:8px 0}
+.lp-shop .parcel{width:150px;margin:10px auto 14px}
+.lp-orders,.lp-help{position:relative;border-radius:8px;padding:6px;font:600 13px/20px var(--app)}
+.lp-orders{background:#184d40;color:white}
+.lp-help{margin-top:12px}
+[data-preview=browser_open] .lens-phone{background:linear-gradient(135deg,#263549,#101722 66%)}
+[data-preview=browser_open] .lp-home{display:block;padding-left:8px;font-size:30px}
+.lp-home span{display:block;font-size:13px;color:#bfcede}
+[data-preview=browser_open] .lp-tab{position:absolute;inset:0;transform:scale(.7);transform-origin:right bottom;box-shadow:0 0 0 3px #3888ff,0 12px 24px #0008}
+[data-preview=snapshot] :is(.lp-orders,.lp-help),[data-preview=page_click] .lp-orders{outline:2px solid #2275cb;outline-offset:2px}
+:is([data-preview=snapshot],[data-preview=page_click]) .lp-ref{display:block;position:absolute;right:6px;top:-11px;border-radius:5px;background:#155fa9;color:white;padding:0 6px;font:600 11px/17px var(--mono)}
+[data-preview=page_click] .lp-help{display:none}
+[data-preview=page_click] .lp-orders::after{content:"";position:absolute;top:7px;left:20px;width:18px;height:18px;border-radius:50%;border:2px solid white;background:var(--blue);box-shadow:0 0 0 6px #6cb6ff50}
+.lp-popup{display:none;position:absolute;bottom:0;width:100%;justify-content:center}
+[data-preview=request_control] .lp-handoff{display:flex;flex-direction:column}
+.lp-sign{flex:1;display:grid;justify-items:center;align-content:center;gap:10px;padding:0 16px;font-size:16px;line-height:1.3;text-align:center;text-wrap:balance}
+.lp-sign svg{font-size:40px;border-radius:50%;background:#e0eadc;padding:8px}
+.lp-notice{padding:9px 12px;background:var(--amber-bg);color:var(--amber);font-size:12px;line-height:1.4}
+.lp-invite{height:40px;justify-content:space-between}
+.lp-invite b{color:var(--blue)}
 .tree pre{min-height:155px}
-#sample-result{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--green)}
+#sample-result{word-break:normal;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--green)}
 @keyframes flash{from{opacity:.85}to{opacity:0}}
 @keyframes launch{from{transform:translateY(80px) scale(.55);opacity:0}}
 @keyframes capture{0%{filter:brightness(3)}60%{transform:scale(.84);opacity:.65}}
@@ -965,7 +996,11 @@ html[data-demo-theme="kr"] .filters b{color:#222;background:#fee500}
   .run .tree,.run .lp-settings,.run .lp-result{animation:panel-in .3s var(--ease) both}
   .run[data-preview=shot] .lp-settings{animation:capture .75s var(--ease)}
   .run[data-preview=shot] .lp-settings::after{content:"";position:absolute;inset:0;background:white;animation:flash .45s both}
-  .run[data-preview=open] .lp-result{animation:launch .45s var(--ease)}
+  .run[data-preview=open] .lp-result,.run[data-preview=browser_open] .lp-tab{animation:launch .45s var(--ease)}
+  .run[data-preview=snapshot] .lp-ref,.run[data-preview=request_control] .lp-handoff{animation:panel-in .3s var(--ease) both}
+  .run[data-preview=page_click] .lp-orders::after{animation:ripple .55s var(--ease)}
+  @keyframes ripple{from{transform:scale(.4);box-shadow:0 0 0 0 #6cb6ff}to{box-shadow:0 0 0 22px #6cb6ff00}}
+  .run[data-preview=page_click] .lp-popup{animation:panel-in .3s .35s var(--ease) both}
   .run[data-preview=click] .tree{animation-delay:.72s}
   .run[data-preview=scroll] .lp-row{animation:scroll-list .64s var(--ease) both}
   .run[data-preview=type] .lp-search span{animation:set-field 0s .5s backwards}
@@ -977,13 +1012,16 @@ html[data-demo-theme="kr"] .filters b{color:#222;background:#fee500}
   .run[data-preview=click] .lp-result{animation-delay:.72s}
 }
 @media(max-width:760px){
-  .kit-wrap{margin-top:24px;display:flex;flex-wrap:wrap;gap:6px}
-  .kit h3{display:none}
-  .kit,.kit>div,.kit-chips{display:contents}
-  .kit-wrap .tool{font-size:11px;height:34px;padding:0 7px}
-  .kit-read{width:100%;flex-direction:column;align-items:flex-start;gap:2px;min-height:86px;margin:6px 0 0;font-size:14px}
+  .kit-wrap{margin-top:24px}
+  .kit{grid-template-columns:repeat(2,minmax(max-content,1fr));gap:16px 10px}
+  .kit h3{font-size:14px;gap:6px;padding-bottom:5px}
+  .kit-chips{margin-top:8px;row-gap:6px;align-items:stretch}
+  @supports not (grid-template-columns:subgrid){.kit-browser .kit-chips{grid-template-columns:repeat(2,1fr)}}
+  .kit-wrap .tool{font-size:clamp(10.5px,3.1vw,13px);height:36px;padding:0 6px}
+  .kit-read{flex-direction:column;align-items:flex-start;gap:2px;min-height:86px;margin:16px 0 0;font-size:14px}
   .lens{margin-top:20px}
   .tree pre{min-height:0}
+  #sample-result{padding:14px;font-size:12px;line-height:1.65}
 }
 
 /* ---------- OG card: index.html?og=1 rendered at 1280x640 ---------- */
@@ -1229,8 +1267,8 @@ html.og .stage-body{margin:0}
               <div class="browser-window">
                 <div class="browser-bar"><svg aria-hidden="true"><use href="#m-lock"/></svg>pine.example<span class="pip-close">×</span><span class="shop-tabs"></span><svg class="browser-menu" aria-hidden="true"><use href="#m-more"/></svg></div>
                 <div class="shop">
-                  <b class="shop-name"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M16 0 5 14h5L1 26h13v6h4v-6h13L22 14h5Z"/></svg><span data-i18n="br_site">Pine Supply</span></b>
-                  <svg class="parcel" viewBox="0 0 300 194" aria-hidden="true">
+                  <b class="shop-name"><svg viewBox="0 0 32 32" aria-hidden="true"><path id="pine-tree" fill="currentColor" d="M16 0 5 14h5L1 26h13v6h4v-6h13L22 14h5Z"/></svg><span data-i18n="br_site">Pine Supply</span></b>
+                  <svg id="pine-parcel" class="parcel" viewBox="0 0 300 194" aria-hidden="true">
                     <rect width="300" height="194" rx="16" fill="#e0eadc"/>
                     <circle cx="229" cy="48" r="25" fill="#fff8d5"/>
                     <path fill="#b6d1be" d="M0 113 62 54l74 47 46-24 54 25 64-38v112H0Z"/>
@@ -1376,7 +1414,7 @@ html.og .stage-body{margin:0}
   <div class="wrap">
     <div class="head">
       <h2 data-i18n="tl_h">Try phone operations</h2>
-      <p data-i18n="tl_p">Explore a simulated phone. Use phone methods inside the run tool. Screenshot and status are separate MCP tools.</p>
+      <p data-i18n="tl_p">Try a simulated phone. Call phone, browser and page methods inside run. Use screenshot, status and request_control as separate MCP tools.</p>
     </div>
 
     <div class="kit-wrap">
@@ -1414,6 +1452,15 @@ html.og .stage-body{margin:0}
           <button type="button" class="tool" data-tool="reply" aria-pressed="false">phone.replyNotification</button>
         </div>
       </div>
+      <div class="kit-browser">
+        <h3><svg aria-hidden="true"><use href="#m-public"/></svg><span data-i18n="kt_5">Browser</span><span class="n">4</span></h3>
+        <div class="kit-chips">
+          <button type="button" class="tool" data-tool="browser_open" aria-pressed="false">browser.open</button>
+          <button type="button" class="tool" data-tool="snapshot" aria-pressed="false">page.snapshot</button>
+          <button type="button" class="tool" data-tool="page_click" aria-pressed="false">page.click</button>
+          <button type="button" class="tool" data-tool="request_control" aria-pressed="false">request_control</button>
+        </div>
+      </div>
     </div>
     <p class="kit-read" aria-live="polite"><code id="tool-name">phone.read</code><span id="tool-desc">The current screen in JSON or compact text</span></p>
     </div>
@@ -1430,6 +1477,25 @@ html.og .stage-body{margin:0}
         </div>
         </div>
         <div class="lp-result" lang="en"></div>
+        <div class="lp-web" hidden>
+          <div class="lp-home" lang="en">11:54<span>Thu, Dec 10</span></div>
+          <div class="lp-tab">
+            <div class="lp-address"><svg aria-hidden="true"><use href="#m-lock"/></svg>pine.example<span>p1</span></div>
+            <div class="lp-shop" lang="en">
+              <b class="shop-name"><svg viewBox="0 0 32 32" aria-hidden="true"><use href="#pine-tree"/></svg>Pine Supply</b>
+              <svg class="parcel" viewBox="0 0 300 194" aria-hidden="true"><use href="#pine-parcel" width="300" height="194"/></svg>
+              <div class="lp-orders">My orders<span class="lp-ref">@12</span></div>
+              <div class="lp-help">Help<span class="lp-ref">@15</span></div>
+            </div>
+            <div class="lp-popup"><svg aria-hidden="true"><use href="#m-public"/></svg>p2 · <span data-i18n="br_login">Sign in</span></div>
+          </div>
+          <div class="lp-handoff">
+            <div class="lp-address"><svg aria-hidden="true"><use href="#m-lock"/></svg>pine.example<span>p2</span></div>
+            <div class="lp-sign"><svg aria-hidden="true"><use href="#m-person"/></svg><b data-i18n="br_sign">Sign in to see your orders</b></div>
+            <div class="lp-notice" data-i18n="br_notice">Scripts may see input. Use a new tab.</div>
+            <div class="lp-invite"><span data-i18n="br_wait">Waiting for you</span><b data-i18n="br_take">Take control</b></div>
+          </div>
+        </div>
       </div>
       <div class="lens-out">
         <div class="tree">
@@ -1677,6 +1743,12 @@ html.og .stage-body{margin:0}
   var BASE_STRINGS={
     pause:"Pause",play:"Play",copy:"Copy",copied:"Copied",sample:"Example",
     subtotal:"$26.50",family_message:"Tonight at 7, Hansik Table · 4 people. 12, Bukchon-ro, Seoul.",
+    kt_5:"Browser",
+    tl_p:"Try a simulated phone. Call phone, browser and page methods inside run. Use screenshot, status and request_control as separate MCP tools.",
+    t_browser_open:"Open a managed tab. It runs with the screen off and appears in a floating preview when the screen is on.",
+    t_snapshot:"Read visible web elements and their refs, such as @12 and @15. Each snapshot replaces the previous refs.",
+    t_page_click:"Click “My orders” using @12. The receipt lists the new tab, p2.",
+    t_request_control:"Invite the owner to sign in or complete two-factor authentication. After they return control, check status and take a fresh snapshot.",
     lens_alt:"The Android Settings screen, with the search bar, the list and the Network row outlined and numbered 7001, 7002 and 7004.",
     t_tree:"The current screen in JSON or compact text",
     t_click:"Tap by node, text, resource id or coordinates",
@@ -1928,9 +2000,27 @@ html.og .stage-body{margin:0}
   var toolBtns=[].slice.call(document.querySelectorAll(".tool")), tool="tree";
   var lens=document.querySelector(".lens"), phone=lens.querySelector(".lens-phone");
   var sample=document.getElementById("sample-result"), result=phone.querySelector(".lp-result");
+  var web=phone.querySelector(".lp-web");
   // Fixed, local examples. Read-only tools leave the underlying screen intact.
   var message=["person","Mina","Still on for lunch at noon?"];
+  var browserRun='// run · target: "browser", task_id: "demo_1"\nconst page = browser.page("p1")\n';
   var examples={
+    browser_open:{
+      code:'// run · target: "browser"\nconst url = "https://pine.example/"\nreturn browser.open(url).label',
+      text:'// Response excerpt\n{"task_id": "demo_1", "result": "p1"}'
+    },
+    snapshot:{
+      code:browserRun+'return page.snapshot()',
+      text:'// Result\n{"page": "p1", "url": "https://pine.example/", "title": "Pine Supply",\n "nodes": [\n   {"ref": "@12", "role": "button", "name": "My orders"},\n   {"ref": "@15", "role": "button", "name": "Help"}\n ], "truncated": false}'
+    },
+    page_click:{
+      code:browserRun+'return page.click("@12")',
+      text:'// Result\n{"popups": [\n  {"label": "p2", "openedBy": "site", "opener": "p1"}\n]}'
+    },
+    request_control:{
+      code:'// request_control\n{"target": "browser", "task_id": "demo_1", "page": "p2"}',
+      text:'// Response excerpt\n{"state": "pending", "expires_in": 600,\n "url": "https://phone.example/take#demo"}'
+    },
     status:{text:"Screen on · Unlocked\nAccessibility connected\nNotification access enabled"},
     wait:{title:"Notifications",rows:[message],text:"Wait for “Mina”\nMatch found · 1.2 s"},
     click:{title:"Network & internet",rows:[["wifi","Internet","Home Wi-Fi"],["cell","SIMs","Mobile data"],["link","Hotspot & tethering","Off"]],text:"Tap [7004] · Network & internet\nsent"},
@@ -1957,7 +2047,14 @@ html.og .stage-body{margin:0}
     lens.dataset.preview=tool;
     var phoneLabel=tool==="tree"?t("lens_alt"):desc;
     if(phoneLabel)phone.setAttribute("aria-label",phoneLabel);
-    phone.classList.toggle("changed",!!ex.title);
+    web.hidden=!current.closest(".kit-browser");
+    phone.classList.toggle("changed",!!ex.title||!web.hidden);
+    if(ex.code){
+      var code=document.createElement("span");
+      code.className="id";
+      code.textContent=ex.code+"\n\n";
+      sample.prepend(code);
+    }
     result.replaceChildren();
     if(ex.title){
       var title=document.createElement("div");

@@ -193,15 +193,18 @@ public class SettingsScreenTest {
         assertFalse(shown, shown.contains("Cookies and site data") || shown.contains("The browser engine did not start"));
     }
 
-    /** The engine's licenses come with the app, whole, and can be read in it. */
+    /** The bundled licenses and notices can be read in the app. */
     @Test
     public void licenses() throws Exception {
         Transcript log = new Transcript();
         Screen s = Screen.launch(log);
         s.tap("Settings");
-        String[][] texts = {{"LGPL-3.0-or-later", "libcef.so"}, {"GNU LESSER GENERAL PUBLIC LICENSE", "Version 3, 29 June 2007"},
+        String[][] texts = {{"LGPL-3.0-or-later", "libcef.so", "libtsgo v0.2.0", "LIBTSGO_NOTICE.txt"},
+                {"GNU LESSER GENERAL PUBLIC LICENSE", "Version 3, 29 June 2007"},
                 {"GNU GENERAL PUBLIC LICENSE", "END OF TERMS AND CONDITIONS"},
-                {"License notice for The Chromium Project", "License notice for ffmpeg"}};
+                {"License notice for The Chromium Project", "License notice for ffmpeg"},
+                {"Apache License", "Version 2.0, January 2004", "END OF TERMS AND CONDITIONS"},
+                {"NOTICES AND INFORMATION", "Microsoft Corporation", "parcel-bundler/watcher"}};
         for (int i = 0; i < texts.length; i++) {
             s.tap("View");
             pick(log, s, i, "a license");

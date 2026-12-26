@@ -6,13 +6,16 @@ Usage: check-apk.py <apk> <abi>
 - The native libraries, and no others: libtsfunnel.so stored, because it is run
   as a program from where Android extracts it (AGENTS.md), and libcef.so, the
   managed browser's engine, compressed, because it takes 215 MB otherwise.
-- The licenses and notices that the engine has to be shipped with.
+- The licenses and notices for the browser engine and libtsgo.
 """
 
 import sys
 import zipfile
 
-NOTICES = ["THIRD_PARTY_NOTICES.md", "CEFRIUM_NOTICE.txt", "LGPL-3.0.txt", "GPL-3.0.txt"]
+NOTICES = [
+    "THIRD_PARTY_NOTICES.md", "CEFRIUM_NOTICE.txt", "LGPL-3.0.txt", "GPL-3.0.txt",
+    "LIBTSGO_LICENSE.txt", "LIBTSGO_NOTICE.txt",
+]
 
 
 def problems(path, abi):

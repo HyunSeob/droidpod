@@ -456,7 +456,7 @@
 
     <!-- Updates of DroidPod itself -->
     <string name="update_available_title">DroidPod %1$s is available</string>
-    <string name="update_available_detail">This phone has %1$s. The update is about 40 MB. Pairing, settings and permissions stay, and connected agents drop for about a minute.</string>
+    <string name="update_available_detail">This phone has %1$s. The update is about 200 MB, so use Wi-Fi if you can. Pairing, settings and permissions stay, and connected agents drop for about a minute.</string>
     <string name="update_downloading">Downloading… %1$d%%</string>
     <string name="update_installing">Installing… DroidPod restarts by itself.</string>
     <string name="update_waiting">Android asks you to confirm the installation.</string>
@@ -482,7 +482,7 @@
     <string name="update_checks_title">Look for new versions</string>
     <string name="update_checks_desc">Asks GitHub once a day which release is the latest. GitHub sees this phone\'s IP address and nothing else about it.</string>
     <string name="update_agents_title">Let agents update DroidPod</string>
-    <string name="update_agents_desc">An agent that may control the phone hears about a new version and can install it. It always gets the latest official release and cannot pick another file.</string>
+    <string name="update_agents_desc">Any paired agent can check for updates and install the latest official release. It cannot choose another file.</string>
     <string name="update_permission_title">Permission to install updates</string>
     <string name="update_permission_desc">Android has to let DroidPod install apps. DroidPod installs only its own updates.</string>
     <string name="dialog_update_permission_message">Android has to let DroidPod install apps once. DroidPod installs only its own updates. Switch it on in the next screen, come back and tap Update again.</string>
@@ -497,7 +497,7 @@
     <!-- Share Inbox -->
     <string name="share_inbox_label">DroidPod Inbox</string>
     <string name="share_inbox_title">Add to DroidPod Inbox</string>
-    <string name="share_inbox_note">Connected agents with control access can read files in DroidPod Inbox for 24 hours.</string>
+    <string name="share_inbox_note">Any paired agent can read files in DroidPod Inbox for 24 hours.</string>
     <string name="share_inbox_confirm">Add to Inbox</string>
     <string name="share_inbox_cancel">Cancel</string>
     <string name="share_inbox_unsupported">No supported files (JPEG, PNG, WebP, PDF, TXT, CSV up to 8 MB) could be added.</string>

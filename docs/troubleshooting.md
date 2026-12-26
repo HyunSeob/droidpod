@@ -10,6 +10,8 @@
 | Repeated calls are slow | [TLS delays](#diagnosing-tls-delays) |
 | Phone sleeps or stays locked | [Device compatibility](#device-compatibility) |
 | Screenshots stop working after Pause or Revoke | [Screenshot consent](#screenshot-consent) |
+| Browser unavailable | Check [`status.browser.reason`](tools.md#browser-tasks). The browser requires Android 10+ and **Settings → Managed Browser → Let agents use the browser**. |
+| Floating preview missing | On Android 10+, enable **Settings → Managed Browser → Floating browser preview**, connect Accessibility and keep the screen on and unlocked. Close protected apps and turn off Black screen. The [preview](take-control.md#watch-or-browse-on-the-phone) hides during phone actions, captures and Take Control. If you tapped **×**, it stays hidden for this task. |
 | Agent access stays blocked after a handoff | [Reconnect or end Take Control](take-control.md#reconnect-or-end-a-session) |
 
 ## If setup stalls

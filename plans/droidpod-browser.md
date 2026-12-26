@@ -1,5 +1,7 @@
 # DroidPod Browser
 
+> **Historical.** Shipped in v1.0.0; see [docs/](../docs/) for current behavior.
+
 **Product brief · 2026-12-23 · Planned for [DroidPod 1.0](droidpod-1.0.md)**
 
 **Release decision.** The first release requires [Remote Take Control](take-control.md), a shared DroidPod feature. This brief specifies its behavior for a managed browser profile. A user away from home must be able to finish a manual step in the agent's existing tab from their personal phone. If that requires walking back to the Android device during a normal paired session, the feature is not ready to ship.

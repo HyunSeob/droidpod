@@ -1,5 +1,7 @@
 # DroidPod 1.0 design
 
+> **Historical.** Shipped in v1.0.0; see [docs/](../docs/) for current behavior.
+
 **Working draft · 2026-12-23 · Baseline [7728e1d](https://github.com/HyunSeob/droidpod/commit/7728e1d2cd62e316e994145396523ecb67e471de)**
 
 A Pickle user leaves an Android phone at home. From an iPhone they can ask for a result, handle a private step themselves in Safari and let Pickle finish the task. The agent learns one scripting API for Android and the web. The owner installs one APK. There is no companion app, PC, new relay service or Chromium build farm.

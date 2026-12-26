@@ -118,8 +118,8 @@ returns from popups. At the root it backgrounds the browser. Home and app
 switching preserve the current page while the process runs. Leaving the viewer
 or locking the phone during a takeover keeps your turn. Only **Return to agent**
 gives the agent its task back. Switching between agent and local control
-reloads the page and can lose unsent text. **End task** closes all tabs and
-keeps saved sign-ins.
+reloads the page and can lose unsent text. **End** (**End task** in the remote viewer)
+closes all tabs and keeps saved sign-ins.
 
 ## Take over the managed browser
 
@@ -142,9 +142,17 @@ the scripts of the agent's page.
 
 **Return control** lets the named client see signed-in pages again after a fresh
 snapshot. **End task** closes all tabs. Any paired client can start a new task
-using saved site data. Use **Clear** on the phone to remove saved sign-ins. If disconnected,
-open `/take` and reconnect or end the task. You can still end it after a restart
-even if all tabs were lost. Declining a pending request ends the agent's task.
+using saved site data. If disconnected, open `/take` and reconnect or end the
+task. You can still end it after a restart even if all tabs were lost.
+Declining a pending request ends the agent's task.
+
+To end a task from the phone, open **Settings → Managed Browser**. Save
+any edits first. Each of these actions closes every tab, including yours.
+
+- Choose **Stop** to end just this task and keep saved sign-ins.
+- Turn off **Let agents use the browser** to prevent new tasks too.
+- Choose **Cookies and site data → Clear** to delete cookies and site data
+  for all sites in this browser. You’ll need to sign in again.
 
 ## Connection and latency
 

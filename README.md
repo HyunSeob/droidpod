@@ -40,6 +40,7 @@ Try these prompts with a paired agent. The examples depend on the apps and accou
 | “Reply to Mina that I’ll be ten minutes late.” | It uses the notification’s inline reply if the app offers one. |
 | “Find tonight’s reservation and send the address to Family.” | It reads the booking, switches to the chat app and sends the details. |
 | “Compare the two coupons and show me the total before I order.” | It checks the cart and reports the discounted price. |
+| “Check my latest order on the shop's site.” | Opens it in the managed browser and asks you to take control if sign-in is needed. |
 | “Which calendar apps are installed?” | It searches the list of launchable apps without opening them. |
 
 For event-driven workflows, a [notification webhook](docs/webhook.md) can forward new alerts
@@ -58,6 +59,7 @@ Use Public Funnel for cloud connectors or Tailnet Only for private access.
 
 Use a **spare Android 9+ device (64-bit ARM, 32-bit ARM or `x86_64`)**, a [Tailscale account](https://tailscale.com)
 and a client that supports remote MCP over Streamable HTTP with OAuth.
+The APK is about 200 MB. Use Wi-Fi and keep at least 500 MB free.
 
 > Review [what an agent can access](#security-and-privacy) before pairing.
 > Check [device compatibility](docs/troubleshooting.md#device-compatibility) if you use a custom ROM or an older phone.
@@ -74,7 +76,7 @@ and a client that supports remote MCP over Streamable HTTP with OAuth.
    **App info → ⋮ → Allow restricted settings** first.
 3. **Sign in to Tailscale.** Enable MagicDNS and HTTPS certificates. For a cloud connector,
    also enable **Public Funnel** in your tailnet policy. If the client runs inside your tailnet,
-   choose **Tailnet Only** to keep the endpoint private. Wait for **LIVE**.
+   choose **Tailnet Only** to keep the endpoint private. Wait for **Live**.
 4. **Choose protected apps** on the Home tab before pairing. New installs start with an empty list.
    **Pair your agent.** Add the phone’s **MCP URL** to your client as a remote connector.
    Review full access to the phone and shared browser and enter the six-digit code only on the DroidPod
@@ -194,6 +196,9 @@ MCP Registry: `io.github.HyunSeob/droidpod`
 ## License
 
 [MIT](LICENSE) © 2026 HyunSeob
+
+The managed browser uses Cefrium (LGPL-3.0-or-later), which includes CEF and Chromium.
+See [third-party notices](android-app/assets/THIRD_PARTY_NOTICES.md).
 
 DroidPod embeds [Tailscale](https://github.com/tailscale/tailscale) (BSD-3-Clause). It is not affiliated
 with or endorsed by Tailscale Inc., Anthropic, OpenAI, Meta, xAI or Kakao. Product names mentioned in this

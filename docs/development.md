@@ -19,8 +19,10 @@ Android phone ── one APK (me.hyunseob.droidpod)
   │     └─ 127.0.0.1:18788   ← control from the app: clients, revoke, pause, webhook deliveries
   │        (both sealed with a per-launch secret that never travels: other apps on the phone
   │         can neither call them nor pose as either end)
+  ├─ BrowserActivity         private viewer for watching, taking control and browsing locally
   └─ BridgeService           foreground service, supervises libtsfunnel.so
         ├─ PhoneAccessibilityService   screen tree, click / type / scroll / wait, screenshot
+        │     └─ BrowserPipOverlay     floating preview of the active browser tab
         ├─ NotificationBridgeService   notifications, single-use actions, RemoteInput replies, webhook push
         └─ BrowserRpc                  managed browser tasks and owner handoff (Cefrium)
 ```
@@ -70,10 +72,9 @@ script deadlines and Android RPC budgets (normally 15 s, 45 s for `read_list`)
 independent. Propagate and test cancellation with and without a deadline.
 Check the screen or `status.last_actions` before retrying a cancelled input.
 
-For browser changes, review the [bridge contract](../contract/browser.md) and
-[Android implementation notes](../android-app/BROWSER_RPC.md). Keep phone idle
-return separate from explicit browser return. Run `node --test tsfunnel/*.test.mjs`
-for the owner viewer.
+For browser changes, review the [browser RPC contract](../android-app/BROWSER_RPC.md).
+Keep phone idle return separate from explicit browser return.
+Run `node --test tsfunnel/*.test.mjs` for the owner viewer.
 
 ## Android tests
 
@@ -108,7 +109,7 @@ Requirements: Go (the version in [`tsfunnel/go.mod`](../tsfunnel/go.mod); older 
 automatically), JDK 25 or newer, and the Android SDK with `platforms;android-36` and `build-tools;36.0.0`
 (newer versions also work). The managed browser's engine is compiled for Java 25; the app's own code stays
 at Java 17. `build.sh` runs the Gradle wrapper, which downloads the right Gradle, the Android plugin and the
-engine (about 90 MB for each ABI) once and keeps them in `~/.gradle`.
+engine (about 43 MB for the shared SDK plus 90 MB per ABI) once and keeps them in `~/.gradle`.
 
 ```bash
 # 1. Test, then cross-compile the embedded server for arm64-v8a with CGO off.
@@ -192,8 +193,7 @@ requires one choice for app changes and [rejects a patch](../scripts/release-bum
 that changes recorded tools, MCP resources or capabilities, Android permissions or SDK levels.
 
 [Releases](../.github/workflows/release.yml) run daily at 00:23 UTC when the app changes.
-A batch is minor unless every PR is a patch. Reserve `1.0.0` for stable interfaces tested
-across devices. Major versions require an explicit choice.
+A batch is minor unless every PR is a patch. Major versions require an explicit choice.
 Use the first command to preview the next version. Run the others only at the owner’s request.
 
 ```bash

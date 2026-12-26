@@ -10,6 +10,8 @@ A spare phone is strongly recommended; see [Security and privacy](security.md).
 
 ### 1. Install the APK
 
+The APK is about 200 MB. Use Wi-Fi and keep at least 500 MB free.
+
 Choose the APK for your Android system from the [latest release](https://github.com/HyunSeob/droidpod/releases/latest).
 Only the latest release receives security fixes.
 
@@ -172,7 +174,7 @@ is a public one.
 
 **Review clients before upgrading to 1.0.** Every existing token gains full access
 on upgrade, including tokens that used to be read-only. Revoke untrusted clients
-first. Both pairing methods grant all nine tools on the phone and in the shared
+first. Both pairing methods grant every tool on the phone and in the shared
 browser, including signed-in sites. The requested OAuth scope does not limit access.
 Choose a client that follows your instructions about when to act.
 

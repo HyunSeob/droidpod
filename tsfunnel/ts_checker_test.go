@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HyunSeob/droidpod/tsfunnel/tslibs"
 	"github.com/HyunSeob/libtsgo/ast"
 	"github.com/HyunSeob/libtsgo/compiler"
+	"github.com/HyunSeob/libtsgo/gojalibs"
 	"github.com/HyunSeob/libtsgo/tspath"
 	"github.com/dop251/goja"
 )
@@ -399,7 +399,7 @@ func TestTSDeclarations(t *testing.T) {
 	if _, fail := c.check(t.Context(), tsRequest{Target: "phone", Code: "return 1"}); fail != nil {
 		t.Fatal(fail)
 	}
-	entries, err := tslibs.Libraries.ReadDir(".")
+	entries, err := gojalibs.Libraries.ReadDir(".")
 	if err != nil || len(entries) != 36 {
 		t.Fatalf("expected 36 ES2020 libraries, got %d: %v", len(entries), err)
 	}

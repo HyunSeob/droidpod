@@ -9,13 +9,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/HyunSeob/droidpod/tsfunnel/tslibs"
 	"github.com/HyunSeob/libtsgo/ast"
 	"github.com/HyunSeob/libtsgo/checker"
 	"github.com/HyunSeob/libtsgo/compiler"
 	"github.com/HyunSeob/libtsgo/core"
 	"github.com/HyunSeob/libtsgo/diagnostics"
 	"github.com/HyunSeob/libtsgo/evaluator"
+	"github.com/HyunSeob/libtsgo/gojalibs"
 	"github.com/HyunSeob/libtsgo/parser"
 	"github.com/HyunSeob/libtsgo/scanner"
 	"github.com/HyunSeob/libtsgo/tsoptions"
@@ -292,7 +292,7 @@ func (h tsHost) GetSourceFile(opts ast.SourceFileParseOptions) *ast.SourceFile {
 
 func (c *tsChecker) host(ctx context.Context, globals, body string, target string) tsHost {
 	key := tsAPIPath + ":" + target
-	fs := tsFiles{iovfs.From(tslibs.Libraries, tspath.CaseSensitive), map[tspath.RootedFilePath]string{
+	fs := tsFiles{iovfs.From(gojalibs.Libraries, tspath.CaseSensitive), map[tspath.RootedFilePath]string{
 		tsScriptPath: tsPrefix + body + tsSuffix, tsAPIPath: apiDeclarations(target), tsGlobalsPath: globals,
 	}}
 	return tsHost{compiler.NewCompilerHost(fs, "/", nil, nil, nil), c.declarations, ctx, key}

@@ -3,7 +3,7 @@ module github.com/HyunSeob/droidpod/tsfunnel
 go 1.27.4
 
 require (
-	github.com/HyunSeob/libtsgo v0.1.0
+	github.com/HyunSeob/libtsgo v0.2.0
 	github.com/dlclark/regexp2/v2 v2.11.0
 	github.com/dop251/goja v0.0.0-20261124180248-00ef7861e082
 	github.com/fxamacker/cbor/v2 v2.9.4

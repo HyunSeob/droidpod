@@ -576,6 +576,8 @@
     <string name="browser_end">작업 종료</string>
     <string name="browser_close_view">보기 닫기</string>
     <string name="browser_reset_zoom">확대 초기화</string>
+    <string name="browser_show_keyboard">키보드 표시</string>
+    <string name="browser_hide_keyboard">키보드 숨기기</string>
     <string name="browser_notice">스크립트가 입력을 볼 수 있어요. 새 탭을 사용하세요.</string>
     <string name="browser_new">새 탭</string>
     <string name="browser_end_short">종료</string>

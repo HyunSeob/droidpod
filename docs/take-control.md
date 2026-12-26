@@ -86,7 +86,9 @@ task waits for your tabs to close. If a previous takeover is still on hold
 after a restart, tap **End previous session** on the start screen.
 
 On the phone you can choose files, download to Downloads, respond to site
-dialogs and use fullscreen video. Long-press links or images for more actions.
+dialogs and select one or more options from a list. Native date, time and
+color pickers are unavailable. Use the site's text fields if offered.
+Open a **New tab** for fullscreen video. Long-press links or images for more actions.
 DroidPod asks before opening an external app.
 
 While watching, pinch and pan to inspect the page. Choose **⋮ → Reset zoom**
@@ -94,12 +96,21 @@ to restore the original fit. Tapping the picture never takes control.
 Choose **Take control** to interact, including when the agent is waiting
 for you. If another viewer has control, the phone can only watch.
 
-During your turn, tap the address bar to edit the full address. Tap a field
-to use the Android keyboard. Your Android autofill service can offer suggestions
-in page fields. Use the tab count to switch or close tabs and
-**⋮** to request the desktop or mobile site. An agent may have changed a
-site or left scripts running. Use **New tab** and open the site yourself for
-passwords or codes. All tabs share signed-in sites.
+**Use a New tab for passwords and codes.** Open the site yourself there.
+An agent’s live page keeps running when you take control. Scripts left on it
+can see what you type. A new tab starts without those page scripts, but all
+tabs share sign-ins and site data.
+
+On a live agent page, **Take control** keeps your place, unsent edits and
+history. Use one finger to tap or scroll and two to zoom or pan the picture.
+Tap a field to use the Android keyboard. If it stays hidden, choose
+**⋮ → Show keyboard**. **⋮ → Reset zoom** fits the whole page viewport
+above the keyboard. **New tab** and solo browsing use a
+native Android view where your autofill service can offer suggestions.
+
+Tap the address bar to edit the full address. Use the tab count to switch
+or close tabs and **⋮** to request the desktop or mobile site. Switching
+between live tabs keeps both pages open.
 
 You can open up to 10,000 tabs. Above 99, the badge shows **99+**.
 Tap it to see the exact count and the active tab. The list marks sleeping tabs.
@@ -116,10 +127,13 @@ control to the agent.
 Back dismisses open controls, leaves fullscreen, follows page history and
 returns from popups. At the root it backgrounds the browser. Home and app
 switching preserve the current page while the process runs. Leaving the viewer
-or locking the phone during a takeover keeps your turn. Only **Return to agent**
-gives the agent its task back. Switching between agent and local control
-reloads the page and can lose unsent text. **End task** closes all tabs and
-keeps saved sign-ins.
+or locking the phone during a takeover keeps your turn.
+
+Save edits in native tabs before choosing **Return to agent**. DroidPod
+reopens those tabs at their final addresses and can lose drafts and history.
+Live off-screen pages stay open without reloading, so the agent can see the
+page you leave behind. Only **Return to agent** gives the agent its task back.
+**End task** closes all tabs and keeps saved sign-ins.
 
 ## Take over the managed browser
 

@@ -342,7 +342,7 @@ None of this can be changed over this link or MCP.
   pan and window position. The glow stays on while the visible task is ready.
   The interactive pill supplies the only label. Takeover, pause, leaving the
   viewer or disabling the indicator stops the glow. Android autofill reaches
-  the local owner's page fields and skips the address bar.
+  page fields on native surfaces only and skips the address bar.
   The tab sheet shows which tabs an agent has used.
   A dismissible warning appears only on those tabs during local control.
   Popups inherit this flag. **New tab** starts without it.
@@ -373,15 +373,42 @@ is no control pill, persisted takeover or phone block. The foreground browser
 remains `protected_ui`. Closing the last local tab restores idle. A previous
 locked session with no tabs can be ended explicitly from the start screen.
 
-The watch canvas supports inspection gestures only. **Take control** on an
-agent task persists the hold before showing a local surface. A remote viewer
-keeps off-screen rendering and the phone viewer stays read-only. All renderers
-share a Chromium profile, a renderer pool and URL checks. Only the active,
-unlocked local surface offers page dialogs, file selection, context menus,
-fullscreen or confirmed external app links. A missing app can fall back to
-a checked web URL. A dialog shows the calling frame’s verified origin or a
-generic embedded-content label. From the second dialog in a document, the
-owner can suppress further dialogs until the next navigation. The browser
+Watching, including during remote control, permits inspection gestures only.
+**Take control** persists the hold before enabling local input. A live
+off-screen tab keeps its renderer, history, form state and page scripts.
+Only the selected foreground tab receives touch and keyboard input. The
+canvas fits the viewport above the keyboard, maps one finger to page
+coordinates and cancels that touch for two-finger zoom and pan. Local frames
+are paced at 16 ms during control and 66 ms while watching. Input is ordered
+per turn and checked again against the selection, document and screen lock at
+delivery. An address change can leave the previous picture visible until the
+next paint. Touch waits for a frame from the current document and viewport.
+A change of owner alone can reuse the same picture.
+
+On the off-screen canvas, changing fields starts a fresh editing session.
+Each paste or composition accepts up to 10,000 UTF-16 units. The keyboard
+bridge keeps no copy of the page text. It declines requests to delete more
+than one UTF-16 unit on either side of the cursor because a surrogate pair
+can represent one character. Explicit code point requests are limited to 64
+per side. A failed delivery resets the input connection without replaying text.
+
+**New tab** and solo browsing use a native Android surface for Autofill and
+fullscreen video. Switching between live tabs preserves both renderers.
+During an agent task, sleeping agent and site tabs wake off screen. Owner
+tabs and parked surfaces reopen on a native surface. All tabs share one
+profile, four renderer slots and the same URL checks. Popups from the
+selected page become active and inherit its warning about prior agent use.
+
+Only the foreground, unlocked local owner gets audio, page dialogs, file
+selection, context menus and confirmed external app links. A missing app can
+fall back to a checked web URL. Single and multiple selection lists use the
+viewer's secure dialog. Native date, time and color pickers are cancelled.
+Pages cannot launch Android printing or the engine's account chooser.
+A file choice can return before the viewer resumes. Only the original
+activity, renderer, turn and document can receive it. A script dialog shows
+the calling frame’s verified origin or a generic embedded-content label.
+From the second script dialog in a document, the owner can suppress further
+dialogs until the next navigation. The browser
 uses the device languages by default and preserves explicit request headers.
 Completed HTTP and HTTPS downloads appear in Android Downloads. Downloads
 from `blob:` and `data:` URLs are unsupported.
@@ -394,21 +421,20 @@ Back exits transient UI first, then follows history or closes a popup and
 selects its opener. When a site goes back to the initial bootstrap
 `about:blank`, the tab moves forward to the first allowed page again.
 This preserves later history entries. **Close all tabs** requires confirmation. Agent release
-keeps owner-opened tabs and local popups. Process death can lose live tabs.
+keeps owner-opened tabs and their native popups. Process death can lose live tabs.
 
-Changing renderer type flushes cookies and reopens the checked address.
-Cookies and local storage are shared. Unsent form text, scroll position, POST
-bodies and navigation history may be lost during this transfer.
-
-**Return to agent** restores off-screen rendering before unlocking. If a
-renderer closes before its first navigation commits, the next renderer
+**Return to agent** detaches the local host, flushes cookies and rechecks
+committed or pending restore addresses before releasing the hold. Reopening
+the viewer during this step cannot restore local input or dialogs. Live
+off-screen tabs stay in place. Native tabs reopen off screen at their
+checked addresses and can lose edits, scroll position, POST bodies and
+history. If a renderer closes before its first navigation commits, the next renderer
 retries the checked target URL. A failure to restore the selected page keeps
 the owner hold. A background tab can retain a load error without blocking
 the return. A blocked background address is never loaded and its tab stays
 blank. The returned page keeps its label and the agent needs a new snapshot.
 Leaving the viewer or locking the phone never returns control. **End task**
-closes all tabs. The native surface and its touch and keyboard events stay
-on the phone.
+closes all tabs. Local touch and keyboard events stay on the phone.
 
 ## What always holds
 
@@ -471,10 +497,9 @@ back what an earlier one has done:
 - **The owner can be watched during Take Control.** A listener, timer or
   observer that a script has left in the page, a script added with
   `Page.addScriptToEvaluateOnNewDocument` and a DevTools domain left switched on
-  can stay active during a remote takeover. They can read what the owner types,
-  passwords included. A local surface reloads the URL, but code in other tabs
-  and changes to shared site data can still affect the owner. Treat any tab
-  used by an agent as untrusted.
+  can stay active during both local and remote takeover. They can read what
+  the owner types, passwords included. Treat any tab used by an agent as
+  untrusted. Use **New tab** for passwords and Android Autofill.
 - **`sensitive_field` does not hold for them.** They can read password, code and
   card fields and picture a page that `browser_screenshot` refuses.
 - **They reach sign-ins.** `browser_cdp` can read, set and delete cookies of all

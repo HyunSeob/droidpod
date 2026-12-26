@@ -48,6 +48,7 @@ import me.hyunseob.droidpod.browser.BrowserSessionManager.OwnerStatus;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.State;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.TabInfo;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Mode;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Presentation;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.SurfaceHost;
 
 /** Private, on-device viewer. Its lifetime is deliberately independent of the owner's turn. */
@@ -58,7 +59,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> new Thread(r, "browser-phone"));
     private ListView tabRows;
-    private final BrowserPrompts prompts = new BrowserPrompts(this);
+    private BrowserPrompts prompts = new BrowserPrompts(this, null);
     private ActionMode selection;
     private boolean fullscreen, firstStart = true;
     private ProgressBar loading;
@@ -121,10 +122,11 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             prompts.dismiss();
             if (fullscreen && view != null) rpc.exitFullscreen(view);
             fullscreen(false);
+            canvas.clearControl();
             rpc.detach(canvas);
             hideOverlay();
             dismissSheet();
-            rpc.hideSurface(this, false);
+            rpc.pauseSurface(this, prompts.pendingPicker());
             showSurface(null);
             canvas.clearFrame();
             view = null;
@@ -140,7 +142,11 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         super.onDestroy();
     }
 
-    @Override public boolean active() { return resumed && !isFinishing() && !isDestroyed(); }
+    boolean foreground() { return resumed && !isFinishing() && !isDestroyed(); }
+
+    @Override public boolean active() {
+        return foreground() && !Prefs.isPaused(this) && Prefs.browserEnabled(this) && unlocked();
+    }
 
     @Override public void onBackPressed() {
         if (sheet != null) dismissSheet();
@@ -196,14 +202,26 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         if (!prompts.result(request, result, data)) super.onActivityResult(request, result, data);
     }
 
-    public BrowserPrompts prompts(View source) {
-        if (!active() || view == null || source != surface || !view.controlling() || returning
-                || Prefs.isPaused(this) || !Prefs.browserEnabled(this)
-                || getSystemService(android.app.KeyguardManager.class).isKeyguardLocked()
-                || !getSystemService(android.os.PowerManager.class).isInteractive()) return null;
-        LocalView live = rpc.localView();
-        return live.controlling() && live.page().equals(view.page()) && live.status().takeover() == view.status().takeover()
-                ? prompts : null;
+    BrowserPrompts canvasPrompts() { return prompts(canvas); }
+
+    private boolean unlocked() {
+        return !getSystemService(android.app.KeyguardManager.class).isKeyguardLocked()
+                && getSystemService(android.os.PowerManager.class).isInteractive();
+    }
+
+    // ACTION_OPEN_DOCUMENT can return before onResume. Only its original callback survives.
+    boolean acceptsPrompt(Presentation token, boolean file) {
+        return token != null && token.host() == this && !returning && !isFinishing() && !isDestroyed()
+                && (file || resumed) && unlocked() && rpc.accepts(token, file);
+    }
+
+    public BrowserPrompts pagePrompts(Presentation token) {
+        return prompts.token == token && acceptsPrompt(token, false) ? prompts : null;
+    }
+
+    BrowserPrompts prompts(View source) {
+        return view != null && source != null && source == (view.surface() ? surface : canvas)
+                ? pagePrompts(prompts.token) : null;
     }
 
     void fullscreen(boolean show) {
@@ -259,7 +277,10 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         address.setOnFocusChangeListener((v, focus) -> {
             if (view == null) return;
             displayAddress();
-            if (focus) address.selectAll();
+            if (focus) {
+                canvas.dismissKeyboard();
+                address.selectAll();
+            }
         });
         address.setOnEditorActionListener((v, action, key) -> {
             if (action != EditorInfo.IME_ACTION_GO && (key == null || key.getKeyCode() != KeyEvent.KEYCODE_ENTER)) return false;
@@ -308,7 +329,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         content = new FrameLayout(this);
         content.setBackgroundColor(0xff10151c);
         column.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
-        canvas = new BrowserCanvasView(this);
+        canvas = new BrowserCanvasView(this, rpc.inputs);
         content.addView(canvas, new FrameLayout.LayoutParams(-1, -1));
         empty = label(14, DIM);
         empty.setGravity(Gravity.CENTER);
@@ -412,14 +433,27 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         loading.setProgress(Math.max(4, view.progress()));
         visible(tip, notice && !keyboardVisible && !fullscreen);
         visible(warning, notice && !keyboardVisible && !fullscreen);
-        visible(pill, !view.status().task().isEmpty() && !fullscreen && !keyboardVisible && sheet == null);
+        boolean held = view.status().state() == State.DISCONNECTED && view.status().locked();
+        boolean showPill = (!view.status().task().isEmpty() || held) && !fullscreen && !keyboardVisible && sheet == null;
+        visible(pill, showPill);
+        // Keep fixed bottom controls reachable behind the floating owner actions.
+        FrameLayout.LayoutParams layout = (FrameLayout.LayoutParams) canvas.getLayoutParams();
+        int reserve = showPill && view.controlling() && !view.surface()
+                ? dp(48 + 8 + AgentOverlay.LABEL_BOTTOM_DP - 5) : 0;
+        if (layout.bottomMargin != reserve) {
+            layout.bottomMargin = reserve;
+            canvas.setLayoutParams(layout);
+        }
     }
 
     private void refresh() {
-        if (!active()) return;
+        if (!foreground()) return;
         LocalView next = rpc.attach(canvas);
         OwnerStatus s = next.status();
         if (!s.available() || Prefs.isPaused(this)) {
+            prompts.destroy();
+            canvas.clearControl();
+            rpc.hideSurface(this, false);
             hideOverlay();
             finish();
             return;
@@ -429,17 +463,25 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         boolean remote = !owner && s.state() == State.OWNER;
         // The phone block and browser record are persisted separately. A crash can leave just one.
         boolean stuck = s.state() == State.IDLE && (s.locked() || TakeControl.browserHeld(this));
-        boolean changed = view == null || stuck != (recover.getVisibility() == View.VISIBLE)
+        boolean changed = view == null || owner != view.controlling() || stuck != (recover.getVisibility() == View.VISIBLE)
                 || s.locked() != view.status().locked() || !next.page().equals(view.page()) || s.takeover() != view.status().takeover()
                 || s.state() != view.status().state() || !s.task().equals(view.status().task());
-        if (changed || next.loaded() != view.loaded()) {
-            canvas.clearFrame();
-            if (!changed) prompts.dismiss();
+        boolean sameFrame = view != null && tab && next.live() && view.live()
+                && !next.surface() && !view.surface() && next.page().equals(view.page())
+                && next.loaded() == view.loaded() && (!changed || next.url().equals(view.url()));
+        if (!sameFrame) canvas.clearFrame();
+        if (!changed && next.document() != view.document()) prompts.destroy();
+        boolean foreground = owner && active();
+        if (!returning && (!foreground || !next.live() || next.surface())) canvas.clearControl();
+        if (owner && !foreground) {
+            prompts.dismiss();
+            rpc.hideSurface(this, false);
+            showSurface(null);
         }
         if (sheet != null && !changed) refreshSheet(view.status().tabs(), s.tabs());
         if (changed) {
             mountAttempts = 0;
-            prompts.dismiss();
+            prompts.destroy();
             fullscreen(false);
             dismissSheet();
             stopEditing();
@@ -453,7 +495,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
                 case READY -> getString(R.string.overlay_controlling, watchOwner);
                 case WAITING -> getString(R.string.browser_wait);
                 case OWNER -> getString(manual ? R.string.browser_agents_held
-                        : owner ? R.string.browser_owner : R.string.browser_remote);
+                        : next.localOwner() ? R.string.browser_owner : R.string.browser_remote);
                 case DISCONNECTED -> getString(R.string.browser_disconnected);
                 case OWNER_TABS -> getString(R.string.browser_status_owner_tabs);
                 case IDLE -> "";
@@ -488,23 +530,29 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         notice = owner && !noticeKey().equals(dismissed) && next.agentUsed();
         fitControls();
         if (!address.isFocused()) displayAddress();
-        visible(canvas, !owner && tab);
-        boolean failed = owner && tab && !next.surface() && !busy && mountAttempts >= MAX_MOUNT_ATTEMPTS;
+        visible(canvas, tab && !next.surface());
+        boolean failed = owner && tab && !next.live() && !busy && mountAttempts >= MAX_MOUNT_ATTEMPTS;
         boolean retained = s.state() == State.OWNER_TABS && !busy;
         visible(retry, failed || retained);
         // A popup can already contain a document while its address is blank.
         boolean newTab = tab && next.url().isEmpty() && s.tabs().get(s.selectedIndex()).opener() == null;
         visible(empty, !tab || owner && newTab && !returning && !failed);
-        visible(progress, busy && (returning || owner && !next.surface() || !tab));
-        if (owner && tab && !returning) {
-            if (next.surface()) {
+        visible(progress, next.returning() || busy && (returning || owner && !next.live() || !tab));
+        if (foreground && tab && !returning) {
+            if (next.live()) {
                 if (!busy) mountAttempts = 0;
-                if (surface == null) showSurface(rpc.surface(this, next));
+                showSurface(rpc.surface(this, next));
+                Presentation token = rpc.presentation(this, next);
+                if (prompts.token != token) {
+                    prompts.destroy();
+                    prompts = new BrowserPrompts(this, token);
+                }
+                if (!next.surface()) canvas.control(next, token);
             } else if (!busy) {
                 showSurface(null);
                 if (failed) return;
                 mountAttempts++;
-                command(until -> rpc.mount(next, this, until));
+                command(until -> rpc.ensureLocal(next, this, until));
             }
         }
     }
@@ -600,11 +648,14 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     private void finishTurn(boolean giveBack) {
         if (busy) return;
         LocalView seen = view;
+        canvas.finishInput();
         returning = true;
+        prompts.destroy();
         AutofillManager autofill = getSystemService(AutofillManager.class);
         if (autofill != null) autofill.cancel();
         stopEditing();
-        rpc.hideSurface(this, false);
+        // For OSR, prepareReturn unbinds the host after the last queued input.
+        if (seen.surface()) rpc.hideSurface(this, false);
         showSurface(null);
         command(until -> rpc.localFinish(seen, giveBack, until));
     }
@@ -645,6 +696,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         if (!view.controlling() && !address.isFocused()) text = BrowserAddress.display(text);
         if (!text.contentEquals(address.getText())) address.setText(text);
     }
+
+    boolean editingAddress() { return address.isFocused(); }
 
     private void editAddress() {
         if (view == null || !active() || !view.controlling() && !idle()) return;
@@ -870,6 +923,13 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             item(panel, R.string.browser_back, page && view.back(), () -> navigate(Navigation.BACK, ""));
             item(panel, R.string.browser_forward, page && view.forward(), () -> navigate(Navigation.FORWARD, ""));
             item(panel, modeLabel(), page, () -> navigate(Navigation.MODE, ""));
+            if (!view.surface()) {
+                item(panel, R.string.browser_reset_zoom, true, canvas::resetZoom);
+                if (canvas.onCheckIsTextEditor()) {
+                    item(panel, keyboardVisible ? R.string.browser_hide_keyboard : R.string.browser_show_keyboard,
+                            true, () -> canvas.toggleKeyboard(keyboardVisible));
+                }
+            }
             item(panel, R.string.browser_close_all, !busy, this::confirmClose).setTextColor(0xffff9c99);
         } else {
             item(panel, R.string.browser_reset_zoom, true, canvas::resetZoom);
@@ -909,7 +969,8 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         busy = true;
         primary.setEnabled(false);
         end.setEnabled(false);
-        worker.execute(() -> {
+        java.util.concurrent.Executor executor = returning && !view.surface() ? OsrInputQueue.WORKER : worker;
+        executor.execute(() -> {
             try {
                 work.run(SystemClock.uptimeMillis() + 30000);
             } catch (BrowserException error) {

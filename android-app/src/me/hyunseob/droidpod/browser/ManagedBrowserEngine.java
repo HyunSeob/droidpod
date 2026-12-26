@@ -80,8 +80,10 @@ public interface ManagedBrowserEngine {
         boolean active();
     }
 
+    record EditorFocus(TextInput mode, long generation) {}
+
     /** Identity is significant, even when reattaching the same renderer to the same host. */
-    record Presentation(SurfaceHost host, Tab tab, long turn, long document) {}
+    record Presentation(SurfaceHost host, Tab tab, long turn, long document, EditorFocus editor) {}
 
     /** What happens to tabs on its own. Called on the engine's thread; must not block. */
     interface TabListener {
@@ -123,7 +125,8 @@ public interface ManagedBrowserEngine {
         void pixels(int width, int height, ByteBuffer bgra);
         default void pixels(int width, int height, ByteBuffer bgra, long revision) { pixels(width, height, bgra); }
         default void keyboard(TextInput mode) { keyboard(mode, 0); }
-        default void keyboard(TextInput mode, long focus) {}
+        default void keyboard(TextInput mode, long focus) { keyboard(mode, focus, mode != TextInput.NONE); }
+        default void keyboard(TextInput mode, long focus, boolean show) {}
     }
 
     /** Something on a page. {@code handle} is the engine's own, or null for what cannot be acted on. */
@@ -249,6 +252,8 @@ public interface ManagedBrowserEngine {
 
         /** UI thread only. The platform container stays opaque to the plain Java session. */
         default Object present(Presentation presentation) { return null; }
+        /** UI thread. Current focused field type for reattaching without forcing the keyboard open. */
+        default EditorFocus editorFocus() { return new EditorFocus(TextInput.NONE, 0); }
         /** Any thread. Unbind only this host, without destroying an off-screen renderer. */
         default void hide(SurfaceHost host, boolean destroy) {}
 
@@ -318,7 +323,7 @@ public interface ManagedBrowserEngine {
         default void setLocalListener(LocalFrameListener listener) { setLocalListener(listener, false); }
         void setLocalListener(LocalFrameListener listener, boolean interactive);
 
-        /** UI thread only. Release any touch or composition left by a failed local delivery. */
+        /** Release unfinished input after a failure. Post to the UI thread if necessary. */
         default void resetInput() {}
 
         void input(OwnerInput input, Op op) throws BrowserException;

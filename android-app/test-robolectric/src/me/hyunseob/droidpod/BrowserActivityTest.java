@@ -1824,4 +1824,29 @@ public class BrowserActivityTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
         assertNull(ReflectionHelpers.getField(viewer, "sheet"));
     }
+
+    @Test public void passwordFieldKeepsItsKeyboardTypeAcrossAddressFocusAndHide() throws Exception {
+        open();
+        rpc.localTake(rpc.localView(), until());
+        BrowserActivity viewer = show();
+        settle();
+        var tab = engine.last();
+        BrowserCanvasView canvas = ReflectionHelpers.getField(viewer, "canvas");
+        tab.editor = new me.hyunseob.droidpod.browser.ManagedBrowserEngine.EditorFocus(
+                me.hyunseob.droidpod.browser.ManagedBrowserEngine.TextInput.PASSWORD, 1);
+        tab.local.keyboard(me.hyunseob.droidpod.browser.ManagedBrowserEngine.TextInput.PASSWORD, 1, true);
+        EditText address = ReflectionHelpers.getField(viewer, "address");
+        address.requestFocus();
+        viewer.onBackPressed();
+        canvas.toggleKeyboard(false);
+        EditorInfo info = new EditorInfo();
+        assertNotNull(canvas.onCreateInputConnection(info));
+        assertEquals(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, info.inputType);
+        activity.pause().stop().restart().start().resume();
+        settle();
+        canvas.toggleKeyboard(false);
+        EditorInfo reopened = new EditorInfo();
+        assertNotNull(canvas.onCreateInputConnection(reopened));
+        assertEquals(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, reopened.inputType);
+    }
 }

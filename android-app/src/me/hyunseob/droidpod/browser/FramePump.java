@@ -87,9 +87,9 @@ final class FramePump<P> {
 
     private long localInterval() { return interactive ? 16 : FRAME_MS; }
 
-    void keyboard(ManagedBrowserEngine.TextInput mode, long focus) {
+    void keyboard(ManagedBrowserEngine.TextInput mode, long focus, boolean show) {
         LocalFrameListener to = local;
-        if (to != null && interactive) to.keyboard(mode, focus);
+        if (to != null && interactive) to.keyboard(mode, focus, show);
     }
 
     /** The phone consumes the borrowed buffer synchronously. A slow JPEG never stalls it. */

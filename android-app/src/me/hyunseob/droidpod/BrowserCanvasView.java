@@ -113,7 +113,8 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
         dismissKeyboard();
         if (!drain) touches = edits = null;
         span = 0;
-        focus = 0;
+        focus = token == null ? 0 : token.editor().generation();
+        textInput = token == null ? TextInput.NONE : token.editor().mode();
         target = next;
         presentation = token;
         if (next != null) {
@@ -158,7 +159,6 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
     void dismissKeyboard() {
         if (editor != null && edits != null) editor.finishComposingText();
         editor = null;
-        textInput = TextInput.NONE;
         if (isFocused()) {
             ime().hideSoftInputFromWindow(getWindowToken(), 0);
             clearFocus();
@@ -171,23 +171,23 @@ final class BrowserCanvasView extends View implements LocalFrameListener {
         else keyboard(textInput == TextInput.NONE ? TextInput.TEXT : textInput, focus);
     }
 
-    @Override public void keyboard(TextInput mode, long generation) {
+    @Override public void keyboard(TextInput mode, long generation, boolean show) {
         if (!controlled()) return;
         boolean moved = generation != focus;
+        boolean restart = moved || mode != textInput;
+        textInput = mode;
         if (moved) {
             // Chromium already ended the old composition when focus moved.
             focus = generation;
             editor = null;
             edits = new Binding();
         }
-        if (mode == TextInput.NONE) {
+        if (!show || mode == TextInput.NONE) {
             dismissKeyboard();
             return;
         }
         BrowserActivity activity = (BrowserActivity) getContext();
         if (activity.editingAddress() || activity.canvasPrompts() == null) return;
-        boolean restart = moved || mode != textInput;
-        textInput = mode;
         if (requestFocus()) {
             if (restart) ime().restartInput(this);
             ime().showSoftInput(this, 0);

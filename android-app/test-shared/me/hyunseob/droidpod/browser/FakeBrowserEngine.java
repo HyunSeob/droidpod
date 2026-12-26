@@ -128,6 +128,8 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
 
         public Presentation presentation;
         public boolean delayHide;
+        public EditorFocus editor = new EditorFocus(TextInput.NONE, 0);
+        @Override public EditorFocus editorFocus() { return editor; }
         @Override public Object present(Presentation binding) {
             presentation = binding;
             SurfaceHost host = binding.host();

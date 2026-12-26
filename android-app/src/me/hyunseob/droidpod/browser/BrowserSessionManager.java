@@ -1094,7 +1094,7 @@ public final class BrowserSessionManager {
         if (presentation != null && (presentation.tab() != viewed.tab || presentation.host() != surface)) unpresent();
         fileReturn = null;
         if (presentation == null || presentation.document() != viewed.document) {
-            presentation = new Presentation(surface, viewed.tab, takeover, viewed.document);
+            presentation = new Presentation(surface, viewed.tab, takeover, viewed.document, viewed.tab.editorFocus());
         }
         return viewed.tab.present(presentation);
     }
@@ -1411,8 +1411,8 @@ public final class BrowserSessionManager {
                 if (current()) next.pixels(w, h, pixels, revision);
             }
 
-            @Override public void keyboard(ManagedBrowserEngine.TextInput mode, long focus) {
-                if (interactive && current() && localOwner()) next.keyboard(mode, focus);
+            @Override public void keyboard(ManagedBrowserEngine.TextInput mode, long focus, boolean show) {
+                if (interactive && current() && localOwner()) next.keyboard(mode, focus, show);
             }
         }, interactive);
     }

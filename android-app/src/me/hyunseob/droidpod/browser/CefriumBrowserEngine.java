@@ -532,7 +532,6 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private CefriumBrowser browser;
         private final boolean surface;
         private volatile boolean shown;
-        private BrowserActivity localHost;
         private final java.util.concurrent.atomic.AtomicReference<Presentation> binding =
                 new java.util.concurrent.atomic.AtomicReference<>();
         private long focus;
@@ -654,14 +653,18 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         }
 
         private void requestKeyboard(TextInput mode) {
-            if (!shown) return;
-            keyboard = focused == TextInput.PASSWORD && mode != TextInput.NONE ? focused : mode;
-            pump.keyboard(keyboard, focus);
+            keyboard = focused == TextInput.PASSWORD || mode == TextInput.NONE ? focused : mode;
+            if (shown) pump.keyboard(keyboard, focus, mode != TextInput.NONE);
+        }
+
+        @Override public EditorFocus editorFocus() {
+            return new EditorFocus(keyboard, focus);
         }
 
         private BrowserPrompts human() {
-            if (!shown || localHost == null || closed || browser.isClosed()) return null;
-            return localHost.pagePrompts(binding.get());
+            Presentation current = binding.get();
+            if (current == null || !shown || closed || browser.isClosed()) return null;
+            return ((BrowserActivity) current.host()).pagePrompts(current);
         }
 
         private void configureHuman() {
@@ -858,11 +861,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         @Override public Object present(Presentation token) {
             if (closed || browser.isClosed()) return null;
             BrowserActivity activity = (BrowserActivity) token.host();
-            if (localHost != null && (localHost != activity || binding.get() == null)) hideOnMain(localHost, false);
+            Presentation previous = binding.get();
+            if (shown && (previous == null || previous.host() != activity)) hideOnMain();
             binding.set(token);
-            if (localHost != activity) {
+            if (!shown) {
                 if (surface && browser.getSurfaceContainer().getContext() != activity) browser.moveToActivity(activity);
-                localHost = activity;
                 if (surface) {
                     browser.onResume();
                     browser.setPageVisible(true);
@@ -875,29 +878,28 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override public void hide(SurfaceHost host, boolean destroy) {
             Presentation old = binding.get();
-            if (old != null && old.host() == host) binding.compareAndSet(old, null);
-            if (Looper.myLooper() == main.getLooper()) hideOnMain(host, destroy);
-            else main.post(() -> {
-                if (binding.get() == null) hideOnMain(host, destroy);
-            });
+            boolean detached = old != null && old.host() == host && binding.compareAndSet(old, null);
+            if (!detached && !destroy) return;
+            Runnable hide = () -> {
+                if (closed || browser.isClosed() || binding.get() != null) return;
+                if (detached) hideOnMain();
+                if (destroy && surface && browser.getSurfaceContainer().getContext() == host) close();
+            };
+            if (Looper.myLooper() == main.getLooper()) hide.run();
+            else main.post(hide);
         }
 
-        private void hideOnMain(SurfaceHost host, boolean destroy) {
-            if (closed || browser.isClosed()) return;
-            if (localHost == host) {
-                shown = false;
-                localHost = null;
-                main.removeCallbacks(checkHistory);
-                if (surface) {
-                    browser.setPageVisible(false);
-                    browser.onPause();
-                } else {
-                    browser.setAudioMuted(true);
-                    keyboard = TextInput.NONE;
-                    lift();
-                }
+        private void hideOnMain() {
+            if (!shown || closed || browser.isClosed()) return;
+            shown = false;
+            main.removeCallbacks(checkHistory);
+            if (surface) {
+                browser.setPageVisible(false);
+                browser.onPause();
+            } else {
+                browser.setAudioMuted(true);
+                lift();
             }
-            if (destroy && surface && browser.getSurfaceContainer().getContext() == host) close();
         }
 
         /** Says what kind of browser this is: a phone that calls itself one gets the mobile page. */
@@ -1593,9 +1595,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             }
         }
 
-        /** Lets go of whatever the owner still holds down. Main thread. */
+        /** Release any unfinished gesture or composition on the engine thread. */
         @Override public void resetInput() {
-            if (!closed && !browser.isClosed() && !surface) lift();
+            if (Looper.myLooper() != main.getLooper()) {
+                main.post(this::resetInput);
+            } else if (!closed && !browser.isClosed() && !surface) lift();
         }
 
         private void lift() {
@@ -1689,9 +1693,6 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         @Override
         public void setLocalListener(LocalFrameListener listener, boolean interactive) {
             pump.display(listener, interactive);
-            if (interactive) main.post(() -> {
-                if (shown && !closed && keyboard != TextInput.NONE) pump.keyboard(keyboard, focus);
-            });
         }
 
         @Override
@@ -1837,7 +1838,6 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private void ended() {
             closed = true;
             binding.set(null);
-            localHost = null;
             main.removeCallbacks(checkHistory);
             if (downloads != null) main.post(downloads::cancel);
             pump.listen(null);

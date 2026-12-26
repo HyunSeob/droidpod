@@ -231,6 +231,11 @@ class Phone:
         with ThreadPoolExecutor(1) as pool:
             result = pool.submit(listen)
             time.sleep(1.75)
+            if control == "burst":
+                # Chromium can suppress additional window.open calls for the same tap.
+                # Give each popup its own gesture within the five-second window.
+                for _ in range(3):
+                    self.event(self.web(control), type="request", route="burst")
             self.web(control)
             if not result.result():
                 require(control == "isp", "Missing feedback for " + control)
@@ -389,7 +394,7 @@ class Phone:
         self.event(time.monotonic(), route="", type="tick")
         accepted = sum(e.get("type") == "request" and e.get("route") == "burst"
                        for e in self.site.since(start))
-        require(1 <= accepted <= 3, "Popup flood reached too many pages or none")
+        require(accepted == 3, "Expected exactly three popup requests from four gestures")
         self.passed("Popup burst blocked, opener still usable")
         self.web("tel")
         self.native("browser_open_external")

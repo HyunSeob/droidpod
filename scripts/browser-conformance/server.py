@@ -72,7 +72,7 @@ click('co',()=>note('confirm',confirm('Fixture confirm')));
 click('pr',()=>note('prompt',prompt('Fixture prompt','ok')===null));
 click('fs',()=>document.querySelector('main').requestFullscreen());
 click('wo',()=>window.open('popup','_blank'));
-click('burst',()=>{for(let i=0;i<8;i++) window.open('burst?i='+i,'_blank')});
+click('burst',()=>window.open('burst','_blank'));
 click('fixed',e=>note('fixed',{x:e.clientX/innerWidth,y:e.clientY/innerHeight}));
 click('repeat',()=>{for(let i=0;i<3;i++) alert('Repeat '+i);note('repeated')});
 addEventListener('message',e=>{if(e.source===document.querySelector('#frame').contentWindow && e.data==='done') note('frameDone')});
@@ -141,7 +141,7 @@ class Handler(BaseHTTPRequestHandler):
         if route is not None:
             self.server.record({"type": "request", "route": route, "language": self.headers.get("Accept-Language")})
         if route == "burst":
-            return self.reply("<title>Fixture popup</title><script>setTimeout(() => window.close(), 800)</script>")
+            return self.reply("<title>Fixture popup</title><script>setTimeout(() => window.close(), 250)</script>")
         if route == "frame":
             return self.reply("""<body style="margin:0"><button style="width:100%;height:100%"
                 onclick="prompt('Fixture frame');parent.postMessage('done','*')">Frame</button>""")

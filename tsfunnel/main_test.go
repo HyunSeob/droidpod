@@ -509,7 +509,7 @@ func TestTokenRequiresCodeVerifier(t *testing.T) {
 	for _, verifier := range []string{"", testVerifier} {
 		app.mu.Lock()
 		app.authCodes["code-without-challenge"] = AuthCodeRecord{
-			ClientID: clientID, RedirectURI: testRedirect, Scope: "phone:read",
+			ClientID: clientID, RedirectURI: testRedirect,
 			ExpiresAt: app.now().Add(time.Minute).UnixMilli(),
 		}
 		app.mu.Unlock()

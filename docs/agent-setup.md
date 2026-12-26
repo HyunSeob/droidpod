@@ -1,8 +1,10 @@
 # Connect an Android phone to DroidPod
 
-Guide the user one step at a time. Ask which client they are using and where they stopped only if unclear. Skip completed steps. If `phone_status` is available, call it first. A successful response means the phone is already connected, even if the browser showed a blocked callback.
+Guide the user one step at a time. Ask which client they are using and where they stopped only if unclear. Skip completed steps. If `status` is available, call it first. A successful response means the phone is already connected, even if the browser showed a blocked callback.
 
 Never ask for the six-digit pairing code, credentials, or a screenshot of the pairing screen. The user enters the code privately on the DroidPod consent page after checking that its HTTPS origin matches the phone’s MCP URL and reviewing the permissions.
+
+Existing tokens gain full access on upgrade to 1.0. Ask the owner to revoke untrusted clients first.
 
 ## Get the phone online
 
@@ -15,7 +17,7 @@ Never ask for the six-digit pairing code, credentials, or a screenshot of the pa
 
 1. Use the MCP URL if supplied. Otherwise ask for the URL or the **Device** and **Tailnet** labels under MCP URL. For two single DNS labels, build `https://<device>.<tailnet>.ts.net/mcp`, preserving suffixes like `-1`. Have the user check the address against the phone.
 2. Prefer a [native connector](https://github.com/HyunSeob/droidpod/blob/main/docs/setup.md#5-connect-a-client)
-   with Streamable HTTP, PKCE S256 and dynamic registration. After a blocked callback, check `phone_status` first.
+   with Streamable HTTP, PKCE S256 and dynamic registration. After a blocked callback, check `status` first.
 3. If the connector is missing, asks for a Client ID or fails before approval, test direct HTTPS
    from the calling environment if permitted. A shell or HTTP tool can work without a connector menu.
    Registration supplies the Client ID. Never substitute the phone code.
@@ -37,7 +39,7 @@ Give the last successful step, the failed step, a safe HTTP status or standard e
 
 ### If the phone stays unreachable
 
-After an update, allow about a minute for the restart and retry `phone_status` if available. If the phone remains unreachable, ask the user to open **Settings → Network → Connection diagnostics** in DroidPod before restarting or changing pairing. If **Check Public Funnel** is available, the user can run it on the phone. It cannot confirm access from your network or MCP authentication. Leave Tailnet Only private.
+After an update, allow about a minute for the restart and retry `status` if available. If the phone remains unreachable, ask the user to open **Settings → Network → Connection diagnostics** in DroidPod before restarting or changing pairing. If **Check Public Funnel** is available, the user can run it on the phone. It cannot confirm access from your network or MCP authentication. Leave Tailnet Only private.
 
 If the user wants to share the result, ask them to review it, tap **Copy diagnostics** and paste only what they choose to share. Keep raw logs, pairing codes and screenshots of DroidPod out of chat.
 
@@ -50,21 +52,20 @@ No localhost listener is needed. Keep device codes, tokens and secrets out of ch
    ```json
    {"client_name":"Dots","grant_types":["urn:ietf:params:oauth:grant-type:device_code","refresh_token"],"token_endpoint_auth_method":"none"}
    ```
-3. POST form-encoded `client_id` and `scope` to `device_authorization_endpoint`.
-   Use `phone:read` for read-only access. For control, request `phone:read phone:control`.
+3. POST form-encoded `client_id` to `device_authorization_endpoint`. Omit `scope`.
+   Both flows issue the single `droidpod` grant, including the shared browser and signed-in sites.
+   If the user needs a read-only token, stop. That restriction cannot be set at pairing.
    Show the returned `user_code` and same-origin `verification_uri_complete`.
    The owner can also open `verification_uri` and type the request code.
-   Ask them to match the code and review permissions. If they want read-only
-   access but the page offers only control, advise them to decline. Offer a new
-   `phone:read` request or an app update and wait for their choice.
+   Ask them to match the code, verify the client and review full access.
    Only the owner enters the separate six-digit phone code on the consent page.
 4. Wait `interval` seconds before each form POST to `token_endpoint` with `client_id`, `device_code` and `grant_type=urn:ietf:params:oauth:grant-type:device_code`. Continue on `authorization_pending`. On `slow_down`, add five seconds to all subsequent waits. Stop on other errors or at `expires_in`. Never restart a declined request automatically.
-5. Use `Authorization: Bearer <access_token>` only with the confirmed MCP endpoint. POST JSON-RPC messages to `/mcp` with `Content-Type: application/json` and `Accept: application/json, text/event-stream`. Send `initialize`, then `notifications/initialized` without an id (expect HTTP 202), then `tools/call` with `params` set to `{"name":"phone_status","arguments":{}}`. Use the result for the check below.
+5. Use `Authorization: Bearer <access_token>` only with the confirmed MCP endpoint. POST JSON-RPC messages to `/mcp` with `Content-Type: application/json` and `Accept: application/json, text/event-stream`. Send `initialize`, then `notifications/initialized` without an id (expect HTTP 202), then `tools/call` with `params` set to `{"name":"status","arguments":{}}`. Use the result for the check below.
 
 ## Verify the connection
 
-Confirm only a successful `phone_status`, in a new chat if required. Report setup issues separately.
-A locked phone can be connected. Try `wake` only for control without a required credential.
+Confirm only a successful `status`, in a new chat if required. Report setup issues separately.
+A locked phone can be connected. If authorized and no credential is required, use `run` with `target:"phone"` and `phone.globalAction("wake")`.
 Otherwise the owner must unlock locally. For an authorized control test use Calculator (123 × 456 = 56,088).
 
 After success offer the optional [DroidPod skill](https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md)
@@ -75,7 +76,7 @@ no installation consent. Install only on explicit agreement using the client’s
 ## If an existing call fails after an update
 
 On `invalid_args`, check the failed option and refresh `tools/list`.
-Read **Input migration** in `droidpod://guide` or **Options and migration**
-in `droidpod://script-api` through `resources/read`. If the client does not
+Use `help` for method signatures. Read **Input migration** in `droidpod://guide`
+or request `droidpod://script-api` via `resources/read`. If the client does not
 expose MCP resources, use the [migration examples](https://github.com/HyunSeob/droidpod/blob/main/docs/tools.md#fix-rejected-calls).
 Check the screen for completed steps before retrying a script.

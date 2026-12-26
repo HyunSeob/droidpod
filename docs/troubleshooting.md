@@ -28,7 +28,7 @@
 - **Paired but missing access.** Pairing grants no Android permissions.
   **Continue without all permissions** skips checks once Tailscale is live.
   Review Home or **Settings → System checks**. Grant **Notifications** and
-  **Notification access** separately, then retry `phone_status`.
+  **Notification access** separately, then retry `status`.
 
 ## Accessibility disconnects
 
@@ -45,7 +45,7 @@ may help. Confirm reconnection before resuming.
 ## Connection diagnostics
 
 Before restarting, open **Settings → Network → Connection diagnostics** on the phone.
-Retry `phone_status` from the affected client. After a few seconds compare UTC times.
+Retry `status` from the affected client. After a few seconds compare UTC times.
 A dash means no observation.
 
 - **Local control** tracks sync with the server. **RPC listening** and **Last RPC**
@@ -115,9 +115,14 @@ individual tasks. They do not establish that every feature works on a given mode
 On Android 9 and 10, pausing DroidPod, revoking even one client’s access or restarting
 the app ends screen capture. Resuming access does not restore it. On the phone, tap
 **Enable screenshots** in DroidPod and approve Android’s prompt. A remote client cannot
-grant consent. Check that `phone_status.screenshot_consent` reads `granted`.
+grant consent. Check that `status.screenshot_consent` reads `granted`.
 
 ## Known limitations
+
+- The managed browser needs Android 10+. Check `status.browser.available` and
+  **Settings → Managed Browser**. A sleeping tab may reload without unsaved
+  edits. [End a disconnected browser task](take-control.md#take-over-the-managed-browser)
+  before starting a new one.
 
 - A field whose input type is `VISIBLE_PASSWORD` is masked too, which also hides a few non-secret fields
   that use it to disable autocorrect.

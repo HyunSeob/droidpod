@@ -45,6 +45,10 @@ Try these prompts with a paired agent. The examples depend on the apps and accou
 For event-driven workflows, a [notification webhook](docs/webhook.md) can forward new alerts
 from selected apps to your own endpoint.
 
+For web tasks on Android 10+, the [managed browser](docs/tools.md#browser-tasks)
+can keep working off screen. Agents use checked TypeScript through `run`.
+Use `help` for the current phone and browser APIs.
+
 ## Why DroidPod?
 
 The phone runs its own server. No USB debugging or computer needs to stay on.
@@ -73,10 +77,9 @@ and a client that supports remote MCP over Streamable HTTP with OAuth.
    choose **Tailnet Only** to keep the endpoint private. Wait for **LIVE**.
 4. **Choose protected apps** on the Home tab before pairing. New installs start with an empty list.
    **Pair your agent.** Add the phone’s **MCP URL** to your client as a remote connector.
-   Review the requested permissions and enter the six-digit code only on the DroidPod
+   Review full access to the phone and shared browser and enter the six-digit code only on the DroidPod
    consent page at the same HTTPS host as the MCP URL. **Never paste the pairing code into chat.**
-5. **Check the connection.** Ask the agent to call `phone_status`. If you granted control,
-   unlock the phone and try the following prompt.
+5. **Check the connection.** Ask the agent to call `status`. Unlock the phone and try the following prompt.
 
 > Open Calculator on my phone, calculate 123 × 456 and read back the result.
 
@@ -91,7 +94,7 @@ under **Settings → Network** on the phone before restarting the server.
 Paste this into your agent:
 
 ```text
-Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through setup. If the connector is missing or fails, check whether your shell or HTTP tool can use OAuth Device Flow and store tokens privately. I’ll enter the pairing code only on the consent page. Verify with phone_status. Ask before installing the optional skill. If blocked, explain the failed step and what to try next.
+Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through setup. If the connector is missing or fails, check whether your shell or HTTP tool can use OAuth Device Flow and store tokens privately. I’ll enter the pairing code only on the consent page. Verify with status. Ask before installing the optional skill. If blocked, explain the failed step and what to try next.
 ```
 
 </details>
@@ -116,14 +119,23 @@ the screen as text or request a screenshot.
 
 ## Take Control
 
-Use [a trusted browser](docs/take-control.md) to operate the phone yourself, including
-protected apps and DroidPod settings. After five minutes without input, DroidPod tries
-to go Home and restore agent access, even if you close the tab.
+Use [Take Control](docs/take-control.md) from a trusted browser to finish a manual step.
+After five minutes without input, DroidPod tries to return the **phone** to Home
+and restore agent access, even if you close the tab. Android must confirm Home.
+
+For a **managed browser** task, tap the floating preview to watch, then **Take control**
+to interact. The phone can stay asleep during a remote browser handoff. Closing
+the viewer keeps the task private until you return control or end it.
+[Open a new tab](docs/take-control.md#take-over-the-managed-browser) for passwords or codes.
+Scripts left in an existing tab can observe what you type.
 
 ## Security and privacy
 
-- Use a spare phone. Read-only clients can see screens and notifications.
-  Control also allows sending messages and starting updates. On-screen text can mislead an agent.
+- **Review clients before upgrading.** Every paired token, including a previously
+  read-only token, gains full access to the phone and signed-in browser sites.
+  Revoke clients you no longer trust before upgrading.
+- Use a spare phone. A client can send messages, use notification buttons and
+  start updates. On-screen text can mislead an agent.
 - Public Funnel exposes the endpoint to the internet. Both modes require OAuth.
   The [app guard](docs/security.md#sensitive-app-guard) cannot identify websites inside a browser.
 - **Pause** persists across restarts. **Revoke All** disconnects clients, signs out owner
@@ -135,7 +147,7 @@ to go Home and restore agent access, even if you close the tab.
 | --- | --- |
 | Install, pair a client or update the app | [Setup](docs/setup.md) |
 | Fix pairing, connection or device issues | [Troubleshooting](docs/troubleshooting.md) |
-| Operate the phone from a browser | [Take Control](docs/take-control.md) |
+| Take over the phone or managed browser | [Take Control](docs/take-control.md) |
 | Control what agents can see and do | [Security and privacy](docs/security.md) |
 | Look up tools, selectors and results | [MCP tools](docs/tools.md) |
 | Automate several steps in one call | [Scripts](docs/scripts.md) |

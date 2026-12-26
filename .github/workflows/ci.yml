@@ -53,8 +53,8 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "17"
-          # The Robolectric test libraries, which Maven downloads.
+          java-version: "25"
+          # Robolectric keeps the Android framework it runs on in ~/.m2.
           cache: maven
           cache-dependency-path: android-app/test-robolectric/pom.xml
 
@@ -69,7 +69,11 @@ jobs:
       - name: Build APK (debug-signed)
         run: ./android-app/build.sh
 
-      # The activity and the services, run on the JVM under Robolectric.
+      - name: Check native libraries and notices
+        run: python3 scripts/check-apk.py android-app/build/droidpod.apk arm64-v8a
+
+      # The activity and the services, run on the JVM under Robolectric, and
+      # what the managed browser's page scripts do in the runner's own Chrome.
       - name: Test app screens and services on the JVM
         run: ./android-app/test-robolectric.sh
 
@@ -121,7 +125,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "25"
 
       - uses: android-actions/setup-android@v4
         with:
@@ -138,16 +142,8 @@ jobs:
       - name: Build APK (debug-signed)
         run: ./android-app/build.sh
 
-      - name: Verify APK ABI and uncompressed native library
+      - name: Check ABI, native libraries and notices
         run: |
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging android-app/build/droidpod.apk \
             | grep -Fx "native-code: '$TARGET_ABI'"
-          python3 -c '
-          import os, zipfile
-          with zipfile.ZipFile("android-app/build/droidpod.apk") as z:
-              expected = "lib/" + os.environ["TARGET_ABI"] + "/libtsfunnel.so"
-              assert [n for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")] == [expected]
-              info = z.getinfo(expected)
-              assert info.compress_type == zipfile.ZIP_STORED, f"expected stored, got {info.compress_type}"
-              assert info.file_size > 0
-          '
+          python3 scripts/check-apk.py android-app/build/droidpod.apk "$TARGET_ABI"

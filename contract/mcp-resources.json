@@ -11,7 +11,7 @@
         "uri": "droidpod://guide"
       },
       {
-        "description": "Complete phone_script API including globals, signatures, defaults, return shapes, catchable vs fatal errors, approval flow, and examples.",
+        "description": "Checked TypeScript methods, defaults, recovery and examples for phone and browser.",
         "mimeType": "text/markdown",
         "name": "script-api",
         "title": "DroidPod Script API Reference",

@@ -404,20 +404,26 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 + ",\"platformVersion\":\"\",\"architecture\":\"\",\"model\":\"\"}}";
     }
 
-    /** Asked on the network's threads for every request of a page or a service worker. */
     // Cefrium exposes no request method on a restored NavigationEntry.
     // Once a document POST was observed, even a history traversal can select
     // that entry again. Keep only the checked URL when this renderer sleeps.
     static final class HistoryPolicy {
         private volatile boolean hasPost;
 
-        void request(boolean mainFrame, String method) {
-            if (mainFrame && "POST".equalsIgnoreCase(method)) hasPost = true;
+        void resource(boolean mainFrame, boolean document, String method) {
+            // A beacon or fetch from the top frame also sets isMainFrame.
+            // Only a document navigation can put POST data in session history.
+            if (mainFrame && document) navigation(method);
+        }
+
+        void navigation(String method) {
+            if ("POST".equalsIgnoreCase(method)) hasPost = true;
         }
 
         boolean canSave() { return !hasPost; }
     }
 
+    /** Asked on the network's threads for every request of a page or a service worker. */
     private final class Requests implements CefriumResourceInterceptor {
         final HistoryPolicy history = new HistoryPolicy();
 
@@ -425,7 +431,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         public boolean shouldBlockRequest(CefriumBrowser.ResourceRequest request) {
             CefriumResourceType type = request.getType();
             boolean document = type == CefriumResourceType.MAIN_FRAME || type == CefriumResourceType.SUB_FRAME;
-            history.request(request.isMainFrame, request.method);
+            history.resource(request.isMainFrame, document, request.method);
             return policy.refusal(request.url, document) != null;
         }
     }
@@ -1014,7 +1020,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         public boolean onBeforeNavigate(CefriumBrowser from, CefriumNavigationRequest request) {
             String code = policy.refusal(request.getUrl(), true);
             if (request.isForMainFrame()) {
-                requests.history.request(true, request.getMethod());
+                requests.history.navigation(request.getMethod());
                 synchronized (load) { requested = request.getUrl(); }
                 if (code != null) {
                     refuse(code);

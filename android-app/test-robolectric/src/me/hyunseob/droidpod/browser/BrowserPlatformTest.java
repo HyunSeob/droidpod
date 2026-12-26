@@ -41,12 +41,13 @@ public class BrowserPlatformTest {
 
     @Test public void historyWithPostDataNeverReachesNativeRestore() {
         var policy = new CefriumBrowserEngine.HistoryPolicy();
-        policy.request(false, "POST");
-        policy.request(true, "GET");
+        policy.resource(false, true, "POST");
+        policy.resource(true, false, "POST"); // sendBeacon from the main frame
+        policy.resource(true, true, "GET");
         assertTrue(policy.canSave());
-        policy.request(true, "POST");
+        policy.resource(true, true, "POST");
         assertFalse(policy.canSave());
-        policy.request(true, "GET");
+        policy.navigation("GET");
         assertFalse(policy.canSave());
     }
 

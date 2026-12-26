@@ -150,8 +150,9 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
 - Navigation state stays in memory only, up to 64 KiB per tab and 8 MiB in
   total. Older state falls back to the last URL. A wake checks that address
   against the current URL policy and uses the same profile. A missing or
-  rejected history reloads the checked URL. A renderer that observed a
-  main-frame POST skips history serialization to avoid a repost on restore.
+  rejected history reloads the checked URL. A main-frame document POST
+  disables history serialization for that renderer to avoid a repost on
+  restore. Background POSTs from the page, such as beacons, do not.
   Off-screen wake has a seven-second budget. An explicit `goto` loads only
   the new address. Closing or listing a sleeping tab never wakes it.
   After owner return, a sleeping tab can be replaced with `browser_goto`

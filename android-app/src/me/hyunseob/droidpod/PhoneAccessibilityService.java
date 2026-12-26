@@ -68,22 +68,22 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /** Package of the last window-state event. Only a fallback; see {@link #foregroundPackage}. */
     public static volatile String lastPackage = "";
 
-    private static final int SETTLE_QUIET_MS = 220;
-    private static final int SETTLE_CHURN_MS = 450;
-    private static final int SETTLE_MAX_MS = 1800;
-    private static final int FAST_SETTLE_QUIET_MS = 100;
-    private static final int FAST_SETTLE_CHURN_MS = 200;
-    private static final int FAST_SETTLE_MAX_MS = 700;
-    private static final int SCROLL_SETTLE_QUIET_MS = 150;
-    private static final int SCROLL_SETTLE_CHURN_MS = 320;
-    private static final int SCROLL_SETTLE_MAX_MS = 700;
-    private static final int FAST_SCROLL_SETTLE_QUIET_MS = 80;
-    private static final int FAST_SCROLL_SETTLE_CHURN_MS = 160;
-    private static final int FAST_SCROLL_SETTLE_MAX_MS = 400;
-    private static final int MIN_LOOP_SETTLE_QUIET_MS = 60;
-    private static final int MIN_LOOP_SETTLE_CHURN_MS = 120;
-    private static final int MIN_LOOP_SETTLE_MAX_MS = 250;
-    private static final int LAYOUT_POLL_MS = 90;
+    private static final int SETTLE_QUIET_MS = 90;
+    private static final int SETTLE_CHURN_MS = 180;
+    private static final int SETTLE_MAX_MS = 550;
+    private static final int FAST_SETTLE_QUIET_MS = 50;
+    private static final int FAST_SETTLE_CHURN_MS = 100;
+    private static final int FAST_SETTLE_MAX_MS = 300;
+    private static final int SCROLL_SETTLE_QUIET_MS = 70;
+    private static final int SCROLL_SETTLE_CHURN_MS = 150;
+    private static final int SCROLL_SETTLE_MAX_MS = 350;
+    private static final int FAST_SCROLL_SETTLE_QUIET_MS = 40;
+    private static final int FAST_SCROLL_SETTLE_CHURN_MS = 90;
+    private static final int FAST_SCROLL_SETTLE_MAX_MS = 220;
+    private static final int MIN_LOOP_SETTLE_QUIET_MS = 35;
+    private static final int MIN_LOOP_SETTLE_CHURN_MS = 70;
+    private static final int MIN_LOOP_SETTLE_MAX_MS = 150;
+    private static final int LAYOUT_POLL_MS = 50;
     private static final int LAYOUT_SAMPLE_NODES = 80;
     /** Total child inspections per layout sample (visible + invisible), bounding huge WebView/GeckoView trees. */
     private static final int LAYOUT_MAX_INSPECT = 320;
@@ -508,7 +508,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private static boolean waitCursor(SettleMode mode) {
-        return mode == SettleMode.NORMAL;
+        return false;
     }
 
     private void recheckScreen() throws BridgeException {
@@ -767,7 +767,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     static SettleMode parseSettle(JSONObject p, boolean input) throws BridgeException {
-        if (!hasExplicitSettle(p)) return SettleMode.NORMAL;
+        if (!hasExplicitSettle(p)) return SettleMode.FAST;
         Object raw = p.opt("settle");
         if (!(raw instanceof String)) {
             String msg = "settle must be normal, fast or none.";
@@ -3299,7 +3299,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     /** How long a dispatched tap, double tap, and long press keep the finger down. */
-    private static final long TAP_MS = 80;
+    private static final long TAP_MS = 32;
     private static final long OWNER_TAP_MS = 32;
     private static final long LONG_PRESS_MS = 700;
     private static final long DOUBLE_TAP_STROKE_MS = 60;
@@ -4212,7 +4212,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (now() - at > SLOW_ACTION_MS) {
             throw BridgeException.unknown("action_timeout", "The edit may have been applied.");
         }
-        ImeEditor editor = isPasswordNode(field) ? null : editorFor(field, null, 400);
+        ImeEditor editor = isPasswordNode(field) ? null : editorFor(field, null, 180);
         if (editor == null || editor.password) {
             throw BridgeException.notSent("set_text_failed", "The field declined the edit.");
         }
@@ -4328,10 +4328,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (!target.isFocused()) {
             InputPauseGuard.beforeInput(this);
             target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
-            if (!waitFocused(target, 300)) {
+            if (!waitFocused(target, 150)) {
                 InputPauseGuard.beforeInput(this);
                 target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                waitFocused(target, 400);
+                waitFocused(target, 180);
             }
         }
 
@@ -4360,7 +4360,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             .withScreen();
                 }
                 at = now();
-                ImeEditor editor = password ? null : editorFor(target, previous, 400);
+                ImeEditor editor = password ? null : editorFor(target, previous, 180);
                 if (editor != null && !editor.password && target.isFocused()) {
                     int windowId = target.getWindowId();
                     editor.write(text, append, valueBefore,
@@ -4746,8 +4746,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         aimCursor(x1, y1, waitForCursor);
         rejectIfCovered(x1, y1, windowId, false);
         rejectIfCovered(x2, y2, windowId, false);
-        cursorDrag(x1, y1, x2, y2, 350);
-        requireCompleted(swipe(x1, y1, x2, y2, 350));
+        cursorDrag(x1, y1, x2, y2, 160);
+        requireCompleted(swipe(x1, y1, x2, y2, 160));
         step.delivered = true;
         step.moved = null;
         step.method = "gesture_swipe";
@@ -5596,7 +5596,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (x1 == null || y1 == null || x2 == null || y2 == null) {
             throw BridgeException.notSent("invalid_args", "A coordinate swipe needs x1, y1, x2 and y2.");
         }
-        int duration = boundedInt(p, "duration_ms", 300, 50, 3000, true);
+        int duration = boundedInt(p, "duration_ms", 140, 50, 3000, true);
         guardInput(true);
         Screenshot.ScreenContext ctx = screenContext();
         Screenshot shot = Screenshot.forCoordinates(lastScreenshotFor(p), p, p, ctx);
@@ -5801,7 +5801,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throw BridgeException.notSent("invalid_args",
                     "scale must be a number from 0.1 to 10.0 and not equal to 1.0 (>1 zooms in, <1 zooms out).");
         }
-        int durationMs = boundedInt(p, "duration_ms", 400, 100, 2000, true);
+        int durationMs = boundedInt(p, "duration_ms", 160, 100, 2000, true);
         Integer nodeId = strictInt(p, "node_id", true);
         Integer centerX = strictInt(p, "center_x", true);
         Integer centerY = strictInt(p, "center_y", true);

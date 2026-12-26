@@ -118,6 +118,7 @@ test('only status before explicit owner claim, no automatic claim on reconnect',
   assert.equal(el.draft.value, '');
   api.status = {state: 'disconnected'};
   await el.retry.onclick();
+  assert.match(el.notice.textContent, /Automatic return may still run/);
   assert.equal(el.claim.textContent, 'Reconnect');
   assert.deepEqual(calls.map(c => c.op), ['status', 'claim', 'stream', 'disconnect', 'status']);
 });
@@ -925,6 +926,7 @@ test('browser disconnect discards queued input, reconnect is explicit and end ne
   assert.equal(calls.at(-1).op, 'disconnect');
   api.status.state = 'disconnected';
   await el.retry.onclick();
+  assert.match(el.notice.textContent, /won’t regain access automatically/);
   assert.equal(el.claim.textContent, 'Reconnect');
   assert.equal(el.recover.hidden, false);
   assert.equal(calls.filter(c => c.op === 'claim').length, 1);

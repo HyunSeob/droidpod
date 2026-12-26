@@ -684,7 +684,7 @@
         "name": "scripts"
       },
       {
-        "description": "Invite the owner for a manual step. Share the link and wait for explicit return via status.",
+        "description": "Invite the owner for a manual step. Share the URL with the owner and stop operating. Only phone control can return automatically after five idle minutes and a confirmed Home screen. Check status and wait while owner_control is true or take_control is pending. Then verify the manual step on a fresh screen.",
         "inputSchema": {
           "additionalProperties": false,
           "if": {

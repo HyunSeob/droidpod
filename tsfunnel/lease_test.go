@@ -67,6 +67,10 @@ func TestScreenLeaseControlBlocksOtherClientAndExpires(t *testing.T) {
 		t.Errorf("busy result missing hint: %s", text)
 	}
 
+	if body, failed := callTool(t, app, ctxB, "run", phoneRun(`phone.notificationAction({action_key:"k"})`)); !failed || decode(t, body)["error_code"] != "busy" {
+		t.Fatalf("notification button must respect Bot A's screen lease: %s", body)
+	}
+
 	readCalls := []struct {
 		tool string
 		args map[string]any

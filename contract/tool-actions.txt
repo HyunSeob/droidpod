@@ -25,5 +25,6 @@ phone.back | global_action | yes | control
 phone.globalAction | global_action | yes | control
 phone.openApp | open_app | yes | control
 phone.openUrl | open_url | yes | control
+phone.notificationAction | notification_action | yes | control
 phone.replyNotification | reply_notification | yes | none
 phone.readList | read_list | yes | control

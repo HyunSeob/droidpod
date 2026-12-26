@@ -73,6 +73,13 @@ public class NotificationBridgeService extends NotificationListenerService {
         }
     }
 
+    final NotificationActions actions = new NotificationActions();
+
+    static void clearActions(String client) {
+        NotificationBridgeService listener = instance;
+        if (listener != null) listener.actions.clear(client);
+    }
+
     private final List<JSONObject> history = Collections.synchronizedList(new ArrayList<>());
     private final Map<String, ReplyTarget> replyTargets = new ConcurrentHashMap<>();
 
@@ -181,6 +188,7 @@ public class NotificationBridgeService extends NotificationListenerService {
     @Override
     public void onListenerConnected() {
         super.onListenerConnected();
+        actions.clear(null);
         instance = this;
         try {
             StatusBarNotification[] active = getActiveNotifications();
@@ -206,11 +214,13 @@ public class NotificationBridgeService extends NotificationListenerService {
     public void onListenerDisconnected() {
         super.onListenerDisconnected();
         if (instance == this) instance = null;
+        actions.clear(null);
     }
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn != null) {
+            actions.changed(sbn.getKey());
             trackShown(sbn);
             JSONObject recorded = recordNotification(sbn);
             signalAck(sbn.getKey(), "updated");
@@ -223,6 +233,7 @@ public class NotificationBridgeService extends NotificationListenerService {
     @Override
     public void onNotificationRemoved(StatusBarNotification sbn) {
         if (sbn != null) {
+            actions.changed(sbn.getKey());
             Shown was = shownByKey.remove(sbn.getKey());
             SensitiveApps apps = Prefs.sensitiveApps(this);
             if (was != null && apps.covers(was.pkg)) rebuildProtectedTexts(apps);
@@ -322,6 +333,7 @@ public class NotificationBridgeService extends NotificationListenerService {
         Notification notif = sbn.getNotification();
         if (notif == null || notif.actions == null || notif.extras == null) return null;
         for (Notification.Action act : notif.actions) {
+            if (act == null) continue;
             RemoteInput[] inputs = act.getRemoteInputs();
             if (inputs == null || inputs.length == 0 || act.actionIntent == null) continue;
             Bundle extras = notif.extras;
@@ -351,32 +363,14 @@ public class NotificationBridgeService extends NotificationListenerService {
             return null;
         }
 
-        Notification notif = sbn.getNotification();
-        if (notif == null) return null;
-        Bundle extras = notif.extras;
-        if (extras == null) return null;
-
-        String title = charSeq(extras.getCharSequence(Notification.EXTRA_TITLE));
-        String text = charSeq(extras.getCharSequence(Notification.EXTRA_TEXT));
-        String bigText = charSeq(extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
-        String subText = charSeq(extras.getCharSequence(Notification.EXTRA_SUB_TEXT));
-        String convTitle = charSeq(extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE));
-        if (text.isEmpty() && bigText.isEmpty() && title.isEmpty()) return null;
-
+        JSONObject obj = contentOf(sbn);
+        if (obj == null) return null;
         String key = sbn.getKey();
         ReplyTarget target = targetOf(sbn);
         if (target != null) replyTargets.put(key, target);
         else replyTargets.remove(key);
 
         try {
-            JSONObject obj = new JSONObject();
-            obj.put("key", key);
-            obj.put("package", pkg);
-            obj.put("posted_at", sbn.getPostTime());
-            if (!title.isEmpty()) obj.put("title", title);
-            if (!convTitle.isEmpty()) obj.put("room", convTitle);
-            else if (!subText.isEmpty()) obj.put("room", subText);
-            obj.put("text", !bigText.isEmpty() ? bigText : text);
             if (target != null) obj.put("reply_key", replyKey(key, target));
 
             synchronized (history) {
@@ -391,14 +385,57 @@ public class NotificationBridgeService extends NotificationListenerService {
         }
     }
 
+    private static JSONObject contentOf(StatusBarNotification sbn) {
+        Notification notif = sbn.getNotification();
+        if (notif == null) return null;
+        Bundle extras = notif.extras;
+        if (extras == null) return null;
+
+        String title = charSeq(extras.getCharSequence(Notification.EXTRA_TITLE));
+        String text = charSeq(extras.getCharSequence(Notification.EXTRA_TEXT));
+        String bigText = charSeq(extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
+        String subText = charSeq(extras.getCharSequence(Notification.EXTRA_SUB_TEXT));
+        String convTitle = charSeq(extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE));
+        if (text.isEmpty() && bigText.isEmpty() && title.isEmpty()) return null;
+
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("key", sbn.getKey());
+            obj.put("package", sbn.getPackageName());
+            obj.put("posted_at", sbn.getPostTime());
+            if (!title.isEmpty()) obj.put("title", title);
+            if (!convTitle.isEmpty()) obj.put("room", convTitle);
+            else if (!subText.isEmpty()) obj.put("room", subText);
+            obj.put("text", !bigText.isEmpty() ? bigText : text);
+            return obj;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    // Never attach a live button to an earlier message under a recycled Android key.
+    static boolean sameContent(JSONObject item, StatusBarNotification sbn) {
+        JSONObject live = contentOf(sbn);
+        if (live == null) return false;
+        for (String field : new String[] {"key", "package", "posted_at", "title", "room", "text"}) {
+            if (!java.util.Objects.equals(item.opt(field), live.opt(field))) return false;
+        }
+        return true;
+    }
+
     public JSONObject getNotifications(String pkgFilter, int limit, boolean onlyReplyable) throws Exception {
-        Set<String> activeKeys = new HashSet<>();
+        return getNotifications(pkgFilter, limit, onlyReplyable, "");
+    }
+
+    JSONObject getNotifications(String pkgFilter, int limit, boolean onlyReplyable, String client) throws Exception {
+        long before = actions.generation();
+        Map<String, StatusBarNotification> activeByKey = new LinkedHashMap<>();
         try {
             StatusBarNotification[] active = getActiveNotifications();
             if (active != null) {
                 for (StatusBarNotification sbn : active) {
                     if (TakeControl.hideNotification(this, sbn.getPostTime())) continue;
-                    activeKeys.add(sbn.getKey());
+                    activeByKey.put(sbn.getKey(), sbn);
                     if (!replyTargets.containsKey(sbn.getKey())) {
                         recordNotification(sbn);
                     }
@@ -407,7 +444,7 @@ public class NotificationBridgeService extends NotificationListenerService {
         } catch (Exception ignored) {
         }
         // Targets whose notification is gone can no longer be replied to.
-        replyTargets.keySet().retainAll(activeKeys);
+        replyTargets.keySet().retainAll(activeByKey.keySet());
 
         int max = Math.max(1, Math.min(limit, 100));
         // Checked on every read, so the switch in the app takes effect at once
@@ -440,7 +477,9 @@ public class NotificationBridgeService extends NotificationListenerService {
                 if (item.has("title")) out.put("title", item.optString("title"));
                 if (item.has("room")) out.put("room", item.optString("room"));
                 out.put("text", item.optString("text"));
-                out.put("active", latest && activeKeys.contains(key));
+                StatusBarNotification live = latest ? activeByKey.get(key) : null;
+                out.put("active", live != null);
+                if (live != null) actions.describe(before, client, live, item, out);
                 out.put("replyable", replyable);
                 if (replyable) out.put("reply_key", replyKey);
                 arr.put(out);
@@ -502,7 +541,7 @@ public class NotificationBridgeService extends NotificationListenerService {
         }
     }
 
-    private boolean isProtected(String pkg) {
+    boolean isProtected(String pkg) {
         return Prefs.sensitiveGuardEnabled(this) && Prefs.sensitiveApps(this).covers(pkg);
     }
 

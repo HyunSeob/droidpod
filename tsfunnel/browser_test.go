@@ -304,6 +304,9 @@ func TestBrowserStreamAndExplicitReturn(t *testing.T) {
 	task := startWeb(t, a, webCaller)
 	key := browserLink(t, a, task)
 	view, post := takeBrowserWithClaim(t, a, takeMessage{Request: key, Origin: testOrigin})
+	if a.take.idle != nil {
+		t.Fatal("browser claim armed the phone idle timer")
+	}
 	stream := post("stream", view, 200)
 	decoder := json.NewDecoder(stream.Body)
 	var frame, unchanged takeFrame
@@ -324,7 +327,7 @@ func TestBrowserStreamAndExplicitReturn(t *testing.T) {
 	post("input", msg, 409)
 	msg.Document++
 	post("input", msg, 409)
-	if b.count("browser_owner_input") != 8 {
+	if a.take.idle != nil || b.count("browser_owner_input") != 8 {
 		t.Fatal(b.list())
 	}
 	post("disconnect", view, 200)

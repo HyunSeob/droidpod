@@ -80,7 +80,7 @@ async function status() {
     $('client').textContent = info.client || '';
     $('claim').textContent = reconnect ? labels.take_reconnect : labels.take_claim;
     $('setup').open = setupOnly;
-    gate('ready', info.retry ? labels.take_offline : info.lost ? labels.take_browser_missing : reconnect ? labels.take_check : '');
+    gate('ready', info.retry ? labels.take_offline : info.lost ? labels.take_browser_missing : reconnect ? reconnectNotice(browser) : '');
     if (setupOnly) {
       $('direct').hidden = false;
       $('start').hidden = true;
@@ -213,6 +213,10 @@ function stop(v) {
   setEditor(false);
 }
 
+function reconnectNotice(browser) {
+  return browser ? labels.take_browser_check : labels.take_check;
+}
+
 function disconnect(v, message) {
   if (live !== v) return;
   stop(v);
@@ -230,7 +234,7 @@ async function claim() {
     const browser = target === 'browser' || consent?.target === 'browser';
     live = {session, stun, browser, page: page || consent?.page, queue: [], version:0, seq: 0, controller: new AbortController(), sending: 0, frame: null, path: 0};
     resetFrames(live);
-    if (document.hidden || epoch !== visibilityEpoch) return disconnect(live, labels.take_check);
+    if (document.hidden || epoch !== visibilityEpoch) return disconnect(live, reconnectNotice(live.browser));
     $('gate').hidden = true;
     $('viewer').hidden = false;
     $('warning').hidden = true;
@@ -340,7 +344,7 @@ function failure(v, err, input, checkingLock = false) {
     case 'server_paused': case 'paused':
       return disconnect(v, labels.err_paused);
     case 'disconnected': case 'owner_control': case 'unauthorized':
-      return disconnect(v, labels.take_check);
+      return disconnect(v, reconnectNotice(v.browser));
     case 'no_focused_field': case 'node_disabled': case 'not_editable': case 'set_text_failed':
     case 'busy': case 'blocked_notification': case 'blocked_app': case 'protected_ui': case 'screenshot_consent': case 'screen_off': case 'device_locked':
     case 'accessibility_disabled': case 'screenshot_failed': case 'stale_screenshot': case 'invalid_args':
@@ -389,7 +393,7 @@ function relay(v, p) {
   }
   // A lost network may prevent the close notification reaching the phone.
   if (p.open) post('api/relay', {session:v.session}).catch(() => {
-    if (!v.ending) disconnect(v, labels.take_check);
+    if (!v.ending) disconnect(v, reconnectNotice(v.browser));
   });
 }
 
@@ -547,7 +551,7 @@ function receive(v, frame) {
     v.heartbeat = performance.now();
     v.beating = true;
     post('api/heartbeat', {session:v.session}).catch(() => {
-      if (!v.ending) disconnect(v, labels.take_check);
+      if (!v.ending) disconnect(v, reconnectNotice(v.browser));
     }).finally(() => { v.beating = false; });
   }
   if (frame.error) {
@@ -603,7 +607,7 @@ function receive(v, frame) {
       connectPeer(v);
     }
   }).catch(() => {
-    if (render === v.render && !v.ending) disconnect(v, v.sending ? labels.take_unknown : labels.take_check);
+    if (render === v.render && !v.ending) disconnect(v, v.sending ? labels.take_unknown : reconnectNotice(v.browser));
   });
 }
 
@@ -632,7 +636,7 @@ async function stream(v) {
       parse(v.binary ? value : decoder.decode(value, {stream:true}));
     }
   } catch (err) {
-    if (live === v && !v.ending) disconnect(v, v.sending ? labels.take_unknown : labels.take_check);
+    if (live === v && !v.ending) disconnect(v, v.sending ? labels.take_unknown : reconnectNotice(v.browser));
   }
 }
 
@@ -749,7 +753,7 @@ async function input(action, screenshot_id = live?.frame) {
   } catch (err) {
     if (live !== v) return;
     if (seq === v.seq) v.sentAt = null;
-    if (err.message === 'busy' || err.message === 'stale_input') disconnect(v, labels.take_check);
+    if (err.message === 'busy' || err.message === 'stale_input') disconnect(v, reconnectNotice(v.browser));
     else if (['stale_screenshot', 'no_focused_field', 'node_disabled', 'not_editable',
               'set_text_failed', 'invalid_args'].includes(err.message)) {
       // A newer frame can arrive before this rejection. Keep the patch
@@ -1243,7 +1247,7 @@ document.querySelectorAll('[data-action]').forEach(button => {
 function freeze() {
   visibilityEpoch++;
   $('code').value = '';
-  if (live) disconnect(live, live.sending ? labels.take_unknown : labels.take_check);
+  if (live) disconnect(live, live.sending ? labels.take_unknown : reconnectNotice(live.browser));
 }
 window.addEventListener('pagehide', freeze);
 window.addEventListener('offline', freeze);

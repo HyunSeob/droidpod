@@ -17,7 +17,7 @@ Pass a synchronous TypeScript body to `run`. Choose only the requested targets. 
 {"target":"phone","code":"return phone.find(args.label)","args":{"label":"Search"}}
 ```
 
-The whole program is checked before execution. For `stage:"typecheck"` nothing ran. Read the one-based line and column, consult `help` and fix the body. After execution, inspect `outcome` even on failure. A `sent` input may already have taken effect. On `not_sent` fix the cause. On `unknown` or a lost connection observe the target first. Never repeat uncertain input blindly.
+The whole program is checked before execution. For `stage:"typecheck"` nothing ran. Read the one-based line and column, consult `help` and fix the body. After execution, inspect `outcome` even on failure. A `sent` input may already have taken effect. On `not_sent` the requested input was not sent, but focus may have changed. Check the failure and current screen. On `unknown` or a lost connection observe the target first. Never repeat uncertain input blindly.
 
 ## Phone
 
@@ -26,6 +26,7 @@ The whole program is checked before execution. For `stage:"typecheck"` nothing r
 - Use `phone.type("Hello", {target:{hint:"Message"}})` and check `value_matches`. If a custom editor is missing, verify the app, field and keyboard before using `ime_direct` on Android 13+. Check the resulting value before submitting. Use `phone.clipboard` only on request. Reading may change focus. Writing replaces the clipboard without taking focus. Only writes work on DroidPod's main screen.
 - For a canvas, call `screenshot` with `{"target":"phone","grid":true}`. To zoom, supply `center_x`, `center_y` and `zoom`. For image pixels, supply `coord_space:"screenshot"` and the latest `screenshot_id`. After a crop or capture use only the new image. Keep phone coordinates separate from page selectors.
 - Use `phone.notifications` for notification work. Match app, sender and conversation. Draft only when asked for a draft. With authorization use `phone.replyNotification` with the current `reply_key` and a unique `operation_id`. Reuse that ID only for the same retry. On `notification_changed` read the thread again.
+- For an authorized notification button, check the active message and the exact `actions[]` title. Pass its single-use `action_key` to `phone.notificationAction({action_key:args.key})` from the same client. A button can delete content or open another app. Verify the result. A missing key after a lost response proves nothing about delivery. Never fetch a fresh key to repeat an uncertain action.
 - On `protected_ui` or `blocked_app` stop. On `accessibility_disabled` check `status.issues`. Allow Android time to reconnect if the service is configured but unbound. Use `status.last_actions` to investigate uncertain deliveries. Call `release` with `{"target":"phone"}` when finished.
 
 ## Managed browser
@@ -48,7 +49,7 @@ For an image use `screenshot` with `target:"browser"`, `task_id` and `page`. Act
 
 ## Manual steps and saved scripts
 
-For sign-in or a manual step, call `request_control` with the target and, for the browser, `task_id` and `page`. Share the returned link with the owner. Stop and wait for explicit return. An expired invitation or disconnect does not establish completion. During `owner_control` the owner has exclusive access. After return, consult `status` and read a new tree or snapshot of the surviving page.
+For sign-in or a manual step, call `request_control` with the target and, for the browser, `task_id` and `page`. Share the returned link with the owner. Stop and check `status`. Wait while `take_control` is pending or `owner_control` is true. After five minutes without input, phone control can return automatically if Android confirms Home. Browser control requires an explicit owner decision. An expired invitation or disconnect does not establish completion. During `owner_control` the owner has exclusive access. After return, consult `status` and read a new tree or snapshot of the surviving page.
 
 Use `scripts` to list, get, save or delete. Supply the declared target and any `args_schema` on save. Run a saved script with `run` using `name` and optional `args`. Its optional target must match the saved target. Changes apply directly to all paired clients. Saving and running always require a successful typecheck.
 

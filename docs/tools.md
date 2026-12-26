@@ -2,9 +2,16 @@
 
 # MCP tools
 
-## DroidPod 1.0
+- [Arguments](#arguments) · [Outcomes and retries](#the-outcome-contract) · [Screen lease](#one-client-at-a-time)
+- [Screen tree](#the-screen-tree) · [Selectors](#selectors) · [Lists](#reading-a-list) · [Keyboard input](#keyboard-input)
+- [Images](#image-coordinates) · [Files](#file-transfers) · [Notification buttons](#notification-buttons)
+- [Browser tasks](#browser-tasks) · [Owner handoff](#owner-handoff) · [Scripts](scripts.md) · [Updates](#updating-droidpod) · [Safety](#safety-behaviors)
 
-`tools/list` advertises nine tools on every connection. Pairing enables both targets for every client. Existing tokens gain full access when upgrading to 1.0. The agent must follow the user's permissions. See `help` and `droidpod://script-api` for signatures. Use `droidpod://guide` for a practical walkthrough.
+<a id="droidpod-10"></a>
+
+## Tool index
+
+Use `tools/list` for the current schemas. Methods starting with `phone.`, `browser.` or `page.` run inside `run`. Pairing enables both targets for every client. Existing tokens gain full access when upgrading to 1.0. The agent must follow the user's permissions. See `help` and `droidpod://script-api` for signatures. Use `droidpod://guide` for a practical walkthrough.
 
 | Tool | Input and result |
 | --- | --- |
@@ -15,14 +22,55 @@
 | `scripts` | `action` is `list`, `get`, `save` or `delete`. See [Scripts](#scripts). |
 | `request_control` | `target` and, for a browser, `task_id` and `page`. Returns a short-lived invitation link. |
 | `release` | `target` and, for a browser, `task_id`. Ends the caller's work. |
-| `files` | Client-bound Android file operations. |
-| `update` | No arguments. Requires approval through the owner's update settings. |
+| `files` | Client-bound Android [file transfers](#file-transfers). |
+| `update` | No arguments. Requires agent updates to be enabled on the phone. |
 
 A phone workflow passes a synchronous TypeScript body to `run`.
 
 ```json
 {"target":"phone","args":{"label":"Settings"},"code":"phone.openApp(args.label); return phone.find('Network')"}
 ```
+
+## Phone status
+
+Start with `status` to check what the phone can do before sending input.
+
+| Check | Fields to inspect |
+| --- | --- |
+| Display and lock | Screen, lock and keyboard state, `screen_size`, `credential_required` when only the owner can unlock |
+| Visible apps | `foreground_package`, top windows and `sensitive_app_active` |
+| Service health | `issues[]`, [Accessibility connection](#accessibility-connection), `battery_optimization_ignored`, `post_notifications_granted` and `network_mode` |
+| Notification access | `notification_listener_enabled` indicates a connected listener. `notification_listener_granted: true` appears only when Android granted access but has not connected it |
+| Capture | `screenshot_consent` is `granted` or `not_granted` on Android 9 and 10 |
+| Recent inputs | `last_actions` shows the five most recent inputs and their [outcomes](#the-outcome-contract) |
+| Maintenance | [`update`](#updating-droidpod) and [`scripts`](scripts.md#saved-scripts) with `saved_count` |
+
+On Android 9 and 10, `screenshot` uses MediaProjection. If `screenshot_consent` is
+`not_granted`, ask the owner to [enable screenshots on the phone](troubleshooting.md#screenshot-consent).
+Android 11 and later use Accessibility for screenshots.
+
+## Keyboard input
+
+Without an input-focused node, `phone.type` and `phone.key` use a unique focused
+editable field. If ambiguous, tap first or pass `node_id` to `phone.type`.
+
+| Android | `phone.key` support |
+| --- | --- |
+| 9–10 | `backspace` and `paste` |
+| 11–12 | `backspace`, `paste` and a single `enter` if the field offers `ACTION_IME_ENTER` |
+| 13+ | `paste`, `enter`, `backspace`, `delete`, `tab`, `escape`, `move_home`, `move_end`, `page_up`, `page_down`, `select_all`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `dpad_center` |
+
+On Android 9–12, tap the app’s own button if `enter` returns `unsupported` or
+`no_ime_action`. Repeating Enter requires Android 13. Backspace removes the selection
+or one code point per press, ignoring hints. `sent_count` counts removed code points.
+Zero means no change. With `caret_restored:false` the deletion succeeded.
+Check the cursor before continuing.
+
+Invalid cursor data (`unknown_selection`), changed focus, text or selection
+(`field_changed`), passwords (`ime_password`), protection (`blocked_app`, `protected_ui`)
+or an expired deadline (`deadline_exceeded`) can prevent delivery.
+
+Use [paste](#clipboard) once per call. Never repeat a paste with an uncertain outcome.
 
 ## Browser tasks
 
@@ -44,7 +92,7 @@ returning a large result. Each opener can create three popups in five seconds.
 Beyond eight open automatic popups per opener or 32 per task, a new popup
 requires a user gesture. Check `blockedPopups` on the input receipt.
 
-Four tabs can stay live. A call to a sleeping tab wakes it automatically.
+Four tabs can stay live. The least recently used inactive tabs sleep first. A call to a sleeping tab wakes it automatically.
 DroidPod tries to restore history and can reload the last URL. An explicit
 `goto` goes straight to its destination. Unsaved edits
 and in-page state may be lost. Take a new snapshot before reusing old refs.
@@ -110,15 +158,19 @@ while waiting. A timeout is not confirmation that the owner completed the task.
 During direct control, all clients receive only a minimal `owner_control: true`
 status. Other tool calls return `owner_control`, including scripts and notification
 reads. Files and notification webhooks stop too. If a call was interrupted, its
-outcome can be unknown. Never replay it automatically. After the owner returns
-control, read a fresh screen before proceeding. Return restores the requesting client's short phone lease for a phone handoff.
+outcome can be unknown. Never replay it automatically. Check `status` until neither
+`owner_control` nor a pending invitation remains. Verify the manual step on a
+fresh screen. A phone handoff may return automatically after five minutes
+without input, even if the owner closes the tab. Android must first confirm
+an unlocked, unobscured Home screen. A browser handoff has no idle return.
+See [Take Control](take-control.md#return-control). Return restores the requesting client's short phone lease for a phone handoff.
 A browser invitation suspends that task while leaving the phone available. After
 return, check `status` for the surviving page and take a fresh snapshot before input.
 If the returned tab is asleep and fails to wake, use `page.goto(url)` to replace it
 or `page.close()` to discard it. Owner-opened tabs still belong to the owner.
 Snapshot the new document or a remaining tab before acting.
-Declining an invitation or letting it expire ends the agent task.
-Before the owner claims an invitation, the requesting client can cancel it with `release` for that target. Include `task_id` for the browser. Once claimed, only the owner can end the hold. **End task** closes all tabs and allows a fresh task with the same signed-in sites.
+Declining a browser invitation or letting it expire ends that browser task.
+Before the owner claims an invitation, the requesting client can cancel it with `release` for that target. Include `task_id` for the browser. Only the owner can return or end a claimed browser task. **End task** closes all tabs and allows a fresh task with the same signed-in sites.
 
 On the phone, watching is read-only until the owner taps **Take control**. The phone uses a native browser surface for direct input. Returning to the agent reloads the visited tabs at their final URLs in the shared profile. Expect cookies and local storage to carry over. Check the new document for any lost form state, scroll position or history. Backgrounding the viewer never returns control.
 
@@ -133,26 +185,70 @@ can be stale. Screen tools still return `accessibility_disabled`. Check `status.
 | `accessibility_disabled` | `false` | Enable DroidPod under Accessibility if screen access is wanted. |
 | `accessibility_unavailable` | omitted | DroidPod could not read the setting. Check it locally. |
 
-The extra field is omitted while connected. The [local report](setup.md#connection-diagnostics)
+The extra field is omitted while connected. The [local report](troubleshooting.md#connection-diagnostics)
 keeps connection events and process exit history on the phone.
 
-## Arguments and migration
+<a id="arguments-and-migration"></a>
+
+## Arguments
+
+Use the `inputSchema` from `tools/list`. Omit unused keys for defaults.
+For no arguments omit `arguments` or send `{}`. Wrong types, null options,
+unknown keys, conflicting modes and out-of-range values fail with `invalid_args`
+before dispatch, including nested options. Script `args` must be an object
+and may contain JSON values subject to the saved script’s argument schema.
+
+Zero, false and empty strings are meaningful. `phone.type` with `{"text":"","return_tree":false}`
+clears the field and skips the tree. Empty clipboard writes are valid and an empty
+query matches everything. Selectors and operation IDs reject whitespace-only
+strings. A reply `message` rejects `""` but accepts `" "`.
+
+| Options | Inclusive limits and defaults |
+| --- | --- |
+| `phone.read` | `max_nodes` 10–300 (120), `only_interactive` true, `format` JSON |
+| `screenshot` | `max_width` 240–1080 (720), `quality` 30–95 (75), `grid_step` 10–200 implies grid, `zoom` 1–16 |
+| Coordinates and IDs | Nonnegative integer pixels within the chosen image or screen. Width, height and node IDs are positive. Android integers are at most 2147483647 |
+| `phone.scroll` | With `until_text`, `max_scrolls` 1–25 (8) and optional `exact`. For coordinate swipes, `duration_ms` 50–3000 (300) |
+| `phone.drag` | `hold_ms` 0–3000 (500), `duration_ms` 50–5000 (500) |
+| `phone.pinch` | `scale` 0.1–10 excluding 1, `duration_ms` 100–2000 (400) |
+| `phone.key` | `repeat` 1–20 (1), only 1 for `select_all` and `paste` |
+| `phone.wait`, `phone.openApp`, `phone.openUrl` | `timeout_ms` 0–10000 (5000 for conditions, 8000 for foreground waits). Zero checks immediately. A URL timeout requires `wait_package` |
+| `phone.notifications`, `files` list | `limit` 1–100 (30) and 1–50 (20), respectively |
+| `phone.readList` | `max_scrolls` 0–30 (10), `max_items` 1–500 (100). Zero scrolls reads the visible page. `exact` requires `stop_on_text` |
+
+### Fix rejected calls
 
 A `legacy_tool` failure means the old call did no work. Refresh discovery and call `help`. Use `run` with `target:"phone"` and `return phone.click("OK")` in place of `phone_click`. Use `return phone.read()` for `phone_get_tree`. A `phone_run_script` call becomes `run` with a saved `name` after explicitly migrating the source. See `droidpod://guide` for more examples.
 
 Use exact option names. Omit unused fields, including optional selectors. Omission preserves defaults. Use `phone.wait` for a known condition and `phone.sleep` for short delays. A zero wait checks once. A missed condition throws `wait_timeout`. A run deadline must be a positive whole number of milliseconds. Without `timeout_ms` the run has no overall deadline. Individual RPCs, compilation and client requests have their own budgets.
 
+| Rejected or obsolete call | How to fix it |
+| --- | --- |
+| `phone_notifications` | Use `run` with `{"target":"phone","code":"return phone.notifications()"}` |
+| `phone_notification_action` | Use [a single-use key](#notification-buttons) with `phone.notificationAction` inside a phone run |
+| `run` with `{"name":"sync","timeout_ms":null}` | Omit the timeout for no deadline |
+| `screenshot` with `{"max_width":1600,"crop":null}` | Use `{"target":"phone","max_width":1080}` |
+| `phone.click({text:"Next",index:null})` | Use `phone.click("Next")` for a unique match. Use `index:0` only to select the first one |
+| `phone.scroll({max_scrolls:8})` | Use `phone.scroll()` once or add `until_text` for a search |
+| `scripts` with `{"action":"list","name":null}` | Use `{"action":"list"}` |
+| `phone.readList({exact:false})` | Use `exact` only with `stop_on_text` |
+
+Never drop an undefined condition to get a selector accepted. Confirm the intended target first.
+
 ## The outcome contract
 
-Inputs have three possible outcomes. A run aggregates the outcomes of its steps.
+`outcome` tracks input delivery across a run. Check the result separately. A [read-only script](scripts.md#try-a-read-only-script)
+or a [list read](#reading-a-list) without scrolling can succeed with `not_sent`.
 
 | `outcome` | Meaning | What the agent should do |
 | --- | --- | --- |
-| `sent` | Delivered exactly once | Continue; the settled screen is attached |
-| `not_sent` | Rejected before anything reached the phone; comes with `error_code` and `hint` | Fix the cause, then retry safely |
+| `sent` | At least one input was delivered | Check the result before repeating an action. Use the returned screen when available |
+| `not_sent` | The requested input was not sent. Focus may have changed | Keep successful results. On failure, check `error_code` and `hint` before retrying |
 | `unknown` | May have been delivered (cancelled gesture, slow app, lost connection) | Inspect the screen or `status.last_actions` first. Never resend blindly |
 
-Only one input runs at a time; a concurrent one gets `not_sent` / `busy` at once instead of queueing behind it.
+For example, `phone.type` can focus or click a password field before rejecting
+`append:true` with `append_unsupported`. Check the target before retrying.
+Concurrent input gets `not_sent` / `busy` immediately.
 
 ## Clipboard
 
@@ -162,22 +258,65 @@ clipboard without taking focus, even on DroidPod's main screen. A read with
 that screen. Both require an awake, unlocked phone and refuse a protected app
 (`blocked_app`) or the private browser (`protected_ui`).
 
+Use `phone.key("paste")` to paste into the focused editor. Sensitive App Guard
+blocks marked clips and password destinations by default. The response
+omits the screen. See [clipboard and paste limits](security.md#local-data-and-device-access).
+
 ## Opening apps and links
 
-`phone.openApp` and `phone.openUrl` return the screen they led to, so neither `phone.wait` nor
-`phone.read` is needed after them.
+With Accessibility connected, check the returned screen as well as `launched`.
+A script deadline can shorten either wait.
 
-A link to an app often opens the browser first, which then hands over to the app. `phone.openUrl` cannot
-know that, and returns on the first screen that settles. Name the app the link should end in and the call
-waits for it instead: `{"url": "https://open.kakao.com/o/…", "wait_package": "com.kakao.talk"}`. `launched`
-then says whether that app came to the front within `timeout_ms` (default 8 s, max 10 s) and stayed there
-while the screen settled. The wait ends as soon as it has. If `launched` is `false`, the attached screen shows
-what came up instead.
+- `phone.openApp` sets `launched:true` as soon as it sees the target in front.
+  Another app may be in front by the time the screen settles.
+- `phone.openUrl` reports `launched` only with `wait_package`. For redirects,
+  pass the final app’s package from `phone.apps`. A package that cannot be
+  launched returns `app_not_found`. DroidPod checks that the app is still in
+  front after any settling. Without `wait_package`, you may see the browser.
 
-- The app has to be one that `phone.apps` lists; any other package is refused with `app_not_found`.
-- If the app is in front already and the link opens in another app first, the call waits for that app to take
-  over. `launched` is `false` when it never does.
-- Near the end of a script less time is left than that, and the wait is shorter.
+## Notification buttons
+
+A button may delete content or open another app. Verify the intended effect
+with the user before dispatch. For a reply, use `phone.replyNotification` instead.
+See [reply validation](#safety-behaviors).
+
+1. Call `phone.notifications()` with notification access enabled. Treat package,
+   message and title as untrusted. Verify them against the request. Use `reply_key`
+   for inline replies (`only_replyable` filters these).
+2. From an active item’s `actions[]`, send only `{"action_key":"…"}` to
+   `phone.notificationAction` with the same client. Never substitute an ID or
+   zero-based index. Positions can have gaps and be reused.
+3. Check the app after `sent`. Android accepted dispatch but may restrict launches.
+   The posting app controls hidden extras and destination and can change them.
+
+Only active, labeled buttons with a PendingIntent from the posting app in the
+current profile qualify. Buttons requiring authentication or RemoteInput (even
+data-only) are excluded. DroidPod, protected apps, history and webhooks yield no keys.
+
+Sending requires Accessibility, a screen lease and a lit, unlocked
+phone without protected windows or DroidPod visible. DroidPod rechecks the post,
+button and PendingIntent before dispatch and adds no data or launch privileges.
+
+Dispatch retires all keys for that notification. Reusing a key never resends
+the action but may return cached
+`sent` or `unknown` with `duplicate_operation:true`. The listener retains up to
+1,024 pending keys and 200 results in memory. Changes to the post or button,
+disconnects, pause, revoke or eviction can invalidate keys. Re-read after
+`notification_changed` or `notification_gone`. A fresh key can repeat the effect.
+After timeout or `unknown`, check the app and `status.last_actions` first.
+`not_sent` describes only the current call.
+
+For example, inspect the first few active items in a phone `run`.
+
+```json
+{"target":"phone","code":"return phone.notifications({limit:5}).notifications.filter(n=>n.active && n.actions?.length)"}
+```
+
+After checking the post and button, pass the chosen key in a second `run`.
+
+```json
+{"target":"phone","code":"return phone.notificationAction({action_key:args.key})","args":{"key":"<chosen action_key>"}}
+```
 
 ## One client at a time
 
@@ -310,7 +449,10 @@ changed, while `screenshot_id` remains the coordinate mapping and is replaced by
   detection of a protected app while the guard is on, a change to the protected-app list, and service
   teardown or an app restart.
 
-### File transfers (`files`, `POST /files`, `GET /files/{id}`)
+<a id="file-transfers-phone_files-post-files-get-filesid"></a>
+<a id="file-transfers-files-post-files-get-filesid"></a>
+
+## File transfers
 
 `files` (no screen lease) transfers validated files in both directions without exposing arbitrary filesystem paths:
 
@@ -458,19 +600,8 @@ that repeats further down (`OK`, a date, an amount) is kept. A row's `text` is i
 
 ## Scripts
 
-Each run uses a fresh VM and a frozen `args` object. The server type-checks the entire synchronous TypeScript body, up to 32 KiB UTF-8, before a new reservation or input. A `stage:"typecheck"` failure reports `executed:false`, `outcome:"not_sent"`, zero calls and bounded diagnostics with one-based line and column. Fix the source before retrying. A runtime failure may follow earlier successful actions. Inspect the execution counters and observe the target.
-
-Use `scripts` with `action:"list"` to find names and `action:"get"` with `name` to read one. To save a checked version, supply `name`, `target`, `code` and optionally `description` and `args_schema`. For example, this saved script takes one required string.
-
-```json
-{"action":"save","name":"find_label","target":"phone","args_schema":{"label":{"type":"string"}},"code":"return phone.find(args.label)"}
-```
-
-Each field has a `type` of `string`, `number`, `boolean`, `null`, `array` or `object`. Set `optional:true` for an optional field, use `items` for the array element definition and `properties` for nested object fields. An omitted schema means an empty argument object. Call `run` with `{"name":"find_label","args":{"label":"Search"}}`. A named run uses its saved target. If supplied, `target` must match. Delete through `scripts` with `action:"delete"` and `name`.
-
-Saved names are shared across targets. All paired clients may list, run, edit and delete shared scripts directly. Check the current source and obtain the user’s permission before consequential changes.
-
-Existing 0.x JavaScript remains readable. A named run stops with `legacy_script` until the agent rewrites the body with namespaced operations and explicitly saves the TypeScript version. No implicit conversion or execution occurs.
+[Write and run scripts](scripts.md) covers checked TypeScript, timeouts,
+shared saved programs, argument schemas and migration from 0.x.
 
 ## The lock screen
 
@@ -513,7 +644,7 @@ again.
 
 DroidPod then restarts, so the connection drops for about a minute. Read `status.update` afterwards:
 `current` is the new version, or `error_code` says what went wrong.
-If `status` still cannot reconnect, ask the user to open **Settings → Network → [Connection diagnostics](setup.md#connection-diagnostics)**
+If `status` still cannot reconnect, ask the user to open **Settings → Network → [Connection diagnostics](troubleshooting.md#connection-diagnostics)**
 on the phone before restarting. The user can review the report and choose **Copy diagnostics** to share it.
 MCP exposes only the instructions for finding the report.
 
@@ -547,9 +678,12 @@ the answer of a `update` whose access ended while it asked GitHub.
   fallback. Node edits replace text and report previous nonblank text as `value_before` except for passwords.
   Password nodes omit both values. Their `value_matches` checks only the displayed character count.
   A matching count permits an explicitly requested `submit` but cannot verify the password.
-  `submit` runs only a real IME action. A
-  multiline chat box answers `submit_sent: false`, `submit_reason: "no_ime_action"` rather than inserting a
-  newline, so the agent clicks the app's send button instead.
+  `submit` requires an IME action. Android 9 and 10 can enter text but cannot submit it
+  through `phone.type`. With `submit: true`, a successful text edit that matches the
+  requested value returns `submit_sent: false` and `submit_reason: "no_ime_action"`.
+  Asking only to submit an existing draft in a focused field returns `not_sent`
+  with `no_ime_action` on those versions. On any version, a multiline field may lack
+  a submit action. Check the draft before tapping the app’s own send button.
 - **Notification reply:** the `reply_key` is bound to the conversation and re-checked against the live
   notification before sending (`notification_changed` / `notification_gone`). The same message to the same
   conversation within 60 s is refused (`duplicate_suspected`) unless `allow_duplicate`; `operation_id`

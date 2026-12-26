@@ -72,7 +72,7 @@
   "take_browser_blocked": "This address is blocked or invalid.",
   "take_browser_text": "Type directly in the focused field. Text is sent as you type.",
   "take_browser_confirm": "Paired agents can use signed-in sites after you return control. Hide private information first.",
-  "take_privacy": "This browser can control the unlocked phone, including DroidPod settings and apps protected from agents. Agents and notification webhooks stay paused until you return control.",
+  "take_privacy": "This browser can control the unlocked phone, including DroidPod settings and apps protected from agents. Agent access and notification webhooks pause during control. After 5 minutes without input, even if you close this tab, DroidPod tries to go Home and restore agent access and notification webhooks.",
   "take_pc": "Save a passkey on your personal phone. On a PC, choose “Save on another device” if available and scan the QR code with your phone.",
   "take_register": "Save a passkey",
   "take_success": "Passkey saved. You can close this page.",
@@ -115,7 +115,8 @@
   "take_return_short": "Return",
   "take_end": "End control",
   "take_return": "Return control to %s",
-  "take_check": "Connection interrupted. Reconnect to continue. Agents won’t regain access automatically.",
+  "take_browser_check": "Connection interrupted. Reconnect to continue. Agents won’t regain access automatically.",
+  "take_check": "Disconnected. Automatic return may still run. Reconnect to keep control.",
   "take_confirm": "Agents will regain their previous access and may see this screen. Hide any private information before continuing.",
   "take_ended": "Control returned. You can close this page."
 }

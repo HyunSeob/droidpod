@@ -8,7 +8,7 @@ const connectionHelp = "If reconnection keeps failing, ask the user to open Sett
 	"Suggest “Check Public Funnel” if available. They can review the report, tap “Copy diagnostics” and paste what they choose."
 
 // mcpInstructions is sent once at initialize; keep it within 150 words.
-const mcpInstructions = "Use status for device availability and owner control. Use help for the checked TypeScript API. Group known steps in run and return only what you need. Use phone.wait or page.wait for conditions. Keep browser task_id and page labels between runs. Inputs report `sent`, `not_sent` or `unknown`. Never replay a run blindly. Inspect fresh state after uncertainty, stale_node or owner return. Share request_control links privately with the owner. Release finished work. " + connectionHelp
+const mcpInstructions = "Use status for device availability and owner control. Use help for the checked TypeScript API. Group known steps in run and return only what you need. Use phone.wait or page.wait for conditions. Keep browser task_id and page labels between runs. Inputs report `sent`, `not_sent` (focus may change) or `unknown`. Never replay a run blindly. Inspect fresh state after uncertainty, stale_node or owner return. Share request_control links privately with the owner. Release finished work. " + connectionHelp
 
 type toolSpec struct {
 	action   string
@@ -284,6 +284,9 @@ var phoneSchemas = map[string]map[string]any{
 		"limit":          bounded(1, 100, 30, ""),
 		"only_replyable": withDefault(prop("boolean", ""), false),
 	}),
+	"notification_action": schema([]string{"action_key"}, map[string]any{
+		"action_key": nonblank("Single-use key from this client's phone.notifications(). Reuse only to check an earlier attempt."),
+	}),
 	"reply_notification": schema([]string{"reply_key", "message"}, map[string]any{
 		"reply_key":       nonblank(""),
 		"message":         nonempty(""),
@@ -355,7 +358,7 @@ var mcpTools = []map[string]any{
 		"description": map[string]any{"type": "string", "maxLength": maxScriptDescRunes, "description": "Omitted or blank uses the leading // comment."},
 		"code":        scriptCodeProp,
 	})),
-	tool("request_control", "Invite the owner for a manual step. Share the link and wait for explicit return via status.", schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp, "page": pageProp})),
+	tool("request_control", "Invite the owner for a manual step. "+takeInvitation, schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp, "page": pageProp})),
 	tool("release", "Give up your phone lease or finish a browser task by task_id. Cancels your unclaimed invitation. Cannot end owner control.", schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp})),
 	tool("files", "Client-bound Android files. Inline up to 700 KiB, POST/GET /files up to 8 MiB. Reuse operation_id for retries.", schema([]string{"action"}, map[string]any{
 		"action":       enumProp("Operation: copy, write, list, or get.", "copy", "write", "list", "get"),

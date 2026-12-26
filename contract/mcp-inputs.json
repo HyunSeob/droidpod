@@ -2,6 +2,8 @@
   "valid": {
     "run": [
       {"target":"phone","code":"return phone.read()"},
+      {"target":"phone","code":"return phone.notifications()"},
+      {"target":"phone","code":"return phone.notificationAction({action_key:args.key})","args":{"key":"button-key"}},
       {"target":"phone","code":"return phone.clipboard('write',{text:'Hello'})"},
       {"target":"browser","task_id":"t7","code":"return browser.page('p1').click('@5')"},
       {"target":"browser","task_id":"t7","code":"return browser.page('p1').click({ref:'@5'})"},
@@ -16,6 +18,7 @@
     "help": [
       {},
       {"topic":"phone.key"},
+      {"topic":"phone.notificationAction"},
       {"topic":"page.click"},
       {"topic":"page.paste"}
     ],

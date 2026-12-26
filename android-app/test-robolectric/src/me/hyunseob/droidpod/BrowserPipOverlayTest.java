@@ -5,8 +5,10 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
@@ -44,6 +46,11 @@ public class BrowserPipOverlayTest {
         boolean capture, clicked;
         volatile int scans;
         volatile CountDownLatch entered, release;
+
+        @Override boolean sendIdleHome() {
+            assertFalse(browserPip.showing());
+            return true;
+        }
 
         @Override boolean safeForBrowserPip(long deadline) {
             assertNotSame(Looper.getMainLooper(), Looper.myLooper());
@@ -305,6 +312,37 @@ public class BrowserPipOverlayTest {
         assertTrue(dispatcher.dispatch("take_end", request, until, "", 0).getBoolean("ok"));
         advance(1000);
         visible();
+    }
+
+    @Test public void idlePhoneReturnRestoresPreviewOnlyAfterSealedConfirmation() throws Exception {
+        ComponentName name = new ComponentName("test.home", "test.home.Main");
+        shadowOf(app.getPackageManager()).addActivityIfNotPresent(name);
+        IntentFilter filter = new IntentFilter(Intent.ACTION_MAIN);
+        filter.addCategory(Intent.CATEGORY_HOME);
+        filter.addCategory(Intent.CATEGORY_DEFAULT);
+        shadowOf(app.getPackageManager()).addIntentFilterForActivity(name, filter);
+        open();
+        String task = BrowserRpc.taskId(app);
+        RpcDispatcher dispatcher = new RpcDispatcher(TestApp.service());
+        JSONObject request = new JSONObject().put("session", "phone");
+        long until = SystemClock.uptimeMillis() + 15000;
+        assertTrue(dispatcher.dispatch("take_begin", request, until, "", 0).getBoolean("ok"));
+        foreground("test.home");
+        advance(1000);
+        hidden();
+        request.put("valid_until_ms", System.currentTimeMillis() + 30000);
+        assertTrue(dispatcher.dispatch("take_idle_end", request, until, "", 0).getBoolean("ok"));
+        try (FakeTsfunnel server = new FakeTsfunnel()) {
+            server.status("{\"take_blocked\":true}");
+            ControlClient.syncControl(app);
+            BrowserDisplay.refresh();
+            idle();
+            hidden();
+            server.status("{\"take_blocked\":false}");
+            ControlClient.syncControl(app);
+            visible();
+            assertEquals(task, BrowserRpc.taskId(app));
+        }
     }
 
     @Test public void localEndOfPhoneControlRestoresReadyAndWaitingTasks() throws Exception {

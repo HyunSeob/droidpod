@@ -39,7 +39,7 @@ func TestV1CatalogAndPreflight(t *testing.T) {
 	for _, name := range strings.Fields(`phone_request_control phone_status phone_get_tree phone_screenshot
  phone_click phone_clipboard phone_files phone_type phone_scroll phone_drag phone_pinch
  phone_key phone_wait phone_global_action phone_list_apps phone_open_app phone_open_url
- phone_release phone_notifications phone_reply_notification phone_read_list phone_update
+ phone_release phone_notifications phone_notification_action phone_reply_notification phone_read_list phone_update
  phone_script phone_run_script phone_scripts`) {
 		m, failed := callScriptTool(t, a, fullCaller, name, map[string]any{})
 		if !failed || m["error_code"] != "legacy_tool" || !strings.Contains(m["hint"].(string), "Refresh tool definitions and call help") || m["calls"] != float64(0) {
@@ -59,6 +59,9 @@ func TestV1CatalogAndPreflight(t *testing.T) {
 		target, code, want string
 	}{
 		{bothCaller, "phone", "return browser.tabs()", "type_error"},
+		{bothCaller, "phone", "phone.notificationAction({index:1})", "type_error"},
+		{bothCaller, "phone", "phone.notificationAction({action_key:null})", "type_error"},
+		{bothCaller, "browser", "phone.notificationAction({action_key:'k'})", "type_error"},
 		{bothCaller, "browser", "return phone.read()", "type_error"},
 		{bothCaller, "phone", "let p: DroidPod.Page", "type_error"},
 	} {

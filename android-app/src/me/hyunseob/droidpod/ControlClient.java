@@ -46,7 +46,11 @@ final class ControlClient {
         long started = before.childStartedAt;
         try {
             BrowserRpc.retryLocalChange();
+            Object pending = TakeControl.pendingNotificationReturn(ctx);
             JSONObject st = control("GET", "/control/status", null);
+            if (Boolean.FALSE.equals(st.opt("take_blocked"))) {
+                TakeControl.confirmNotificationReturn(ctx, pending);
+            }
             InputPauseGuard state = InputPauseGuard.capture(ctx);
             // A pause and resume between polls still invalidates existing scripts.
             if (st.optBoolean("paused", false) != state.pausedAtArrival
@@ -174,11 +178,13 @@ final class ControlClient {
      * @return true if the client was revoked, false if it was already gone
      */
     public static boolean revokeClient(Context ctx, String clientId) throws Exception {
+        NotificationBridgeService.clearActions(clientId);
         JSONObject res;
         try {
             res = controlCall("POST", "/control/revoke", new JSONObject().put("client_id", clientId), 4000);
         } finally {
             // Whatever the answer: tsfunnel also cuts a client off when it cannot write that down.
+            NotificationBridgeService.clearActions(clientId);
             Updater.cancelAgentUpdate(clientId);
             if (ctx != null) BrowserRpc.revoked(ctx, clientId);
             FileTransferStore.shared().clearClient(clientId);
@@ -244,10 +250,12 @@ final class ControlClient {
      */
     public static int revokeAll(Context ctx) throws Exception {
         TakeControl.freeze();
+        NotificationBridgeService.clearActions(null);
         JSONObject res = null;
         try {
             res = controlCall("POST", "/control/revoke_all", new JSONObject(), 10_000);
         } finally {
+            NotificationBridgeService.clearActions(null);
             Updater.cancelAgentUpdate(null);
             if (ctx != null) BrowserRpc.revokedAll(ctx, res == null ? 0 : res.optLong("auth_gen"));
             FileTransferStore.shared().clear();

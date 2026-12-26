@@ -81,7 +81,8 @@ final class BrowserDisplay {
                 || ax != PhoneAccessibilityService.instance || ax.blackScreen != null
                 || Build.VERSION.SDK_INT < ManagedBrowserEngine.MIN_ANDROID_API
                 || !Prefs.browserEnabled(ax) || !Prefs.browserShowOnPhone(ax) || Prefs.isPaused(ax)
-                || TakeControl.blocked(ax) || LegacyScreenCapture.consentPending() || !ax.isScreenOn()) return "";
+                || TakeControl.blocked(ax) || TakeControl.pendingNotificationReturn(ax) != null
+                || LegacyScreenCapture.consentPending() || !ax.isScreenOn()) return "";
         KeyguardManager keyguard = ax.getSystemService(KeyguardManager.class);
         return keyguard != null && !keyguard.isKeyguardLocked() ? id : "";
     }

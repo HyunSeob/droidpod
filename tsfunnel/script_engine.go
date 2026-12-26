@@ -1431,6 +1431,10 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		return nil
 	}
 	outcome, _ := m["outcome"].(string)
+	// Never treat a lost or malformed button receipt as permission to continue.
+	if action == "notification_action" && outcome != outcomeSent && outcome != outcomeNotSent {
+		outcome = outcomeUnknown
+	}
 	if action == "scroll" && m["error_code"] == "reached_end" && outcome == "" {
 		outcome = outcomeNotSent
 	}

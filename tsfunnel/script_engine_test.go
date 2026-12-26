@@ -52,7 +52,7 @@ func newScriptApp(t *testing.T, answer func(req bridgeRequest) any) (*App, *scri
 			}
 		}
 		switch req.Action {
-		case "click", "type", "scroll", "global_action", "open_app", "open_url", "reply_notification", "read_list":
+		case "click", "type", "scroll", "global_action", "open_app", "open_url", "reply_notification", "notification_action", "read_list":
 			return map[string]any{"outcome": outcomeSent}
 		case "find":
 			return map[string]any{"package": "com.example", "count": 1, "matches": []any{
@@ -77,7 +77,7 @@ func runTestScript(t *testing.T, app *App, caller rpcCaller, code string, args m
 		args = map[string]any{}
 	}
 	// Dynamic values exercise validation at the host boundary.
-	const bindings = `const {read,wait,find,readField,click,type,scroll,drag,pinch,key,globalAction,openApp,openUrl,apps,notifications,replyNotification,readList,sleep,log,output}=phone as any;
+	const bindings = `const {read,wait,find,readField,click,type,scroll,drag,pinch,key,globalAction,openApp,openUrl,apps,notifications,notificationAction,replyNotification,readList,sleep,log,output}=phone as any;
  `
 	text, _ := callTool(t, app, withCaller(t.Context(), caller), "run", map[string]any{"target": "phone", "code": bindings + code, "args": args, "timeout_ms": 5000})
 	return decode(t, text)
@@ -1191,5 +1191,69 @@ func TestScriptCannotOutliveBriefPause(t *testing.T) {
 		if out := runTestScript(t, app, fullCaller, `click("OK");`, nil); out["ok"] != true {
 			t.Fatal(out)
 		}
+	}
+}
+
+func TestNotificationActionReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		receipt map[string]any
+		want    string
+	}{
+		{"sent", map[string]any{"outcome": outcomeSent}, outcomeSent},
+		{"lost", map[string]any{}, outcomeUnknown},
+		{"malformed", map[string]any{"outcome": "ok"}, outcomeUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, b := newScriptApp(t, func(req bridgeRequest) any {
+				if req.Action == "notification_action" {
+					return tc.receipt
+				}
+				return nil
+			})
+			out := checkedRun(t, app, readCaller, "phone", "", `
+				phone.notificationAction({action_key:"k"})
+				return "continued"
+			`)
+			if out["outcome"] != tc.want || (out["result"] == "continued") != (tc.want == outcomeSent) ||
+				out["mutating_calls"] != float64(1) || b.count("notification_action") != 1 {
+				t.Fatal(out, b.list())
+			}
+		})
+	}
+}
+
+func TestNotificationActionUnderControlLease(t *testing.T) {
+	var app *App
+	app, bridge := newScriptApp(t, func(req bridgeRequest) any {
+		if req.CallerID != fullCaller.ClientID || req.LeaseTTLMs == 0 {
+			t.Errorf("lost caller or lease: %v", req)
+		}
+		if lease := app.lease.snapshot(req.CallerID); lease == nil || !lease.InFlight {
+			t.Errorf("no active screen lease for %s", req.Action)
+		}
+		switch req.Action {
+		case "get_notifications":
+			return map[string]any{"notifications": []any{map[string]any{"actions": []any{
+				map[string]any{"action_key": "button", "title": "Open", "index": 1},
+			}}}}
+		case "notification_action":
+			if req.Params["action_key"] != "button" || len(req.Params) != 1 {
+				t.Errorf("unexpected button arguments: %v", req.Params)
+			}
+			return map[string]any{"outcome": outcomeUnknown, "error_code": "internal_error", "error": "uncertain"}
+		default:
+			t.Errorf("unexpected step: %s", req.Action)
+			return nil
+		}
+	})
+	out := checkedRun(t, app, fullCaller, "phone", "", `
+		const button = phone.notifications().notifications[0]?.actions?.[0];
+		if (!button || button.title !== "Open" || button.index !== 1) throw Error("wrong button");
+		try { phone.notificationAction({action_key:button.action_key}); } catch(e) {}
+		phone.click("do not continue");
+	`)
+	if out["outcome"] != outcomeUnknown || bridge.count("notification_action") != 1 || len(bridge.list()) != 2 {
+		t.Fatalf("script continued after unknown: %v %v", out, bridge.list())
 	}
 }

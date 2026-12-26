@@ -36,6 +36,7 @@ Try these prompts with a paired agent. The examples depend on the apps and accou
 | Ask your agent | What happens on Android |
 | --- | --- |
 | “What did I miss while I was away?” | The agent reads recent notifications and summarizes them. |
+| “Use the Open button on the report download.” | It checks the active notification and [sends the selected button](docs/tools.md#notification-buttons) without opening the shade. |
 | “Reply to Mina that I’ll be ten minutes late.” | It uses the notification’s inline reply if the app offers one. |
 | “Find tonight’s reservation and send the address to Family.” | It reads the booking, switches to the chat app and sends the details. |
 | “Compare the two coupons and show me the total before I order.” | It checks the cart and reports the discounted price. |
@@ -44,26 +45,22 @@ Try these prompts with a paired agent. The examples depend on the apps and accou
 For event-driven workflows, a [notification webhook](docs/webhook.md) can forward new alerts
 from selected apps to your own endpoint.
 
+For web tasks on Android 10+, the [managed browser](docs/tools.md#browser-tasks)
+can keep working off screen. Agents use checked TypeScript through `run`.
+Use `help` for the current phone and browser APIs.
+
 ## Why DroidPod?
 
-DroidPod runs the MCP server on the phone itself. You can leave the phone on Wi-Fi
-and turn off your computer.
-
-| | Desktop agent using ADB over USB | DroidPod |
-| --- | --- | --- |
-| Where the phone connection runs | On a connected computer | Inside the Android app |
-| Setup on the phone | Enable USB debugging and authorize the computer | Grant Accessibility and notification access |
-| How the agent connects | Through the computer’s ADB tools | Over HTTPS with MCP and OAuth |
-| How to stop access | Disconnect USB or revoke debugging authorization | Tap **Pause** or **Revoke All** |
+The phone runs its own server. No USB debugging or computer needs to stay on.
+Use Public Funnel for cloud connectors or Tailnet Only for private access.
 
 ## Quick start
 
 Use a **spare Android 9+ device (64-bit ARM, 32-bit ARM or `x86_64`)**, a [Tailscale account](https://tailscale.com)
 and a client that supports remote MCP over Streamable HTTP with OAuth.
 
-> **Runs on** Samsung, Xiaomi, Motorola and OnePlus devices with Android 10, 13, 15, 16 and 17, as tested by
-> the project and its users ([device list](docs/setup.md#tested-on)). DroidPod is still an early release:
-> review [what an agent can access](#security-and-privacy) before pairing.
+> Review [what an agent can access](#security-and-privacy) before pairing.
+> Check [device compatibility](docs/troubleshooting.md#device-compatibility) if you use a custom ROM or an older phone.
 
 <p align="center">
   <a href="https://hyunseob.github.io/droidpod/install.html"><img src="docs/assets/install-qr.png" width="164" alt="Scan on Android to install DroidPod"></a><br>
@@ -80,7 +77,7 @@ and a client that supports remote MCP over Streamable HTTP with OAuth.
    choose **Tailnet Only** to keep the endpoint private. Wait for **LIVE**.
 4. **Choose protected apps** on the Home tab before pairing. New installs start with an empty list.
    **Pair your agent.** Add the phone’s **MCP URL** to your client as a remote connector.
-   Review the requested permissions and enter the six-digit code only on the DroidPod
+   Review full access to the phone and shared browser and enter the six-digit code only on the DroidPod
    consent page at the same HTTPS host as the MCP URL. **Never paste the pairing code into chat.**
 5. **Check the connection.** Ask the agent to call `status`. Unlock the phone and try the following prompt.
 
@@ -88,16 +85,16 @@ and a client that supports remote MCP over Streamable HTTP with OAuth.
 
 You should see **56,088**. For Tailscale policy examples, client-specific instructions
 and help with blocked callbacks, see the [full setup guide](docs/setup.md).
-If a client loses its connection, open [Connection diagnostics](docs/setup.md#connection-diagnostics)
+If a client loses its connection, open [Connection diagnostics](docs/troubleshooting.md#connection-diagnostics)
 under **Settings → Network** on the phone before restarting the server.
 
 <details>
 <summary>Have your agent walk you through setup</summary>
 
-Paste this into a chat that can read [the agent setup guide](docs/agent-setup.md).
+Paste this into your agent:
 
 ```text
-Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through DroidPod setup one step at a time. If there is no MCP connector menu or it fails, do not stop just because that menu is missing: check whether your shell or HTTP tool (such as curl or Python) can send HTTPS requests and save tokens privately in a workspace file (never in chat or logs), and if so use OAuth Device Flow to call MCP directly. I’ll enter the pairing code only on the DroidPod consent page. Verify with status. If status succeeds and you support skills, offer to install the optional DroidPod skill (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md) once. Install it only with my explicit consent. If blocked, tell me which step failed and what to try next.
+Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through setup. If the connector is missing or fails, check whether your shell or HTTP tool can use OAuth Device Flow and store tokens privately. I’ll enter the pairing code only on the consent page. Verify with status. Ask before installing the optional skill. If blocked, explain the failed step and what to try next.
 ```
 
 </details>
@@ -116,118 +113,53 @@ Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through Dro
 
 ## How it works
 
-```text
-Remote MCP client
-       │  HTTPS · OAuth 2.0
-       ▼
-Public Funnel or Tailnet Only
-       │
-       ▼
-Android phone
-  ├── Embedded Go server     Tailscale, TLS, OAuth and MCP
-  └── Android services       Screen reading, taps, typing and notifications
-```
-
-TLS terminates on the phone. The embedded server passes requests to Android over an
-authenticated, encrypted local connection. The agent normally reads a compact text tree
-and can request a screenshot when it needs visual context.
-
-[See the architecture and build instructions](docs/development.md)
+The [embedded server](docs/development.md#architecture) terminates HTTPS on the phone
+and talks to Android services over an encrypted local connection. Agents can read
+the screen as text or request a screenshot.
 
 ## Take Control
 
-On the phone, launch **DroidPod Browser** or choose **Open browser** on
-DroidPod’s Home tab or ongoing notification. The browser has its own entry
-in Recents. Type a web address or search Google. Home and root Back keep
-your tabs open while DroidPod runs. Use **⋮ → Close all tabs** to close them
-after confirmation. Solo browsing leaves agents free to use other phone apps.
-With Accessibility connected and the phone awake and unlocked, a floating
-preview shows the agent’s browser. Drag it to move it, tap to watch full screen,
-or tap **×** to hide it for this task. Turn off **Floating browser preview** in
-**Settings → Managed Browser** to hide future previews.
-**Take control** pauses agent access until you
-choose **Return to agent** or **End task**. Tap the tab count and choose
-**New tab** before signing in.
+Use [Take Control](docs/take-control.md) from a trusted browser to finish a manual step.
+After five minutes without input, DroidPod tries to return the **phone** to Home
+and restore agent access, even if you close the tab. Android must confirm Home.
 
-For remote access, ask the agent for a Take Control link or open
-`/take` on your phone’s DroidPod HTTPS host. Sign in on a personal browser,
-check the client and take over the Android screen or a managed browser task.
-Scripts already running in a tab can watch your input. Open a fresh tab for passwords and codes. You can
-tap, swipe, enter text and explicitly return control. The signed-in owner can
-also operate DroidPod and apps protected from agents. Android’s lock screen
-and capture restrictions still apply. Closing the tab keeps agents blocked.
-[Set up a passkey and learn how to reconnect](docs/setup.md#take-control).
+For a **managed browser** task, tap the floating preview to watch, then **Take control**
+to interact. The phone can stay asleep during a remote browser handoff. Closing
+the viewer keeps the task private until you return control or end it.
+[Open a new tab](docs/take-control.md#take-over-the-managed-browser) for passwords or codes.
+Scripts left in an existing tab can observe what you type.
 
 ## Security and privacy
 
-- **Use a dedicated phone.** A paired agent can read messages, operate apps
-  and send replies. Keep only accounts you are willing to share with the agent on that device.
-  Text in apps and notifications can also mislead an agent.
-- **Review existing clients before upgrading.** DroidPod 1.0 grants every paired token
-  all nine tools on both targets, including access to signed-in websites. Existing
-  tokens gain full access on upgrade, even if previously read-only. Revoke any
-  clients you no longer trust before upgrading.
-- **Choose who can connect.** Public Funnel is the default and exposes the endpoint to the
-  internet. Tailnet Only limits connections to your tailnet. Both require OAuth for MCP access.
-- **Keep screen on while controlling** is on by default in **Settings**. Each control action can
-  hold an already unlocked display on for up to 30 seconds. Only a successful input renews
-  the timer; reads and failed inputs do not. **Pause**, revoking access, screen-off, or a
-  protected app appearing in any window releases an agent’s hold. Owner inputs
-  can hold the display for up to 15 seconds in protected apps too. This does not unlock the phone
-  or change the system timeout.
-- **AMOLED black screen** (Android 13+). Tap **Start** in **Settings → Display** to put
-  DroidPod in the background and cover the display in black. A dim, moving label shows
-  who has control or that the phone is on standby. Double-tap to uncover the display
-  without pausing. Press Volume Down twice within 0.4 seconds to uncover it and pause
-  remote access. This shortcut is enabled for the session even if the Home switch is off.
-  The screen can still sleep. Screen-off, locking, Pause, revocation, a protected app or
-  service shutdown ends the session. Only the owner can start another one.
-  The phone remains unlocked. Android can still show system UI, and a touch
-  at the exact start point of a remote gesture can reach the app during that gesture.
-  [Screenshot availability](docs/tools.md#amoled-black-screen) depends on the Android version.
-- **Stop access from the phone.** **Pause** blocks requests across restarts.
-  **Revoke All** removes paired clients, invalidates their tokens, signs out owner browsers and removes registered passkeys from DroidPod.
-- **See what agents did.** **Recent activity** on the Home tab lists tool calls, results and access
-  changes, without screen content, typed text, app names or links. The record stays on the phone.
-- **Choose what to protect.** Sensitive App Guard is on by default and covers only your rules under
-  **Home → Protected apps**. Upgrading from a version with a built-in list copies the old rules into
-  your settings once, preserving your exceptions. The guard cannot identify a banking website in a browser.
-- **Optional hardware pause.** On Home, under **Access & Protection**, turn on **Volume Down pause**
-  and press Volume Down twice within 0.4 seconds. Check for the pause notice before relying on it.
-  Volume still changes. Repeating the shortcut never resumes access; use **Resume** in DroidPod.
-  Pausing blocks further input, but cannot undo an action already sent to Android.
-  The shortcut is off by default. DroidPod declares its ability to request key events, so older
-  Android versions may warn about observing keys even when the shortcut is off. DroidPod only
-  requests events while this setting or AMOLED black screen is active, ignores other keys
-  and never consumes them. Delivery with the screen off is not guaranteed. Test it on your
-  device and keep the on-screen **Pause** as a fallback.
-- **Webhooks are optional.** Enabling one sends notification content to the destination you configure.
-- **Updates come from GitHub Releases.** DroidPod checks for a new version once a day and installs it
-  from the app, or when a paired agent asks for it. It accepts only a newer DroidPod
-  signed with the same key. Both the check and updates by agents can be switched off in **Settings → Updates**.
+- **Review clients before upgrading.** Every paired token, including a previously
+  read-only token, gains full access to the phone and signed-in browser sites.
+  Revoke clients you no longer trust before upgrading.
+- Use a spare phone. A client can send messages, use notification buttons and
+  start updates. On-screen text can mislead an agent.
+- Public Funnel exposes the endpoint to the internet. Both modes require OAuth.
+  The [app guard](docs/security.md#sensitive-app-guard) cannot identify websites inside a browser.
+- **Pause** persists across restarts. **Revoke All** disconnects clients, signs out owner
+  browsers and removes passkeys. Review calls under **Recent activity** on Home.
 
 ## Documentation
 
-| Guide | Contents |
+| I want to… | Guide |
 | --- | --- |
-| [Setup and troubleshooting](docs/setup.md) | Permissions, Tailscale policy, client setup, Device Flow and updates |
-| [MCP tools](docs/tools.md) | All nine tools, selectors, list reading, scripts, screen trees, action results and safety checks |
-| [Notification webhook](docs/webhook.md) | App filters, payloads and signature verification |
-| [Security and privacy](docs/security.md) | OAuth pairing, token lifetime and data protection |
-| [Development](docs/development.md) | Architecture, tests, APK builds, signing and releases |
-| [Agent setup guide](docs/agent-setup.md) | Walk a user through pairing and verify the connection |
-| [DroidPod skill](SKILL.md) | Operate a connected phone, verify results and recover from errors |
+| Install, pair a client or update the app | [Setup](docs/setup.md) |
+| Fix pairing, connection or device issues | [Troubleshooting](docs/troubleshooting.md) |
+| Take over the phone or managed browser | [Take Control](docs/take-control.md) |
+| Control what agents can see and do | [Security and privacy](docs/security.md) |
+| Look up tools, selectors and results | [MCP tools](docs/tools.md) |
+| Automate several steps in one call | [Scripts](docs/scripts.md) |
+| Fix a rejected call after an update | [Input migration](docs/tools.md#fix-rejected-calls) |
+| Forward notifications to a server | [Webhook](docs/webhook.md) |
+| Guide a user through pairing or use a connected phone | [Agent setup](docs/agent-setup.md) · [DroidPod skill](SKILL.md) |
+| Build, test or document DroidPod | [Development](docs/development.md) · [Documentation guidelines](DOCUMENTATION.md) |
 
 ## Known limitations
 
-- On Android 10 and older, screenshots use MediaProjection: enable them once in the DroidPod app (Enable screenshots); a remote client cannot trigger the consent dialog, and pausing or revoking access turns screenshots off again.
-- DroidPod cannot enter your PIN, pattern or password. It opens only a lock screen that needs none.
-  Waking the display depends on the device.
-- Android 12 and 14 have no device reports yet. Android 9 and 11 have only been tried on emulators.
-- Some manufacturers restrict background services even after battery optimization is disabled.
-- Webhook deliveries are not retried.
-
-See [tested devices](docs/setup.md#tested-on) and [other limitations](docs/setup.md#known-limitations).
+DroidPod cannot enter a PIN, pattern or password. Wake and screenshot support
+[vary by device](docs/troubleshooting.md#device-compatibility).
 
 ## Contributing
 

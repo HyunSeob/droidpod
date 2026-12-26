@@ -1248,8 +1248,8 @@ html.og .stage-body{margin:0}
 <section id="tools" class="band">
   <div class="wrap">
     <div class="head">
-      <h2 data-i18n="tl_h">17 tools made for agents</h2>
-      <p data-i18n="tl_p">Pick a tool to try it on a simulated Android phone. No device connected.</p>
+      <h2 data-i18n="tl_h">Try phone operations</h2>
+      <p data-i18n="tl_p">Explore a simulated phone. Use phone methods inside the run tool. Screenshot and status are separate MCP tools.</p>
     </div>
 
     <div class="kit-wrap">
@@ -1257,38 +1257,38 @@ html.og .stage-body{margin:0}
       <div>
         <h3><svg aria-hidden="true"><use href="#m-phone"/></svg><span data-i18n="kt_1">Screen</span><span class="n">4</span></h3>
         <div class="kit-chips">
-          <button type="button" class="tool" data-tool="tree" aria-pressed="true">phone_get_tree</button>
-          <button type="button" class="tool" data-tool="shot" aria-pressed="false">phone_screenshot</button>
-          <button type="button" class="tool" data-tool="wait" aria-pressed="false">phone_wait</button>
-          <button type="button" class="tool" data-tool="status" aria-pressed="false">phone_status</button>
+          <button type="button" class="tool" data-tool="tree" aria-pressed="true">phone.read</button>
+          <button type="button" class="tool" data-tool="shot" aria-pressed="false">screenshot</button>
+          <button type="button" class="tool" data-tool="wait" aria-pressed="false">phone.wait</button>
+          <button type="button" class="tool" data-tool="status" aria-pressed="false">status</button>
         </div>
       </div>
       <div>
         <h3><svg aria-hidden="true"><use href="#m-keyboard"/></svg><span data-i18n="kt_2">Input</span><span class="n">4</span></h3>
         <div class="kit-chips">
-          <button type="button" class="tool" data-tool="click" aria-pressed="false">phone_click</button>
-          <button type="button" class="tool" data-tool="type" aria-pressed="false">phone_type</button>
-          <button type="button" class="tool" data-tool="scroll" aria-pressed="false">phone_scroll</button>
-          <button type="button" class="tool" data-tool="global" aria-pressed="false">phone_global_action</button>
+          <button type="button" class="tool" data-tool="click" aria-pressed="false">phone.click</button>
+          <button type="button" class="tool" data-tool="type" aria-pressed="false">phone.type</button>
+          <button type="button" class="tool" data-tool="scroll" aria-pressed="false">phone.scroll</button>
+          <button type="button" class="tool" data-tool="global" aria-pressed="false">phone.globalAction</button>
         </div>
       </div>
       <div>
         <h3><svg aria-hidden="true"><use href="#m-apps"/></svg><span data-i18n="kt_3">Apps</span><span class="n">3</span></h3>
         <div class="kit-chips">
-          <button type="button" class="tool" data-tool="open" aria-pressed="false">phone_open_app</button>
-          <button type="button" class="tool" data-tool="url" aria-pressed="false">phone_open_url</button>
-          <button type="button" class="tool" data-tool="apps" aria-pressed="false">phone_list_apps</button>
+          <button type="button" class="tool" data-tool="open" aria-pressed="false">phone.openApp</button>
+          <button type="button" class="tool" data-tool="url" aria-pressed="false">phone.openUrl</button>
+          <button type="button" class="tool" data-tool="apps" aria-pressed="false">phone.apps</button>
         </div>
       </div>
       <div>
         <h3><svg aria-hidden="true"><use href="#m-bell"/></svg><span data-i18n="kt_4">Notifications</span><span class="n">2</span></h3>
         <div class="kit-chips">
-          <button type="button" class="tool" data-tool="notif" aria-pressed="false">phone_notifications</button>
-          <button type="button" class="tool" data-tool="reply" aria-pressed="false">phone_reply_notification</button>
+          <button type="button" class="tool" data-tool="notif" aria-pressed="false">phone.notifications</button>
+          <button type="button" class="tool" data-tool="reply" aria-pressed="false">phone.replyNotification</button>
         </div>
       </div>
     </div>
-    <p class="kit-read" aria-live="polite"><code id="tool-name">phone_get_tree</code><span id="tool-desc">The current screen as a compact text tree</span></p>
+    <p class="kit-read" aria-live="polite"><code id="tool-name">phone.read</code><span id="tool-desc">The current screen in JSON or compact text</span></p>
     </div>
     <div class="lens" data-preview="tree">
       <div class="lens-phone" role="img" aria-label="The Android Settings screen, with the search bar, the list and the Network row outlined and numbered 7001, 7002 and 7004." data-i18n-label="lens_alt">
@@ -1306,7 +1306,7 @@ html.og .stage-body{margin:0}
       </div>
       <div class="lens-out">
         <div class="tree">
-          <div class="tree-bar"><span id="sample-name">phone_get_tree</span><span data-i18n="sample">Example</span></div>
+          <div class="tree-bar"><span id="sample-name">phone.read</span><span data-i18n="sample">Example</span></div>
           <pre id="sample-result" hidden></pre>
 <pre tabindex="0"><span class="k">screen:</span> package=com.android.settings screen_on=true is_locked=false
 <span class="c">windows: system com.android.systemui | app com.android.settings active</span>
@@ -1361,7 +1361,7 @@ html.og .stage-body{margin:0}
         <ul class="flow-mods">
           <li><svg aria-hidden="true"><use href="#m-check"/></svg><span data-i18n="fl_m1">Tailscale tunnel</span></li>
           <li><svg aria-hidden="true"><use href="#m-check"/></svg><span data-i18n="fl_m2">OAuth login</span></li>
-          <li><svg aria-hidden="true"><use href="#m-check"/></svg><span data-i18n="fl_m3">17 MCP tools</span></li>
+          <li><svg aria-hidden="true"><use href="#m-check"/></svg><span data-i18n="fl_m3">MCP tools</span></li>
         </ul>
         <div class="gest"></div>
       </div>
@@ -1449,7 +1449,7 @@ html.og .stage-body{margin:0}
         <div class="sec-ui" lang="en" aria-hidden="true">
           <div><span class="ui-k">Pairing code</span><span class="ui-code masked">••• •••</span></div>
           <div class="ui-hr"></div>
-          <div class="ui-call"><div>phone_screenshot<svg><use href="#m-fwd"/></svg><code>not_sent</code><code>protected_ui</code></div></div>
+          <div class="ui-call"><div>screenshot<svg><use href="#m-fwd"/></svg><code>not_sent</code><code>protected_ui</code></div></div>
         </div>
         <h3 data-i18n="sc_3_t">The code never reaches an agent</h3>
         <p data-i18n="sc_3_p">DroidPod’s own screen can’t be captured or tapped remotely.</p>
@@ -1509,9 +1509,9 @@ html.og .stage-body{margin:0}
           <button class="tab" type="button" role="tab" id="pt-cli" data-p="cli" aria-selected="false" aria-controls="pp-cli" tabindex="-1"><span class="logo"><svg aria-hidden="true"><use href="#i-claude"/></svg></span><span>Claude Code</span></button>
           <button class="tab" type="button" role="tab" id="pt-try" data-p="try" aria-selected="false" aria-controls="pp-try" tabindex="-1"><svg aria-hidden="true"><use href="#m-send"/></svg><span data-i18n="pp_t3">First prompt</span></button>
         </div>
-        <div class="pp" id="pp-install" role="tabpanel" aria-labelledby="pt-install" data-pp="install"><span class="pp-copy" data-i18n="pp_1">Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through DroidPod setup one step at a time. If there is no MCP connector menu or it fails, do not stop just because that menu is missing: check whether your shell or HTTP tool (such as curl or Python) can send HTTPS requests and save tokens privately in a workspace file (never in chat or logs), and if so use OAuth Device Flow to call MCP directly. I’ll enter the pairing code only on the DroidPod consent page. Verify with phone_status. If phone_status succeeds and you support skills, offer to install the optional DroidPod skill (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md) once. Install it only with my explicit consent. If blocked, tell me which step failed and what to try next.</span></div>
+        <div class="pp" id="pp-install" role="tabpanel" aria-labelledby="pt-install" data-pp="install"><span class="pp-copy" data-i18n="pp_1">Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through DroidPod setup one step at a time. If there is no MCP connector menu or it fails, do not stop just because that menu is missing: check whether your shell or HTTP tool (such as curl or Python) can send HTTPS requests and save tokens privately in a workspace file (never in chat or logs), and if so use OAuth Device Flow to call MCP directly. I’ll enter the pairing code only on the DroidPod consent page. Verify with status. If status succeeds and you support skills, offer to install the optional DroidPod skill (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md) once. Install it only with my explicit consent. If blocked, tell me which step failed and what to try next.</span></div>
         <div class="pp pp-cli" id="pp-cli" role="tabpanel" aria-labelledby="pt-cli" data-pp="cli" lang="en" hidden><b>$</b><span class="pp-copy">claude mcp add --transport http droidpod https://droidpod.&lt;your-tailnet&gt;.ts.net/mcp</span></div>
-        <div class="pp" id="pp-try" role="tabpanel" aria-labelledby="pt-try" data-pp="try" hidden><span class="pp-copy" data-i18n="pp_3">Call phone_status. If phone_status succeeds and you support skills, offer to install the optional DroidPod skill (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md) once. Install it only with my explicit consent. Suggest three tasks based on my goals. Offer a Calculator demo and wait for me to choose.</span></div>
+        <div class="pp" id="pp-try" role="tabpanel" aria-labelledby="pt-try" data-pp="try" hidden><span class="pp-copy" data-i18n="pp_3">Call status. If status succeeds and you support skills, offer to install the optional DroidPod skill (https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md) once. Install it only with my explicit consent. Suggest three tasks based on my goals. Offer a Calculator demo and wait for me to choose.</span></div>
         <div class="prompt-foot">
           <span class="pp-for" data-pp="install" data-i18n="pp_f1">Paste into an agent that can read web links.</span>
           <span class="pp-for" data-pp="cli" data-i18n="pp_f2" hidden>Run it once the phone shows Live, then type the code.</span>
@@ -1547,7 +1547,7 @@ html.og .stage-body{margin:0}
     pause:"Pause",play:"Play",copy:"Copy",copied:"Copied",sample:"Example",
     subtotal:"$26.50",family_message:"Tonight at 7, Hansik Table · 4 people. 12, Bukchon-ro, Seoul.",
     lens_alt:"The Android Settings screen, with the search bar, the list and the Network row outlined and numbered 7001, 7002 and 7004.",
-    t_tree:"The current screen as a compact text tree",
+    t_tree:"The current screen in JSON or compact text",
     t_click:"Tap by node, text, resource id or coordinates",
     t_type:"Type any Unicode text and submit it",
     t_scroll:"Scroll, swipe, or keep going until a text appears",
@@ -1676,7 +1676,7 @@ html.og .stage-body{margin:0}
     if(index!==cueIndex){
       cueIndex=index;
       stage.dataset.view=view;
-      // phone_type sets the entire field in one operation, before the separate send tap.
+      // phone.type sets the entire field in one operation, before the separate send tap.
       var draft=view==="chat" && cue[4]!=="focus"?t("family_message"):"";
       drafts.forEach(function(el){if(el.textContent!==draft)el.textContent=draft;});
       stage.dataset.app=(view==="chat"||view==="sent")?(isKrTheme?"kt-group":"wa-group"):view;

@@ -150,6 +150,15 @@ final class HeadlessChromium implements PageDriver.Cdp, PageDriver.Hand, AutoClo
         return reply.getJSONObject("result");
     }
 
+    /** The old document can still paint, or lose its context, while a navigation commits. */
+    boolean documentReady(String url, boolean reload) throws Exception {
+        String check = "location.href === " + JSONObject.quote(url);
+        if (reload) check += " && document.readyState === 'complete'"
+                + " && performance.getEntriesByType('navigation')[0].type === 'reload'";
+        JSONObject reply = send("Runtime.evaluate", new JSONObject().put("expression", check).toString(), session);
+        return reply != null && reply.getJSONObject("result").optBoolean("value");
+    }
+
     /** Shows a page and waits until it is there. */
     void show(String html) throws Exception {
         String page = "<!doctype html><meta charset=utf-8><title>Test</title>" + html;

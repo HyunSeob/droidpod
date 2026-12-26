@@ -415,11 +415,20 @@ public class PageDriverChromiumTest {
     }
 
     private static JSONObject historyAt(int index) throws Exception {
+        return historyAt(index, false);
+    }
+
+    private static JSONObject historyAt(int index, boolean reload) throws Exception {
         long until = System.nanoTime() + 5_000_000_000L;
         do {
             // Chromium can reject a history query while changing renderers.
             JSONObject history = page.navigationHistory();
-            if (history != null && history.getInt("currentIndex") == index) return history;
+            if (history != null && history.getInt("currentIndex") == index) {
+                // currentIndex includes a pending traversal. Reloading before the
+                // renderer commits it can cancel the traversal and reload the old URL.
+                String url = history.getJSONArray("entries").getJSONObject(index).getString("url");
+                if (page.documentReady(url, reload)) return history;
+            }
             Thread.sleep(10);
         } while (System.nanoTime() < until);
         throw new AssertionError("Chromium did not reach the expected history entry");
@@ -447,7 +456,7 @@ public class PageDriverChromiumTest {
         page.need("Page.navigateToHistoryEntry", new JSONObject().put("entryId", saved).toString());
         historyAt(2);
         page.need("Page.reload", "{}");
-        page.need("Runtime.evaluate", PageDriver.SHOWN);
+        historyAt(2, true);
         assertEquals("#second", page.eval("location.hash"));
         page.eval("history.back()");
         historyAt(1);

@@ -127,6 +127,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private volatile long lastUiEventAt;
     private volatile long lastStructuralEventAt;
+    /** Wakes settleLayout() early when an accessibility event arrives. */
+    private final Object settleLock = new Object();
+    private volatile long lastCacheClearAt;
+    private volatile long lastCacheClearEventAt;
     // The accessibility thread is the only writer. A window can change
     // and come back between two viewer taps, even with the same package.
     private volatile long ownerLayout;
@@ -321,6 +325,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
             lastUiEventAt = t;
             if ((type & STRUCTURAL_EVENT_MASK) != 0 || isStructuralContentChange(type, event)) {
                 lastStructuralEventAt = t;
+            }
+            synchronized (settleLock) {
+                settleLock.notifyAll();
             }
         }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
@@ -566,6 +573,18 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
+    /** Waits up to ms, but wakes as soon as an accessibility event arrives. */
+    private void awaitUi(long ms) {
+        if (ms <= 0) return;
+        synchronized (settleLock) {
+            try {
+                settleLock.wait(ms);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     private static Set<String> keys(String... names) {
         return Collections.unmodifiableSet(new HashSet<>(Arrays.asList(names)));
     }
@@ -771,13 +790,21 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private void refreshCache() {
         // Without this the client-side node cache can still answer with the
         // pre-action state right after an input.
-        if (Build.VERSION.SDK_INT >= 33) {
-            Diagnostics.RpcTrace trace = Diagnostics.currentRpc();
-            if (trace != null) trace.clearCacheCalls++;
-            try {
-                clearCache();
-            } catch (Throwable ignored) {
-            }
+        if (Build.VERSION.SDK_INT < 33) return;
+        long nowMs = now();
+        long latestEvt = Math.max(lastUiEventAt, lastStructuralEventAt);
+        // No new UI event and just cleared: keep the OS node cache instead of
+        // making every layout sample throw away Binder results.
+        if (latestEvt <= lastCacheClearEventAt && (nowMs - lastCacheClearAt) < 120L) {
+            return;
+        }
+        Diagnostics.RpcTrace trace = Diagnostics.currentRpc();
+        if (trace != null) trace.clearCacheCalls++;
+        try {
+            clearCache();
+            lastCacheClearAt = nowMs;
+            lastCacheClearEventAt = latestEvt;
+        } catch (Throwable ignored) {
         }
     }
 
@@ -961,7 +988,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 }
                 sleepMs = Math.min(sleepMs, Math.max(1, end - after));
                 refreshed = false;
-                sleep(sleepMs);
+                awaitUi(sleepMs);
             }
         } finally {
             Diagnostics.RpcTrace trace = Diagnostics.currentRpc();

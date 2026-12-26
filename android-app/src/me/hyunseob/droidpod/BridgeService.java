@@ -503,6 +503,8 @@ public class BridgeService extends Service {
                 }
                 return new LocalLink.Answer(200, resp.toString().getBytes(StandardCharsets.UTF_8));
             });
+        } catch (java.net.SocketTimeoutException idle) {
+            // An idle keep-alive connection reached its timeout: a normal end.
         } catch (Exception e) {
             // The class name only: the message could quote the request.
             Log.e(TAG, "handleLocalHttp error: " + e.getClass().getSimpleName());

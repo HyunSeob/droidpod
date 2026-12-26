@@ -30,6 +30,7 @@ import com.cefrium.CefriumRenderHandler;
 import com.cefrium.CefriumRendererTerminationStatus;
 import com.cefrium.CefriumResourceInterceptor;
 import com.cefrium.CefriumResourceType;
+import com.cefrium.CefriumTextInputMode;
 import com.cefrium.CefriumUserAgentMetadata;
 import com.cefrium.CefriumWebRtcIpPolicy;
 import java.io.ByteArrayOutputStream;
@@ -57,10 +58,9 @@ import org.json.JSONObject;
  * The managed browser on Cefrium, which is Chromium in this app's own process
  * with its renderers in isolated ones. The only class that names it.
  *
- * <p>Agent and remote browsers stay off screen. Local owner tabs use the
- * same profile, navigation checks and hardened clients on a real Android
- * surface. The engine is touched on the main
- * thread only, as it requires; callers wait on their own threads.
+ * <p>Agent and remote browsers stay off screen. A local owner can use the
+ * same live page or open a native surface with the same profile and checks.
+ * The engine runs on the main thread. Callers wait on their own threads.
  *
  * <p>Nothing here logs an address, a page's text or an input, nor an
  * exception's message, which may hold one.
@@ -438,6 +438,19 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
     // ---- One tab ----------------------------------------------------------------------------------
 
+    static TextInput fieldType(String type) {
+        return switch (type == null ? "" : type.toLowerCase(java.util.Locale.ROOT)) {
+            case "password" -> TextInput.PASSWORD;
+            case "tel" -> TextInput.TEL;
+            case "url" -> TextInput.URL;
+            case "email" -> TextInput.EMAIL;
+            case "number" -> TextInput.NUMBER;
+            case "search" -> TextInput.SEARCH;
+            case "date", "time", "datetime-local", "month", "week", "color", "select" -> TextInput.NONE;
+            default -> TextInput.TEXT;
+        };
+    }
+
     static int visibleProgress(boolean loading, int percent) {
         return loading ? Math.min(99, percent) : percent;
     }
@@ -517,7 +530,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
     private final class PageTab implements Tab, CefriumNavigationClient, CefriumChromeClient {
         private CefriumBrowser browser;
         private final boolean surface;
-        private boolean shown;
+        private volatile boolean shown;
+        private BrowserActivity localHost;
+        private TextInput focused = TextInput.NONE;
+        private TextInput keyboard = TextInput.NONE;
+        private boolean composing;
         private BrowserDownloads downloads;
         private volatile int progress = 100;
         private String bootstrap;
@@ -590,11 +607,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             browser.setChromeClient(this);
             // A window that is not kept would load in this tab without it.
             browser.setPopupHandler((target, gesture) -> true);
-            if (surface) configureHuman();
-            else browser.setDownloadClient((from, item, answer) -> {
-                refuse("download");
-                answer.cancel();
-            });
+            configureHuman();
             browser.setResourceInterceptor(requests);
             browser.setDarkMode((app.getResources().getConfiguration().uiMode
                     & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
@@ -606,6 +619,24 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     @Override public void onPaint(int width, int height, ByteBuffer pixels) {
                         paint(width, height, pixels);
                     }
+
+                    @Override public void onFocusedNodeChanged(boolean editable, String tag, String type, String ignored) {
+                        focused = editable ? fieldType(type) : TextInput.NONE;
+                        requestKeyboard(focused);
+                    }
+
+                    @Override public void onVirtualKeyboardRequested(CefriumTextInputMode mode) {
+                        requestKeyboard(switch (mode) {
+                            case NONE -> TextInput.NONE;
+                            case TEL -> TextInput.TEL;
+                            case URL -> TextInput.URL;
+                            case EMAIL -> TextInput.EMAIL;
+                            case NUMERIC -> TextInput.NUMBER;
+                            case DECIMAL -> TextInput.DECIMAL;
+                            case SEARCH -> TextInput.SEARCH;
+                            default -> focused == TextInput.NONE ? TextInput.TEXT : focused;
+                        });
+                    }
                 });
             }
             browser.setAudioMuted(!surface);
@@ -615,10 +646,15 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             if (!surface) browser.setFocus(true);
         }
 
+        private void requestKeyboard(TextInput mode) {
+            if (!shown) return;
+            keyboard = focused == TextInput.PASSWORD && mode != TextInput.NONE ? focused : mode;
+            pump.keyboard(keyboard);
+        }
+
         private BrowserPrompts human() {
-            if (!surface || !shown || closed || browser.isClosed()) return null;
-            var container = browser.getSurfaceContainer();
-            return container.getContext() instanceof BrowserActivity activity ? activity.prompts(container) : null;
+            if (!shown || localHost == null || closed || browser.isClosed()) return null;
+            return surface ? localHost.prompts(browser.getSurfaceContainer()) : localHost.canvasPrompts();
         }
 
         private void configureHuman() {
@@ -626,10 +662,10 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             browser.setDevToolsEventListener(origin::event);
             browser.executeDevToolsMethod("Page.enable", "{}", (ok, json) -> {});
             browser.setBackgroundMediaAllowed(false);
-            browser.getSurfaceContainer().addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (surface) browser.getSurfaceContainer().addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
                 if (mode == Mode.DESKTOP && (r - l != or - ol || b - t != ob - ot)) desktopLayout();
             });
-            browser.setOnFullscreenChangedListener(active -> {
+            if (surface) browser.setOnFullscreenChangedListener(active -> {
                 BrowserPrompts ui = human();
                 if (ui != null) ui.fullscreen(active);
                 else if (active && !closed) browser.exitFullscreen();
@@ -640,6 +676,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     BrowserPrompts ui = human();
                     if (ui == null || policy.refusal(item.getUrl(), true) != null) {
                         if (ui != null) ui.invalidDownload(item.getUrl());
+                        else if (!surface) refuse("download");
                         answer.cancel();
                         return;
                     }
@@ -767,33 +804,44 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         }
 
         @Override public Object present(SurfaceHost host) {
-            if (closed || !surface || browser.isClosed()) return null;
-            Activity activity = (Activity) host;
-            if (browser.getSurfaceContainer().getContext() != activity) {
-                browser.moveToActivity(activity);
-                shown = false;
-            }
-            if (!shown) {
+            if (closed || browser.isClosed()) return null;
+            BrowserActivity activity = (BrowserActivity) host;
+            if (localHost != activity) {
+                if (localHost != null) hide(localHost, false);
+                if (surface && browser.getSurfaceContainer().getContext() != activity) browser.moveToActivity(activity);
+                localHost = activity;
                 browser.setDialogActivity(activity);
-                browser.onResume();
-                browser.setPageVisible(true);
+                if (surface) {
+                    browser.onResume();
+                    browser.setPageVisible(true);
+                } else browser.setAudioMuted(false);
                 shown = true;
                 main.post(checkHistory);
             }
-            return browser.getSurfaceContainer();
+            return surface ? browser.getSurfaceContainer() : null;
         }
 
         @Override public void hide(SurfaceHost host, boolean destroy) {
-            if (closed || !surface || browser.isClosed()) return;
-            if (browser.getSurfaceContainer().getContext() != host) return;
-            if (shown) {
+            if (Looper.myLooper() != main.getLooper()) {
+                main.post(() -> hide(host, destroy));
+                return;
+            }
+            if (closed || browser.isClosed()) return;
+            if (localHost == host) {
                 shown = false;
+                localHost = null;
                 main.removeCallbacks(checkHistory);
                 browser.setDialogActivity(null);
-                browser.setPageVisible(false);
-                browser.onPause();
+                if (surface) {
+                    browser.setPageVisible(false);
+                    browser.onPause();
+                } else {
+                    browser.setAudioMuted(true);
+                    keyboard = TextInput.NONE;
+                    lift();
+                }
             }
-            if (destroy) close();
+            if (destroy && surface && browser.getSurfaceContainer().getContext() == host) close();
         }
 
         /** Says what kind of browser this is: a phone that calls itself one gets the mobile page. */
@@ -1028,7 +1076,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 synchronized (load) { requested = request.getUrl(); }
                 if (code != null) {
                     refuse(code);
-                    if (surface) blockedNavigation(request.getUrl(), code);
+                    if (shown) blockedNavigation(request.getUrl(), code);
                 }
             }
             if (code == null) return false;
@@ -1072,7 +1120,12 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         private void newDocument(boolean isLoaded) {
             document++;
-            if (isLoaded) loaded = document;
+            if (isLoaded) {
+                loaded = document;
+                keyboard = focused = TextInput.NONE;
+                composing = false;
+            }
+            if (!surface && !closed) liftPointers();
             if (closed) return;
             long now = pump.changed(true);
             listener.onDocument(this, isLoaded);
@@ -1087,7 +1140,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         public void onLoadingStateChanged(CefriumBrowser from, boolean now, boolean canGoBack, boolean canGoForward) {
             back = canGoBack;
             forward = canGoForward;
-            if (surface && !closed) {
+            if (!closed) {
                 if (!now && initializing) main.post(this::afterBlank);
                 if (!now && !initializing) progress = 100;
                 else if (progress == 100) progress = 1;
@@ -1098,7 +1151,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 quietSince = SystemClock.uptimeMillis();
                 load.notifyAll();
             }
-            // Off-screen tabs have no polling viewer. Check on commit as well,
+            // Unattended tabs have no polling viewer. Check on commit as well,
             // on the UI thread and only for this navigation.
             if (!now && !closed && !initializing) {
                 long seen = document;
@@ -1111,7 +1164,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override public void onProgressChanged(CefriumBrowser from, int percent) {
             synchronized (load) {
-                if (surface && !initializing && loading) progress = Math.max(0, Math.min(100, percent));
+                if (!initializing && loading) progress = Math.max(0, Math.min(100, percent));
             }
         }
 
@@ -1147,7 +1200,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             if (target != null && !target.isEmpty()) {
                 String code = policy.refusal(target, true);
                 if (code != null) {
-                    if (surface) blockedNavigation(target, code);
+                    if (shown) blockedNavigation(target, code);
                     return false;
                 }
             }
@@ -1180,7 +1233,10 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 main.post(() -> {
                     if (human() != ui || page != dialogs) answer.continueDialog(false, "");
                     else page.script(ui, origin.consume(), message, type == CefriumJsDialogType.ALERT,
-                            type == CefriumJsDialogType.PROMPT ? (text == null ? "" : text) : null, answer::continueDialog);
+                            type == CefriumJsDialogType.PROMPT ? (text == null ? "" : text) : null, (accept, value) -> {
+                                if (accept && human() == ui && page == dialogs) answer.continueDialog(true, value);
+                                else answer.continueDialog(false, "");
+                            });
                 });
             }
             return true;
@@ -1481,6 +1537,12 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         /** Lets go of whatever the owner still holds down. Main thread. */
         private void lift() {
+            liftPointers();
+            if (composing) browser.imeFinishComposingText(false);
+            composing = false;
+        }
+
+        private void liftPointers() {
             if (pressed) browser.sendMouseLeave(0, 0);
             pressed = false;
             for (int pointer : touching) browser.sendTouchEvent(TOUCH_CANCEL, 0, 0, pointer);
@@ -1558,8 +1620,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         // ---- The owner ----
 
         @Override
-        public void setLocalListener(LocalFrameListener listener) {
-            pump.display(listener);
+        public void setLocalListener(LocalFrameListener listener, boolean interactive) {
+            pump.display(listener, interactive);
+            if (interactive) main.post(() -> {
+                if (shown && !closed && keyboard != TextInput.NONE) pump.keyboard(keyboard);
+            });
         }
 
         @Override
@@ -1646,7 +1711,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                         case UP -> 1;
                         case MOVE -> 2;
                         case CANCEL -> TOUCH_CANCEL;
-                    }, x, y, input.pointer());
+                    }, Math.max(0, Math.min(mode.width - 1, input.x())),
+                            Math.max(0, Math.min(mode.height - 1, input.y())), input.pointer());
                 }
                 case MOUSE -> {
                     switch (input.phase()) {
@@ -1669,10 +1735,19 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 // Chromium's own wheel events count up the page, a web page's count down it.
                 case WHEEL -> browser.sendMouseWheel(x, y, -Math.round(input.dx()), -Math.round(input.dy()));
                 case KEY -> press(code(input.key()));
-                case COMPOSE -> browser.imeSetComposition(input.text(), input.text().length(), input.text().length());
-                case COMMIT -> browser.imeCommitText(input.text(), 1);
-                case FINISH_COMPOSING -> browser.imeFinishComposingText(false);
-                case CANCEL_COMPOSING -> browser.imeCancelComposition();
+                case COMPOSE -> {
+                    composing = true;
+                    browser.imeSetComposition(input.text(), input.text().length(), input.text().length());
+                }
+                case COMMIT -> {
+                    composing = false;
+                    browser.imeCommitText(input.text(), 1);
+                }
+                case FINISH_COMPOSING, CANCEL_COMPOSING -> {
+                    composing = false;
+                    if (input.kind() == OwnerInput.Kind.FINISH_COMPOSING) browser.imeFinishComposingText(false);
+                    else browser.imeCancelComposition();
+                }
             }
         }
 
@@ -1694,6 +1769,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         private void ended() {
             closed = true;
+            localHost = null;
             main.removeCallbacks(checkHistory);
             if (downloads != null) main.post(downloads::cancel);
             pump.listen(null);

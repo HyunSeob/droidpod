@@ -8,6 +8,10 @@ final class BrowserViewport {
     float left, top, right, bottom;
 
     void size(int w, int h, int pw, int ph) {
+        size(w, h, pw, ph, false);
+    }
+
+    void size(int w, int h, int pw, int ph, boolean interactive) {
         if (w <= 0 || h <= 0 || pw <= 0 || ph <= 0) return;
         float x = right == left ? .5f : (width / 2f - left) / (right - left);
         float y = bottom == top ? .5f : (height / 2f - top) / (bottom - top);
@@ -15,7 +19,7 @@ final class BrowserViewport {
         height = h;
         pageWidth = pw;
         pageHeight = ph;
-        mobile = ph > pw;
+        mobile = !interactive && ph > pw;
         fit = mobile ? (float) w / pw : Math.min((float) w / pw, (float) h / ph);
         place(w / 2f - x * pw * scale(), mobile && zoom == 1 ? 0 : h / 2f - y * ph * scale());
     }
@@ -43,6 +47,15 @@ final class BrowserViewport {
     void reset() {
         zoom = 1;
         place(0, 0);
+    }
+
+    /** Reject the margins for a new touch. A drag may finish outside the page. */
+    boolean page(float vx, float vy, boolean clamp, float[] point) {
+        if (scale() <= 0 || !Float.isFinite(vx) || !Float.isFinite(vy)) return false;
+        if (!clamp && (vx < left || vx >= right || vy < top || vy >= bottom)) return false;
+        point[0] = Math.max(0, Math.min(pageWidth - 1, (vx - left) / scale()));
+        point[1] = Math.max(0, Math.min(pageHeight - 1, (vy - top) / scale()));
+        return true;
     }
 
     boolean screen(int x, int y, int[] origin) {

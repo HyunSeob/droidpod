@@ -159,6 +159,10 @@ public final class BrowserSessionManagerTest {
 
     public static void run() throws Exception {
         new BrowserSessionManagerTest().localSurfaces();
+        new BrowserSessionManagerTest().liveLocal();
+        new BrowserSessionManagerTest().hybridPool();
+        new BrowserSessionManagerTest().wakeLocal();
+        new BrowserSessionManagerTest().localRevoke();
         new BrowserSessionManagerTest().surfaceInterruption();
         new BrowserSessionManagerTest().interruptedBootstrap();
         new BrowserSessionManagerTest().pendingUntilCommit();
@@ -234,6 +238,91 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().scriptsAndTheOwner();
         new BrowserSessionManagerTest().devTools();
         urls();
+    }
+
+    private void liveLocal() throws Exception {
+        FakeTab first = open();
+        ManagedBrowserEngine.SurfaceHost host = () -> true;
+        begin(BrowserSessionManager.LOCAL, "p1");
+        String session = BrowserSessionManager.localSession(turns);
+        m.ensureLocal(turns, "p1", host, soon());
+        that(m.localView().live() && !m.localView().surface(), "existing page stays off screen");
+        m.present(host, m.localView());
+        m.hide(host, true);
+        that(!first.closed && !first.visible, "destroying the viewer only detaches");
+        m.present(host, m.localView());
+        FakeTab child = first.popup(URL, true, true);
+        eq("p2", m.localView().page(), "a local off-screen popup is selected");
+        that(m.localView().agentUsed() && !first.visible, "inherits the warning and hides its opener");
+        m.ownerSelect(session, "p1", soon());
+        m.present(host, m.localView());
+        first.whileFlushing = () -> first.url = "https://phone.tail1.ts.net/take";
+        refused("protected_ui", () -> m.prepareReturn(turns, "p1", soon()), "validate after flushing");
+        that(world.saved.locked() && !first.visible, "failed return retains the hold and unbinds the host");
+        first.whileFlushing = null;
+        first.url = URL;
+        child.url = "https://127.0.0.1/";
+        m.prepareReturn(turns, "p1", soon());
+        that(child.closed && engine.last().url.isEmpty(), "refused background page is blank");
+        first.url = "https://127.0.0.1/";
+        refused("blocked_address", () -> m.ownerReturn(session, "p1", turns, soon()), "a late redirect cannot escape");
+        first.url = URL;
+        m.prepareReturn(turns, "p1", soon());
+        m.ownerReturn(session, "p1", turns, soon());
+        that(!first.closed && first.flushes >= 2 && !world.saved.locked(), "same live tab after return");
+        eq(List.of("load"), first.done, "neither handoff navigates");
+        refused("snapshot_required", () -> m.click(call(), "p1", BUY), "document still needs an observation");
+        m.snapshot(call(), "p1");
+        m.click(call(), "p1", BUY);
+    }
+
+    private void hybridPool() throws Exception {
+        var originals = List.of(open(), open(), open());
+        begin(BrowserSessionManager.LOCAL, "p3");
+        ManagedBrowserEngine.SurfaceHost host = () -> true;
+        m.localBlank(turns, host, soon());
+        FakeTab nativeTab = engine.last();
+        String session = BrowserSessionManager.localSession(turns);
+        m.ownerGoTo(session, "p4", URL, soon());
+        for (String page : List.of("p3", "p4", "p3")) {
+            m.ownerSelect(session, page, soon());
+            m.ensureLocal(turns, page, host, soon());
+            eq(4, engine.tabs.size(), "switching preserves both renderers");
+        }
+        m.prepareReturn(turns, "p3", soon());
+        m.ownerReturn(session, "p3", turns, soon());
+        for (FakeTab original : originals) {
+            that(!original.closed && original.flushes > 0, "no off-screen eviction for a temporary slot");
+            eq(List.of("load"), original.done, "no reload");
+        }
+        that(nativeTab.closed && nativeTab.flushes > 0 && !engine.last().surface(), "only the surface converted");
+        eq(4, engine.peakLive, "conversion did not exceed the pool");
+        eq(URL, engine.last().url, "native final URL restored");
+    }
+
+    private void wakeLocal() throws Exception {
+        FakeTab first = open();
+        for (int i = 0; i < 4; i++) open();
+        that(first.closed, "first tab sleeps");
+        begin(BrowserSessionManager.LOCAL, "p1");
+        that(!m.localView().live(), "viewer can distinguish a sleeper");
+        m.ensureLocal(turns, "p1", () -> true, soon());
+        FakeTab restored = engine.last();
+        that(!restored.surface() && restored.restored == 1, "agent tab wakes off screen");
+        m.prepareReturn(turns, "p1", soon());
+        m.ownerReturn(BrowserSessionManager.localSession(turns), "p1", turns, soon());
+        that(!restored.closed && restored.done.isEmpty(), "wake is the only restore");
+    }
+
+    private void localRevoke() throws Exception {
+        FakeTab first = open();
+        begin(BrowserSessionManager.LOCAL, "p1");
+        m.present(() -> true, m.localView());
+        m.revoked("other");
+        that(first.visible, "an unrelated revoke leaves the viewer alone");
+        m.revoked("agent");
+        that(!first.visible && !first.closed && world.saved.locked(), "revocation detaches without resuming");
+        eq(State.DISCONNECTED, state(), "explicit local recovery required");
     }
 
     private void localSurfaces() throws Exception {

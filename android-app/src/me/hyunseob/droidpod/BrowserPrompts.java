@@ -130,7 +130,8 @@ public final class BrowserPrompts {
                 .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
         if (types.size() > 1) intent.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
         multiple = many;
-        picker = answer;
+        var seen = activity.promptPage();
+        picker = values -> answer.accept(activity.acceptsPrompt(seen) ? values : null);
         try {
             activity.startActivityForResult(intent, ++request);
         } catch (RuntimeException unavailable) {
@@ -221,11 +222,13 @@ public final class BrowserPrompts {
                 fallback(fallback);
                 return;
             }
+            var seen = activity.promptPage();
             show(new AlertDialog.Builder(activity).setTitle(R.string.browser_open_external)
                     .setMessage(packageOnly ? resolved.getPackageName() : scheme + " · " + resolved.getPackageName())
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(android.R.string.ok, (d, which) -> {
-                        if (!activity.active() || dialog != d || !packageOnly && !validTarget(target)) return;
+                        if (!activity.active() || !activity.acceptsPrompt(seen) || dialog != d
+                                || !packageOnly && !validTarget(target)) return;
                         try {
                             activity.startActivity(launch);
                         } catch (RuntimeException gone) {
@@ -275,8 +278,9 @@ public final class BrowserPrompts {
             invalidDownload(image);
             return;
         }
+        var seen = activity.promptPage();
         show(new AlertDialog.Builder(activity).setItems(labels.toArray(new String[0]), (d, index) -> {
-            if (dialog != d || !activity.active()) return;
+            if (dialog != d || !activity.active() || !activity.acceptsPrompt(seen)) return;
             try {
                 actions.get(index).run();
             } catch (RuntimeException unavailable) {

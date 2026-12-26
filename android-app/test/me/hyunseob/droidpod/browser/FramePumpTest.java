@@ -100,6 +100,7 @@ public final class FramePumpTest {
 
     public static void run() {
         new FramePumpTest().localAndRemote();
+        new FramePumpTest().interactive();
         new FramePumpTest().pace();
         new FramePumpTest().resizeWhileEncoding();
         new FramePumpTest().navigationWhileEncoding();
@@ -144,6 +145,26 @@ public final class FramePumpTest {
         pump.shown(token);
         pump.displayDrawn(390, 844, raw);
         eq(2, frames.size(), "another viewport is rejected");
+    }
+
+    private void interactive() {
+        var raw = java.nio.ByteBuffer.allocate(4);
+        List<Integer> frames = new ArrayList<>();
+        pump.display((w, h, pixels) -> frames.add(1), true);
+        pump.displayDrawn(1440, 900, raw);
+        machine.pass(15);
+        pump.displayDrawn(1440, 900, raw);
+        eq(1, frames.size(), "interactive pacing");
+        machine.pass(1);
+        pump.displayDrawn(1440, 900, raw);
+        eq(2, frames.size(), "local control can paint after 16 ms");
+        pump.display((w, h, pixels) -> frames.add(2), false);
+        machine.pass(65);
+        pump.displayDrawn(1440, 900, raw);
+        eq(2, frames.size(), "watch stays slower");
+        machine.pass(1);
+        pump.displayDrawn(1440, 900, raw);
+        eq(List.of(1, 1, 2), frames, "watch can paint after 66 ms");
     }
 
     private void pace() {

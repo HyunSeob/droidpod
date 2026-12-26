@@ -306,34 +306,18 @@ is no control pill, persisted takeover or phone block. The foreground browser
 remains `protected_ui`. Closing the last local tab restores idle. A previous
 locked session with no tabs can be ended explicitly from the start screen.
 
-The watch canvas supports inspection gestures only. **Take control** on an
-agent task persists the hold before showing a local surface. A remote viewer
-keeps off-screen rendering and the phone viewer stays read-only. All renderers
-share a Chromium profile, a renderer pool and URL checks. Only the active,
-unlocked local surface offers page dialogs, file selection, context menus,
-fullscreen or confirmed external app links. A missing app can fall back to
-a checked web URL. A dialog shows the calling frame’s verified origin or a
-generic embedded-content label. From the second dialog in a document, the
-owner can suppress further dialogs until the next navigation. The browser
-uses the device languages by default and preserves explicit request headers.
-Completed HTTP and HTTPS downloads appear in Android Downloads. Downloads
-from `blob:` and `data:` URLs are unsupported.
+Only **Take control** makes the phone’s read-only watch canvas interactive.
+A live off-screen tab keeps its document and scripts through takeover,
+tab switches and return. **New tab** and solo browsing use native Android
+surfaces in the shared profile. Only the foreground local owner can respond
+to page prompts, choose files or confirm external links.
 
-Native navigation returns once dispatched. Off-screen calls still wait for
-navigation. Home, switching apps and root Back keep the current tab.
-Back exits transient UI first, then follows history or closes a popup and
-selects its opener. **Close all tabs** requires confirmation. Agent release
-keeps owner-opened tabs and local popups. Process death can lose live tabs.
-
-Changing renderer type flushes cookies and reopens the checked address.
-Cookies and local storage are shared. Unsent form text, scroll position, POST
-bodies and navigation history may be lost during this transfer.
-
-**Return to agent** restores off-screen rendering at the final URLs before
-unlocking. A failed transfer keeps the owner hold. The returned page keeps its
-label and the agent needs a new snapshot. Leaving the viewer or locking the
-phone never returns control. **End task** closes all tabs. The native surface
-and its touch and keyboard events stay on the phone.
+**Return to agent** flushes cookies, rechecks addresses and reopens native
+tabs off screen before unlocking. A failure on the selected tab keeps the
+hold. The agent needs a fresh snapshot even when the same document survives.
+Leaving the viewer or locking the phone never returns control. **End task**
+closes all tabs. See [Local rendering and handoff](../android-app/BROWSER_RPC.md#local-rendering-and-handoff)
+for renderer, navigation and recovery details.
 
 ## What always holds
 
@@ -381,10 +365,9 @@ back what an earlier one has done:
 - **The owner can be watched during Take Control.** A listener, timer or
   observer that a script has left in the page, a script added with
   `Page.addScriptToEvaluateOnNewDocument` and a DevTools domain left switched on
-  can stay active during a remote takeover. They can read what the owner types,
-  passwords included. A local surface reloads the URL, but code in other tabs
-  and changes to shared site data can still affect the owner. Treat any tab
-  used by an agent as untrusted.
+  can stay active during both local and remote takeover. They can read what
+  the owner types, passwords included. Treat any tab used by an agent as
+  untrusted. Use **New tab** for passwords and Android Autofill.
 - **`sensitive_field` does not hold for them.** They can read password, code and
   card fields and picture a page that `browser_screenshot` refuses.
 - **They reach sign-ins.** `browser_cdp` can read, set and delete cookies of all

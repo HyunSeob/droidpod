@@ -78,7 +78,9 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
 
     public final class FakeTab implements Tab {
         public Mode mode;
-        public SurfaceHost host;
+        public SurfaceHost host, localHost;
+        public boolean interactive;
+        public final List<OwnerInput> inputs = new java.util.concurrent.CopyOnWriteArrayList<>();
         private Object view;
         public int flushes;
         public boolean back, forward, visible, noHistory;
@@ -124,15 +126,19 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         }
 
         @Override public Object present(SurfaceHost host) {
+            visible = true;
+            localHost = host;
+            if (!surface()) return null;
             if (this.host != host || view == null) view = container.apply(host);
             this.host = host;
-            visible = true;
             return view;
         }
         @Override public void hide(SurfaceHost host, boolean destroy) {
-            if (this.host != host) return;
-            visible = false;
-            if (destroy) close();
+            if (localHost == host) {
+                localHost = null;
+                visible = false;
+            }
+            if (destroy && this.host == host) close();
         }
         public final TabListener listener;
         public String url = "";
@@ -142,7 +148,8 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public volatile FrameListener frames;
         public volatile LocalFrameListener local;
 
-        @Override public void setLocalListener(LocalFrameListener listener) {
+        @Override public void setLocalListener(LocalFrameListener listener, boolean interactive) {
+            this.interactive = interactive;
             local = listener;
         }
 
@@ -382,6 +389,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public void input(OwnerInput input, Op op) throws BrowserException {
             enter(op);
             send("owner " + input.kind(), op);
+            inputs.add(input);
         }
 
         @Override

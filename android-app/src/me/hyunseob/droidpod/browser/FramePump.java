@@ -45,6 +45,7 @@ final class FramePump<P> {
     private final Machine<P> machine;
     private volatile FrameListener listener;
     private volatile LocalFrameListener local;
+    private volatile boolean interactive;
     private long lastLocal = -FRAME_MS;
     private boolean localWaiting;
     private int width;
@@ -73,23 +74,35 @@ final class FramePump<P> {
     }
 
     void display(LocalFrameListener next) {
+        display(next, false);
+    }
+
+    void display(LocalFrameListener next, boolean interactive) {
+        this.interactive = interactive;
         local = next;
         if (next != null) machine.later(0, () -> {
             if (local == next) machine.repaint();
         });
     }
 
+    private long localInterval() { return interactive ? 16 : FRAME_MS; }
+
+    void keyboard(ManagedBrowserEngine.TextInput mode) {
+        LocalFrameListener to = local;
+        if (to != null && interactive) to.keyboard(mode);
+    }
+
     /** The phone consumes the borrowed buffer synchronously. A slow JPEG never stalls it. */
     void displayDrawn(int w, int h, ByteBuffer pixels) {
         LocalFrameListener to = local;
         if (to == null || held || Math.abs(w - width) > 1 || Math.abs(h - height) > 1) return;
-        long wait = lastLocal + FRAME_MS - machine.now();
+        long wait = lastLocal + localInterval() - machine.now();
         if (wait > 0) {
             if (!localWaiting) {
                 localWaiting = true;
                 machine.later(wait, () -> {
                     localWaiting = false;
-                    if (local != null && machine.now() - lastLocal >= FRAME_MS) machine.repaint();
+                    if (local != null && machine.now() - lastLocal >= localInterval()) machine.repaint();
                 });
             }
             return;

@@ -231,6 +231,8 @@ public final class BrowserSessionManager {
         long document;
         /** The first of them that belongs to the document last loaded; later ones are the page's own changes. */
         long loaded;
+        // A change of owner invalidates inputs but does not change the picture.
+        long content;
         long snapshot;
         /** After the owner's turn, the agent has to look before it acts. */
         boolean unseen;
@@ -247,7 +249,7 @@ public final class BrowserSessionManager {
             this.opener = opener;
             this.tab = tab;
             this.document = document;
-            loaded = document;
+            content = loaded = document;
         }
 
         TabInfo info() {
@@ -470,6 +472,8 @@ public final class BrowserSessionManager {
     private String prepare = "";
     private Page viewed;
     private Page watched;
+    private Tab presented;
+    private SurfaceHost localHost;
     private Page displayed;
     private Tab displayedSource;
     private long displayedDocument;
@@ -1023,7 +1027,7 @@ public final class BrowserSessionManager {
 
     /** Phone-only metadata. Unlike an agent observation, this consumes nothing and renews no lease. */
     public record LocalView(OwnerStatus status, boolean controlling, String page, long document,
-                            long loaded, String url, Mode mode, boolean surface, boolean back, boolean forward,
+                            long loaded, String url, Mode mode, boolean live, boolean surface, boolean back, boolean forward,
                             int progress, boolean agentUsed) {
         @Override public String toString() { return "LocalView[" + status.state() + "]"; }
     }
@@ -1046,8 +1050,9 @@ public final class BrowserSessionManager {
         Page p = localPage();
         Tab current = p == null ? null : p.tab;
         return new LocalView(ownerStatus(), localOwner(), p == null ? "" : p.label,
-                p == null ? 0 : p.document, p == null ? 0 : p.loaded, p == null ? "" : p.committedUrl(),
-                p == null ? Mode.MOBILE : p.mode(), p != null && p.surface() && !current.parked(),
+                p == null ? 0 : p.document, p == null ? 0 : p.content, p == null ? "" : p.committedUrl(),
+                p == null ? Mode.MOBILE : p.mode(), current != null && !current.parked(),
+                current != null && current.surface() && !current.parked(),
                 current != null && current.canGoBack(), current != null && current.canGoForward(),
                 p == null ? 100 : current == null ? 1 : current.progress(), p != null && p.agentUsed);
     }
@@ -1058,7 +1063,8 @@ public final class BrowserSessionManager {
 
     public synchronized void surfaceAction(LocalView seen, boolean fullscreen) {
         if (!localOwner() || host.paused() || host.disabled() || takeover != seen.status().takeover()
-                || viewed == null || !viewed.label.equals(seen.page()) || !viewed.surface() || viewed.tab.parked()) return;
+                || viewed == null || !viewed.label.equals(seen.page()) || viewed.tab == null || viewed.tab.parked()
+                || fullscreen && !viewed.surface()) return;
         if (fullscreen) viewed.tab.exitFullscreen();
         else viewed.tab.stop();
     }
@@ -1071,15 +1077,48 @@ public final class BrowserSessionManager {
 
     public synchronized Object present(SurfaceHost surface, LocalView seen) {
         if (!surface.active() || !localOwner() || host.paused() || host.disabled() || takeover != seen.status().takeover()
-                || viewed == null || !viewed.label.equals(seen.page()) || !viewed.surface()) return null;
-        for (Tab tab : allTabs()) if (tab != viewed.tab) tab.hide(surface, false);
+                || viewed == null || !viewed.label.equals(seen.page()) || viewed.tab == null
+                || viewed.tab.parked() || viewed.document != seen.document()) return null;
+        if (presented != viewed.tab || localHost != surface) unpresent();
+        presented = viewed.tab;
+        localHost = surface;
         return viewed.tab.present(surface);
+    }
+
+    private void unpresent() {
+        if (presented != null) presented.hide(localHost, false);
+        presented = null;
+        localHost = null;
     }
 
     public void hide(SurfaceHost host, boolean destroy) {
         List<Tab> tabs;
-        synchronized (this) { tabs = allTabs(); }
+        synchronized (this) {
+            if (host == localHost) {
+                presented = null;
+                localHost = null;
+            }
+            tabs = allTabs();
+        }
         for (Tab tab : tabs) tab.hide(host, destroy);
+    }
+
+    /** A live page keeps its renderer. Only sleeping or parked pages need a choice. */
+    public void ensureLocal(long number, String label, SurfaceHost surface, long deadline) throws BrowserException {
+        owner(localSession(number), deadline, ticket -> {
+            Page page;
+            boolean parked, nativeTab;
+            synchronized (this) {
+                page = page(label);
+                if (page != viewed || !surface.active()) throw notInControl();
+                parked = page.tab != null;
+                if (parked && !page.tab.parked()) return null;
+                nativeTab = page.ownerTab || task == null;
+            }
+            if (parked) replace(page, surface, ticket, false);
+            else ensureAwake(page, nativeTab ? surface : null, ticket);
+            return null;
+        });
     }
 
     /** Only change the renderer. Identity, opener, trust history and the persisted hold stay on Page. */
@@ -1106,6 +1145,7 @@ public final class BrowserSessionManager {
                 if (task == null) throw BrowserException.notSent("no_agent", "No task to return.");
                 selected = page(label);
                 if (selected != viewed) throw pageChanged();
+                unpresent();
             }
             offscreen(ticket, selected);
             return null;
@@ -1115,13 +1155,46 @@ public final class BrowserSessionManager {
     private void offscreen(Ticket ticket, Page returning) throws BrowserException {
         List<Page> restoring;
         synchronized (this) { restoring = new ArrayList<>(live); }
-        if (returning != null && returning.surface()) replace(returning, null, ticket, false);
+        if (returning != null) restoreOffscreen(returning, ticket, false);
         for (Page page : restoring) {
-            if (page != returning && page.surface()) replace(page, null, ticket, returning != null);
+            if (page != returning && (returning != null || page.surface())) {
+                restoreOffscreen(page, ticket, returning != null);
+            }
         }
         synchronized (this) {
             for (Page page : live) if (page.surface()) throw pageChanged();
         }
+    }
+
+    private String refusedAddress(Page page) {
+        String url = page.restoreUrl();
+        return blank(url) ? null : refusal(url, true);
+    }
+
+    private void restoreOffscreen(Page page, Ticket ticket, boolean background) throws BrowserException {
+        Tab current;
+        synchronized (this) { current = page.tab; }
+        if (current == null) return;
+        if (!current.surface()) {
+            current.flush(ticket);
+            synchronized (this) {
+                ticket.check();
+                if (pageOf(current) != page) throw pageChanged();
+                String code = refusedAddress(page);
+                if (code == null) return;
+                if (!background) throw BrowserUrls.refused(code);
+                // A refused background document must not displace a safe live tab.
+                if (live.size() >= liveLimit) {
+                    detachRenderer(page, null);
+                    page.sleepingUrl = page.title = "";
+                    page.clearPending();
+                    page.addressTooLong = false;
+                    current.close();
+                    return;
+                }
+            }
+        }
+        replace(page, null, ticket, background);
     }
 
     private static boolean blank(String url) {
@@ -1145,12 +1218,22 @@ public final class BrowserSessionManager {
         String code = blank(url) ? null : refusal(url, true);
         if (code != null && !background) throw BrowserUrls.refused(code);
         boolean navigate = code == null && !blank(url);
-        synchronized (this) { opening++; }
+        boolean reuseSlot;
+        synchronized (this) {
+            ticket.check();
+            if (pageOf(old) != page || !url.equals(page.restoreUrl())) throw pageChanged();
+            // In a full hybrid pool, parking the outgoing surface preserves all live
+            // off-screen documents. A failed conversion can still remount its URL.
+            reuseSlot = surface == null && old.surface() && live.size() >= liveLimit
+                    && live.stream().anyMatch(p -> !p.surface());
+            if (reuseSlot) old.close();
+            else opening++;
+        }
         try {
-            sleepExcessTabs(liveLimit - 1, ticket, page);
+            if (!reuseSlot) sleepExcessTabs(liveLimit - 1, ticket, page);
             swap(page, surface, ticket, background, old, profile, url, navigate);
         } finally {
-            synchronized (this) { opening--; }
+            if (!reuseSlot) synchronized (this) { opening--; }
         }
     }
 
@@ -1236,7 +1319,8 @@ public final class BrowserSessionManager {
 
     /** Called on the UI thread. A listener is valid for exactly one page and document. */
     public synchronized LocalView watch(ManagedBrowserEngine.LocalFrameListener next) {
-        display(localOwner() ? null : next);
+        Page selected = localPage();
+        display(selected == null || selected.surface() ? null : next);
         return localView();
     }
 
@@ -1258,6 +1342,7 @@ public final class BrowserSessionManager {
         displayed = preview || source == null ? null : selected;
         if (source == null) return;
         long document = displayedDocument = selected.document;
+        boolean interactive = !preview && localOwner();
         source.setLocalListener(new ManagedBrowserEngine.LocalFrameListener() {
             private boolean current() {
                 synchronized (BrowserSessionManager.this) {
@@ -1271,7 +1356,11 @@ public final class BrowserSessionManager {
             @Override public void pixels(int w, int h, java.nio.ByteBuffer pixels) {
                 if (current()) next.pixels(w, h, pixels);
             }
-        });
+
+            @Override public void keyboard(ManagedBrowserEngine.TextInput mode) {
+                if (interactive && current() && localOwner()) next.keyboard(mode);
+            }
+        }, interactive);
     }
 
     public synchronized void detach(ManagedBrowserEngine.LocalFrameListener previous) {
@@ -1420,7 +1509,7 @@ public final class BrowserSessionManager {
                 epoch++;
                 turn++;
                 refs.clear();
-                for (Page page : pages.values()) changed(page, true);
+                for (Page page : pages.values()) changeOwner(page);
                 state = State.OWNER;
                 // Even a navigation queued in an earlier Activity must fail on a later turn.
                 viewer = LOCAL.equals(session) ? localSession(number) : session;
@@ -1474,6 +1563,11 @@ public final class BrowserSessionManager {
      */
     public void ownerInput(String session, String label, long document, long number, OwnerInput input, long deadline)
             throws BrowserException {
+        ownerInput(session, label, document, number, input, deadline, () -> true);
+    }
+
+    public void ownerInput(String session, String label, long document, long number, OwnerInput input, long deadline,
+                           BooleanSupplier active) throws BrowserException {
         if (input.text() != null && input.text().length() > MAX_TEXT) {
             throw BrowserException.notSent("invalid_args", "The text is too long.");
         }
@@ -1490,7 +1584,9 @@ public final class BrowserSessionManager {
                     // keeps while it changes its own address. A new page is another matter.
                     boolean stale = input.pointed() ? document != page.document
                             : document < page.loaded || document > page.document;
-                    if (page != viewed || stale) {
+                    if (page != viewed || stale || !active.getAsBoolean()
+                            || localOwner() && (presented != page.tab || page.tab == null || page.surface()
+                            || localHost == null || !localHost.active() || host.disabled())) {
                         throw BrowserException.notSent("stale_input", "The page has changed; look at it again.");
                     }
                 };
@@ -1517,6 +1613,7 @@ public final class BrowserSessionManager {
                 ticket.check();
                 if (page(label) != next) throw pageChanged();
                 before = viewed;
+                if (before != next) unpresent();
                 viewed = next;
                 used(next);
                 frame = null;
@@ -1565,6 +1662,7 @@ public final class BrowserSessionManager {
                     opening--;
                     page = add(tab, OpenedBy.OWNER, null);
                     before = viewed;
+                    unpresent();
                     executing = viewed = page;
                     frame = null;
                 }
@@ -1708,12 +1806,19 @@ public final class BrowserSessionManager {
                 ticket.check();
                 requireTurn(session, number);
                 if (task == null || page(label) != page || localOwner() && page != viewed) throw pageChanged();
-                for (Page each : live) if (each.surface()) throw pageChanged();
+                for (Page each : live) {
+                    if (each.surface()) throw pageChanged();
+                    // A redirect or a popup can land between preparation and releasing the hold.
+                    if (localOwner()) {
+                        String code = refusedAddress(each);
+                        if (code != null) throw BrowserUrls.refused(code);
+                    }
+                }
                 store(new Saved(saved.generation(), saved.used(), false));
                 epoch++;
                 refs.clear();
                 for (Page each : pages.values()) {
-                    changed(each, true);
+                    changeOwner(each);
                     each.unseen = true;
                 }
                 shown = viewed;
@@ -1831,7 +1936,7 @@ public final class BrowserSessionManager {
                 revokedClients.clear();
             }
             if (client != null) revokedClients.add(client);
-            else if (localOwner()) freezeOwner();
+            if (localOwner() && (client == null || client.equals(taskClient))) freezeOwner();
             if (task == null || (client != null && !client.equals(taskClient))) return;
             if (state == State.READY || state == State.WAITING) closed = endAgentWork();
             task = null;
@@ -2323,7 +2428,11 @@ public final class BrowserSessionManager {
                 if (target != null && !blank(target) && blank(popup.url())) child.requestedPopupUrl = target;
                 child.agentUsed = from.agentUsed;
                 child.ownerTab = localOwner() && popup.surface();
-                if (popup.surface() && viewed == from) viewed = child;
+                if (localOwner() && viewed == from) {
+                    unpresent();
+                    viewed = child;
+                    host.watchChanged();
+                }
                 if (newPages.size() == SUMMARY_TABS) newPages.remove(0);
                 newPages.add(child.label);
                 notifyAll();
@@ -2372,9 +2481,14 @@ public final class BrowserSessionManager {
         return newest != null || recent.isEmpty() ? newest : recent.lastEntry().getValue();
     }
 
+    private void changeOwner(Page page) {
+        changed(page, false);
+        page.loaded = page.document;
+    }
+
     private void changed(Page page, boolean loaded) {
         page.document = ++lastDocument;
-        if (loaded) page.loaded = page.document;
+        if (loaded) page.content = page.loaded = page.document;
         page.crashed = false;
         refs.values().removeIf(ref -> ref.page == page);
         if (page == viewed) frame = null;
@@ -2389,6 +2503,8 @@ public final class BrowserSessionManager {
 
     /** The owner's connection has no control from here on. */
     private void leaveOwner() {
+        if (localOwner()) display(null);
+        unpresent();
         viewer = "";
         takeover = 0;
         frame = null;
@@ -2397,6 +2513,7 @@ public final class BrowserSessionManager {
 
     private void forget(Page page) {
         if (!pages.remove(page.label, page)) return;
+        if (presented == page.tab) unpresent();
         if (page.automatic) {
             automaticPopups--;
             Page parent = pages.get(page.opener);
@@ -2481,6 +2598,7 @@ public final class BrowserSessionManager {
     }
 
     private void freezeOwner() {
+        unpresent();
         if (solo()) return;
         epoch++;
         state = State.DISCONNECTED;

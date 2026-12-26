@@ -113,9 +113,12 @@ public interface ManagedBrowserEngine {
         void onFrame(Object capture, Frame frame);
     }
 
+    enum TextInput { NONE, TEXT, PASSWORD, TEL, URL, EMAIL, NUMBER, DECIMAL, SEARCH }
+
     /** Borrowed on the engine's UI thread only. Never retain the buffer past this call. */
     interface LocalFrameListener {
         void pixels(int width, int height, ByteBuffer bgra);
+        default void keyboard(TextInput mode) {}
     }
 
     /** Something on a page. {@code handle} is the engine's own, or null for what cannot be acted on. */
@@ -241,6 +244,7 @@ public interface ManagedBrowserEngine {
 
         /** UI thread only. The platform container stays opaque to the plain Java session. */
         default Object present(SurfaceHost host) { return null; }
+        /** Any thread. Unbind only this host, without destroying an off-screen renderer. */
         default void hide(SurfaceHost host, boolean destroy) {}
 
         /** Opens an address that was already checked. Only off-screen callers wait for the page. */
@@ -306,7 +310,8 @@ public interface ManagedBrowserEngine {
         void setFrameListener(FrameListener listener);
 
         /** Independent of the encoded stream. Attaching requests a fresh repaint, never changes focus. */
-        void setLocalListener(LocalFrameListener listener);
+        default void setLocalListener(LocalFrameListener listener) { setLocalListener(listener, false); }
+        void setLocalListener(LocalFrameListener listener, boolean interactive);
 
         void input(OwnerInput input, Op op) throws BrowserException;
 

@@ -67,6 +67,7 @@ final class BrowserRpc {
 
     private final Context ctx;
     private final BrowserSessionManager manager;
+    final OsrInputQueue inputs = new OsrInputQueue(this);
 
     BrowserRpc(Context ctx, ManagedBrowserEngine engine) {
         Context app = ctx.getApplicationContext();
@@ -423,6 +424,18 @@ final class BrowserRpc {
     void mount(LocalView seen, ManagedBrowserEngine.SurfaceHost host, long deadline)
             throws BrowserException, BridgeException {
         manager.mount(localTurn(seen), seen.page(), host, deadline);
+    }
+
+    void ensureLocal(LocalView seen, ManagedBrowserEngine.SurfaceHost host, long deadline)
+            throws BrowserException, BridgeException {
+        manager.ensureLocal(localTurn(seen), seen.page(), host, deadline);
+    }
+
+    void localInput(LocalView seen, long seq, OwnerInput input, java.util.function.BooleanSupplier active)
+            throws BrowserException, BridgeException {
+        long turn = localTurn(seen);
+        manager.ownerInput(BrowserSessionManager.localSession(turn), seen.page(), seen.document(), seq,
+                input, SystemClock.uptimeMillis() + 5000, active);
     }
 
     void newTab(LocalView seen, ManagedBrowserEngine.SurfaceHost host, long deadline)

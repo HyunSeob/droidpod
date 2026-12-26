@@ -582,6 +582,8 @@
     <string name="browser_end">Finalizar tarea</string>
     <string name="browser_close_view">Cerrar visor</string>
     <string name="browser_reset_zoom">Restablecer zoom</string>
+    <string name="browser_show_keyboard">Mostrar teclado</string>
+    <string name="browser_hide_keyboard">Ocultar teclado</string>
     <string name="browser_notice">Los scripts pueden ver lo que escribes. Usa una pestaña nueva.</string>
     <string name="browser_new">Nueva pestaña</string>
     <string name="browser_end_short">Finalizar</string>

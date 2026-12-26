@@ -577,6 +577,8 @@
     <string name="browser_end">结束任务</string>
     <string name="browser_close_view">关闭查看器</string>
     <string name="browser_reset_zoom">重置缩放</string>
+    <string name="browser_show_keyboard">显示键盘</string>
+    <string name="browser_hide_keyboard">隐藏键盘</string>
     <string name="browser_notice">脚本可能看到输入内容，请用新标签页。</string>
     <string name="browser_new">新建标签页</string>
     <string name="browser_end_short">结束</string>

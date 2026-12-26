@@ -242,7 +242,7 @@ class Phone:
         self.tap(self.toolbar("tabs"))
         nodes = self.xml()
         node = next(n for n in nodes if n.get("text") in labels)
-        self.tap(tuple(map(int, re.findall(r"\d+", node["bounds"]))))
+        self.tap(tuple(map(int, re.findall(r"\d+", node.get("bounds")))))
 
     def tab_sleep(self):
         # A second document distinguishes a restored navigation stack from a
@@ -262,8 +262,8 @@ class Phone:
             self.tap(self.toolbar("tabs"))
             nodes = self.xml()
             blank = next(n for n in nodes if n.get("text") in LABELS["browser_new"])
-            _, top, _, bottom = map(int, re.findall(r"\d+", blank["bounds"]))
-            buttons = [tuple(map(int, re.findall(r"\d+", n["bounds"]))) for n in nodes
+            _, top, _, bottom = map(int, re.findall(r"\d+", blank.get("bounds")))
+            buttons = [tuple(map(int, re.findall(r"\d+", n.get("bounds")))) for n in nodes
                        if n.get("content-desc") in LABELS["browser_close_tab"]]
             self.tap(next(rect for rect in buttons if rect[1] <= (top + bottom) / 2 <= rect[3]))
             time.sleep(.35)

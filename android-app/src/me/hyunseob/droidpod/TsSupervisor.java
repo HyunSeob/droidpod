@@ -7,6 +7,7 @@ import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.os.Build;
 import android.util.Log;
 import java.io.BufferedReader;
 import java.io.File;
@@ -88,6 +89,8 @@ final class TsSupervisor {
                     // Keep ProcessBuilder's stdin pipe open for the child's lifetime.
                     // Its EOF tells tsfunnel that Android has ended this app process.
                     env.put("DROIDPOD_SUPERVISED", "1");
+                    // Only these versions can rule out Activity PendingIntents in targetOf.
+                    env.put("DROIDPOD_BACKGROUND_REPLIES", Build.VERSION.SDK_INT >= 31 ? "1" : "0");
                     env.put("TS_HOSTNAME", hostname);
                     env.put("TS_STATE_DIR", stateDir.getAbsolutePath());
                     env.put("LOCAL_RPC_URL", "http://127.0.0.1:" + BridgeService.LOCAL_RPC_PORT + "/rpc");

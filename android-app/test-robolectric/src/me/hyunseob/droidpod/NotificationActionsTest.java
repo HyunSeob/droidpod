@@ -171,6 +171,34 @@ public class NotificationActionsTest {
         assertEquals(0, broadcasts());
     }
 
+    private static Notification.Action replyButton(PendingIntent intent) {
+        return new Notification.Action.Builder(null, "Reply", intent)
+                .addRemoteInput(new RemoteInput.Builder("text").build()).build();
+    }
+
+    @Test @Config(sdk = {31, 33, 35}) public void activityCannotReplaceAnInlineReply() throws Exception {
+        PendingIntent view = PendingIntent.getActivity(TestApp.app(), 13, new Intent("test.REPLY"),
+                PendingIntent.FLAG_MUTABLE);
+        shadowOf(view).setCreatorPackage(PKG);
+        Notification n = post.getNotification();
+        n.actions = new Notification.Action[] {replyButton(view)};
+        JSONObject item = list("a").getJSONObject(0);
+        assertFalse(item.getBoolean("replyable"));
+        assertFalse(item.has("reply_key"));
+        assertFalse(item.has("actions"));
+
+        n.actions = new Notification.Action[] {replyButton(other)};
+        listener.onNotificationPosted(post);
+        String token = list("a").getJSONObject(0).getString("reply_key");
+        n.actions[0] = replyButton(view);
+        JSONObject result = rpc.dispatch("reply_notification", new JSONObject()
+                .put(RpcDispatcher.PARAM_CALLER_ID, "a").put("reply_key", token).put("message", "OK"),
+                SystemClock.uptimeMillis() + 5000, "Driver", 0);
+        refused("not_replyable", result);
+        assertNull(shadowOf(TestApp.app()).getNextStartedActivity());
+        assertEquals(0, broadcasts());
+    }
+
     @Test public void revokeOneAndAllDiscardOutstandingButtons() throws Exception {
         try (FakeTsfunnel tsfunnel = new FakeTsfunnel()) {
             String first = key("a"), second = key("b");

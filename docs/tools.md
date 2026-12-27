@@ -332,8 +332,11 @@ A client that uses the screen keeps it for 30 seconds after its last call (10 se
 screen), so that it can think between steps. Until then another client's screen tools answer `busy` with
 `retry_after_ms`. `status` and `help` require no screen lease. A run reserves the phone screen when it first needs it, including for a screen read or a notification button.
 
-`phone.apps()`, `phone.notifications()` and `phone.replyNotification()` can run while another client holds
-the screen. They leave an existing lease in place. A run that only uses these methods needs no `release`.
+`phone.apps()` and `phone.notifications()` can run while another client holds the screen.
+On Android 12 or later, `phone.replyNotification()` can also run in the background. DroidPod excludes
+replies that directly launch an Activity and checks again before sending. Android 9–11 cannot identify
+these actions, so replies still require a lease there.
+Background calls leave an existing lease in place. A background-only run needs no `release`.
 If a reply succeeds before a screen step returns `busy`, the run reports `outcome: "sent"`. Retry only
 the unfinished work. Pause and owner control still block these calls.
 

@@ -26,5 +26,6 @@ phone.globalAction | global_action | yes | control
 phone.openApp | open_app | yes | control
 phone.openUrl | open_url | yes | control
 phone.notificationAction | notification_action | yes | control
+# Android 9–11 also require a lease for replies because the PendingIntent type is unavailable.
 phone.replyNotification | reply_notification | yes | none
 phone.readList | read_list | yes | control

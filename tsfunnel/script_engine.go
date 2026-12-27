@@ -1324,9 +1324,11 @@ func browserRefusal(code string) bool {
 
 // Keep the acquisition hook pending across background calls, including
 // RemoteInput replies. New phone actions require the screen by default.
-func needsPhoneScreen(action string) bool {
+func (a *App) needsPhoneScreen(action string) bool {
 	switch action {
-	case "list_apps", "get_notifications", "reply_notification":
+	case "reply_notification":
+		return !a.backgroundReplies
+	case "list_apps", "get_notifications":
 		return false
 	}
 	return !strings.HasPrefix(action, "browser_")
@@ -1360,7 +1362,7 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 	if !s.preflight(name) {
 		return nil
 	}
-	screen := needsPhoneScreen(action)
+	screen := s.a.needsPhoneScreen(action)
 	if screen && s.opts.AcquirePhone != nil {
 		hold, ok := s.opts.AcquirePhone()
 		if !ok {

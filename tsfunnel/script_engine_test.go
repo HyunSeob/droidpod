@@ -1321,9 +1321,16 @@ func TestScreenConflictAfterBackgroundSteps(t *testing.T) {
 		t.Fatal(conflict)
 	}
 	defer finish()
+	// Older Android versions cannot tell whether a reply launches an Activity.
+	const reply = `phone.replyNotification({reply_key:"mock",message:"OK"})`
+	legacy := checkedRun(t, app, fullCaller, "phone", "", reply)
+	if legacy["error_code"] != "busy" || len(bridge.list()) != 0 {
+		t.Fatal(legacy, bridge.list())
+	}
+	app.backgroundReplies = true
 	for _, tc := range []struct{ step, outcome string }{
 		{"phone.apps()", outcomeNotSent},
-		{`phone.replyNotification({reply_key:"mock",message:"OK"})`, outcomeSent},
+		{reply, outcomeSent},
 	} {
 		out := checkedRun(t, app, fullCaller, "phone", "", tc.step+`
 			phone.output("done", true); phone.click("Next")

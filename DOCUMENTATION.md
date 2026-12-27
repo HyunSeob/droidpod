@@ -22,5 +22,7 @@
   `help` and `resources/read`. Keep the [caller guide](docs/tools.md#workflow-guides)
   and [contract fixtures](contract/README.md) in sync. Put tool migration examples in
   [caller docs](docs/tools.md#fix-rejected-calls) and the [appendix](tsfunnel/guides/migration.md)
-  served only with `droidpod://guide`. Run `(cd tsfunnel && go test -count=1 ./...)`
+  served only with `droidpod://guide`, and keep consent-based 0.x skill refresh instructions in
+  [agent-setup.md](docs/agent-setup.md) and [migration.md](tsfunnel/guides/migration.md).
+  Run `(cd tsfunnel && go test -count=1 ./...)`
   to check mirrors and routing. Check the [release choice](docs/development.md#versions-and-releases).

@@ -13,11 +13,11 @@ Share the returned `url` privately with the owner. Explain the manual step and w
 
 - **Phone.** After five minutes without input, control can return automatically even if the owner closed the viewer. Android must confirm an unlocked, unobscured Home screen first.
 - **Browser.** The owner must explicitly return control or end the task. Disconnecting or leaving the viewer keeps the hold. Ending closes all tabs and preserves sign-ins. Declining a browser invitation or letting it expire ends the task.
-- **Cancellation.** Use `release` for the same target, including `task_id` for the browser, to cancel your own unclaimed invitation. Only the owner can return or end a claimed browser task.
+- **Cancellation.** Use `release` for the same target, including `task_id` for the browser, to cancel your own unclaimed invitation. For a browser task, `release` also ends the task, closing agent and site tabs and discarding unsaved edits while keeping owner-opened tabs. Only the owner can return or end a claimed browser task.
 
 ## Local browser takeover and return
 
-Watching on the phone is read-only until the owner taps **Take control**. Live off-screen agent tabs keep their document, scripts, form state and history through local takeover and return. Scripts already running can see what the owner types.
+Watching on the phone is read-only until the owner taps **Take control**. Live off-screen agent tabs keep their document, scripts, form state and history through local takeover and return on DroidPod builds newer than v1.0.0. On v1.0.0 (check `status.update.current`), local takeover and return reload tabs at their URLs and can lose unsaved form edits and history, so ask the owner to save edits first. Scripts already running in a preserved tab can see what the owner types.
 
 For passwords, codes or Android Autofill, direct the owner to **New tab** and have them open the site themselves. All tabs share site data. Native local tabs reopen at their final URLs on return and can lose drafts and history. Ask the owner to save edits first.
 

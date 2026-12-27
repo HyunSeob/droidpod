@@ -154,7 +154,10 @@ func TestHelpWorkflowGuides(t *testing.T) {
 			t.Errorf("help for %s did not return the embedded guide", g.Name)
 		}
 	}
-	for _, topic := range []string{"guide:missing", "guide:migration", "guide:../guide"} {
+	if text, failed := callTool(t, app, ctx, "help", map[string]any{"topic": "  guide:phone  "}); failed || text != phoneWorkflow {
+		t.Errorf("help with surrounding whitespace failed: failed=%v", failed)
+	}
+	for _, topic := range []string{"Guide:phone", "guide:missing", "guide:migration", "guide:../guide"} {
 		out, failed := callScriptTool(t, app, fullCaller, "help", map[string]any{"topic": topic})
 		if !failed || out["error_code"] != "invalid_args" || out["outcome"] != outcomeNotSent ||
 			!strings.Contains(out["error"].(string), "Unavailable topic") {

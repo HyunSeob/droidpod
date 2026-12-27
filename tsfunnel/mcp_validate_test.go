@@ -328,13 +328,18 @@ func TestMCPResourcesListReadAndErrors(t *testing.T) {
 		t.Error("the installed skill should not include the migration appendix")
 	}
 
-	// resources/list returns guide and script-api for both read-only and full callers.
+	// Every paired client can discover and read the same guides.
 	for _, caller := range []rpcCaller{readCaller, fullCaller} {
 		ctx := withCaller(context.Background(), caller)
 		listResp := app.handleRPC(ctx, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "resources/list"})
 		list := listResp["result"].(map[string]any)["resources"].([]map[string]any)
-		if len(list) != 2 {
-			t.Fatalf("caller %s: got %d resources, want 2", caller.ClientID, len(list))
+		want := map[string]string{
+			"droidpod://guide":                     guideResourceText + "\n" + migrationResourceText,
+			"droidpod://script-api":                scriptGuide(""),
+			"droidpod://guide/phone":               phoneWorkflow,
+			"droidpod://guide/browser":             browserWorkflow,
+			"droidpod://guide/handoff-and-scripts": handoffWorkflow,
+			"droidpod://guide/ops":                 opsWorkflow,
 		}
 		for _, r := range list {
 			uri := r["uri"].(string)
@@ -347,13 +352,16 @@ func TestMCPResourcesListReadAndErrors(t *testing.T) {
 				t.Fatalf("read %s unexpected contents: %v", uri, readResp)
 			}
 			body := contents[0]["text"].(string)
-			if uri == "droidpod://guide" {
-				checkConnectionHelp(t, uri, body)
+			if expected, ok := want[uri]; !ok || body != expected {
+				t.Errorf("caller %s: unexpected resource or contents for %s", caller.ClientID, uri)
 			}
-			if uri == "droidpod://guide" && !strings.Contains(body, "migration") ||
-				!strings.Contains(body, "timeout_ms") {
+			delete(want, uri)
+			if uri == "droidpod://guide" && (!strings.Contains(body, "## Input migration") || !strings.Contains(body, "timeout_ms")) {
 				t.Errorf("%s must explain input migration on request", uri)
 			}
+		}
+		for uri := range want {
+			t.Errorf("caller %s: missing resource %s", caller.ClientID, uri)
 		}
 	}
 
@@ -373,14 +381,14 @@ func TestMCPResourcesListReadAndErrors(t *testing.T) {
 		t.Errorf("unknown uri = %v, want -32002", unknownURI)
 	}
 
-	// status, script status(), and key error hints also surface resource URIs for API-only callers.
+	// Status and key error hints also surface resource URIs for API-only callers.
 	bridgeApp, _ := newScriptApp(t, nil)
 	stText, stErr := callTool(t, bridgeApp, withCaller(context.Background(), fullCaller), "status", nil)
 	if stErr {
 		t.Fatalf("status failed: %s", stText)
 	}
 	stRes, _ := decode(t, stText)["resources"].([]any)
-	if len(stRes) != 2 || stRes[0] != "droidpod://guide" || stRes[1] != "droidpod://script-api" {
+	if testJSONV1(stRes) != testJSONV1(mcpResourceURIs()) {
 		t.Errorf("status resources = %v", stRes)
 	}
 	for code, want := range map[string]string{

@@ -1,6 +1,6 @@
 ## Input migration
 
-DroidPod 1.0 replaces the entire 0.x catalog. A `legacy_tool` response means nothing ran. Refresh `tools/list` and call `help`. Do not replay the old payload.
+DroidPod 1.0 replaces the entire 0.x catalog. A `legacy_tool` response means nothing ran. Refresh `tools/list` and call `help`. Do not replay the old payload. If the client has a local 0.x `droidpod/SKILL.md`, ask the owner before replacing it with the [current 1.0 skill](https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md). Updating the phone leaves the local copy unchanged.
 
 | Old call | Replacement |
 | --- | --- |

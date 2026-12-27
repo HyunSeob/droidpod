@@ -248,3 +248,44 @@ func TestEmbeddedGuideMatchesSkill(t *testing.T) {
 		t.Fatal("generated script guide is empty")
 	}
 }
+
+func TestWorkflowGuidesMatchReferences(t *testing.T) {
+	refs := filepath.Join("..", "references")
+	for _, dir := range []string{refs, "guides"} {
+		want := map[string]string{}
+		if dir == "guides" {
+			want["guide.md"] = guideResourceText
+			want["migration.md"] = migrationResourceText
+		}
+		for _, g := range workflowGuides {
+			name := strings.TrimPrefix(g.Name, "guide:") + ".md"
+			want[name] = g.Text
+			if dir == refs && (!strings.Contains(guideResourceText, "references/"+name) || !strings.Contains(guideResourceText, g.Name)) {
+				t.Errorf("SKILL.md missing route for %s", g.Name)
+			}
+		}
+		files, err := filepath.Glob(filepath.Join(dir, "*.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range files {
+			name := filepath.Base(path)
+			body, ok := want[name]
+			if !ok {
+				t.Errorf("unmapped guide %s", path)
+				continue
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.TrimSpace(body) == "" || string(raw) != body {
+				t.Errorf("%s is empty or differs from the embedded guide", path)
+			}
+			delete(want, name)
+		}
+		for name := range want {
+			t.Errorf("missing guide %s", filepath.Join(dir, name))
+		}
+	}
+}

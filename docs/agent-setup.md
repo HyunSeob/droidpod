@@ -68,14 +68,21 @@ Confirm only a successful `status`, in a new chat if required. Report setup issu
 A locked phone can be connected. If authorized and no credential is required, use `run` with `target:"phone"` and `phone.globalAction("wake")`.
 Otherwise the owner must unlock locally. For an authorized control test use Calculator (123 × 456 = 56,088).
 
-After success offer the optional [DroidPod skill](https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md)
-once if supported and missing. It helps with navigation, replies and recovery. Pairing grants
-no installation consent. Install only on explicit agreement using the client’s installer or
-`droidpod/SKILL.md` in its skills directory. Otherwise continue without it.
+After success, if the client supports skills and the skill is missing or still at 0.x,
+offer the [current 1.0 skill](https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md)
+once. It covers checked TypeScript on the Android phone and managed browser, owner handoff
+and recovery after interruptions. Pairing grants no installation consent.
+
+Only with explicit agreement, use the client’s installer or write `droidpod/SKILL.md`
+in its skills directory, replacing the 0.x copy if present. For a directory installation,
+include the [topic guides](https://github.com/HyunSeob/droidpod/tree/main/references)
+under `droidpod/references/`. The root file alone can request guides on demand.
+If the owner declines, continue without installation.
 
 ## If an existing call fails after an update
 
-On `invalid_args`, check the failed option and refresh `tools/list`.
+On `legacy_tool`, refresh `tools/list` and check for an outdated local 0.x skill.
+Offer to replace it as described above. On `invalid_args`, check the failed option and refresh `tools/list`.
 Use `help` for method signatures. Read **Input migration** in `droidpod://guide`
 or request `droidpod://script-api` via `resources/read`. If the client does not
 expose MCP resources, use the [migration examples](https://github.com/HyunSeob/droidpod/blob/main/docs/tools.md#fix-rejected-calls).

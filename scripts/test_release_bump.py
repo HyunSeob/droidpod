@@ -67,6 +67,12 @@ class Shipped(unittest.TestCase):
             "android-app/test-robolectric/golden/tree-rows.txt", "android-app/test/me/hyunseob/droidpod/GuardTextTest.java",
         ]), [])
 
+    def test_only_embedded_skill_guides_ship(self):
+        names = ["phone.md", "browser.md", "handoff-and-scripts.md", "ops.md"]
+        docs = ["SKILL.md"] + ["references/" + name for name in names]
+        embedded = ["tsfunnel/guides/" + name for name in ["guide.md", "migration.md", *names]]
+        self.assertEqual(rb.shipped(docs + embedded), embedded)
+
     def test_browser_docs_and_bundled_notices(self):
         bundled = ["android-app/assets/THIRD_PARTY_NOTICES.md", "tsfunnel/guides/guide.md"]
         self.assertEqual(rb.shipped([

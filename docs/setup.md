@@ -130,9 +130,14 @@ It checks for a token every five seconds for up to ten minutes. No local callbac
 
 After pairing, tap **Copy first prompt** and paste it into the paired agent. It asks the agent
 to call `status` and suggest three tasks. After a successful check, agents that support skills
-may offer to install the optional [DroidPod skill](../SKILL.md) for screen navigation, inline
-replies and recovery from interrupted actions. Installation requires your explicit consent.
-You can skip it and still use the phone.
+may offer the optional [DroidPod skill](../SKILL.md). It covers checked TypeScript on the
+Android phone and managed browser, owner handoff and recovery after interrupted actions.
+Installation and replacement require your explicit consent. You can skip the skill and still use DroidPod.
+
+If you installed a 0.x skill, replace the agent’s local `droidpod/SKILL.md` with the current
+1.0 file. Updating the APK leaves that copy unchanged. For a directory installation,
+copy [references/](../references/) alongside the file as `droidpod/references/`. With only
+the root file, the agent can [request individual guides](tools.md#workflow-guides).
 
 The agent can wake the display on supported
 devices and open a lock screen that needs no PIN, but you must enter a PIN, pattern or password

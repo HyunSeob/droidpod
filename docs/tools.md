@@ -113,7 +113,7 @@ the same element. For a text field, use `page.type("x", {target:{ref:"@5"}})`.
 You can also select by exact `{role,name}` or by `{css}`. Pass only the keys for
 one form. A whole snapshot node can contain extra keys and will be rejected.
 
-On `stale_ref` or `ambiguous_selector` observe again and pick a unique target. Browser screenshots are display-only. No page input accepts screenshot coordinates. Browser-only work takes no phone lease. Reading the clipboard for a paste can briefly move phone focus. A mixed run reserves the browser first. The phone lease begins at the first phone RPC. A later phone conflict can follow a successful browser action.
+On `stale_ref` or `ambiguous_selector` observe again and pick a unique target. Browser screenshots are display-only. No page input accepts screenshot coordinates. Browser-only work takes no phone lease. Reading the clipboard for a paste can briefly move phone focus. A mixed run reserves the browser first. The [phone lease](#one-client-at-a-time) begins when a step needs the phone screen. A later phone conflict can follow a successful browser action.
 
 `page.goto(url)` returns the final `url` and `title`. Catch `navigation_failed` to inspect the Chromium error and choose another destination. A snapshot includes the URL, title and nodes with optional `checked`, `disabled`, `href` and ordinary field `value`. Sensitive field values are omitted. Inline `args` can carry short refs like `@21` and labels like `p1`.
 
@@ -330,7 +330,12 @@ After checking the post and button, pass the chosen key in a second `run`.
 
 A client that uses the screen keeps it for 30 seconds after its last call (10 seconds if it only read the
 screen), so that it can think between steps. Until then another client's screen tools answer `busy` with
-`retry_after_ms`. `status` and `help` require no screen lease. Phone-targeted runs reserve the screen even for a notification read.
+`retry_after_ms`. `status` and `help` require no screen lease. A run reserves the phone screen when it first needs it, including for a screen read or a notification button.
+
+`phone.apps()`, `phone.notifications()` and `phone.replyNotification()` can run while another client holds
+the screen. They leave an existing lease in place. A run that only uses these methods needs no `release`.
+If a reply succeeds before a screen step returns `busy`, the run reports `outcome: "sent"`. Retry only
+the unfinished work. Pause and owner control still block these calls.
 
 `release` with `target:"phone"` gives the screen up at once: call it after the last step of a task, not between steps. It
 also takes down the control indicator and lets the display sleep again. It answers `released: true`, or

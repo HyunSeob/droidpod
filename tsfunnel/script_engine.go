@@ -1322,6 +1322,16 @@ func browserRefusal(code string) bool {
 	return false
 }
 
+// Keep the acquisition hook pending across background calls, including
+// RemoteInput replies. New phone actions require the screen by default.
+func needsPhoneScreen(action string) bool {
+	switch action {
+	case "list_apps", "get_notifications", "reply_notification":
+		return false
+	}
+	return !strings.HasPrefix(action, "browser_")
+}
+
 // call runs one phone action for the script. It returns nil after it has
 // stopped the script; a non-fatal failure is thrown as a JS error.
 func (s *scriptRun) call(name, action string, mutating bool, params map[string]any) map[string]any {
@@ -1350,7 +1360,8 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 	if !s.preflight(name) {
 		return nil
 	}
-	if !strings.HasPrefix(action, "browser_") && s.opts.AcquirePhone != nil {
+	screen := needsPhoneScreen(action)
+	if screen && s.opts.AcquirePhone != nil {
 		hold, ok := s.opts.AcquirePhone()
 		if !ok {
 			s.stop("busy", "Another client has the phone. Check status.", name)
@@ -1363,7 +1374,7 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		}
 	}
 	ttl := s.opts.LeaseTTLMs
-	if strings.HasPrefix(action, "browser_") {
+	if !screen {
 		ttl = 0
 	}
 	s.calls++

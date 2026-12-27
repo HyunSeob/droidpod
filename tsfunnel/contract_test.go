@@ -50,6 +50,9 @@ func TestToolActionsMatchTheContract(t *testing.T) {
 			continue
 		}
 		if method, ok := strings.CutPrefix(tool, "phone."); ok {
+			if needsPhoneScreen(action) != (screen != screenNone) {
+				t.Errorf("%s: script screen lease disagrees with contract %q", tool, row[3])
+			}
 			found := false
 			for _, op := range operations {
 				if op.receiver == "phone" && op.name == method && op.action == action && op.control == input {

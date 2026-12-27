@@ -1226,10 +1226,15 @@ func TestNotificationActionReceipt(t *testing.T) {
 func TestNotificationActionUnderControlLease(t *testing.T) {
 	var app *App
 	app, bridge := newScriptApp(t, func(req bridgeRequest) any {
-		if req.CallerID != fullCaller.ClientID || req.LeaseTTLMs == 0 {
-			t.Errorf("lost caller or lease: %v", req)
+		lease := app.lease.snapshot(req.CallerID)
+		if req.CallerID != fullCaller.ClientID {
+			t.Errorf("lost caller: %v", req)
 		}
-		if lease := app.lease.snapshot(req.CallerID); lease == nil || !lease.InFlight {
+		if req.Action == "get_notifications" {
+			if req.LeaseTTLMs != 0 || lease != nil {
+				t.Errorf("listing buttons reserved the screen: %v", lease)
+			}
+		} else if req.LeaseTTLMs == 0 || lease == nil || !lease.InFlight {
 			t.Errorf("no active screen lease for %s", req.Action)
 		}
 		switch req.Action {
@@ -1255,5 +1260,81 @@ func TestNotificationActionUnderControlLease(t *testing.T) {
 	`)
 	if out["outcome"] != outcomeUnknown || bridge.count("notification_action") != 1 || len(bridge.list()) != 2 {
 		t.Fatalf("script continued after unknown: %v %v", out, bridge.list())
+	}
+}
+
+func TestScriptDefersScreenLeaseUntilScreenAccess(t *testing.T) {
+	var app *App
+	app, bridge := newScriptApp(t, func(req bridgeRequest) any {
+		lease := app.lease.snapshot(req.CallerID)
+		if req.Action == "get_tree" {
+			if lease == nil || !lease.InFlight || req.LeaseTTLMs != 30000 {
+				t.Errorf("screen read without control lease: %v", lease)
+			}
+		} else if req.LeaseTTLMs != 0 {
+			t.Errorf("%s received a display hold", req.Action)
+		}
+		if req.Action == "get_notifications" {
+			return map[string]any{"count": 0, "notifications": []any{}}
+		}
+		if req.Action == "list_apps" && (lease == nil || !lease.InFlight) {
+			t.Error("background step dropped the existing lease")
+		}
+		return nil
+	})
+	out := checkedRun(t, app, fullCaller, "phone", "", `
+		if (phone.notifications().count) phone.click("Open")
+		return phone.notifications().count
+	`)
+	if out["result"] != float64(0) || app.lease.snapshot("") != nil || bridge.count("click") != 0 {
+		t.Fatal(out, bridge.list())
+	}
+	out = checkedRun(t, app, fullCaller, "phone", "", `
+		phone.notifications(); phone.read(); phone.apps(); phone.read()
+	`)
+	lease := app.lease.snapshot(fullCaller.ClientID)
+	if out["ok"] != true || bridge.count("get_tree") != 2 || lease == nil || lease.InFlight {
+		t.Fatal(out, bridge.list(), lease)
+	}
+}
+
+func TestBackgroundFailureDoesNotFetchScreen(t *testing.T) {
+	app, bridge := newScriptApp(t, func(req bridgeRequest) any {
+		return map[string]any{"error_code": "notification_listener_disabled", "error": "disabled"}
+	})
+	out := checkedRun(t, app, fullCaller, "phone", "", "return phone.notifications()")
+	if out["error_code"] != "notification_listener_disabled" || out["screen_summary"] != nil ||
+		app.lease.snapshot("") != nil || len(bridge.list()) != 1 || bridge.count("get_notifications") != 1 {
+		t.Fatal(out, bridge.list())
+	}
+}
+
+func TestScreenConflictAfterBackgroundSteps(t *testing.T) {
+	app, bridge := newScriptApp(t, func(req bridgeRequest) any {
+		if req.CallerID != fullCaller.ClientID || req.LeaseTTLMs != 0 {
+			t.Errorf("unexpected caller or TTL for %s", req.Action)
+		}
+		return nil
+	})
+	finish, _, conflict := app.lease.acquire(readCaller, "run", screenControl)
+	if conflict != nil {
+		t.Fatal(conflict)
+	}
+	defer finish()
+	for _, tc := range []struct{ step, outcome string }{
+		{"phone.apps()", outcomeNotSent},
+		{`phone.replyNotification({reply_key:"mock",message:"OK"})`, outcomeSent},
+	} {
+		out := checkedRun(t, app, fullCaller, "phone", "", tc.step+`
+			phone.output("done", true); phone.click("Next")
+		`)
+		outputs, _ := out["outputs"].(map[string]any)
+		if out["outcome"] != tc.outcome || out["error_code"] != "busy" || out["busy_by"] != readCaller.ClientName ||
+			outputs["done"] != true || out["calls"] != float64(1) || out["failed_call"] != "phone.click" {
+			t.Fatal(out, bridge.list())
+		}
+	}
+	if bridge.count("list_apps") != 1 || bridge.count("reply_notification") != 1 || len(bridge.list()) != 2 {
+		t.Fatal(bridge.list())
 	}
 }

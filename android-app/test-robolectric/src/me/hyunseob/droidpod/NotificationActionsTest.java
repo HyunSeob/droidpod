@@ -24,6 +24,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowPendingIntent;
+import org.robolectric.shadows.ShadowPowerManager;
 
 @RunWith(RobolectricTestRunner.class)
 public class NotificationActionsTest {
@@ -204,6 +205,23 @@ public class NotificationActionsTest {
         assertEquals(0, list("a").length());
         refused("blocked_app", send("a", token));
         assertEquals(0, broadcasts());
+    }
+
+    @Test @Config(sdk = {33, 35}) public void listingDoesNotWakeOrHoldTheDisplay() throws Exception {
+        PowerManager power = TestApp.app().getSystemService(PowerManager.class);
+        KeyguardManager keyguard = TestApp.app().getSystemService(KeyguardManager.class);
+        BridgeState.update(e -> e.serviceRunning = true);
+        for (boolean on : new boolean[]{false, true}) {
+            shadowOf(power).setIsInteractive(on);
+            shadowOf(keyguard).setKeyguardLocked(!on);
+            shadowOf(keyguard).setIsDeviceLocked(!on);
+            ShadowPowerManager.clearWakeLocks();
+            // Even a caller forwarding a previous control's TTL cannot turn a read into a hold.
+            assertEquals(1, list("a").length());
+            assertNull(ShadowPowerManager.getLatestWakeLock());
+            assertEquals(on, power.isInteractive());
+            assertEquals(!on, keyguard.isDeviceLocked());
+        }
     }
 
     @Test public void lockedDarkOrCancelledNeverDispatches() throws Exception {

@@ -345,6 +345,7 @@ html[data-cjk="true"] h3{line-height:1.4;font-weight:700}
 .chip{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px 0 9px;border-radius:999px;background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--stroke-2);font-size:13.5px;font-weight:500;white-space:nowrap}
 .chip .logo{width:16px;height:16px}
 .chip>svg{font-size:15px}
+.any{display:inline-flex;align-items:center;height:30px;padding:0 12px;border:1px dashed #4a5562;border-radius:999px;font-size:13.5px;font-weight:500;color:var(--dim);white-space:nowrap}
 .tag{margin-left:10px;padding:2px 9px;border-radius:999px;background:var(--green-bg);color:var(--green);font:500 12px/1.6 var(--sans)}
 .link{display:inline-flex;align-items:center;gap:6px;color:var(--green);font-weight:500}
 .link:hover{text-decoration:underline;text-underline-offset:3px}
@@ -375,8 +376,11 @@ html[data-act="start"] .lg{--o:1;--x:0vw;--y:26vh}
 /* Without script, with reduced motion and on small screens the three parts are stacked, each with its own phone.
    On wide screens script adds .pinned to <html>: text, rail and phone hold still while the page scrolls past. */
 .rail,.deep-stage{display:none}
-.beats{margin-top:48px;display:grid;gap:72px}
-.beat{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,460px);gap:24px 64px;align-items:center}
+#inside{padding-top:72px}
+.deep-h{font-size:13px;line-height:1.5;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--green)}
+html[data-cjk="true"] .deep-h{font-size:14px;font-weight:600;letter-spacing:0}
+.beats{margin-top:20px;display:grid;gap:72px}
+.beat{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,460px);gap:24px 64px;align-items:start}
 .beat h3{font-size:31px;line-height:1.16;letter-spacing:-.024em}
 html[data-cjk="true"] .beat h3{font-size:28px;line-height:1.3;letter-spacing:-.02em}
 .beat h3 a{transition:color .4s var(--ease)}
@@ -509,9 +513,11 @@ html[data-cjk="true"] .beat-text>p{font-size:16px;line-height:1.7}
 .v-note .ptr{left:190px;top:130px}
 
 /* the pinned stage */
+/* The runway starts right under the hero. #inside lands where the stage takes hold, not under the nav. */
+.pinned #inside{padding-top:0;scroll-margin-top:-84px}
 .pinned .deep{height:260vh}
 .pinned .deep-pin{position:sticky;top:0;min-height:100vh;display:grid;grid-template-columns:40px minmax(0,1fr) 460px;gap:0 36px;align-items:center;padding-top:64px}
-.pinned .beats{margin:0;gap:0;align-items:center}
+.pinned .beats{margin-top:14px;gap:0;align-items:start}
 .pinned .beat{grid-area:1/1;display:block;opacity:0;visibility:hidden;pointer-events:none;transform:translate3d(0,10px,0);transition:opacity .2s var(--ease),transform .38s var(--ease),visibility 0s .2s}
 .pinned .beat.past{transform:translate3d(0,-10px,0)}
 .pinned .beat.on{opacity:1;visibility:visible;pointer-events:auto;transform:none;transition:opacity .38s var(--ease) .06s,transform .38s var(--ease) .06s,visibility 0s}
@@ -1246,8 +1252,9 @@ html.og .ambient{display:none}
   .head h2{font-size:34px}
   html[data-cjk="true"] .head h2{font-size:29px}
   .head p,html[data-cjk="true"] .head p{font-size:16px}
-  .beats,.hand,.bench,.flow,.sec,.frames{margin-top:30px}
-  .beats{gap:44px}
+  #inside{padding-top:48px}
+  .hand,.bench,.flow,.sec,.frames{margin-top:30px}
+  .beats{margin-top:14px;gap:44px}
   .beat{grid-template-columns:minmax(0,1fr);gap:18px}
   .beat h3,html[data-cjk="true"] .beat h3{font-size:24px}
   .beat-text>p,html[data-cjk="true"] .beat-text>p{margin-top:10px;font-size:16px}
@@ -1324,7 +1331,7 @@ html.og .ambient{display:none}
   .craft-text{padding:16px 16px 18px}
   .craft h3{font-size:16px}
   .craft p{margin-top:4px;font-size:14.5px;line-height:1.5}
-  .cu-black span{width:82px;font-size:11px;line-height:1.35;gap:7px;--dx:9px}
+  .cu-black span{width:82px;font-size:11px;line-height:1.35;text-wrap:balance;gap:7px;--dx:9px}
   .cu-live{--gx:-40px}
   .cu-up li:not(:first-child),.cu-up li span{display:none}
   .cu-up ul{width:auto}
@@ -1652,7 +1659,7 @@ html.og .lead{display:none}
 html.og .lead-og{display:block;font-size:25px;line-height:1.45;margin-top:24px;max-width:17em}
 html.og .lead-2{font-size:25px;margin-top:12px}
 html.og .works{margin-top:40px}
-html.og .works-label{display:none}
+html.og .works-label,html.og .works li:has(.any){display:none}
 html.og .works ul{flex-wrap:nowrap;gap:14px}
 html.og .works li{font-size:17px}
 html.og .works .logo{width:22px;height:22px}
@@ -1766,13 +1773,14 @@ a real phone.</h1>
       </div>
       <p class="fine" data-i18n="fine">Free and open source · Android 9+ (arm64 / armeabi-v7a / x86_64)</p>
       <div class="works">
-        <span class="works-label" data-i18n="works">Works with</span>
+        <span class="works-label" data-i18n="works">Works with any remote MCP client</span>
         <ul>
           <li><span class="logo logo-muse"><svg aria-hidden="true"><use href="#i-muse"/></svg></span>Muse</li>
           <li><span class="logo logo-dots"><svg aria-hidden="true"><use href="#i-dots"/></svg></span>Dots</li>
           <li><span class="logo logo-bot"><svg aria-hidden="true"><use href="#i-bot"/></svg></span>Grok Bot</li>
           <li><span class="logo"><svg aria-hidden="true"><use href="#i-claude"/></svg></span>Claude</li>
           <li><span class="logo logo-gpt"><svg aria-hidden="true"><use href="#i-openai"/></svg></span>ChatGPT</li>
+          <li><span class="any" data-i18n="works_any">+ any MCP client</span></li>
         </ul>
       </div>
     </div>
@@ -2007,12 +2015,10 @@ a real phone.</h1>
 
 <section id="inside" data-act="inside">
   <div class="wrap">
-    <div class="head">
-      <h2 data-i18n="in_h">How your agent uses the phone</h2>
-      <p data-i18n="in_p">Real apps, a built-in browser, and on-device TypeScript — all driven by your agent inside one APK.</p>
-    </div>
     <div class="deep" id="deep"><div class="deep-pin">
       <nav class="rail" aria-label="What your agent can use" data-i18n-label="in_nav"><i class="rail-line" aria-hidden="true"><i></i></i><ol><li><a href="#inside-1" aria-current="true"><span aria-hidden="true">01</span><span class="sr" data-i18n="in_1_t">Real Android apps</span></a></li><li><a href="#inside-2"><span aria-hidden="true">02</span><span class="sr" data-i18n="in_2_t">Built-in Chromium browser</span></a></li><li><a href="#inside-3"><span aria-hidden="true">03</span><span class="sr" data-i18n="in_3_t">On-device TypeScript</span></a></li></ol></nav>
+      <div class="deep-text">
+      <h2 class="deep-h" data-i18n="in_h">How your agent uses the phone</h2>
       <div class="beats">
         <article class="beat on" id="inside-1">
           <div class="beat-text">
@@ -2076,6 +2082,7 @@ return { eta }</pre><i class="bar"></i></div><div class="fl-run" lang="en"><div 
             </div>
           </div>
         </article>
+      </div>
       </div>
       <div class="deep-stage" id="deep-stage"><div class="deep-asks" id="deep-asks"></div><div class="deep-in" id="deep-in"><div class="phone"><div class="bezel"><div class="screen" id="deep-screen"></div></div></div></div></div>
     </div></div>
@@ -2228,6 +2235,7 @@ return { eta }</pre><i class="bar"></i></div><div class="fl-run" lang="en"><div 
           <li><span class="logo logo-bot"><svg aria-hidden="true"><use href="#i-bot"/></svg></span>Grok Bot</li>
           <li><span class="logo"><svg aria-hidden="true"><use href="#i-claude"/></svg></span>Claude</li>
           <li><span class="logo logo-gpt"><svg aria-hidden="true"><use href="#i-openai"/></svg></span>ChatGPT</li>
+          <li><span class="any" data-i18n="works_any">+ any MCP client</span></li>
         </ul>
         <p class="flow-cap" data-i18n="fl_a_c">Needs one URL and a 6-digit code.</p>
       </div>
@@ -2265,6 +2273,7 @@ return { eta }</pre><i class="bar"></i></div><div class="fl-run" lang="en"><div 
             <li class="chip"><span class="logo logo-bot"><svg aria-hidden="true"><use href="#i-bot"/></svg></span>Grok Bot</li>
             <li class="chip"><span class="logo"><svg aria-hidden="true"><use href="#i-claude"/></svg></span>Claude</li>
             <li class="chip"><span class="logo logo-gpt"><svg aria-hidden="true"><use href="#i-openai"/></svg></span>ChatGPT</li>
+            <li><span class="any" data-i18n="works_any">+ any MCP client</span></li>
         </ul>
       </article>
       <article class="mode">
@@ -2276,6 +2285,7 @@ return { eta }</pre><i class="bar"></i></div><div class="fl-run" lang="en"><div 
             <li class="chip"><span class="logo logo-cursor"><svg aria-hidden="true"><use href="#i-cursor"/></svg></span>Cursor</li>
             <li class="chip"><span class="logo logo-img"><img src="assets/brands/hermes-icon.png" alt="" width="16" height="16" loading="lazy"></span>Hermes</li>
             <li class="chip"><span class="logo"><svg aria-hidden="true"><use href="#i-openclaw"/></svg></span>OpenClaw</li>
+            <li><span class="any" data-i18n="works_any">+ any MCP client</span></li>
         </ul>
       </article>
       <div class="modes-foot">

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import me.hyunseob.droidpod.browser.BrowserException.Outcome;
@@ -27,6 +28,7 @@ import org.junit.Test;
 import org.junit.function.ThrowingRunnable;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 /**
  * What the driver makes of Chromium's answers, and when it refuses to act.
@@ -475,6 +477,21 @@ public class PageDriverTest {
     private Reply said(boolean ok, String json) throws BrowserException {
         page.said = new PageDriver.Answer(ok, json);
         return driver.evaluate("1", null, 10, 1000, op);
+    }
+
+    @Test @Config(sdk = 33)
+    public void scriptLimitsUseAsciiDigitsInEveryLocale() throws Exception {
+        Locale previous = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("ar-EG-u-nu-arab"));
+            said(true, "{\"result\":{\"value\":1}}");
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, previous);
+        }
+        JSONObject asked = new JSONObject(page.done.get(0).substring("Runtime.evaluate ".length()));
+        String script = asked.getString("expression");
+        assertTrue(script, script.contains("x.length > 10)"));
+        assertTrue(script, script.contains("s.length > 10 || new TextEncoder().encode(s).length > 10)"));
     }
 
     @Test

@@ -78,9 +78,12 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
 
     public final class FakeTab implements Tab {
         public Mode mode;
-        public SurfaceHost host;
+        public SurfaceHost host, localHost;
+        public boolean interactive;
+        public final List<OwnerInput> inputs = new java.util.concurrent.CopyOnWriteArrayList<>();
         private Object view;
-        public int flushes;
+        public int flushes, inputResets;
+        @Override public void resetInput() { inputResets++; }
         public boolean back, forward, visible, noHistory;
         public int progress = 100, fullscreenExits, tabLimits;
         @Override public int progress() { return progress; }
@@ -123,16 +126,28 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
             return true;
         }
 
-        @Override public Object present(SurfaceHost host) {
+        public Presentation presentation;
+        public boolean delayHide;
+        public EditorFocus editor = new EditorFocus(TextInput.NONE, 0);
+        @Override public EditorFocus editorFocus() { return editor; }
+        @Override public Object present(Presentation binding) {
+            presentation = binding;
+            SurfaceHost host = binding.host();
+            visible = true;
+            localHost = host;
+            if (!surface()) return null;
             if (this.host != host || view == null) view = container.apply(host);
             this.host = host;
-            visible = true;
             return view;
         }
         @Override public void hide(SurfaceHost host, boolean destroy) {
-            if (this.host != host) return;
-            visible = false;
-            if (destroy) close();
+            if (delayHide) return;
+            if (localHost == host) {
+                presentation = null;
+                localHost = null;
+                visible = false;
+            }
+            if (destroy && this.host == host) close();
         }
         public final TabListener listener;
         public String url = "";
@@ -142,7 +157,8 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public volatile FrameListener frames;
         public volatile LocalFrameListener local;
 
-        @Override public void setLocalListener(LocalFrameListener listener) {
+        @Override public void setLocalListener(LocalFrameListener listener, boolean interactive) {
+            this.interactive = interactive;
             local = listener;
         }
 
@@ -382,6 +398,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public void input(OwnerInput input, Op op) throws BrowserException {
             enter(op);
             send("owner " + input.kind(), op);
+            inputs.add(input);
         }
 
         @Override

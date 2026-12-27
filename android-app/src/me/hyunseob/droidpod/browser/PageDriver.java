@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Locator;
@@ -373,7 +374,7 @@ final class PageDriver {
     private static String boundedExpression(String script, String arg, int limit) {
         // Serialize once in the renderer. Never send an unbounded value (or a
         // getter that returns different data on a second read) across JNI.
-        return """
+        return String.format(Locale.ROOT, """
                 (v => {
                   const pack = x => {
                     if (typeof x === 'string' && x.length > %1$d) throw Error('DroidPodResultTooLarge');
@@ -385,7 +386,7 @@ final class PageDriver {
                   };
                   return v && typeof v.then === 'function' ? Promise.resolve(v).then(pack) : pack(v);
                 })(
-                """.formatted(limit) + expression(script, arg) + "\n)";
+                """, limit) + expression(script, arg) + "\n)";
     }
 
     static String expression(String script, String arg) {
@@ -1259,7 +1260,7 @@ final class PageDriver {
 
     private static String role(String raw) {
         String known = ROLES.get(raw);
-        return known != null ? known : raw.toLowerCase(java.util.Locale.ROOT);
+        return known != null ? known : raw.toLowerCase(Locale.ROOT);
     }
 
     /** One line without extra space, at most {@code max} long. */
@@ -1626,7 +1627,7 @@ final class PageDriver {
               return e && !/^(iframe|frame)$/.test(e.localName) ? e : null;
             })()""";
 
-    private static final String PASTE_CHECK = "function(guarded, focused) {" + SELF + SECRET + """
+    private static final String PASTE_CHECK = "function(guarded, focused) {" + SELF + SECRET + String.format(Locale.ROOT, """
             if (!e || !e.isConnected) return {refused: 'stale_ref'};
             if (guarded) {
               for (let n = e; n; n = up(n)) if (secret(n)) return {refused: 'sensitive_field'};
@@ -1635,7 +1636,7 @@ final class PageDriver {
             if (focused && (%s) !== e) return {refused: 'not_editable'};
             const input = e.localName === 'input' && /^(text|search|url|tel|email|number|password)$/.test(e.type);
             return {editable: (input || e.localName === 'textarea') ? !e.readOnly : e.isContentEditable};
-            }""".formatted(ACTIVE_EDITOR);
+            }""", ACTIVE_EDITOR);
 
     private static final String FOCUS_PASTE = "function() {" + SELF + POINT + """
             e.focus();

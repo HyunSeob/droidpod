@@ -252,7 +252,8 @@ final class BrowserPipOverlay {
             safe.set(metrics.getBounds());
             Insets bars = metrics.getWindowInsets().getInsetsIgnoringVisibility(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            safe.inset(bars.left, bars.top, bars.right, bars.bottom);
+            // The four-argument Rect.inset is only available from API 31.
+            safe.set(safe.left + bars.left, safe.top + bars.top, safe.right - bars.right, safe.bottom - bars.bottom);
         } else {
             Point size = new Point();
             wm.getDefaultDisplay().getRealSize(size);

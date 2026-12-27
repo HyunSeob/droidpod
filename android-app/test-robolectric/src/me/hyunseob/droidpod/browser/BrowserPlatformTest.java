@@ -33,6 +33,15 @@ public class BrowserPlatformTest {
         }
     }
 
+    @Test public void fieldTypesSelectTheOwnerKeyboardWithoutPassingPageText() {
+        assertEquals(ManagedBrowserEngine.TextInput.PASSWORD, CefriumBrowserEngine.fieldType("PASSWORD"));
+        assertEquals(ManagedBrowserEngine.TextInput.TEXT, CefriumBrowserEngine.fieldType(null));
+        assertEquals(ManagedBrowserEngine.TextInput.NONE, CefriumBrowserEngine.fieldType("date"));
+        for (String type : new String[]{"tel", "number", "email", "url", "search"}) {
+            assertEquals(type, CefriumBrowserEngine.fieldType(type).name().toLowerCase(Locale.ROOT));
+        }
+    }
+
     @Test public void progressCannotFinishAheadOfLoadingState() {
         assertEquals(99, CefriumBrowserEngine.visibleProgress(true, 100));
         assertEquals(38, CefriumBrowserEngine.visibleProgress(true, 38));

@@ -55,7 +55,7 @@ include adb transport and do not measure the 200 ms UI response target.
 
 ## Off-screen history over MCP
 
-The phone viewer uses a native surface. Test the agent's off-screen renderer
+The solo viewer tests use a native surface. Test the agent's off-screen renderer
 separately with an idle managed browser and an authorized MCP client. Start
 `server.py` as above and pass its printed base URL, including the trailing
 slash, as `args.base`. Call `run` with `target:"browser"` and the contents of

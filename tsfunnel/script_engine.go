@@ -1303,7 +1303,7 @@ func browserRequiresOutcome(action string) bool {
 	return false
 }
 
-// Only the refusals in contract/browser.md establish that no mutation
+// Only the refusals in android-app/BROWSER_RPC.md establish that no mutation
 // occurred. A load failure (including a new, unrecognized failure) can
 // follow a successful dispatch even when the bridge omitted the outcome.
 func browserRefusal(code string) bool {

@@ -1,12 +1,22 @@
-# Third-party notices: the managed browser's engine
+# Third-party notices
 
-DroidPod itself is licensed under the MIT License. Its managed browser runs on
-the following. The texts named here are in the app too, under Settings,
-"Open-source licenses", and in the `assets` folder of the APK:
+DroidPod itself is licensed under the MIT License. The following files are
+available in Settings under "Open-source licenses" and in the `assets` folder
+of the APK.
 
 - `LGPL-3.0.txt`: the GNU Lesser General Public License v3.0
 - `GPL-3.0.txt`: the GNU General Public License v3.0, which the LGPL adds to
 - `CEFRIUM_NOTICE.txt`: the NOTICE file of the Cefrium release, unchanged
+- `LIBTSGO_LICENSE.txt`: the Apache License 2.0 shipped with libtsgo
+- `LIBTSGO_NOTICE.txt`: Microsoft's NOTICE.txt shipped with libtsgo
+
+## libtsgo v0.2.0
+
+DroidPod uses libtsgo to check scripts before saving or running them.
+It packages Microsoft's TypeScript compiler written in Go (TypeScript-Go)
+under the Apache License 2.0 (Apache-2.0). The two files above reproduce
+`LICENSE` and `NOTICE.txt` unchanged from
+https://github.com/HyunSeob/libtsgo/tree/v0.2.0.
 
 ## Cefrium 0.23.0
 

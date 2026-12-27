@@ -135,7 +135,7 @@ final class BrowserDisplay {
 
     static boolean privateScreen() {
         BrowserActivity screen = current.get();
-        return screen != null && screen.active();
+        return screen != null && screen.foreground();
     }
 
     static void close() {

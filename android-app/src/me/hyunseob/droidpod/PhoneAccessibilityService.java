@@ -1193,6 +1193,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private AccessibilityNodeInfo getActiveRoot(long deadline) {
+        return getActiveRoot(deadline, true);
+    }
+
+    private AccessibilityNodeInfo getActiveRoot(long deadline, boolean allowSystemFallback) {
         if (now() >= deadline) return null;
         Diagnostics.RpcTrace trace = Diagnostics.currentRpc();
         if (trace != null) trace.rootCalls++;
@@ -1226,6 +1230,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (r != null) return r;
             }
         }
+        // An unrelated status bar cannot prove that text left the active screen.
+        if (!allowSystemFallback) return null;
         // 3. System / overlay windows fallback
         for (AccessibilityWindowInfo w : windows) {
             if (now() >= deadline) return null;
@@ -6409,7 +6415,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             // A wait can outlast the app it started in; matching text inside a
             // protected app would leak its screen one guess at a time.
             guardScreen(false);
-            AccessibilityNodeInfo root = getActiveRoot();
+            AccessibilityNodeInfo root = getActiveRoot(Long.MAX_VALUE, textGone == null);
             boolean ok = true;
             Scan s = null;
             if (pkg != null && !pkg.equals(foregroundPackage())) ok = false;

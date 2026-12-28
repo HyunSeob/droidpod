@@ -695,6 +695,17 @@ public class SettleLatencyTest {
     }
 
     @Test
+    public void waitDoesNotConfirmDisappearanceFromAnUnfocusedStatusBar() throws Exception {
+        A11y a = new A11y();
+        a.clear();
+        a.window(AccessibilityWindowInfo.TYPE_SYSTEM, "Status bar", new Rect(0, 0, 320, 30),
+                Node.of("com.android.systemui", "android.widget.TextView", 0, 0, 100, 30).text("12:00"));
+        JSONObject r = a.service.waitFor(new JSONObject().put("text_gone", "Loading")
+                .put("timeout_ms", 0).put("return_tree", false), SystemClock.uptimeMillis() + 5000);
+        assertFalse(r.toString(), r.getBoolean("matched"));
+    }
+
+    @Test
     public void waitCoalescesContentEventsAndHonorsTheOriginalTimeout() throws Exception {
         A11y a = new A11y();
         a.app("Live", buttonScreen("Loading", 100));

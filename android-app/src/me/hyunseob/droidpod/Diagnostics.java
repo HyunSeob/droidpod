@@ -27,7 +27,7 @@ final class Diagnostics {
     private static final int LIMIT = 24;
     static final long SLOW_RPC_MS = 3000L;
     private static final Set<String> KNOWN_ACTIONS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "status", "get_tree", "find", "screenshot", "wait", "click", "type", "clipboard", "scroll",
+            "status", "get_tree", "find", "read_text", "screenshot", "wait", "click", "type", "clipboard", "scroll",
             "drag", "pinch", "key", "global_action", "open_app", "open_url", "list_apps",
             "get_notifications", "reply_notification", "notification_action", "read_list", "files", "release", "update",
             "pairing_code", "take_begin", "take_frame", "take_input", "take_idle_end", "take_end",

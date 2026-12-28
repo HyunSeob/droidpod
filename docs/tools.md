@@ -229,6 +229,7 @@ strings. A reply `message` rejects `""` but accepts `" "`.
 | Options | Inclusive limits and defaults |
 | --- | --- |
 | `phone.read` | `max_nodes` 10–300 (120), `only_interactive` true, `format` JSON |
+| `phone.readText` | Current node ID or selector. `take` is `text` (default), `desc` or `hint`. `max_text_len` 1–8192 (4000) Unicode code points |
 | `screenshot` | `max_width` 240–1080 (720), `quality` 30–95 (75), `grid_step` 10–200 implies grid, `zoom` 1–16 |
 | Coordinates and IDs | Nonnegative integer pixels within the chosen image or screen. Width, height and node IDs are positive. Android integers are at most 2147483647 |
 | `phone.scroll` | With `until_text`, `max_scrolls` 1–25 (8) and optional `exact`. For coordinate swipes, `duration_ms` 50–3000 (300) |
@@ -390,8 +391,10 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
   Combining `return_tree:false` with an explicit `settle:"fast"` settles intermediate transitions without
   building or returning a tree.
 - A `node_id` embeds the generation of the tree it came from and is valid only for the latest tree. An older
-  id, a node that left the active window, or a recycled list row fails with `not_sent` / `stale_node` plus a
-  fresh tree. A script's read-only `phone.find()` on an unchanged screen (same window, no input since) adds to the
+  ID, a node that left the active window, or a recycled list row can cause `stale_node`. For inputs,
+  the error reports `not_sent` and normally includes a fresh tree. For `phone.readText`, the step error
+  carries neither an input outcome nor a replacement tree. Call `phone.read()` to choose a fresh ID.
+  A script's read-only `phone.find()` on an unchanged screen (same window, no input since) adds to the
   latest tree instead of replacing it, so ids from an earlier `phone.read()` or `phone.find()` stay valid.
 - `format: "json"` gives one object per node: `{node_id, class, text, desc, hint, res_id, flags…, enabled, bounds}`. `node_id` and `class` match what `phone.find()`, `candidates[]`, and `match` report (merged `phone.readList` items report `class` without `node_id`, since rows come from multiple scrolled screens). Key differences between `phone.read({format: "json"})` / `phone.read()` and `phone.find()`:
 
@@ -404,6 +407,9 @@ windows: system com.android.systemui [0,0,1080,91] | app com.android.settings "S
   | `text` | Folds non-interactive labels inside a clickable row (`"a \| b"`); omitted when empty | Each node's own unfolded text (always present, `""` when empty) |
 
   Because `phone.read()` folds row labels while `phone.find()` reports each node's own unfolded `text`/`desc`, compare a `phone.find()` match against a single node's own label rather than the merged row string. When returning a large `phone.read()` result from a script, project only the fields you need so it does not exceed the script export cap (`result_truncated: true`, `result: null`).
+- For a long preview, use `return phone.readText(1003)` with the actual current `node_id`. This reads the live label, including folded children of a tree row. On `stale_node`, inspect a fresh tree before choosing again.
+- To read one node's own field directly, use `return phone.readText({res_id:"body"}, {take:"text", max_text_len:8192})`. A string selects by text. Like `phone.find`, selectors use the best matches in reading order. Hidden notifications are skipped before counting the zero-based `index` (default 0). No match throws `no_match`. Password fields return `sensitive_field`.
+- The result is `{text, truncated}`. A missing field gives an empty string. Check `truncated` before treating the text as complete. It describes only this call's length limit. DroidPod adds no ellipsis and cannot recover text the app withheld from Android accessibility. `phone.readField` still extracts from the shorter `phone.find` preview.
 - Hint text is reported as `hint`, never as content.
 - If an allowed input lands in a protected app (a tap on its launcher icon, a link), the input is still
   `sent`, but the screen comes back empty with `error=blocked_app`.

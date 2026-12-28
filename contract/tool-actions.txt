@@ -11,6 +11,7 @@ files | files | yes | none
 update | update | yes | control
 # Internal phone methods used by run. These rows also check the Android overlay and input sets.
 phone.read | get_tree | no | read
+phone.readText | read_text | no | read
 phone.wait | wait | no | read
 phone.apps | list_apps | no | none
 phone.notifications | get_notifications | no | none

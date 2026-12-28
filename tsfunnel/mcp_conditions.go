@@ -194,6 +194,9 @@ func argumentRules(action string, props map[string]any) []argumentRule {
 	case "key":
 		add(when(fieldIs("key", "paste"), ifPresent("repeat", 1)), "paste cannot be repeated.")
 		add(when(fieldIs("key", "select_all"), ifPresent("repeat", 1)), "select_all cannot be repeated.")
+	case "read_text":
+		add(when(modifiers, sel), "within and index require a selector key.")
+		add(alternatives("oneOf", requires("node_id"), sel), "Give either node_id or a selector.")
 	case "find":
 		add(sel, "Give a selector key, such as text or res_id.")
 	case "wait":

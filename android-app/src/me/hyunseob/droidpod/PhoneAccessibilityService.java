@@ -600,6 +600,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final Set<String> TYPE_SELECTOR_HINT_KEYS = keys(
             "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within", "index");
     private static final Set<String> GET_TREE_KEYS = keys("format", "only_interactive", "max_nodes", "settle");
+    private static final Set<String> READ_TEXT_KEYS = keys(
+            "node_id", "text", "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable",
+            "within", "index", "take", "max_text_len");
     private static final Set<String> FIND_KEYS = keys(
             "text", "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within", "index", "max", "settle");
     private static final Set<String> CLICK_KEYS = keys(
@@ -652,7 +655,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             case "center_x": case "center_y":
                 valid = strictInt(p, key, input) >= 0;
                 break;
-            case "max_nodes": case "max": case "limit": case "max_scrolls": case "max_items":
+            case "max_text_len": case "max_nodes": case "max": case "limit": case "max_scrolls": case "max_items":
             case "duration_ms": case "hold_ms": case "repeat": case "timeout_ms":
             case "max_width": case "quality": case "grid_step":
                 strictInt(p, key, input);
@@ -2146,6 +2149,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         String resId;
         String text;
         String desc;
+        List<String> merged;
         boolean volatileText;
 
         /** Whether d still shows what this entry recorded (the check resolveNode makes). */
@@ -2201,6 +2205,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             e.resId = n.resId;
             e.text = n.text;
             e.desc = n.desc;
+            e.merged = n.merged;
             // Field contents change as the agent types; that is not a recycled view.
             e.volatileText = n.editable || n.password;
             entries.add(e);
@@ -2299,6 +2304,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final class Capture {
         JSONObject screen;
         Snapshot snap;
+        ScreenTree.N row;
     }
 
     public JSONObject captureScreen(JSONObject p) throws Exception {
@@ -2310,6 +2316,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private Capture capture(JSONObject p, long deadline) throws Exception {
+        return capture(p, deadline, null);
+    }
+
+    private Capture capture(JSONObject p, long deadline, Entry row) throws Exception {
         long start = now();
         try {
             if (LegacyScreenCapture.consentPending()) {
@@ -2357,6 +2367,22 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         }
                     }
                 }
+            }
+            // A long read of a folded label needs the same window checks as the original
+            // capture. Only revisit that row, without publishing a new generation.
+            if (row != null) {
+                if (blocked != null) throw BridgeException.blockedApp(blocked);
+                if (now() >= deadline || (guardOn && !guardedApps.added().isEmpty() && pkgs.hasUncheckedWindow())) {
+                    throw BridgeException.failed("deadline_exceeded", "Could not verify the active window.");
+                }
+                if (root == null || root.getWindowId() != row.node.getWindowId()) return cap;
+                boolean[] incomplete = {false};
+                ScreenTree.N live = ScreenTree.buildTree(row.node, incomplete, new int[1], deadline);
+                if (!incomplete[0] && !live.hidden && !live.password && row.shows(live)) {
+                    ScreenTree.mergeLabels(live);
+                    if (row.merged.equals(live.merged)) cap.row = live;
+                }
+                return cap;
             }
             if (blocked != null) {
                 current = new Generation(nextGen(), -1);
@@ -3001,6 +3027,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return exact.isEmpty() ? hits : exact;
     }
 
+    private static List<AccessibilityNodeInfo> orderedMatches(List<Hit> hits) {
+        List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+        for (Hit h : bestQuality(hits)) nodes.add(h.node);
+        sortReading(nodes);
+        return nodes;
+    }
+
     /** Sorts nodes into reading order: top to bottom, then a row left to right (Selector.readingOrder). */
     private static void sortReading(List<AccessibilityNodeInfo> nodes) {
         int n = nodes.size();
@@ -3091,6 +3124,71 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 .put("screen", screen);
     }
 
+    /** Reads just one field, without replacing the generation or using clipped find results. */
+    JSONObject readText(JSONObject p, long deadline) throws Exception {
+        validateOptions(p, READ_TEXT_KEYS, false, "phone.readText", null);
+        int max = boundedInt(p, "max_text_len", 4000, 1, 8192, false);
+        String take = p.optString("take", "text");
+        if (!"text".equals(take) && !"desc".equals(take) && !"hint".equals(take)) {
+            throw BridgeException.failed("invalid_args", "take must be text, desc or hint.");
+        }
+        Integer id = strictInt(p, "node_id", false);
+        Selector sel = selectorFrom(p, false);
+        if ((id == null) == (sel == null) || (id != null && (p.has("within") || p.has("index")))) {
+            throw BridgeException.failed("invalid_args", "Give either node_id or a selector.");
+        }
+
+        ScreenTree.N n = null;
+        Entry entry = null;
+        if (id != null) {
+            AccessibilityNodeInfo node;
+            Generation g = current;
+            try {
+                node = resolveNode(id);
+            } catch (BridgeException e) {
+                // Input failures attach a replacement screen. A field read should stay small.
+                throw BridgeException.failed(e.code, e.getMessage());
+            }
+            entry = g == null ? null : g.get(id);
+            if (entry == null || current != g) throw BridgeException.failed("stale_node", "The tree changed.");
+            if (!isProtectedNode(node)) n = ScreenTree.describe(node);
+        } else {
+            AccessibilityNodeInfo root = getActiveRoot(deadline);
+            if (root != null) {
+                List<Hit> hits = collectMatches(root, sel, Math.min(deadline, now() + CAPTURE_BUDGET_MS));
+                int index = sel.index == null ? 0 : sel.index;
+                for (AccessibilityNodeInfo node : orderedMatches(hits)) {
+                    if (now() >= deadline) break;
+                    if (isProtectedNode(node)) continue;
+                    // A hidden notification can still match by class or resource ID.
+                    // Only readable rows count toward the requested position.
+                    ScreenTree.N candidate = ScreenTree.describe(node);
+                    if (candidate.hidden) continue;
+                    if (index-- == 0) {
+                        n = candidate;
+                        break;
+                    }
+                }
+            }
+        }
+        if (now() >= deadline) throw BridgeException.failed("deadline_exceeded", "Text lookup timed out.");
+        if (n == null || n.hidden) throw BridgeException.failed("no_match", "No visible node matches the selector.");
+        if (n.password) throw BridgeException.guarded("sensitive_field", "Cannot read a password field.");
+
+        // A tree row can include several child labels. Recheck them on the live row:
+        // resolveNode checks the parent's own fields, which may be empty on recycled rows.
+        if (entry != null && entry.merged != null) {
+            n = capture(p, deadline, entry).row;
+            if (n == null) throw BridgeException.failed("stale_node", "The row labels could not be verified.");
+        }
+        String value = "desc".equals(take) ? n.desc : "hint".equals(take) ? n.hint : ScreenTree.label(n);
+        int end = 0;
+        for (int i = 0; i < max && end < value.length(); i++) {
+            end += Character.charCount(value.codePointAt(end));
+        }
+        return new JSONObject().put("text", value.substring(0, end)).put("truncated", end < value.length());
+    }
+
     /**
      * Read-only: every visible node a selector matches, with node_ids from a
      * fresh tree (so a later click can use them). The tree goes through
@@ -3164,9 +3262,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throw BridgeException.failed("deadline_exceeded",
                     "The request ran out of time while searching the screen.");
         }
-        List<AccessibilityNodeInfo> nodes = new ArrayList<>();
-        if (hits != null) for (Hit h : bestQuality(hits)) nodes.add(h.node);
-        sortReading(nodes);
+        List<AccessibilityNodeInfo> nodes = orderedMatches(hits);
         if (sel.index != null) {
             nodes = sel.index < nodes.size()
                     ? new ArrayList<>(Collections.singletonList(nodes.get(sel.index)))

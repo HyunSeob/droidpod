@@ -23,6 +23,7 @@ phone.wait({res_id:"folders"})
 return phone.click({text:"Open", within:"Recipes"})
 ```
 
+- For a long preview, call `phone.readText(1003)` with the current node ID to include folded row labels, or `phone.readText({res_id:"body"}, {max_text_len:8192})` for one node's own text. Selectors use the first best match unless you set `index`. Choose `take` from `text` (default), `desc` or `hint`. Check `{text, truncated}` before reporting the result. The limit is 4000 Unicode code points by default, adjustable from 1 to 8192.
 - On `ambiguous_selector` inspect candidates with `phone.find`. A new tree invalidates old node IDs. On `stale_node` resolve the target again from a fresh tree.
 - Inputs normally wait for a settled tree. Use `settle:"fast"` for a shorter wait or `settle:"none"` to skip it. On intermediate inputs, `return_tree:false` skips the tree and settling unless you set `settle` explicitly.
 - Prefer `phone.wait("Ready")` for a known change. Zero `timeout_ms` checks once. On `wait_timeout` inspect the current app. For lists, `phone.readList({within:"#results", max_scrolls:3})` scrolls and merges rows. Zero scrolls reads the visible page. Check `stopped_by`, `reached_end` and `truncated` before reporting a complete list.

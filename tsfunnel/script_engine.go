@@ -1006,7 +1006,7 @@ func (s *scriptRun) phoneBinding(o operation) func(goja.FunctionCall) goja.Value
 		} else if o.key == "scale" && goja.IsNumber(v) {
 			p = map[string]any{o.key: v.ToFloat()}
 		} else {
-			p = s.selectorArg(name, o.control, v, o.key, name == "click")
+			p = s.selectorArg(name, o.control, v, o.key, name == "click" || name == "readText")
 		}
 		if maxArgs == 2 {
 			s.mergeOpts(name, o.control, p, s.objArg(name, o.control, c.Argument(1)))

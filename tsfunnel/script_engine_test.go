@@ -1345,3 +1345,44 @@ func TestScreenConflictAfterBackgroundSteps(t *testing.T) {
 		t.Fatal(bridge.list())
 	}
 }
+
+func TestReadText(t *testing.T) {
+	app, b := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action == "read_text" {
+			return map[string]any{"text": strings.Repeat("😀", 8192), "truncated": false}
+		}
+		return nil
+	})
+	out := runTestScript(t, app, fullCaller, `
+		const id = phone.find("Total").matches[0]!.node_id!
+		const body = phone.readText(id, {max_text_len:8192})
+		phone.readText("Note", {take:"desc", index:0})
+		phone.readText({res_id:"body",within:"#row"}, {take:"hint", max_text_len:1})
+		return body.truncated ? "" : body.text
+	`, nil)
+	if out["result"] != strings.Repeat("😀", 8192) || strings.Join(b.list(), ",") != "find,read_text,read_text,read_text" {
+		t.Fatal(out, b.list())
+	}
+	if fmt.Sprint(b.params[1]["node_id"]) != "1001" || fmt.Sprint(b.params[1]["max_text_len"]) != "8192" ||
+		b.params[2]["text"] != "Note" || b.params[2]["take"] != "desc" || b.params[3]["within"] != "#row" {
+		t.Fatal(b.params)
+	}
+}
+
+func TestReadTextInvalidBeforeLease(t *testing.T) {
+	app, b := newScriptApp(t, nil)
+	out := runTestScript(t, app, fullCaller, `
+		const readLong = phone.readText as any
+		for (const target of [null, false, "", {}, 0, 1.5, {index:1}, {node_id:1,text:"x"},
+			{node_id:1,within:"x"}, {node_id:1,index:0}, {text:"x",take:"other"},
+			{text:"x",take:null}, {text:"x",extra:true},
+			...[null,0,false,1.5,"1",8193].map(max_text_len => ({node_id:1,max_text_len}))]) {
+			try { readLong(target) } catch (e:any) { if(e.code==="invalid_args") continue; throw e }
+			throw Error("accepted invalid target")
+		}
+		return true
+	`, nil)
+	if out["result"] != true || len(b.list()) != 0 || app.lease.snapshot(fullCaller.ClientID) != nil {
+		t.Fatal(out, b.list())
+	}
+}

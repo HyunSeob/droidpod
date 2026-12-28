@@ -23,6 +23,7 @@ public final class Tests {
         BrowserViewportTest.run();
         BrowserSessionManagerTest.run();
         FramePumpTest.run();
+        VideoQueueTest.run();
         System.out.println(Check.checks + " checks, " + Check.failures + " failed");
         if (Check.failures > 0) System.exit(1);
     }

@@ -3,8 +3,11 @@ package me.hyunseob.droidpod;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
+import android.util.Base64;
+import java.io.ByteArrayOutputStream;
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
@@ -34,6 +37,14 @@ final class TakeControl {
     // A status request started before a handoff cannot close its private interval.
     private static volatile Object handoff = new Object();
     private static final int TAP_FRAME_MS = 1200;
+    // A video picture drawn before a change must not vouch for the screen after
+    // it. If nothing new is drawn for this long, the change was not visible.
+    private static final int VIDEO_SETTLE_MS = 150;
+    // The viewer sends the number of the picture it shows. A new number for each
+    // of 30 pictures a second would push the one it still shows out of the list.
+    private static final int VIDEO_FRAME_MS = 400;
+    // Written and read under the gate.
+    private static long inputAt;
     private static final ArrayDeque<Frame> frames = new ArrayDeque<>();
     // Changed by the writer only. Numbers are never used twice while the app
     // runs; after a restart nobody has the browser, and its block is number 0's.
@@ -72,9 +83,22 @@ final class TakeControl {
         }
 
         Frame(PhoneAccessibilityService service, Screenshot shot) {
+            this(service, shot, service.ownerLayout());
+        }
+
+        Frame(PhoneAccessibilityService service, Screenshot shot, long layout) {
             this.service = new WeakReference<>(service);
             this.shot = shot;
-            layout = service.ownerLayout();
+            this.layout = layout;
+        }
+
+        /** Whether this number still describes what a newer video picture shows. */
+        boolean covers(PhoneAccessibilityService ax, Screenshot now, long layout) {
+            return !tapOnly && this.layout == layout && service.get() == ax
+                    && SystemClock.elapsedRealtime() - at < VIDEO_FRAME_MS
+                    && shot.windowId == now.windowId && Objects.equals(shot.fgPkg, now.fgPkg)
+                    && shot.screenWidth == now.screenWidth && shot.screenHeight == now.screenHeight
+                    && shot.rotation == now.rotation;
         }
     }
 
@@ -284,6 +308,7 @@ final class TakeControl {
 
     static void freeze() {
         interruption.incrementAndGet();
+        OwnerVideo.stop();
         BrowserRpc.freeze();
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
         if (ax != null && blocked(ax)) {
@@ -372,7 +397,10 @@ final class TakeControl {
                     lastSequence = seq;
                 }
                 if (input) ax.clearOwnerUpdate();
-                if ("take_frame".equals(action) && p.has("base_id") && ax.ownerCaptureDelay() == 0) {
+                // Black screen covers the display, so only its window screenshots can show an app.
+                boolean video = "take_frame".equals(action) && Boolean.TRUE.equals(p.opt("video"))
+                        && ax.blackScreen == null && OwnerVideo.available();
+                if (!video && "take_frame".equals(action) && p.has("base_id") && ax.ownerCaptureDelay() == 0) {
                     ax.awaitOwnerUpdate(deadline);
                     // Recheck all permissions and the display after any wait.
                     check(ctx, start);
@@ -380,6 +408,7 @@ final class TakeControl {
                     if (SystemClock.uptimeMillis() >= deadline) throw busy();
                 }
                 requireViewer(ax);
+                if (video) return videoFrame(ax, p.optLong("video_after", 0), start);
                 if ("take_frame".equals(action)) {
                     long delay = ax.ownerCaptureDelay();
                     if (delay > 0) {
@@ -439,7 +468,11 @@ final class TakeControl {
                     check(ctx, start);
                     PhoneAccessibilityService.OwnerUpdate update = tap && !LegacyScreenCapture.isLegacy()
                             ? ax.watchOwnerTap(selected.shot.windowId) : null;
-                    send(ax, selected, p, deadline);
+                    try {
+                        send(ax, selected, p, deadline);
+                    } finally {
+                        inputAt = SystemClock.uptimeMillis();
+                    }
                     if (update != null) update.until = SystemClock.uptimeMillis() + 40;
                     // A frame never keeps the device awake. An input may
                     // itself have paused or revoked access, or locked the phone.
@@ -474,6 +507,44 @@ final class TakeControl {
             return (input ? BridgeException.unknown("internal_error", "Input outcome unknown.")
                     : BridgeException.failed("internal_error", "Owner request failed.")).toJson(input);
         }
+    }
+
+    // Same rules as a JPEG: the number that the viewer returns with an input
+    // stands for the display, window and layout that its picture shows.
+    private static JSONObject videoFrame(PhoneAccessibilityService ax, long after, long start) throws Exception {
+        long layout = ax.ownerLayout();
+        long layoutAt = ax.ownerLayoutAt();
+        Screenshot.ScreenContext screen = ax.screenContext();
+        Screenshot shot = Screenshot.create(screen, new JSONObject()
+                .put("max_width", screen.width > screen.height ? 1080 : 720), null);
+        OwnerVideo.Batch batch = OwnerVideo.poll(ax, shot, after);
+        check(ax, start);
+        requireViewer(ax);
+        if (batch == null) return new JSONObject().put("ok", true).put("retry_ms", 30);
+        long now = SystemClock.uptimeMillis();
+        boolean showsLayout = batch.pictureAt >= layoutAt || now - layoutAt >= VIDEO_SETTLE_MS;
+        boolean showsInput = batch.pictureAt >= inputAt || now - inputAt >= VIDEO_SETTLE_MS;
+        // No screen has layout -1, so an input that names such a picture is refused as stale.
+        if (!showsLayout) layout = -1;
+        Frame frame = frames.peekLast();
+        if (frame == null || !frame.covers(ax, shot, layout)) {
+            frame = new Frame(ax, shot, layout);
+            if (frames.size() >= 12) frames.removeFirst();
+            frames.addLast(frame);
+        }
+        JSONObject out = new JSONObject().put("screenshot_id", frame.shot.id)
+                .put("image_width", shot.width).put("image_height", shot.height)
+                .put("video_cursor", batch.cursor);
+        if (!showsInput) out.put("before_input", true);
+        if (batch.units.isEmpty()) return out.put("unchanged", true);
+        JSONArray sizes = new JSONArray();
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        for (VideoQueue.Unit unit : batch.units) {
+            sizes.put(unit.data.length);
+            bytes.write(unit.data);
+        }
+        return out.put("units", sizes).put("key", batch.units.get(0).key)
+                .put("base64", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP));
     }
 
     // The timer may outlive the browser. Never unlock the device or grant
@@ -522,6 +593,7 @@ final class TakeControl {
         viewer = "";
         lastSequence = 0;
         frames.clear();
+        OwnerVideo.stop();
         clearAgentView();
         SharedPreferences sp = prefs(ctx);
         SharedPreferences.Editor edit = sp.edit().putBoolean(BLOCKED, active);

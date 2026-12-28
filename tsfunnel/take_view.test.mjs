@@ -70,6 +70,7 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
     window: {addEventListener, PublicKeyCredential: publicKey, RTCPeerConnection:rtc?.Connection,
       visualViewport:replies.viewport, requestAnimationFrame:fn => fn()}, navigator, PublicKeyCredential: publicKey,
     document, fetch, history: {replaceState() {}}, location: {hash, host: 'phone.invalid'},
+    VideoDecoder:replies.decoder, EncodedVideoChunk:replies.decoder && class { constructor(init) { Object.assign(this, init); } },
     Blob, ArrayBuffer, URL: {
       createObjectURL(blob) { return 'blob:' + blobs.push(blob); },
       revokeObjectURL(url) { revoked.push(url); },
@@ -1444,4 +1445,129 @@ test('a site closing the selected tab cannot lose the next JPEG during a slow de
   tap();
   await flush();
   assert.ok(calls.some(c => c.op === 'input' && c.page === 'p2' && c.document === 10));
+});
+
+// A decoder that shows each picture at once, or when a test says so.
+function decoder() {
+  const log = {configs: [], chunks: [], images: [], closed: 0, hold: false};
+  log.show = () => {
+    const {timestamp} = log.chunks.at(-1);
+    log.images.push(timestamp);
+    log.output({timestamp, src: 'picture ' + timestamp, close() { log.freed = (log.freed || 0) + 1; }});
+  };
+  log.Decoder = class {
+    constructor({output, error}) { log.output = output; log.error = error; }
+    configure(config) { log.configs.push(config); }
+    decode(chunk) { log.chunks.push(chunk); if (!log.hold) log.show(); }
+    close() { log.closed++; }
+  };
+  return log;
+}
+const start = [0, 0, 0, 1];
+const sps = [0x67, 0x42, 0xc0, 0x1f, 9], pps = [0x68, 0xce, 6];
+const keyUnit = [...start, ...sps, ...start, ...pps, 0, ...start, 0x65, 1, 2, 3];
+const deltaUnit = [...start, 0x41, 7, 8];
+function videoRecord(units, extra = {}) {
+  return binaryRecord({image_width: 900, image_height: 1800, screenshot_id: 'v1', seq: 0, video_cursor: 1,
+    units: units.map(u => u.length), ...extra}, Buffer.from(units.flat()));
+}
+async function videoViewer() {
+  const log = decoder();
+  const v = await viewer(undefined, {binary: true, decoder: log.Decoder});
+  await v.claim();
+  return {...v, log};
+}
+
+test('video is only offered by a browser that can decode it', async () => {
+  const {calls} = await videoViewer();
+  assert.equal(calls.find(c => c.op === 'stream').video, true);
+  const old = await viewer(undefined, {binary: true});
+  await old.claim();
+  assert.equal('video' in old.calls.find(c => c.op === 'stream'), false);
+});
+
+test('video reaches the decoder in the MP4 form with its parameter sets in the configuration', async () => {
+  const {bytes, log, el, tap, calls} = await videoViewer();
+  bytes(videoRecord([keyUnit, deltaUnit], {key: true}));
+  await flush();
+  assert.equal(log.configs.length, 1);
+  assert.equal(log.configs[0].codec, 'avc1.42c01f');
+  assert.deepEqual([...log.configs[0].description], [1, 0x42, 0xc0, 0x1f, 255, 225, 0, 5, ...sps, 1, 0, 3, ...pps]);
+  assert.deepEqual(log.chunks.map(c => c.type), ['key', 'delta']);
+  assert.deepEqual([...log.chunks[0].data], [0, 0, 0, 4, 0x65, 1, 2, 3]);
+  assert.deepEqual([...log.chunks[1].data], [0, 0, 0, 3, 0x41, 7, 8]);
+  // Only the newest picture is drawn, and every one of them is freed.
+  assert.equal(el.screen.src, 'picture 2');
+  assert.equal(log.freed, 2);
+  tap();
+  assert.equal(calls.at(-1).screenshot_id, 'v1');
+});
+
+test('pictures from before a tap are decoded but not presented as its result', async () => {
+  const {bytes, log, el, tap} = await videoViewer();
+  bytes(videoRecord([keyUnit], {key: true}));
+  await flush();
+  tap();
+  await flush();
+  bytes(videoRecord([deltaUnit], {seq: 0, video_cursor: 2}));
+  await flush();
+  assert.equal(log.chunks.length, 2);
+  assert.equal(el.screen.src, 'picture 1');
+  bytes(videoRecord([], {seq: 1, unchanged: true, units: undefined, screenshot_id: 'v2', video_cursor: 2}));
+  await flush();
+  assert.equal(el.screen.src, 'picture 2');
+});
+
+test('a decoder that holds one picture back does not hold up the ones after it', async () => {
+  const {bytes, log, el, tick} = await videoViewer();
+  log.hold = true;
+  bytes(videoRecord([keyUnit], {key: true}));
+  await flush();
+  await tick(500);
+  for (let i = 2; i < 6; i++) {
+    bytes(videoRecord([deltaUnit], {video_cursor: i}));
+    await flush();
+    log.show();
+  }
+  bytes(videoRecord([deltaUnit], {video_cursor: 6}));
+  await flush();
+  assert.equal(log.chunks.length, 6);
+  assert.equal(el.screen.src, 'picture 5');
+  assert.equal(el.viewer.hidden, false);
+});
+
+for (const [name, fail] of [
+  ['a decoding error', log => log.error(new Error('broken'))],
+  ['a picture without its base', (log, bytes) => { log.output = null; bytes(videoRecord([deltaUnit])); }],
+]) {
+  test(name + ' continues with JPEGs in the same session', async () => {
+    const {bytes, log, el, calls, push} = await videoViewer();
+    if (!log.output || name === 'a decoding error') {
+      bytes(videoRecord([keyUnit], {key: true}));
+      await flush();
+    }
+    fail(log, bytes);
+    await flush();
+    assert.equal(calls.filter(c => c.op === 'still').length, 1);
+    assert.equal(el.screen.hidden, true);
+    // Records already on their way build on the lost video.
+    bytes(videoRecord([deltaUnit]));
+    bytes(videoRecord([], {unchanged: true, units: undefined}));
+    await flush();
+    assert.equal(el.viewer.hidden, false);
+    assert.equal(el.screen.hidden, true);
+    push({...frame, seq: 0, screenshot_id: 'jpeg'});
+    await flush();
+    assert.equal(el.screen.hidden, false);
+    assert.equal(calls.some(c => c.op === 'disconnect'), false);
+  });
+}
+
+test('losing the screen closes the decoder', async () => {
+  const {bytes, log, push} = await videoViewer();
+  bytes(videoRecord([keyUnit], {key: true}));
+  await flush();
+  push({error: 'device_locked'});
+  await flush();
+  assert.equal(log.closed, 1);
 });

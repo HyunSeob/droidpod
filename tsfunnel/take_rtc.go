@@ -274,6 +274,10 @@ func (p *takePeer) answer(ctx context.Context, offer, endpoint string) string {
 
 // Keep records intact across Safari-sized chunks. Bound the backlog to
 // avoid stale frames on a slow direct path.
+func (p *takePeer) congested() bool {
+	return p != nil && p.channel != nil && p.channel.BufferedAmount() > 96<<10
+}
+
 func (p *takePeer) send(v any) bool {
 	raw, err := p.stream.record(v)
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 // next capture, but never holds the phone operation lock while writing.
 type takeStream struct {
 	binary bool // Negotiated once for HTTPS and any subsequent data channel.
+	video  bool // The viewer decodes H.264. It can withdraw this once.
 	// Path advances monotonically from HTTPS to direct and back. Each
 	// transition starts with a full image, even with old writes in flight.
 	path      int
@@ -35,9 +36,36 @@ type takeStream struct {
 	done      chan struct{}
 }
 
+// videoInterval is how often a moving screen is asked for new pictures.
+const videoInterval = 33 * time.Millisecond
+
+// takeStill goes back to JPEGs for the rest of the stream, for a browser that
+// turns out not to decode the phone's video.
+func (a *App) takeStill(owner string, m takeMessage) (any, string) {
+	t := &a.take
+	ok := false
+	err := a.asOwner(owner, func() error {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.inspectLocked("", a.now())
+		if s := t.stream; s != nil && t.owner == owner && t.viewer == m.Session && !a.isPaused() {
+			s.video, ok = false, true
+			s.kick()
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, "unauthorized"
+	}
+	if !ok {
+		return nil, "disconnected"
+	}
+	return map[string]bool{"ok": true}, ""
+}
+
 func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner string, m takeMessage) {
 	t := &a.take
-	s := &takeStream{binary: m.Binary, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	s := &takeStream{binary: m.Binary, video: m.Binary && m.Video, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	code := ""
 	err := a.asOwner(owner, func() error {
 		t.mu.Lock()
@@ -89,13 +117,27 @@ func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner stri
 	path := 0
 	var previousSeq, version uint64
 	lockPending := false
+	var quiet int          // Video requests in a row that found nothing new.
+	var reported time.Time // The last video record sent.
 	for {
 		t.mu.Lock()
-		if path != s.path || version != t.version {
+		if path != s.path || version != t.version || m.Video != s.video {
 			path, m.ScreenshotID, m.After, version = s.path, "", 0, t.version
+			m.Video, m.videoAfter = s.video, 0
 		}
 		peer, route, browser := s.peer, s.route, t.browser
 		t.mu.Unlock()
+		if m.Video && path == 1 && peer.congested() {
+			// Leave the pictures on the phone, which drops what gets too old.
+			select {
+			case <-r.Context().Done():
+				return
+			case <-s.done:
+				return
+			case <-time.After(videoInterval):
+			}
+			continue
+		}
 		started := time.Now()
 		data, code := a.takeOperation(r.Context(), "frame", owner, m)
 		wait := time.Until(started.Add(335 * time.Millisecond))
@@ -121,7 +163,26 @@ func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner stri
 			} else if frame.RetryMS > 0 {
 				wait = time.Duration(frame.RetryMS) * time.Millisecond
 				data = nil
+				m.videoAfter = 0
+			} else if frame.VideoCursor != 0 {
+				if frame.Unchanged {
+					quiet = min(quiet+1, 12)
+				} else {
+					quiet = 0
+				}
+				wait = time.Until(started.Add(videoInterval << (quiet / 4)))
+				m.videoAfter = frame.VideoCursor
+				// A still screen only has news for the viewer when an input
+				// needs its result or the picture needs a fresh number.
+				if frame.Unchanged && frame.Sequence == previousSeq && frame.ScreenshotID == m.ScreenshotID &&
+					time.Since(reported) < time.Second {
+					data = nil
+				} else {
+					reported = time.Now()
+				}
+				m.ScreenshotID, previousSeq = frame.ScreenshotID, frame.Sequence
 			} else {
+				m.videoAfter = 0
 				m.ScreenshotID = frame.ScreenshotID
 				// Reserve the next Android screenshot slot as soon as a
 				// repeat confirms the screen has settled. If the first shot
@@ -133,7 +194,7 @@ func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner stri
 			}
 		case "blocked_app", "blocked_notification", "protected_ui", "screenshot_consent", "screen_off", "device_locked", "accessibility_disabled", "screenshot_failed", "stale_screenshot":
 			m.ScreenshotID = ""
-			m.After = 0
+			m.After, m.videoAfter = 0, 0
 			switch {
 			case code == "stale_screenshot":
 				// Earlier open tabs treat stale_screenshot as a protected
@@ -183,6 +244,7 @@ func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner stri
 		case <-s.done:
 			return
 		case <-s.wake:
+			quiet = 0
 		case <-time.After(wait):
 		}
 	}

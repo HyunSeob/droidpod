@@ -23,6 +23,7 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -687,6 +688,140 @@ public class TakeControlTest {
     private JSONObject tap(long seq) throws Exception {
         return viewer().put("action", "tap").put("x", 30).put("y", 50)
                 .put("seq", seq).put("screenshot_id", frameID());
+    }
+
+    /** Video pictures that the display drew at given times. */
+    private static final class Pictures implements OwnerVideo.Source {
+        long cursor, at;
+        boolean fresh = true;
+        int stops;
+
+        void draw() {
+            at = SystemClock.uptimeMillis();
+            fresh = true;
+        }
+
+        @Override public OwnerVideo.Batch poll(Screenshot shot, long after) {
+            if (after != cursor) return null;
+            java.util.List<VideoQueue.Unit> units = fresh
+                    ? java.util.List.of(new VideoQueue.Unit(new byte[] {1, 2, 3}, cursor == 0, at)) : java.util.List.of();
+            if (fresh) cursor++;
+            fresh = false;
+            return new OwnerVideo.Batch(units, cursor, at);
+        }
+
+        @Override public void stop() {
+            stops++;
+            cursor = 0;
+        }
+    }
+
+    private Pictures video() throws Exception {
+        Pictures pictures = new Pictures();
+        OwnerVideo.setSourceForTest(pictures);
+        begin();
+        SystemClock.sleep(1000);
+        pictures.draw();
+        return pictures;
+    }
+
+    @After public void noVideo() {
+        OwnerVideo.setSourceForTest(null);
+    }
+
+    private JSONObject videoFrame(long after) throws Exception {
+        return call("take_frame", viewer().put("base_id", "").put("video", true).put("video_after", after));
+    }
+
+    private JSONObject tapOn(JSONObject picture, long seq) throws Exception {
+        return viewer().put("screenshot_id", picture.getString("screenshot_id"))
+                .put("seq", seq).put("action", "tap").put("x", 10).put("y", 10);
+    }
+
+    @Test public void videoReachesOnlyTheViewerAndEndsWithEveryHandoff() throws Exception {
+        Pictures pictures = video();
+        refusal(call("take_frame", viewer().put("session", "old").put("video", true)), "owner_control");
+        JSONObject first = videoFrame(0);
+        assertTrue(first.toString(), first.getBoolean("key"));
+        assertEquals("[3]", first.getJSONArray("units").toString());
+        assertEquals("AQID", first.getString("base64"));
+        assertEquals(1, first.getLong("video_cursor"));
+        // No accessibility screenshot is taken along the way.
+        assertEquals(0, service.captures);
+        assertTrue(videoFrame(1).getBoolean("unchanged"));
+        assertEquals(30, videoFrame(7).getInt("retry_ms"));
+
+        int stops = pictures.stops;
+        TakeControl.freeze();
+        assertEquals(stops + 1, pictures.stops);
+        refusal(videoFrame(0), "owner_control");
+        begin();
+        stops = pictures.stops;
+        assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        assertEquals(stops + 1, pictures.stops);
+        refusal(videoFrame(0), "owner_control");
+    }
+
+    @Test public void aStillViewerNeverGetsVideo() throws Exception {
+        video();
+        JSONObject still = call("take_frame", viewer().put("base_id", ""));
+        assertTrue(still.toString(), still.has("base64"));
+        assertFalse(still.has("units") || still.has("video_cursor"));
+        assertEquals(1, service.captures);
+    }
+
+    @Test public void videoKeepsItsNumberUntilThePictureIsOldOrTheScreenChanges() throws Exception {
+        Pictures pictures = video();
+        String id = videoFrame(0).getString("screenshot_id");
+        for (int i = 1; i <= 5; i++) {
+            SystemClock.sleep(33);
+            pictures.draw();
+            assertEquals(id, videoFrame(i).getString("screenshot_id"));
+        }
+        SystemClock.sleep(400);
+        String later = videoFrame(6).getString("screenshot_id");
+        assertNotEquals(id, later);
+        show("test.other");
+        assertNotEquals(later, videoFrame(6).getString("screenshot_id"));
+    }
+
+    @Test public void aVideoPictureFromBeforeAChangeCannotAimAtTheNewScreen() throws Exception {
+        Pictures pictures = video();
+        JSONObject before = videoFrame(0);
+        SystemClock.sleep(10);
+        AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED);
+        service.onAccessibilityEvent(event);
+        // The display has not drawn the new screen yet.
+        JSONObject between = videoFrame(1);
+        refusal(call("take_input", tapOn(between, 1)), "stale_screenshot");
+        assertNotEquals(before.getString("screenshot_id"), between.getString("screenshot_id"));
+        SystemClock.sleep(10);
+        pictures.draw();
+        gesture(tapOn(videoFrame(1), 2));
+    }
+
+    @Test public void aChangeThatDrawsNothingStopsBlockingInputs() throws Exception {
+        video();
+        videoFrame(0);
+        SystemClock.sleep(10);
+        service.onAccessibilityEvent(AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED));
+        SystemClock.sleep(200);
+        gesture(tapOn(videoFrame(1), 1));
+    }
+
+    @Test public void videoSaysWhetherItShowsTheLastInput() throws Exception {
+        Pictures pictures = video();
+        JSONObject first = videoFrame(0);
+        SystemClock.sleep(5);
+        gesture(tapOn(first, 1));
+        SystemClock.sleep(5);
+        assertTrue(videoFrame(1).optBoolean("before_input"));
+        pictures.draw();
+        assertFalse(videoFrame(1).optBoolean("before_input"));
+        gesture(tapOn(videoFrame(2), 2));
+        // Nothing on the screen reacted to this one.
+        SystemClock.sleep(200);
+        assertFalse(videoFrame(2).optBoolean("before_input"));
     }
 
     @Test public void burstNeedsFreshSequencesAndStableGeometry() throws Exception {

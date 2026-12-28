@@ -12,6 +12,7 @@ you return or end it. Use a trusted browser on a separate device for remote cont
 
 - For phone control, unlock the phone. Android 9–10 also need [local capture consent](troubleshooting.md#screenshot-consent).
   Secure windows stay hidden, including DroidPod on Android 11–12.
+- For a moving picture on Android 11+, turn on [smooth video](#smooth-video) at the phone first.
 - Public Funnel works in Safari. Tailnet Only requires a route into the tailnet.
 - Takeover and return leave [black screen mode](security.md#display-controls) unchanged.
   On Android 13, double-tap the phone to uncover it. On Android 14+ the viewer
@@ -33,6 +34,24 @@ Open an agent invitation or bookmark `/take` on that same host. Sign in
 with a passkey if needed, check the host and client, then choose **Take control**.
 A link preview does nothing.
 Tap or swipe on the viewer. Use the keyboard button to replace the focused field’s text. Two fingers zoom or pan the viewer.
+
+## Smooth video
+
+By default the viewer gets about three pictures a second, the most that Android
+allows for accessibility screenshots. On Android 11 or later, choose **Home → Access &
+Protection → Smooth video in Take Control → Turn on** on the phone and approve Android’s prompt.
+On Android 14+ choose the entire screen. The phone then sends H.264 video at up to 30 pictures a second.
+On Android 9–10 the consent for screenshots covers video too.
+
+Only the phone can grant this. Neither an agent nor the remote viewer can answer
+the prompt. Agents never receive the video, and nothing is recorded: the phone captures
+only while a Take Control viewer is watching. Android shows its screen sharing
+indicator for as long as the setting is on. **Turn off**, Pause, revoking any
+client’s access, restarting the app or stopping the share from Android ends it.
+Turn it on again at the phone.
+
+The viewer goes back to pictures by itself in black screen mode, if the phone cannot
+encode video and in a browser that cannot decode it. Secure windows are black in the video.
 
 ## Return control
 
@@ -177,6 +196,6 @@ frame. Cloudflare STUN sees public IPs and ports only. The authenticated viewer
 may also receive local addresses. HTTPS continues if P2P fails and is always
 used in Tailnet Only mode.
 
-Milliseconds measure time to the first corresponding screen update. At about
-three frames per second, the image may still be stale. Verify the result before
+Milliseconds measure time to the first corresponding screen update. Without
+[smooth video](#smooth-video) the viewer gets about three frames per second. Either way the image may still be stale. Verify the result before
 repeating a tap, especially after disconnecting. The viewer never retries uncertain taps.

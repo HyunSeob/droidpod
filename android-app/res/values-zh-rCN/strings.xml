@@ -656,4 +656,9 @@
     <string name="legacy_capture_text">已允许配对的智能体请求截屏</string>
     <string name="toast_legacy_screenshot_on">已允许截屏。</string>
     <string name="toast_legacy_screenshot_off">未允许截屏。</string>
+    <string name="take_video_title">Take Control 流畅视频</string>
+    <string name="take_video_desc">在浏览器中控制手机时，以视频发送屏幕，而不是每秒约三张图片。代理不会收到该视频。开启期间 Android 会显示屏幕共享标识。暂停、撤销访问权限或重启后会关闭。</string>
+    <string name="take_video_on">开启</string>
+    <string name="take_video_off">关闭</string>
+    <string name="take_video_notification">Take Control 可发送流畅视频</string>
 </resources>

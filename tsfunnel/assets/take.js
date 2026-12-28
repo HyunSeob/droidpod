@@ -173,6 +173,7 @@ function setEditor(open) {
 // Invalidate queued patches and decodes on a guard error or path change.
 // The first frame on a new path must be a complete JPEG.
 function resetFrames(v) {
+  closeVideo(v);
   clearTimeout(v.transition);
   v.transition = null;
   if (v.render?.url) URL.revokeObjectURL(v.render.url);
@@ -211,6 +212,113 @@ function stop(v) {
   if ($('confirm').open) $('confirm').close();
   clearScreen(v);
   setEditor(false);
+}
+
+// The phone sends H.264 when its owner allowed screen capture. Every other
+// phone, screen or browser uses JPEGs, so losing the decoder is never fatal.
+const videoSupported = typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function';
+
+function closeVideo(v) {
+  const video = v.video;
+  v.video = null;
+  if (!video) return;
+  video.finish?.();
+  video.image?.close();
+  try { video.decoder.close(); } catch { /* It closes itself on an error. */ }
+}
+
+// Go back to JPEGs for this session. Records already on their way still
+// build on the video, so skip everything up to the first complete image.
+function stillsOnly(v) {
+  if (live !== v || v.ending || v.stills) return;
+  v.stills = 'waiting';
+  v.frame = null;
+  clearScreen(v);
+  controls();
+  $('status').textContent = labels.take_connecting;
+  post('api/still', {session:v.session}).catch(() => {
+    if (!v.ending) disconnect(v, reconnectNotice(v.browser));
+  });
+}
+
+// NAL units of an Annex B access unit, without start codes or padding.
+function nalUnits(data) {
+  const units = [];
+  let start = -1;
+  for (let i = 0; i <= data.length; i++) {
+    const end = i === data.length;
+    if (!end && (data[i] !== 1 || i < 2 || data[i - 1] || data[i - 2])) continue;
+    let stop = end ? i : i - 2;
+    while (stop > start && !data[stop - 1]) stop--;
+    if (start >= 0 && stop > start) units.push(data.subarray(start, stop));
+    start = i + 1;
+  }
+  return units;
+}
+
+// Safari decodes the length-prefixed form of MP4 files most reliably. Its
+// parameter sets travel once, in the configuration (ISO/IEC 14496-15).
+function avcConfig(sps, pps) {
+  const size = data => [data.length >> 8, data.length & 255];
+  const hex = n => n.toString(16).padStart(2, '0');
+  return {
+    codec: 'avc1.' + hex(sps[1]) + hex(sps[2]) + hex(sps[3]), optimizeForLatency: true,
+    description: new Uint8Array([1, sps[1], sps[2], sps[3], 255, 225, ...size(sps), ...sps, 1, ...size(pps), ...pps]),
+  };
+}
+
+function openVideo(v, sps, pps) {
+  closeVideo(v);
+  const video = v.video = {time:0, shown:0};
+  video.decoder = new VideoDecoder({
+    output(image) {
+      if (v.video !== video) return image.close();
+      video.image?.close();
+      video.image = image;
+      video.shown = image.timestamp;
+      if (video.shown >= video.time) video.finish?.();
+    },
+    error() { if (v.video === video) stillsOnly(v); },
+  });
+  video.decoder.configure(avcConfig(sps, pps));
+}
+
+// Decode every picture of a record, and return the newest one to draw.
+async function decodeVideo(v, frame) {
+  let offset = 0;
+  for (const size of frame.units) {
+    const parts = nalUnits(frame.jpeg.subarray(offset, offset += size));
+    const find = type => parts.find(n => (n[0] & 31) === type);
+    const picture = parts.filter(n => (n[0] & 31) >= 1 && (n[0] & 31) <= 5);
+    const key = picture.some(n => (n[0] & 31) === 5);
+    if (key && find(7) && find(8)) openVideo(v, find(7), find(8));
+    if (!v.video) throw new Error('unsupported');
+    const data = new Uint8Array(picture.reduce((n, unit) => n + unit.length + 4, 0));
+    let at = 0;
+    for (const unit of picture) {
+      new DataView(data.buffer).setUint32(at, unit.length);
+      data.set(unit, at + 4);
+      at += unit.length + 4;
+    }
+    v.video.decoder.decode(new EncodedVideoChunk({type:key ? 'key' : 'delta', timestamp:++v.video.time, data}));
+  }
+  const video = v.video;
+  // Some decoders release a picture only when the next one goes in. Notice
+  // that once, then draw what is there instead of waiting for every picture.
+  if (video.shown < video.time && !video.late) {
+    let timer;
+    await new Promise(resolve => {
+      video.finish = resolve;
+      timer = setTimeout(() => { video.late = true; resolve(); }, 500);
+    });
+    clearTimeout(timer);
+    video.finish = null;
+  }
+  // Seconds of video without a single picture: this browser cannot show it.
+  if (v.video === video && !video.shown && video.time > 60) throw new Error('unsupported');
+  const image = video.image;
+  video.image = null;
+  return image;
 }
 
 function reconnectNotice(browser) {
@@ -547,6 +655,10 @@ function receive(v, frame) {
     resetFrames(v);
   }
   watchdog(v);
+  if (v.stills === 'waiting' && !frame.error) {
+    if (frame.units || frame.unchanged || frame.patch_height) return;
+    v.stills = 'on';
+  }
   if (performance.now() - v.heartbeat >= 4000 && !v.beating) {
     v.heartbeat = performance.now();
     v.beating = true;
@@ -589,7 +701,7 @@ function receive(v, frame) {
     if (v.render.pending) { v.render.next = frame; return; }
   }
   const render = v.render;
-  if (++render.pending > 8) throw new Error('invalid_frame');
+  if (++render.pending > (frame.units ? 60 : 8)) throw new Error('invalid_frame');
   render.tail = render.tail.then(async () => {
     if (render !== v.render || live !== v || v.ending) return;
     await showFrame(v, frame, render);
@@ -618,7 +730,7 @@ async function stream(v) {
     watchdog(v);
     const res = await fetch('/take/api/stream', {
       method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
-      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session:v.session, binary:true}),
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session:v.session, binary:true, ...(videoSupported && {video:true})}),
       signal, redirect: 'error',
     });
     if (!res.ok) throw new Error((await res.json()).error);
@@ -640,6 +752,16 @@ async function stream(v) {
   }
 }
 
+function drawBuffer(v, w, h, image, ...area) {
+  if (!v.buffer) v.buffer = document.createElement('canvas');
+  if (v.buffer.width !== w || v.buffer.height !== h) {
+    v.buffer.width = w;
+    v.buffer.height = h;
+  }
+  v.buffer.getContext('2d').drawImage(image, ...area);
+  v.dirty = true;
+}
+
 async function showFrame(v, frame, render) {
   // A pre-input patch may still be crossing the network. Maintain its
   // base offscreen, but only present pixels that include the latest input.
@@ -653,7 +775,19 @@ async function showFrame(v, frame, render) {
   if ((rows || frame.unchanged) && (!v.buffer || v.buffer.width !== w || v.buffer.height !== h)) {
     throw new Error('invalid_frame');
   }
-  if (!frame.unchanged) {
+  if (frame.units) {
+    let image;
+    try {
+      image = await decodeVideo(v, frame);
+    } catch {
+      return stillsOnly(v);
+    }
+    if (live !== v || v.ending || render !== v.render) return image?.close();
+    if (image) {
+      drawBuffer(v, w, h, image, 0, 0, w, h);
+      image.close();
+    }
+  } else if (!frame.unchanged) {
     const image = new Image();
     try {
       const type = frame.mime_type === 'image/png' ? 'image/png' : 'image/jpeg';
@@ -669,13 +803,7 @@ async function showFrame(v, frame, render) {
     if (image.naturalWidth !== cols || image.naturalHeight !== (rows || h)) {
       throw new Error('invalid_frame');
     }
-    if (!v.buffer) v.buffer = document.createElement('canvas');
-    if (v.buffer.width !== w || v.buffer.height !== h) {
-      v.buffer.width = w;
-      v.buffer.height = h;
-    }
-    v.buffer.getContext('2d').drawImage(image, x, y);
-    v.dirty = true;
+    drawBuffer(v, w, h, image, x, y);
   }
   if (frame.seq < v.seq && !v.browser) return;
   if (v.browser) {

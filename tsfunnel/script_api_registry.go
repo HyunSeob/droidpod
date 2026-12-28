@@ -249,10 +249,23 @@ func scriptGuide(topic string) string {
 	}
 	return b.String()
 }
+
 func helpResult(id any, topic string) map[string]any {
 	if topic == "" {
-		ns := []string{"phone", "browser", "page"}
-		return scriptToolResult(id, map[string]any{"namespaces": ns, "api_version": scriptAPIVersion, "resource": "droidpod://script-api", "hint": "Ask for a namespace or namespace.method."})
+		guides := make([]string, 0, len(workflowGuides))
+		for _, g := range workflowGuides {
+			guides = append(guides, g.Name)
+		}
+		return scriptToolResult(id, map[string]any{
+			"namespaces": []string{"phone", "browser", "page"}, "guides": guides,
+			"api_version": scriptAPIVersion, "resource": "droidpod://script-api",
+			"hint": "Ask for a namespace, namespace.method or guide topic.",
+		})
+	}
+	for _, g := range workflowGuides {
+		if topic == g.Name {
+			return textResult(id, g.Text, false)
+		}
 	}
 	if guide := scriptGuide(strings.ToLower(topic[:1]) + topic[1:]); guide != "" {
 		return textResult(id, guide, false)

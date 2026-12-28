@@ -132,3 +132,39 @@ func TestScriptStoreFileAndLimits(t *testing.T) {
 		t.Error("damaged file not kept aside")
 	}
 }
+
+func TestHelpWorkflowGuides(t *testing.T) {
+	app, bridge := newScriptApp(t, nil)
+	// Help must work even while another client is using the phone.
+	release, _, conflict := app.lease.acquire(rpcCaller{ClientID: "other"}, "run", screenControl)
+	if conflict != nil {
+		t.Fatal(conflict)
+	}
+	defer release()
+
+	index, failed := callScriptTool(t, app, fullCaller, "help", nil)
+	if failed || testJSONV1(index["namespaces"]) != `["phone","browser","page"]` ||
+		testJSONV1(index["guides"]) != `["guide:phone","guide:browser","guide:handoff-and-scripts","guide:ops"]` {
+		t.Fatalf("help index = %v", index)
+	}
+	ctx := withCaller(t.Context(), fullCaller)
+	for _, g := range workflowGuides {
+		text, failed := callTool(t, app, ctx, "help", map[string]any{"topic": g.Name})
+		if failed || text != g.Text {
+			t.Errorf("help for %s did not return the embedded guide", g.Name)
+		}
+	}
+	if text, failed := callTool(t, app, ctx, "help", map[string]any{"topic": "  guide:phone  "}); failed || text != phoneWorkflow {
+		t.Errorf("help with surrounding whitespace failed: failed=%v", failed)
+	}
+	for _, topic := range []string{"Guide:phone", "guide:missing", "guide:migration", "guide:../guide"} {
+		out, failed := callScriptTool(t, app, fullCaller, "help", map[string]any{"topic": topic})
+		if !failed || out["error_code"] != "invalid_args" || out["outcome"] != outcomeNotSent ||
+			!strings.Contains(out["error"].(string), "Unavailable topic") {
+			t.Errorf("help for %s = %v", topic, out)
+		}
+	}
+	if len(bridge.list()) != 0 || app.browser.active != nil {
+		t.Fatal("help accessed a target", bridge.list())
+	}
+}

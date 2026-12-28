@@ -99,7 +99,7 @@
         "name": "run"
       },
       {
-        "description": "List namespaces or inspect a topic such as phone.click or page.wait. No lease.",
+        "description": "List namespaces and workflow guides or inspect a topic such as phone.click, page.wait or guide:browser. No lease.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {

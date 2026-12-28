@@ -101,7 +101,11 @@ Read https://hyunseob.github.io/droidpod/agent-setup.md and guide me through set
 
 </details>
 
-**Already connected?** Install the optional [DroidPod skill](SKILL.md) in your agent’s skills directory as `droidpod/SKILL.md` for screen navigation, inline replies and recovery from interrupted actions.
+**Already connected?** The optional [DroidPod skill](SKILL.md) covers checked TypeScript
+for the Android phone and managed browser, owner handoff and recovery after interruptions.
+Install it as `droidpod/SKILL.md` in your agent’s skills directory, replacing any 0.x copy.
+For local guides, copy [references/](references/) to `droidpod/references/`.
+The skill also works on its own with on-demand guides.
 
 ## Screenshots
 

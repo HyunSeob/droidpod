@@ -32,7 +32,7 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 # release. Anything not listed counts as shipped, so that a new folder is asked
 # about rather than overlooked.
 NOT_SHIPPED_RE = re.compile(
-    r"^(docs/|contract/|scripts/|plans/[^/]+\.md$|\.[^/]+(/|$)|android-app/test|"
+    r"^(docs/|contract/|scripts/|(?:plans|references)/[^/]+\.md$|\.[^/]+(/|$)|android-app/test|"
     r"android-app/BROWSER_RPC\.md$|[^/]+\.md$)|_test\.go$|/testdata/"
 )
 CHOICE_RE = re.compile(r"^\s*[-*]\s*\[([ xX])\]\s*\**\s*(patch|minor)\b", re.IGNORECASE | re.MULTILINE)

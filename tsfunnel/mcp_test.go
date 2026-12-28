@@ -187,6 +187,11 @@ func checkConnectionHelp(t *testing.T, source, text string) {
 	}
 }
 
+func TestGuidesCarryConnectionHelp(t *testing.T) {
+	checkConnectionHelp(t, "SKILL.md", guideResourceText)
+	checkConnectionHelp(t, "guide:ops", opsWorkflow)
+}
+
 func TestInitializeCarriesInstructions(t *testing.T) {
 	app := newApp(t.TempDir(), "http://127.0.0.1:1/rpc", "secret")
 	resp := app.handleRPC(context.Background(), map[string]any{

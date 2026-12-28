@@ -11,12 +11,12 @@
 
 ## Tool index
 
-Use `tools/list` for the current schemas. Methods starting with `phone.`, `browser.` or `page.` run inside `run`. Pairing enables both targets for every client. Existing tokens gain full access when upgrading to 1.0. The agent must follow the user's permissions. See `help` and `droidpod://script-api` for signatures. Use `droidpod://guide` for a practical walkthrough.
+Use `tools/list` for the current schemas. Methods starting with `phone.`, `browser.` or `page.` run inside `run`. Pairing enables both targets for every client. Existing tokens gain full access when upgrading to 1.0. The agent must follow the user's permissions. See `help` and `droidpod://script-api` for signatures. Use `droidpod://guide` for a quick start and [workflow guides](#workflow-guides).
 
 | Tool | Input and result |
 | --- | --- |
 | `run` | Inline `code` plus `target` (phone, browser or both), or saved `name`. Optional `args`, `timeout_ms` and browser `task_id`. Returns the result and execution counters. |
-| `help` | Omit arguments for namespaces. Supply `topic` such as `phone.read` or `page.click` for a signature and example. No lease. |
+| `help` | Omit arguments for `namespaces` and `guides`. Supply a `topic` such as `phone.read` or `page.click` for an API example, or `guide:browser` for a workflow. No lease. |
 | `screenshot` | One `target`. Browser requires `task_id` and `page`. Only phone accepts crop, zoom and grid. Returns an MCP image and metadata. |
 | `status` | No arguments. API version, capabilities, recovery state and the caller’s own recent phone actions in `last_actions`. |
 | `scripts` | `action` is `list`, `get`, `save` or `delete`. See [Scripts](#scripts). |
@@ -30,6 +30,21 @@ A phone workflow passes a synchronous TypeScript body to `run`.
 ```json
 {"target":"phone","args":{"label":"Settings"},"code":"phone.openApp(args.label); return phone.find('Network')"}
 ```
+
+### Workflow guides
+
+Call `help` with a topic such as `{"topic":"guide:browser"}` or read the matching MCP
+resource. Both return the same Markdown as the local [agent skill](../SKILL.md) references.
+
+| Workflow | `help` topic | MCP resource |
+| --- | --- | --- |
+| [Android phone and notifications](../references/phone.md) | `guide:phone` | `droidpod://guide/phone` |
+| [Managed browser](../references/browser.md) | `guide:browser` | `droidpod://guide/browser` |
+| [Owner handoff and saved scripts](../references/handoff-and-scripts.md) | `guide:handoff-and-scripts` | `droidpod://guide/handoff-and-scripts` |
+| [Files, updates and diagnostics](../references/ops.md) | `guide:ops` | `droidpod://guide/ops` |
+
+If an older 1.0 server omits `guides` from `help`, use the linked files above.
+For exact signatures on that server, request a method by name or read `droidpod://script-api`.
 
 ## Phone status
 
@@ -226,7 +241,11 @@ strings. A reply `message` rejects `""` but accepts `" "`.
 
 ### Fix rejected calls
 
-A `legacy_tool` failure means the old call did no work. Refresh discovery and call `help`. Use `run` with `target:"phone"` and `return phone.click("OK")` in place of `phone_click`. Use `return phone.read()` for `phone_get_tree`. A `phone_run_script` call becomes `run` with a saved `name` after explicitly migrating the source. See `droidpod://guide` for more examples.
+A `legacy_tool` failure means the old call did no work. Refresh `tools/list` and call `help`.
+Replace any locally installed 0.x `droidpod/SKILL.md` with the [current 1.0 skill](../SKILL.md).
+Updating the phone leaves the agent’s copy unchanged.
+
+Use `run` with `target:"phone"` and `return phone.click("OK")` in place of `phone_click`. Use `return phone.read()` for `phone_get_tree`. A `phone_run_script` call becomes `run` with a saved `name` after explicitly migrating the source. See `droidpod://guide` for more examples.
 
 Use exact option names. Omit unused fields, including optional selectors. Omission preserves defaults. Use `phone.wait` for a known condition and `phone.sleep` for short delays. A zero wait checks once. A missed condition throws `wait_timeout`. A run deadline must be a positive whole number of milliseconds. Without `timeout_ms` the run has no overall deadline. Individual RPCs, compilation and client requests have their own budgets.
 

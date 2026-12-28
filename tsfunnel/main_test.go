@@ -716,7 +716,7 @@ func TestHealthRequiresAuthForPhoneStatus(t *testing.T) {
 	if phone["model"] != "M2102J20SG" {
 		t.Fatalf("authenticated /health missing phone status: %v", authed)
 	}
-	if res, _ := authed["resources"].([]any); len(res) != 2 || res[0] != "droidpod://guide" || res[1] != "droidpod://script-api" {
+	if testJSONV1(authed["resources"]) != testJSONV1(mcpResourceURIs()) {
 		t.Fatalf("authenticated /health missing resources: %v", authed["resources"])
 	}
 }

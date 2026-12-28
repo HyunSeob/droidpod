@@ -324,7 +324,7 @@ var mcpTools = []map[string]any{
 	tool("run", "Checked synchronous TypeScript body with target, or saved name (optional target must match). Use return. Continue browser work with task_id. Never repeat sent or uncertain steps.", schema(nil, map[string]any{
 		"code": scriptCodeProp, "name": scriptNameProp, "target": runTargetProp, "task_id": taskProp, "args": scriptArgsProp, "timeout_ms": scriptTimeoutProp,
 	})),
-	tool("help", "List namespaces or inspect a topic such as phone.click or page.wait. No lease.", schema(nil, map[string]any{"topic": nonblank("")})),
+	tool("help", "List namespaces and workflow guides or inspect a topic such as phone.click, page.wait or guide:browser. No lease.", schema(nil, map[string]any{"topic": nonblank("")})),
 	tool("screenshot", "One image. For browser supply task_id and page. Grid, zoom, crop and image coordinates are phone only.", schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp, "page": pageProp,
 		"max_width":     integer(240, 1080, "Phone default 720."),
 		"quality":       integer(30, 95, "Phone default 75."),

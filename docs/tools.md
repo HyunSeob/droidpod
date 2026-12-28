@@ -594,6 +594,10 @@ conflicting target modes such as `node_id` + selector or `node_id` + `x`/`y` are
 In `phone.wait`, when `editable` is omitted, plain `text` never matches inside an input field unless `hint`, `res_id` or `class` is given; explicit `editable: true` matches input fields and explicit `editable: false` excludes them even alongside `hint`, `res_id` or `class`. `text_gone` is always an independent whole-screen non-input text check and is not scoped by `editable`, `clickable`, or `within`.
 Text of a protected app's notification never matches.
 
+`phone.wait` checks the condition again when Android reports a screen change. It also polls
+in case the app sends no event. If Android temporarily provides no active tree during a window
+transition, `text_gone` waits for a readable tree or the timeout.
+
 ## Reading a list
 
 `phone.readList` reads the visible rows of the list (the largest scrollable container, the one `within`
@@ -616,7 +620,9 @@ that repeats further down (`OK`, a date, an amount) is kept. A row's `text` is i
 - The end of the list (`stopped_by: "end"`, `reached_end: true`) is either a list that refuses to scroll
   further, or one that shows nothing new after a scroll, after a short wait and a second look (a chat still
   loading older messages), and after one more scroll when `max_scrolls` and the budget leave room for it.
-  Rows that arrive meanwhile are kept and the list goes on. A list that shows no readable rows after the
+  If Android reports a change during the wait, two consecutive reads showing the same new rows
+  let the list continue early. An unrelated event alone cannot end the list.
+  A list that shows no readable rows after the
   second look stops with `stopped_by: "no_progress"`; neither that nor `budget` sets `reached_end`.
 - Before every scroll it checks again that DroidPod is not paused, the same app is in front, and no
   protected app or DroidPod's own screen is showing; whatever it finds stops the list there.

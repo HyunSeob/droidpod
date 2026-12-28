@@ -669,6 +669,90 @@ public class SettleLatencyTest {
     }
 
     @Test
+    public void waitRechecksTheConditionAndStillPollsWithoutEvents() throws Exception {
+        A11y a = new A11y();
+        Node label = Node.of(APP, "android.widget.TextView", 0, 0, 200, 80).text("Loading");
+        a.app("Live", label);
+        long start = SystemClock.uptimeMillis();
+        onTick = () -> {
+            long elapsed = SystemClock.uptimeMillis() - start;
+            if (elapsed < 90) a.service.onAccessibilityEvent(contentEvent());
+            if (elapsed >= 180) label.text("Done");
+        };
+        JSONObject r = a.service.waitFor(new JSONObject().put("text", "Done")
+                .put("timeout_ms", 1000).put("return_tree", false), start + 5000);
+        assertTrue(r.toString(), r.getBoolean("matched"));
+        assertTrue(r.toString(), r.getLong("waited_ms") >= 180);
+    }
+
+    @Test
+    public void waitDoesNotMistakeAMissingWindowForDisappearedText() throws Exception {
+        A11y a = new A11y();
+        a.clear();
+        JSONObject r = a.service.waitFor(new JSONObject().put("text_gone", "Loading")
+                .put("timeout_ms", 0).put("return_tree", false), SystemClock.uptimeMillis() + 5000);
+        assertFalse(r.toString(), r.getBoolean("matched"));
+    }
+
+    @Test
+    public void waitCoalescesContentEventsAndHonorsTheOriginalTimeout() throws Exception {
+        A11y a = new A11y();
+        a.app("Live", buttonScreen("Loading", 100));
+        onTick = () -> a.service.onAccessibilityEvent(contentEvent());
+        Diagnostics.RpcTrace trace = Diagnostics.beginRpc("wait", 5000);
+        try {
+            JSONObject r = a.service.waitFor(new JSONObject().put("text", "Done")
+                    .put("timeout_ms", 400).put("return_tree", false), SystemClock.uptimeMillis() + 5000);
+            assertFalse(r.toString(), r.getBoolean("matched"));
+            assertTrue(r.toString(), r.getLong("waited_ms") >= 400);
+            // Polling alone gives six scans. A scan on every tick would give about forty.
+            assertTrue("scans: " + trace.clearCacheCalls, trace.clearCacheCalls > 6 && trace.clearCacheCalls <= 17);
+        } finally {
+            onTick = null;
+            trace.finish(a.service);
+        }
+    }
+
+    @Test
+    public void listWakeNeedsConfirmedRowsBeforeItCanSkipTheFullRecheck() throws Exception {
+        A11y a = new A11y();
+        Node row = Node.of(APP, "android.widget.TextView", 10, 40, 200, 80).text("First");
+        Node list = Node.of(APP, "android.widget.RecyclerView", 0, 0, 320, 470).scroll().add(row);
+        list.info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        a.app("Live", Node.of(APP, "android.widget.FrameLayout", 0, 0, 320, 470).add(list));
+        AtomicInteger calls = new AtomicInteger();
+        long[] sent = new long[1];
+        shadowOf(list.info).setOnPerformActionListener((action, args) -> {
+            if (action != AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) return false;
+            calls.incrementAndGet();
+            sent[0] = SystemClock.uptimeMillis();
+            onTick = () -> {
+                long elapsed = SystemClock.uptimeMillis() - sent[0];
+                if (elapsed < 250) return;
+                if (elapsed < 350) {
+                    a.service.onAccessibilityEvent(contentEvent()); // Still the same list.
+                } else if (elapsed < 390) {
+                    row.text("Loading");
+                    a.service.onAccessibilityEvent(contentEvent());
+                } else {
+                    row.text("Second");
+                    onTick = null;
+                    a.service.onAccessibilityEvent(contentEvent());
+                }
+            };
+            return true;
+        });
+        JSONObject r = a.service.readList(new JSONObject().put("max_scrolls", 1)
+                .put("settle", "none"), SystemClock.uptimeMillis() + 10000);
+        long elapsed = SystemClock.uptimeMillis() - sent[0];
+        assertEquals(r.toString(), 1, calls.get());
+        assertFalse(r.toString(), r.getBoolean("reached_end"));
+        assertEquals(r.toString(), 2, r.getInt("count"));
+        assertEquals("Second", r.getJSONArray("items").getJSONObject(1).getString("text"));
+        assertTrue("should finish before the 600ms recheck plus scroll settle, took " + elapsed, elapsed < 650);
+    }
+
+    @Test
     public void waitForReturnTreeFalseWithExplicitSettleRunsSteadyScreen() throws Exception {
         A11y a = new A11y();
         Node root = buttonScreen("Done", 100);

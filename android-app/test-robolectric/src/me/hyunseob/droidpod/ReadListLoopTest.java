@@ -264,12 +264,11 @@ public class ReadListLoopTest {
         a.app("Shop", screen(list));
         final Thread reader = Thread.currentThread();
         Thread loader = new Thread(() -> {
-            // readList calls sleep itself only while it waits for more rows;
-            // the settle after a scroll sleeps one frame further down.
+            // Load silently during the recheck, after scroll settling has finished.
             while (ticking) {
                 StackTraceElement[] st = reader.getStackTrace();
                 for (int i = 1; i < st.length; i++) {
-                    if (st[i].getMethodName().equals("readList") && st[i - 1].getMethodName().equals("sleep")) {
+                    if (st[i].getMethodName().equals("readList") && st[i - 1].getMethodName().equals("awaitRescan")) {
                         kettle[0].text("Kettle (older)");
                         return;
                     }

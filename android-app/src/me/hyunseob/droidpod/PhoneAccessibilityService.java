@@ -99,6 +99,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final long TREE_RESERVE_MS = 1500;
     private static final long SCROLL_LOOP_BUDGET_MS = 12000;
     private static final int WAIT_MAX_MS = 10000;
+    private static final int WAIT_EVENT_GAP_MS = 32;
     /** How long an app that was gone for a moment has to stay before it counts as where a link ended. */
     private static final long GIVE_WAY_MS = 700;
 
@@ -125,6 +126,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
             | AccessibilityEvent.TYPE_VIEW_CLICKED
             | AccessibilityEvent.TYPE_VIEW_SELECTED;
 
+    // Capture before scanning so an event between the scan and wait cannot be lost.
+    private final Object uiChange = new Object();
+    private volatile long uiRevision;
     private volatile long lastUiEventAt;
     private volatile long lastStructuralEventAt;
     // The accessibility thread is the only writer. A window can change
@@ -346,6 +350,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 dismissBlackScreen(blackScreen);
             }
         }
+        if ((type & UI_EVENT_MASK) != 0) {
+            synchronized (uiChange) {
+                uiRevision++;
+                uiChange.notifyAll();
+            }
+        }
     }
 
     private static boolean isStructuralContentChange(int type, AccessibilityEvent event) {
@@ -555,6 +565,19 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private static long now() {
         return SystemClock.uptimeMillis();
+    }
+
+    // An event only brings the next guarded scan forward. Coalesce bursts and
+    // keep the original polling deadline for apps that never send an event.
+    private void awaitRescan(long revision, long earliest, long fallback) throws InterruptedException {
+        synchronized (uiChange) {
+            while (true) {
+                long next = revision == uiRevision ? fallback : Math.min(earliest, fallback);
+                long left = next - now();
+                if (left <= 0) return;
+                uiChange.wait(left);
+            }
+        }
     }
 
     private static void sleep(long ms) {
@@ -4961,6 +4984,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final long READ_LIST_ROUND_MS = 1800;
     /** How long read_list waits for a list that showed nothing new to load more. */
     private static final long READ_LIST_RECHECK_MS = 600;
+    private static final long READ_LIST_SAMPLE_MS = 80;
 
     /** One row of a list as read_list reports it. */
     private static final class Row {
@@ -5289,9 +5313,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
         List<Row> all = new ArrayList<>();
         List<String> prevKeys = null;
-        // 0: the last scroll brought new rows; 1: it did not, and the list
-        // was read again after a pause; 2: one more scroll went out since.
+        // 0: normal reading, 1: waiting for more rows, 2: retry scroll sent.
         int stall = 0;
+        long recheckUntil = 0;
+        long revision = 0;
+        List<String> pendingKeys = null;
         int items = 0;
         int scrolls = 0;
         boolean reachedEnd = false;
@@ -5304,6 +5330,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
         String stoppedMsg = null;
         try {
             while (true) {
+                if (recheckUntil != 0) {
+                    long earliest = now() + READ_LIST_SAMPLE_MS;
+                    // Confirm a candidate even if the list sends no further events.
+                    awaitRescan(revision, earliest, pendingKeys == null
+                            ? recheckUntil : Math.min(earliest, recheckUntil));
+                    refreshCache();
+                }
+                revision = uiRevision;
+                boolean early = now() < recheckUntil;
+                List<String> previousSample = pendingKeys;
+                pendingKeys = null; // A missing window or container breaks confirmation.
                 if (Prefs.isPaused(this)) {
                     stoppedBy = "paused";
                     break;
@@ -5328,6 +5365,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
                 AccessibilityNodeInfo root = getActiveRoot();
                 if (root == null) {
+                    if (early) continue;
                     if (scrolls == 0) {
                         throw BridgeException.notSent("no_active_window", "No active window to read.").withScreen();
                     }
@@ -5339,6 +5377,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     List<Hit> c = bestQuality(collectMatches(root, within, loopEnd));
                     container = c.isEmpty() ? null : c.get(0).node;
                     if (container == null) {
+                        if (early) continue;
                         if (scrolls == 0) throw noMatch(within, "no container matches within");
                         stoppedBy = "list_gone";
                         break;
@@ -5347,6 +5386,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     container = pickScrollable(root, dir);
                     if (container == null && item != null) container = root;
                     if (container == null) {
+                        if (early) continue;
                         if (scrolls == 0) {
                             throw BridgeException.notSent("no_list",
                                     "No scrolling list on screen; give within or item_res_id.").withScreen();
@@ -5374,6 +5414,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 List<String> keys = new ArrayList<>(rows.size());
                 for (Row r : rows) keys.add(r.key);
                 int from = prevKeys == null ? 0 : ListMerge.merge(prevKeys, keys).fresh;
+                // Never infer end or issue a retry scroll from an early observation.
+                // Only accept new rows seen on two spaced reads during loading.
+                if (early && (from >= rows.size() || !keys.equals(previousSample))) {
+                    pendingKeys = from < rows.size() ? keys : null;
+                    continue;
+                }
+                recheckUntil = 0;
 
                 boolean stopHit = false;
                 for (int i = from; i < rows.size(); i++) {
@@ -5417,9 +5464,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             break;
                         }
                         stall = 1;
-                        long until = now() + READ_LIST_RECHECK_MS;
-                        while (now() < until) sleep(Math.min(50, until - now()));
-                        refreshCache();
+                        recheckUntil = now() + READ_LIST_RECHECK_MS;
                         continue;
                     }
                     if (stall == 1 && scrolls < maxScrolls && now() + READ_LIST_ROUND_MS > loopEnd) {
@@ -6379,7 +6424,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
         boolean matched = false;
         Scan hit = null;
+        long nextPoll = start;
         while (true) {
+            long revision = uiRevision;
             refreshCache();
             // A wait can outlast the app it started in; matching text inside a
             // protected app would leak its screen one guess at a time.
@@ -6398,15 +6445,21 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 s = scan(root, text, exact);
                 if (s.match == null) ok = false;
             }
-            if (ok && textGone != null && scan(root, textGone, exact).match != null) ok = false;
+            // An event can arrive between windows. A missing tree cannot confirm disappearance.
+            if (ok && textGone != null && (root == null || scan(root, textGone, exact).match != null)) ok = false;
             if (ok) {
                 matched = true;
                 hit = s;
                 break;
             }
-            if (now() >= end) break;
-            long pollMs = (now() - start) < 800 ? 80 : 150;
-            sleep(Math.min(pollMs, Math.max(1, end - now())));
+            long checked = now();
+            if (checked >= end) break;
+            // An unrelated event must not postpone the next silent poll.
+            if (checked >= nextPoll) {
+                long pollMs = (checked - start) < 800 ? 80 : 150;
+                nextPoll = Math.min(end, checked + pollMs);
+            }
+            awaitRescan(revision, checked + WAIT_EVENT_GAP_MS, nextPoll);
         }
 
         JSONObject out = new JSONObject();

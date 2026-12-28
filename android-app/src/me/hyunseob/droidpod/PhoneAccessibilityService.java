@@ -4984,7 +4984,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final long READ_LIST_ROUND_MS = 1800;
     /** How long read_list waits for a list that showed nothing new to load more. */
     private static final long READ_LIST_RECHECK_MS = 600;
-    private static final long READ_LIST_SAMPLE_MS = 80;
 
     /** One row of a list as read_list reports it. */
     private static final class Row {
@@ -5313,11 +5312,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
         List<Row> all = new ArrayList<>();
         List<String> prevKeys = null;
-        // 0: normal reading, 1: waiting for more rows, 2: retry scroll sent.
+        // 0: the last scroll brought new rows; 1: it did not, and the list
+        // was read again after a pause; 2: one more scroll went out since.
         int stall = 0;
-        long recheckUntil = 0;
-        long revision = 0;
-        List<String> pendingKeys = null;
         int items = 0;
         int scrolls = 0;
         boolean reachedEnd = false;
@@ -5330,17 +5327,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
         String stoppedMsg = null;
         try {
             while (true) {
-                if (recheckUntil != 0) {
-                    long earliest = now() + READ_LIST_SAMPLE_MS;
-                    // Confirm a candidate even if the list sends no further events.
-                    awaitRescan(revision, earliest, pendingKeys == null
-                            ? recheckUntil : Math.min(earliest, recheckUntil));
-                    refreshCache();
-                }
-                revision = uiRevision;
-                boolean early = now() < recheckUntil;
-                List<String> previousSample = pendingKeys;
-                pendingKeys = null; // A missing window or container breaks confirmation.
                 if (Prefs.isPaused(this)) {
                     stoppedBy = "paused";
                     break;
@@ -5365,7 +5351,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
                 AccessibilityNodeInfo root = getActiveRoot();
                 if (root == null) {
-                    if (early) continue;
                     if (scrolls == 0) {
                         throw BridgeException.notSent("no_active_window", "No active window to read.").withScreen();
                     }
@@ -5377,7 +5362,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     List<Hit> c = bestQuality(collectMatches(root, within, loopEnd));
                     container = c.isEmpty() ? null : c.get(0).node;
                     if (container == null) {
-                        if (early) continue;
                         if (scrolls == 0) throw noMatch(within, "no container matches within");
                         stoppedBy = "list_gone";
                         break;
@@ -5386,7 +5370,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     container = pickScrollable(root, dir);
                     if (container == null && item != null) container = root;
                     if (container == null) {
-                        if (early) continue;
                         if (scrolls == 0) {
                             throw BridgeException.notSent("no_list",
                                     "No scrolling list on screen; give within or item_res_id.").withScreen();
@@ -5414,13 +5397,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 List<String> keys = new ArrayList<>(rows.size());
                 for (Row r : rows) keys.add(r.key);
                 int from = prevKeys == null ? 0 : ListMerge.merge(prevKeys, keys).fresh;
-                // Never infer end or issue a retry scroll from an early observation.
-                // Only accept new rows seen on two spaced reads during loading.
-                if (early && (from >= rows.size() || !keys.equals(previousSample))) {
-                    pendingKeys = from < rows.size() ? keys : null;
-                    continue;
-                }
-                recheckUntil = 0;
 
                 boolean stopHit = false;
                 for (int i = from; i < rows.size(); i++) {
@@ -5464,7 +5440,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             break;
                         }
                         stall = 1;
-                        recheckUntil = now() + READ_LIST_RECHECK_MS;
+                        long until = now() + READ_LIST_RECHECK_MS;
+                        while (now() < until) sleep(Math.min(50, until - now()));
+                        refreshCache();
                         continue;
                     }
                     if (stall == 1 && scrolls < maxScrolls && now() + READ_LIST_ROUND_MS > loopEnd) {

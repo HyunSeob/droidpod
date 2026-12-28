@@ -706,6 +706,20 @@ public class SettleLatencyTest {
     }
 
     @Test
+    public void waitDoesNotConfirmDisappearanceFromAnotherSplitScreenApp() throws Exception {
+        A11y a = new A11y();
+        a.clear();
+        AccessibilityWindowInfo focused = a.window(AccessibilityWindowInfo.TYPE_APPLICATION,
+                "Loading app", new Rect(0, 0, 320, 235), null);
+        shadowOf(focused).setFocused(true);
+        a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Other", new Rect(0, 235, 320, 470),
+                Node.of("other.app", "android.widget.TextView", 0, 240, 100, 280).text("Ready"));
+        JSONObject r = a.service.waitFor(new JSONObject().put("text_gone", "Loading")
+                .put("timeout_ms", 0).put("return_tree", false), SystemClock.uptimeMillis() + 5000);
+        assertFalse(r.toString(), r.getBoolean("matched"));
+    }
+
+    @Test
     public void waitCoalescesContentEventsAndHonorsTheOriginalTimeout() throws Exception {
         A11y a = new A11y();
         a.app("Live", buttonScreen("Loading", 100));

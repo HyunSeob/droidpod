@@ -1196,7 +1196,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return getActiveRoot(deadline, true);
     }
 
-    private AccessibilityNodeInfo getActiveRoot(long deadline, boolean allowSystemFallback) {
+    private AccessibilityNodeInfo getActiveRoot(long deadline, boolean allowUnfocusedFallback) {
         if (now() >= deadline) return null;
         Diagnostics.RpcTrace trace = Diagnostics.currentRpc();
         if (trace != null) trace.rootCalls++;
@@ -1222,6 +1222,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (r != null) return r;
             }
         }
+        // An unrelated split-screen app or status bar cannot prove disappearance.
+        if (!allowUnfocusedFallback) return null;
         // 2. Application windows
         for (AccessibilityWindowInfo w : windows) {
             if (now() >= deadline) return null;
@@ -1230,8 +1232,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (r != null) return r;
             }
         }
-        // An unrelated status bar cannot prove that text left the active screen.
-        if (!allowSystemFallback) return null;
         // 3. System / overlay windows fallback
         for (AccessibilityWindowInfo w : windows) {
             if (now() >= deadline) return null;

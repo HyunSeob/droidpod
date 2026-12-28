@@ -596,7 +596,7 @@ Text of a protected app's notification never matches.
 
 `phone.wait` checks the condition again when Android reports a screen change. It also polls
 in case the app sends no event. If Android temporarily provides no active tree during a window
-transition, `text_gone` waits for a readable tree or the timeout.
+transition, `text_gone` waits for a readable active or focused window or the timeout.
 
 ## Reading a list
 

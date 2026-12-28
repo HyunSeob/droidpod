@@ -18,17 +18,18 @@ import java.nio.ByteBuffer;
 import java.util.List;
 
 /**
- * The phone's screen as H.264 video for the owner's Take Control viewer.
+ * The phone's screen as H.264 video for the owner's browser, in control or watching.
  *
  * <p>Android allows about three accessibility screenshots a second. The
  * hardware encoder instead follows the display and encodes only what changed.
  * It needs the screen capture consent that {@link LegacyScreenCapture} holds;
  * without it, or if this phone's encoder fails, the viewer keeps getting JPEGs.
  *
- * <p>{@link TakeControl} is the only caller. It starts the video inside a frame
- * request of the authenticated viewer and stops it at every handoff, so agents
- * never share a moment with a running encoder. Between viewers the mirror has
- * no surface: nothing is drawn, encoded or kept.
+ * <p>{@link TakeControl} is the only caller. It starts the video inside a
+ * request of an authenticated owner and stops it at every handoff, so a browser
+ * that watches the agents never gets a picture of an owner in control. No agent
+ * call reaches this class. Between viewers the mirror has no surface: nothing
+ * is drawn, encoded or kept.
  */
 final class OwnerVideo {
     private static final String TAG = "DroidPod";

@@ -34,6 +34,7 @@ type takeControl struct {
 	lastFrame, lastDigest string // no pixels are retained
 	// Commands can wait for the current local capture, never for another input or a network write.
 	stream     *takeStream
+	watch      *takeWatch // The browser that sees the phone without control.
 	command    sync.Mutex
 	op         sync.Mutex
 	cancel     context.CancelFunc
@@ -208,6 +209,7 @@ const (
 	takeWait = "Only phone control can return automatically after five idle minutes and a confirmed Home screen. " +
 		"Check status and wait while owner_control is true or take_control is pending."
 	takeInvitation = "Share the URL with the owner and stop operating. " + takeWait + " Then verify the manual step on a fresh screen."
+	takeWatchHint  = " Not for showing the screen: to watch the phone while you work, the owner opens /take on this server’s host and chooses View phone screen."
 	takeActive     = "The owner has control. " + takeWait + " Read the screen again before continuing."
 )
 
@@ -466,6 +468,10 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if op == "stream" {
 		a.serveTakeStream(w, r, owner, msg)
+		return
+	}
+	if op == "watch" {
+		a.serveTakeWatch(w, r, owner, msg)
 		return
 	}
 	var data any
@@ -731,6 +737,9 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		info := answer.(map[string]any)
 		if info["target"] == "browser" && info["state"] != "active" {
 			return a.browserTakeStatus(ctx, owner, info, req, m.Request, generation)
+		}
+		if m.Video && info["paused"] == false && info["target"] == nil && info["state"] != "active" {
+			info["video"] = a.canWatch(ctx)
 		}
 	}
 	if code != "" || answer != nil {
@@ -1024,6 +1033,10 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 	default:
 		return nil, "invalid_args"
 	}
+	return a.takeAnswer(ctx, op, action, args, m)
+}
+
+func (a *App) takeAnswer(ctx context.Context, op, action string, args map[string]any, m takeMessage) (*takeFrame, string) {
 	raw, err := a.callPhoneRPC(ctx, action, args)
 	if err != nil {
 		if pe, ok := err.(*phoneError); ok {

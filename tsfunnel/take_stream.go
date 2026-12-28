@@ -39,6 +39,31 @@ type takeStream struct {
 // videoInterval is how often a moving screen is asked for new pictures.
 const videoInterval = 33 * time.Millisecond
 
+// videoPace slows the requests for a screen that shows nothing new.
+type videoPace struct {
+	quiet    int       // Requests in a row that found nothing new.
+	reported time.Time // The last record sent.
+}
+
+func (p *videoPace) next(started time.Time, unchanged bool) time.Duration {
+	if unchanged {
+		p.quiet = min(p.quiet+1, 12)
+	} else {
+		p.quiet = 0
+	}
+	return time.Until(started.Add(videoInterval << (p.quiet / 4)))
+}
+
+// due reports whether to send a record, news or not: a still screen has to
+// show now and then that the phone is there.
+func (p *videoPace) due(news bool) bool {
+	if !news && time.Since(p.reported) < time.Second {
+		return false
+	}
+	p.reported = time.Now()
+	return true
+}
+
 // takeStill goes back to JPEGs for the rest of the stream, for a browser that
 // turns out not to decode the phone's video.
 func (a *App) takeStill(owner string, m takeMessage) (any, string) {
@@ -117,8 +142,7 @@ func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner stri
 	path := 0
 	var previousSeq, version uint64
 	lockPending := false
-	var quiet int          // Video requests in a row that found nothing new.
-	var reported time.Time // The last video record sent.
+	var pace videoPace
 	for {
 		t.mu.Lock()
 		if path != s.path || version != t.version || m.Video != s.video {
@@ -165,20 +189,12 @@ func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner stri
 				data = nil
 				m.videoAfter = 0
 			} else if frame.VideoCursor != 0 {
-				if frame.Unchanged {
-					quiet = min(quiet+1, 12)
-				} else {
-					quiet = 0
-				}
-				wait = time.Until(started.Add(videoInterval << (quiet / 4)))
+				wait = pace.next(started, frame.Unchanged)
 				m.videoAfter = frame.VideoCursor
 				// A still screen only has news for the viewer when an input
 				// needs its result or the picture needs a fresh number.
-				if frame.Unchanged && frame.Sequence == previousSeq && frame.ScreenshotID == m.ScreenshotID &&
-					time.Since(reported) < time.Second {
+				if !pace.due(!frame.Unchanged || frame.Sequence != previousSeq || frame.ScreenshotID != m.ScreenshotID) {
 					data = nil
-				} else {
-					reported = time.Now()
 				}
 				m.ScreenshotID, previousSeq = frame.ScreenshotID, frame.Sequence
 			} else {
@@ -244,7 +260,7 @@ func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner stri
 		case <-s.done:
 			return
 		case <-s.wake:
-			quiet = 0
+			pace.quiet = 0
 		case <-time.After(wait):
 		}
 	}

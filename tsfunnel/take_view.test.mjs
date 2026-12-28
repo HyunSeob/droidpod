@@ -25,8 +25,10 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
   const calls = [], el = {}, events = {}, timers = new Map();
   const blobs = [], revoked = [], draws = [];
   for (const [, id] of read('assets/take.html').matchAll(/id="(\w+)"/g)) {
+    const classes = new Set();
     el[id] = {
-      replaceChildren(...children) { this.children = children; }, style: {}, classList: {toggle() {}, add() {}}, setAttribute(key, value) { this[key] = value; }, focus() {},
+      classes,
+      replaceChildren(...children) { this.children = children; }, style: {}, classList: {toggle() {}, add: name => classes.add(name), remove: name => classes.delete(name)}, setAttribute(key, value) { this[key] = value; }, focus() {},
       removeAttribute(k) { delete this[k]; }, setPointerCapture() {},
       getBoundingClientRect: () => ({left: 50, top: 0, right: 350, bottom: 600, width: 300, height: 600}),
       clientWidth: 400, clientHeight: 600, offsetWidth: 300, offsetHeight: 600,
@@ -56,7 +58,7 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
     const payload = JSON.parse(opts.body);
     if (op === 'tab') { payload.tabOp = payload.op; delete payload.op; }
     calls.push({op, ...payload});
-    if (op === 'stream') {
+    if ((op === 'stream' || op === 'watch') && !api[op]) {
       const body = new ReadableStream({start(c) { controller = c; }});
       opts.signal.addEventListener('abort', () => controller.close());
       push({...api.frame, seq:0});
@@ -191,7 +193,7 @@ for (const cause of ['offline', 'device_locked', 'unknown']) {
 test('direct release never waits for the next frame and ignores late pixels', async () => {
   const {el, api, calls, push, claim} = await viewer('', {claim: {session: 'direct'}});
   await claim();
-  assert.equal(el.releaseLabel.textContent, 'End');
+  assert.equal(el.releaseLabel.textContent, 'Return');
   assert.equal(el.release['aria-label'], 'End control');
   assert.equal(el.return.textContent, 'End control');
   let complete;
@@ -1570,4 +1572,138 @@ test('losing the screen closes the decoder', async () => {
   push({error: 'device_locked'});
   await flush();
   assert.equal(log.closed, 1);
+});
+
+async function watcher(replies = {}) {
+  const log = decoder();
+  const v = await viewer('', {binary: true, decoder: log.Decoder, status: {state: 'idle', video: true}, frame: {error: 'screenshot_failed'}, ...replies});
+  const watch = async () => { v.el.watch.onclick(); await flush(); };
+  return {...v, log, watch};
+}
+
+test('the page opens the screen first when it can, and control as before when it cannot', async () => {
+  const offers = async replies => {
+    const {el, calls} = await watcher(replies);
+    return [!el.watch.hidden, !el.claim.hidden, calls[0].video];
+  };
+  assert.deepEqual(await offers(), [true, false, true]);
+  // The owner may open an agent's invitation only to look.
+  assert.deepEqual(await offers({status: {state: 'pending', client: 'Pickle', video: true}}), [true, false, true]);
+  assert.deepEqual(await offers({status: {state: 'idle', video: false}}), [false, true, true]);
+  assert.deepEqual(await offers({status: {state: 'disconnected', video: true}}), [false, true, true]);
+  assert.deepEqual(await offers({status: {state: 'idle'}, decoder: undefined}), [false, true, undefined]);
+});
+
+test('watching shows the phone but sends nothing to it', async () => {
+  const {bytes, el, tap, calls, tick, watch} = await watcher();
+  await watch();
+  bytes(videoRecord([keyUnit], {key: true, screenshot_id: 'watch'}));
+  await flush();
+  assert.equal(el.screen.src, 'picture 1');
+  assert.equal(el.status.textContent, 'Watching');
+  assert.equal(el.release['aria-label'], 'Stop watching');
+  assert.ok(el.nav.classes.has('watching'));
+  tap();
+  el.home.onclick?.();
+  el.draft.value = 'text';
+  el.send.onclick();
+  await tick(2000);
+  assert.deepEqual(calls.map(c => c.op), ['status', 'watch']);
+  el.release.onclick();
+  await flush();
+  assert.equal(el.confirm.open, undefined);
+  assert.equal(el.viewer.hidden, true);
+  assert.equal(el.watch.hidden, false);
+  assert.deepEqual(calls.map(c => c.op), ['status', 'watch', 'status']);
+});
+
+test('taking over from watching asks the phone like any other claim', async () => {
+  const {bytes, el, calls, watch} = await watcher({claim: {session: 'mine'}});
+  await watch();
+  bytes(videoRecord([keyUnit], {key: true, screenshot_id: 'watch'}));
+  await flush();
+  await el.takeOver.onclick();
+  await flush();
+  assert.deepEqual(calls.map(c => c.op), ['status', 'watch', 'claim', 'stream']);
+  assert.equal(calls.at(-1).session, 'mine');
+  assert.equal(el.nav.classes.has('watching'), false);
+  assert.equal(el.viewer.hidden, false);
+});
+
+test('returning control goes back to watching on the same page', async () => {
+  // Also after a lost connection, when the page opened on Reconnect.
+  for (const state of ['idle', 'disconnected']) {
+    const {bytes, el, calls, watch, claim} = await watcher({claim: {session: 'mine'}, status: {state, video: true}});
+    if (state === 'idle') { await watch(); await el.takeOver.onclick(); }
+    else await claim();
+    await flush();
+    calls.length = 0;
+    el.release.onclick();
+    assert.equal(el.confirm.open, true);
+    await el.return.onclick();
+    await flush();
+    assert.deepEqual(calls.map(c => c.op), ['release', 'watch']);
+    assert.equal(el.viewer.hidden, false);
+    assert.equal(el.gate.hidden, true);
+    assert.ok(el.nav.classes.has('watching'));
+    bytes(videoRecord([keyUnit], {key: true, screenshot_id: 'watch'}));
+    await flush();
+    assert.equal(el.status.textContent, 'Watching');
+    assert.equal(el.takeOver.disabled, false);
+    assert.equal(el.release.disabled, false);
+  }
+});
+
+test('a failed return never claims to be watching', async () => {
+  const {el, calls, watch} = await watcher({claim: {session: 'mine'}, release: {error: 'unknown'}});
+  await watch();
+  await el.takeOver.onclick();
+  await flush();
+  el.release.onclick();
+  await el.return.onclick();
+  await flush();
+  assert.equal(el.viewer.hidden, true);
+  assert.equal(calls.filter(c => c.op === 'watch').length, 1);
+});
+
+for (const [error, message] of [
+  ['owner_control', /Someone took control/], ['server_paused', /paused/i], ['busy', /Another viewer/],
+]) {
+  test('watching ends on ' + error + ', before or after it started', async () => {
+    const running = await watcher();
+    await running.watch();
+    running.push({error});
+    await flush();
+    const refused = await watcher({watch: {error}});
+    await refused.watch();
+    for (const {el, calls} of [running, refused]) {
+      assert.equal(el.viewer.hidden, true);
+      assert.match(el.notice.textContent, message);
+      assert.deepEqual(calls.map(c => c.op), ['status', 'watch']);
+    }
+  });
+}
+
+test('watching says what the phone needs and goes on by itself', async () => {
+  const {bytes, push, el, watch} = await watcher();
+  await watch();
+  push({error: 'screenshot_consent'});
+  await flush();
+  assert.match(el.warning.textContent, /Smooth video/);
+  assert.equal(el.viewer.hidden, false);
+  bytes(videoRecord([keyUnit], {key: true, screenshot_id: 'watch'}));
+  await flush();
+  assert.equal(el.warning.hidden, true);
+  assert.equal(el.screen.hidden, false);
+});
+
+test('a browser that fails to decode stops watching instead of asking for screenshots', async () => {
+  const {bytes, log, el, calls, watch} = await watcher();
+  await watch();
+  bytes(videoRecord([keyUnit], {key: true, screenshot_id: 'watch'}));
+  await flush();
+  log.error(new Error('broken'));
+  await flush();
+  assert.match(el.notice.textContent, /can’t play/);
+  assert.deepEqual(calls.map(c => c.op), ['status', 'watch']);
 });

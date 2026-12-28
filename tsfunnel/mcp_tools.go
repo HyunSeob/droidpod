@@ -359,7 +359,7 @@ var mcpTools = []map[string]any{
 		"description": map[string]any{"type": "string", "maxLength": maxScriptDescRunes, "description": "Omitted or blank uses the leading // comment."},
 		"code":        scriptCodeProp,
 	})),
-	tool("request_control", "Invite the owner for a manual step. "+takeInvitation, schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp, "page": pageProp})),
+	tool("request_control", "Invite the owner for a manual step. "+takeInvitation+takeWatchHint, schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp, "page": pageProp})),
 	tool("release", "Give up your phone lease or finish a browser task by task_id. Cancels your unclaimed invitation. Cannot end owner control.", schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp})),
 	tool("files", "Client-bound Android files. Inline up to 700 KiB, POST/GET /files up to 8 MiB. Reuse operation_id for retries.", schema([]string{"action"}, map[string]any{
 		"action":       enumProp("Operation: copy, write, list, or get.", "copy", "write", "list", "get"),

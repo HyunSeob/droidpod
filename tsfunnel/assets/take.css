@@ -154,6 +154,18 @@ details p { margin-top: 0 }
 #nav button:disabled { pointer-events: none }
 #nav button { background: #252b32; font-size: 15px; font-variant-numeric: tabular-nums }
 #zoom { margin-top: 16px }
+/* Watching has one thing to do here. In control, the phone's keys take its place. */
+#nav.watching > :not(#takeOver), #nav:not(.watching) > #takeOver { display: none }
+#nav #takeOver {
+  height: auto;
+  min-height: 52px;
+  align-content: center;
+  gap: 4px;
+  background: #193e2b;
+  color: #85e89d;
+  font-size: 11px;
+  line-height: 1.1;
+}
 #nav button[aria-expanded=true] { background: #193e2b; color: #85e89d }
 svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; fill: none }
 #editor { width: min(100%, 540px); margin-inline: auto; padding: 8px 12px; font-size: 13px }

@@ -118,5 +118,13 @@
   "take_browser_check": "Conexión interrumpida. Vuelve a conectar para continuar. Los agentes no recuperarán el acceso automáticamente.",
   "take_check": "Conexión interrumpida. La devolución automática puede seguir activa. Vuelve a conectarte para mantener el control.",
   "take_confirm": "Los agentes recuperarán su acceso anterior y podrían ver la pantalla. Oculta los datos privados antes de continuar.",
+  "take_watch": "Ver la pantalla del teléfono",
+  "take_watch_privacy": "Los agentes siguen trabajando mientras miras.",
+  "take_watching": "Viendo",
+  "take_watch_stop": "Dejar de ver",
+  "take_watch_off": "Para ver la pantalla, activa el vídeo fluido de Take Control en DroidPod en el teléfono Android.",
+  "take_watch_black": "La pantalla negra está activada. La imagen volverá cuando se desactive.",
+  "take_watch_ended": "Alguien ha tomado el control del teléfono.",
+  "take_watch_failed": "Este navegador no puede reproducir el vídeo del teléfono.",
   "take_ended": "Control devuelto. Puedes cerrar esta página."
 }

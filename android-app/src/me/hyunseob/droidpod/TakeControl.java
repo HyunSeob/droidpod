@@ -356,6 +356,11 @@ final class TakeControl {
         long start = interruption.get();
         try {
             if (!p.optString(RpcDispatcher.PARAM_CALLER_ID, "").isEmpty()) throw denied();
+            if ("take_watch".equals(action)) {
+                // Lets the owner's page offer the screen first, without starting the video.
+                if (p.optBoolean("probe")) return new JSONObject().put("ok", OwnerVideo.available());
+                return watch(ctx, p.optLong("after", 0), start);
+            }
             String session = p.optString("session", "");
             if (!end && session.isEmpty()) throw denied();
             // No viewer is named only when the owner ends it all on the phone. The
@@ -514,9 +519,7 @@ final class TakeControl {
     private static JSONObject videoFrame(PhoneAccessibilityService ax, long after, long start) throws Exception {
         long layout = ax.ownerLayout();
         long layoutAt = ax.ownerLayoutAt();
-        Screenshot.ScreenContext screen = ax.screenContext();
-        Screenshot shot = Screenshot.create(screen, new JSONObject()
-                .put("max_width", screen.width > screen.height ? 1080 : 720), null);
+        Screenshot shot = videoShot(ax.screenContext());
         OwnerVideo.Batch batch = OwnerVideo.poll(ax, shot, after);
         check(ax, start);
         requireViewer(ax);
@@ -532,10 +535,55 @@ final class TakeControl {
             if (frames.size() >= 12) frames.removeFirst();
             frames.addLast(frame);
         }
-        JSONObject out = new JSONObject().put("screenshot_id", frame.shot.id)
+        JSONObject out = videoRecord(frame.shot.id, shot, batch);
+        return showsInput ? out : out.put("before_input", true);
+    }
+
+    /**
+     * The phone's screen for its owner while agents keep the phone. It takes no
+     * lock and changes nothing, so it can neither delay an agent nor stop one,
+     * and its pictures have no number that an input could name. It ends as soon
+     * as anyone takes control: the viewer in control may be another browser.
+     */
+    private static JSONObject watch(Context ctx, long after, long start) throws Exception {
+        PhoneAccessibilityService ax = checkWatch(ctx, start);
+        Screenshot shot = videoShot(ax.screenContext());
+        OwnerVideo.Batch batch = OwnerVideo.poll(ax, shot, after);
+        try {
+            checkWatch(ctx, start);
+        } catch (BridgeException e) {
+            // This request may have started the video again after it was stopped.
+            if (!blocked(ctx)) OwnerVideo.stop();
+            throw e;
+        }
+        if (batch == null) return new JSONObject().put("ok", true).put("retry_ms", 30);
+        return videoRecord("watch", shot, batch);
+    }
+
+    private static PhoneAccessibilityService checkWatch(Context ctx, long start) throws BridgeException {
+        check(ctx, start);
+        if (blocked(ctx)) throw denied();
+        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+        if (ax == null) throw BridgeException.guarded("accessibility_disabled", "Accessibility is disabled.");
+        ax.guardInput(false);
+        if (LegacyScreenCapture.consentPending()) {
+            throw BridgeException.guarded("protected_ui", "Screen capture consent is pending.");
+        }
+        if (ax.blackScreen != null) throw BridgeException.guarded("black_screen", "Black screen mode is on.");
+        // Pictures instead would use up the few screenshots that Android allows the agent.
+        if (!OwnerVideo.available()) throw BridgeException.guarded("screenshot_consent", "Smooth video is off.");
+        return ax;
+    }
+
+    private static Screenshot videoShot(Screenshot.ScreenContext screen) throws Exception {
+        return Screenshot.create(screen, new JSONObject()
+                .put("max_width", screen.width > screen.height ? 1080 : 720), null);
+    }
+
+    private static JSONObject videoRecord(String id, Screenshot shot, OwnerVideo.Batch batch) throws Exception {
+        JSONObject out = new JSONObject().put("screenshot_id", id)
                 .put("image_width", shot.width).put("image_height", shot.height)
                 .put("video_cursor", batch.cursor);
-        if (!showsInput) out.put("before_input", true);
         if (batch.units.isEmpty()) return out.put("unchanged", true);
         JSONArray sizes = new JSONArray();
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();

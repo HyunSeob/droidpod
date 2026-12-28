@@ -662,7 +662,7 @@
     <string name="toast_legacy_screenshot_on">Se activaron las capturas de pantalla.</string>
     <string name="toast_legacy_screenshot_off">No se activaron las capturas de pantalla.</string>
     <string name="take_video_title">Vídeo fluido en Take Control</string>
-    <string name="take_video_desc">Envía la pantalla como vídeo mientras controlas el teléfono desde un navegador, en lugar de unas tres imágenes por segundo. Los agentes nunca lo reciben. Android muestra un indicador de pantalla compartida mientras está activado. Se desactiva al pausar, revocar el acceso o reiniciar.</string>
+    <string name="take_video_desc">Envía la pantalla como vídeo mientras ves o controlas el teléfono desde un navegador, en lugar de unas tres imágenes por segundo. Los agentes nunca lo reciben. Android muestra un indicador de pantalla compartida mientras está activado. Se desactiva al pausar, revocar el acceso o reiniciar.</string>
     <string name="take_video_on">Activar</string>
     <string name="take_video_off">Desactivar</string>
     <string name="take_video_notification">Take Control puede enviar vídeo fluido</string>

@@ -656,7 +656,7 @@
     <string name="toast_legacy_screenshot_on">스크린샷을 허용했습니다.</string>
     <string name="toast_legacy_screenshot_off">스크린샷을 허용하지 않았습니다.</string>
     <string name="take_video_title">Take Control 부드러운 영상</string>
-    <string name="take_video_desc">브라우저에서 휴대전화를 조작할 때 초당 약 3장의 사진 대신 영상으로 화면을 보냅니다. 에이전트에게는 전달되지 않습니다. 켜져 있는 동안 Android에 화면 공유 표시가 나타나며 일시정지하거나 접근 권한을 취소하거나 앱을 다시 시작하면 꺼집니다.</string>
+    <string name="take_video_desc">브라우저에서 휴대전화를 보거나 조작할 때 초당 약 3장의 사진 대신 영상으로 화면을 보냅니다. 에이전트에게는 전달되지 않습니다. 켜져 있는 동안 Android에 화면 공유 표시가 나타나며 일시정지하거나 접근 권한을 취소하거나 앱을 다시 시작하면 꺼집니다.</string>
     <string name="take_video_on">켜기</string>
     <string name="take_video_off">끄기</string>
     <string name="take_video_notification">Take Control에서 부드러운 영상을 사용할 수 있습니다</string>

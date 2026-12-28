@@ -50,6 +50,7 @@ function gateError(err) {
     case 'stale_input': return gate('retry', labels.take_browser_stale_input, true);
     case 'page_changed': return gate('retry', labels.take_browser_stale, true);
     case 'busy': return gate('retry', labels.take_busy, true);
+    case 'owner_control': return gate('retry', labels.take_watch_ended, true);
     default: return gate('retry', labels.take_offline, true);
   }
 }
@@ -57,7 +58,7 @@ function gateError(err) {
 async function status() {
   gate('', labels.take_connecting);
   try {
-    const info = await post('api/status', {request});
+    const info = await post('api/status', {request, ...(videoSupported && {video:true})});
     if (info.paused) throw new Error('server_paused');
     if (info.state === 'active') throw new Error('busy');
     const reconnect = info.state === 'disconnected';
@@ -67,11 +68,15 @@ async function status() {
     $('site').hidden = !browser;
     $('site').textContent = info.origin || labels.take_browser_no_origin;
     $('chooseBrowser').hidden = info.state !== 'idle' || browser;
+    // The phone screen opens for watching, and control is one tap away there.
+    const watchable = info.video && !reconnect;
+    $('watch').hidden = !watchable;
     $('recover').hidden = !browser || !reconnect;
     $('decline').hidden = !browser || reconnect;
-    $('claim').hidden = browser && !!info.lost;
+    $('claim').hidden = watchable || browser && !!info.lost;
     $('back').hidden = $('send').hidden = browser;
-    $('privacy').textContent = browser ? labels.take_browser_privacy.replace('%s', () => target) + (info.client ? ' ' + labels.take_browser_confirm : '') : labels.take_privacy;
+    $('privacy').textContent = browser ? labels.take_browser_privacy.replace('%s', () => target) + (info.client ? ' ' + labels.take_browser_confirm : '') : (watchable ? labels.take_watch_privacy + ' ' : '') + labels.take_privacy;
+    if (!setupOnly) $('heading').textContent = watchable ? labels.take_screen : labels.take_claim;
     $('home').hidden = $('recents').hidden = browser;
     $('screen').setAttribute('aria-label', target);
     $('textPrompt').textContent = browser ? labels.take_browser_text : labels.take_text;
@@ -80,7 +85,7 @@ async function status() {
     $('client').textContent = info.client || '';
     $('claim').textContent = reconnect ? labels.take_reconnect : labels.take_claim;
     $('setup').open = setupOnly;
-    gate('ready', info.retry ? labels.take_offline : info.lost ? labels.take_browser_missing : reconnect ? reconnectNotice(browser) : '');
+    gate('ready', info.retry ? labels.take_offline : info.lost ? labels.take_browser_missing : reconnect ? reconnectNotice({browser}) : '');
     if (setupOnly) {
       $('direct').hidden = false;
       $('start').hidden = true;
@@ -231,13 +236,14 @@ function closeVideo(v) {
 // build on the video, so skip everything up to the first complete image.
 function stillsOnly(v) {
   if (live !== v || v.ending || v.stills) return;
+  if (v.watch) return disconnect(v, labels.take_watch_failed);
   v.stills = 'waiting';
   v.frame = null;
   clearScreen(v);
   controls();
   $('status').textContent = labels.take_connecting;
   post('api/still', {session:v.session}).catch(() => {
-    if (!v.ending) disconnect(v, reconnectNotice(v.browser));
+    if (!v.ending) disconnect(v, reconnectNotice(v));
   });
 }
 
@@ -321,33 +327,43 @@ async function decodeVideo(v, frame) {
   return image;
 }
 
-function reconnectNotice(browser) {
-  return browser ? labels.take_browser_check : labels.take_check;
+function reconnectNotice({browser, watch}) {
+  return watch ? labels.take_offline : browser ? labels.take_browser_check : labels.take_check;
 }
 
 function disconnect(v, message) {
   if (live !== v) return;
   stop(v);
   gate('retry', message, true);
+  if (v.watch) return;
   // Losing this request is safe: the server freezes on heartbeat timeout.
   post('api/disconnect', {session: v.session}, true).catch(() => {});
+}
+
+// Between watching and control the page stays where it is, without a picture.
+function switching(v) {
+  if (v.watch) stop(v);
+  $('takeOver').disabled = $('release').disabled = true;
+  $('status').textContent = labels.take_connecting;
 }
 
 async function claim() {
   if (consent?.retry) return status();
   const epoch = visibilityEpoch;
-  gate('', labels.take_connecting);
+  if (live?.watch) switching(live);
+  else gate('', labels.take_connecting);
   try {
     const {session, client, stun, target, page} = await post('api/claim', {request, target:consent?.target, origin:consent?.origin});
     const browser = target === 'browser' || consent?.target === 'browser';
     live = {session, stun, browser, page: page || consent?.page, queue: [], version:0, seq: 0, controller: new AbortController(), sending: 0, frame: null, path: 0};
     resetFrames(live);
-    if (document.hidden || epoch !== visibilityEpoch) return disconnect(live, reconnectNotice(live.browser));
+    if (document.hidden || epoch !== visibilityEpoch) return disconnect(live, reconnectNotice(live));
     $('gate').hidden = true;
     $('viewer').hidden = false;
     $('warning').hidden = true;
     $('release').disabled = false;
     $('browserBar').hidden = !browser;
+    $('nav').classList.remove('watching');
     $('release').hidden = browser;
     $('giveBack').hidden = !client;
     $('openTab').hidden = true;
@@ -355,7 +371,7 @@ async function claim() {
     $('connection').textContent = labels.take_connecting;
     const action = client ? labels.take_return.replace('%s', () => client) : labels.take_end;
     $('giveBack').textContent = action;
-    $('releaseLabel').textContent = client ? labels.take_return_short : labels.take_end_short;
+    $('releaseLabel').textContent = labels.take_return_short;
     $('release').setAttribute('aria-label', action);
     $('release').title = $('return').textContent = action;
     $('status').textContent = labels.take_connecting;
@@ -364,6 +380,31 @@ async function claim() {
   } catch (err) {
     gateError(err);
   }
+}
+
+// See the phone while agents keep it. The page has nothing to end or return:
+// closing the stream is all there is to it.
+function watch() {
+  live = {watch: true, queue: [], version:0, seq: 0, controller: new AbortController(), sending: 0, frame: null, path: 0};
+  resetFrames(live);
+  $('gate').hidden = true;
+  $('viewer').hidden = false;
+  $('warning').hidden = true;
+  $('browserBar').hidden = true;
+  $('release').hidden = false;
+  $('nav').classList.add('watching');
+  $('takeOver').disabled = false;
+  $('releaseLabel').textContent = labels.take_end_short;
+  $('release').setAttribute('aria-label', labels.take_watch_stop);
+  $('release').title = labels.take_watch_stop;
+  $('status').textContent = labels.take_connecting;
+  controls();
+  stream(live);
+}
+
+function stopWatching() {
+  stop(live);
+  return status();
 }
 
 async function release() {
@@ -388,7 +429,9 @@ async function release() {
   setEditor(false);
   // Keep the stream open until the phone acknowledges the explicit return.
   if ($('confirm').open) $('confirm').close();
-  gate('', labels.take_connecting);
+  const watching = consent?.video && !v.browser;
+  if (watching) switching(v);
+  else gate('', labels.take_connecting);
   try {
     await post(decision === 'end' ? 'api/end' : 'api/release',
       {session: v.session, page: decision === 'end' ? undefined : v.page});
@@ -396,6 +439,7 @@ async function release() {
     stop(v);
     history.replaceState(null, '', '/take');
     request = '';
+    if (watching) return watch();
     gate('direct', decision === 'end' ? labels.take_browser_ended : labels.take_ended);
   } catch {
     if (live !== v) return;
@@ -448,13 +492,17 @@ function failure(v, err, input, checkingLock = false) {
     warn('');
     return;
   }
+  if (v.watch && ['owner_control', 'busy', 'unauthorized'].includes(err.message)) {
+    stop(v);
+    return gateError(err);
+  }
   switch (err.message) {
     case 'server_paused': case 'paused':
       return disconnect(v, labels.err_paused);
     case 'disconnected': case 'owner_control': case 'unauthorized':
-      return disconnect(v, reconnectNotice(v.browser));
+      return disconnect(v, reconnectNotice(v));
     case 'no_focused_field': case 'node_disabled': case 'not_editable': case 'set_text_failed':
-    case 'busy': case 'blocked_notification': case 'blocked_app': case 'protected_ui': case 'screenshot_consent': case 'screen_off': case 'device_locked':
+    case 'busy': case 'blocked_notification': case 'blocked_app': case 'protected_ui': case 'screenshot_consent': case 'screen_off': case 'device_locked': case 'black_screen':
     case 'accessibility_disabled': case 'screenshot_failed': case 'stale_screenshot': case 'invalid_args':
       v.frame = null;
       clearScreen();
@@ -464,7 +512,8 @@ function failure(v, err, input, checkingLock = false) {
         blocked_app: labels.take_guarded,
         blocked_notification: labels.take_notification,
         protected_ui: labels.take_capture_consent,
-        screenshot_consent: labels.take_capture_consent,
+        screenshot_consent: v.watch ? labels.take_watch_off : labels.take_capture_consent,
+        black_screen: labels.take_watch_black,
         screen_off: labels.take_screen_off,
         device_locked: labels.take_locked,
         accessibility_disabled: labels.take_accessibility,
@@ -501,7 +550,7 @@ function relay(v, p) {
   }
   // A lost network may prevent the close notification reaching the phone.
   if (p.open) post('api/relay', {session:v.session}).catch(() => {
-    if (!v.ending) disconnect(v, reconnectNotice(v.browser));
+    if (!v.ending) disconnect(v, reconnectNotice(v));
   });
 }
 
@@ -659,11 +708,11 @@ function receive(v, frame) {
     if (frame.units || frame.unchanged || frame.patch_height) return;
     v.stills = 'on';
   }
-  if (performance.now() - v.heartbeat >= 4000 && !v.beating) {
+  if (!v.watch && performance.now() - v.heartbeat >= 4000 && !v.beating) {
     v.heartbeat = performance.now();
     v.beating = true;
     post('api/heartbeat', {session:v.session}).catch(() => {
-      if (!v.ending) disconnect(v, reconnectNotice(v.browser));
+      if (!v.ending) disconnect(v, reconnectNotice(v));
     }).finally(() => { v.beating = false; });
   }
   if (frame.error) {
@@ -714,12 +763,12 @@ function receive(v, frame) {
     }
     if (path === 1) {
       v.peer.ready = true;
-    } else if (!path && !v.attempted) {
+    } else if (!path && !v.attempted && !v.watch) {
       v.attempted = true;
       connectPeer(v);
     }
   }).catch(() => {
-    if (render === v.render && !v.ending) disconnect(v, v.sending ? labels.take_unknown : reconnectNotice(v.browser));
+    if (render === v.render && !v.ending) disconnect(v, v.sending ? labels.take_unknown : reconnectNotice(v));
   });
 }
 
@@ -728,12 +777,15 @@ async function stream(v) {
   v.heartbeat = performance.now();
   try {
     watchdog(v);
-    const res = await fetch('/take/api/stream', {
+    const res = await fetch('/take/api/' + (v.watch ? 'watch' : 'stream'), {
       method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
       headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session:v.session, binary:true, ...(videoSupported && {video:true})}),
       signal, redirect: 'error',
     });
-    if (!res.ok) throw new Error((await res.json()).error);
+    if (!res.ok) {
+      const err = new Error((await res.json()).error);
+      return v.watch && live === v ? failure(v, err) : Promise.reject(err);
+    }
     const reader = res.body.getReader();
     v.binary = res.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() === 'application/octet-stream';
     const decoder = v.binary ? null : new TextDecoder();
@@ -748,7 +800,7 @@ async function stream(v) {
       parse(v.binary ? value : decoder.decode(value, {stream:true}));
     }
   } catch (err) {
-    if (live === v && !v.ending) disconnect(v, v.sending ? labels.take_unknown : reconnectNotice(v.browser));
+    if (live === v && !v.ending) disconnect(v, v.sending ? labels.take_unknown : reconnectNotice(v));
   }
 }
 
@@ -846,10 +898,11 @@ async function showFrame(v, frame, render) {
     $('latency').hidden = false;
     v.sentAt = null;
   }
-  v.frame = frame.screenshot_id;
+  // Without a picture number no gesture or button can send anything.
+  v.frame = v.watch ? null : frame.screenshot_id;
   v.displayed = frame.seq;
   v.tapOnly = false;
-  $('status').textContent = labels.take_live;
+  $('status').textContent = v.watch ? labels.take_watching : labels.take_live;
   warn(v.tabWarning || '');
   controls();
 }
@@ -881,7 +934,7 @@ async function input(action, screenshot_id = live?.frame) {
   } catch (err) {
     if (live !== v) return;
     if (seq === v.seq) v.sentAt = null;
-    if (err.message === 'busy' || err.message === 'stale_input') disconnect(v, reconnectNotice(v.browser));
+    if (err.message === 'busy' || err.message === 'stale_input') disconnect(v, reconnectNotice(v));
     else if (['stale_screenshot', 'no_focused_field', 'node_disabled', 'not_editable',
               'set_text_failed', 'invalid_args'].includes(err.message)) {
       // A newer frame can arrive before this rejection. Keep the patch
@@ -1013,6 +1066,8 @@ $('register').onclick = () => authenticate('register');
 $('pair').onsubmit = e => { e.preventDefault(); authenticate('pair'); };
 $('retry').onclick = status;
 $('claim').onclick = claim;
+$('watch').onclick = watch;
+$('takeOver').onclick = claim;
 $('signout').onclick = async () => {
   $('signout').disabled = true;
   try {
@@ -1025,7 +1080,7 @@ $('signout').onclick = async () => {
     $('signout').disabled = false;
   }
 };
-$('release').onclick = $('giveBack').onclick = () => confirmDecision('release');
+$('release').onclick = $('giveBack').onclick = () => live?.watch ? stopWatching() : confirmDecision('release');
 $('endTask').onclick = () => confirmDecision('end');
 $('recover').onclick = () => confirmDecision('recover');
 $('decline').onclick = () => confirmDecision('decline');
@@ -1375,7 +1430,7 @@ document.querySelectorAll('[data-action]').forEach(button => {
 function freeze() {
   visibilityEpoch++;
   $('code').value = '';
-  if (live) disconnect(live, live.sending ? labels.take_unknown : reconnectNotice(live.browser));
+  if (live) disconnect(live, live.sending ? labels.take_unknown : reconnectNotice(live));
 }
 window.addEventListener('pagehide', freeze);
 window.addEventListener('offline', freeze);

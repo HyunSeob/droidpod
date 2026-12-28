@@ -31,7 +31,8 @@ you return or end it. Use a trusted browser on a separate device for remote cont
 ## Take over the phone
 
 Open an agent invitation or bookmark `/take` on that same host. Sign in
-with a passkey if needed, check the host and client, then choose **Take control**.
+with a passkey if needed, check the host and client, then choose **Take control**. With [smooth video](#smooth-video) on,
+**View phone screen** comes first and **Take control** is next to the screen.
 A link preview does nothing.
 Tap or swipe on the viewer. Use the keyboard button to replace the focused field’s text. Two fingers zoom or pan the viewer.
 
@@ -45,7 +46,7 @@ On Android 9–10 the consent for screenshots covers video too.
 
 Only the phone can grant this. Neither an agent nor the remote viewer can answer
 the prompt. Agents never receive the video, and nothing is recorded: the phone captures
-only while a Take Control viewer is watching. Android shows its screen sharing
+only while a browser of yours shows it. Android shows its screen sharing
 indicator for as long as the setting is on. **Turn off**, Pause, revoking any
 client’s access, restarting the app or stopping the share from Android ends it.
 Turn it on again at the phone.
@@ -53,10 +54,29 @@ Turn it on again at the phone.
 The viewer goes back to pictures by itself in black screen mode, if the phone cannot
 encode video and in a browser that cannot decode it. Secure windows are black in the video.
 
+## Watch while an agent works
+
+With [smooth video](#smooth-video) on, `/take` opens with **View phone screen**.
+You see the phone live while agents keep working. Watching sends no input, blocks nobody
+and does not slow the agents’ own screenshots.
+Choose **Take control** next to the screen to step in. Agents are blocked from then on, as in any
+takeover. **Return** gives the phone back and goes on watching.
+
+You see what is on the screen, including protected apps, notifications and the
+pairing code. Agents still cannot use protected apps.
+An agent’s invitation opens the same way, but that agent waits for you until the invitation
+expires. Only to look, open `/take` yourself.
+
+One browser can watch at a time: a newer one replaces it. Watching ends when another browser
+takes control, on Pause and when you sign out. It has no fallback to pictures, which would use up
+the agents’ screenshots. It waits while black screen mode is on. Without smooth video or in a
+browser that cannot decode it, `/take` offers **Take control** right away.
+Watching always runs over HTTPS and never uses P2P.
+
 ## Return control
 
 Agents and webhooks are blocked during takeover. Hide private content, including
-visible notifications. Choose **End** or **Return**,
+visible notifications. Choose **Return**,
 check the device and requesting agent, then confirm or cancel. Agents regain
 screen access on return. Notifications posted during control stay out of the feed
 and webhook, but the app itself may still show the content.

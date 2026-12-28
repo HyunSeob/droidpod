@@ -691,7 +691,7 @@ public class TakeControlTest {
     }
 
     /** Video pictures that the display drew at given times. */
-    private static final class Pictures implements OwnerVideo.Source {
+    private static class Pictures implements OwnerVideo.Source {
         long cursor, at;
         boolean fresh = true;
         int stops;
@@ -760,6 +760,88 @@ public class TakeControlTest {
         assertTrue(call("take_end", viewer()).getBoolean("ok"));
         assertEquals(stops + 1, pictures.stops);
         refusal(videoFrame(0), "owner_control");
+    }
+
+    private JSONObject watch(long after) throws Exception {
+        return call("take_watch", new JSONObject().put("after", after));
+    }
+
+    @Test public void watchingLeavesThePhoneToTheAgent() throws Exception {
+        Pictures pictures = new Pictures();
+        OwnerVideo.setSourceForTest(pictures);
+        // An agent call is still running, and another one starts meanwhile.
+        assertTrue(TakeControl.enterAgent(service));
+        try {
+            JSONObject first = watch(0);
+            assertTrue(first.toString(), first.getBoolean("key"));
+            assertEquals("AQID", first.getString("base64"));
+            assertTrue(watch(1).getBoolean("unchanged"));
+            assertEquals(30, watch(7).getInt("retry_ms"));
+            assertTrue(TakeControl.enterAgent(service));
+            TakeControl.exitAgent();
+        } finally {
+            TakeControl.exitAgent();
+        }
+        assertFalse(TakeControl.blocked(service));
+        assertEquals(0, service.captures);
+    }
+
+    @Test public void aWatchedPictureCannotAimAnInput() throws Exception {
+        Pictures pictures = new Pictures();
+        OwnerVideo.setSourceForTest(pictures);
+        JSONObject seen = watch(0);
+        refusal(call("take_input", tapOn(seen, 1)), "owner_control");
+        begin();
+        refusal(call("take_input", tapOn(seen, 1)), "stale_screenshot");
+    }
+
+    @Test public void watchingEndsWhenSomeoneTakesControl() throws Exception {
+        Pictures pictures = new Pictures();
+        OwnerVideo.setSourceForTest(pictures);
+        watch(0);
+        int stops = pictures.stops;
+        begin();
+        assertTrue(pictures.stops > stops);
+        refusal(watch(0), "owner_control");
+        // A lost viewer keeps the phone private until the owner returns it.
+        TakeControl.freeze();
+        refusal(watch(0), "owner_control");
+        begin();
+        assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        assertTrue(watch(0).toString(), watch(0).has("video_cursor") || watch(0).has("retry_ms"));
+    }
+
+    @Test public void askingForVideoDoesNotStartIt() throws Exception {
+        JSONObject probe = new JSONObject().put("probe", true);
+        assertFalse(call("take_watch", probe).getBoolean("ok"));
+        Pictures pictures = new Pictures();
+        OwnerVideo.setSourceForTest(pictures);
+        assertTrue(call("take_watch", probe).getBoolean("ok"));
+        assertEquals(0, pictures.cursor);
+        refusal(call("take_watch", probe.put(RpcDispatcher.PARAM_CALLER_ID, "agent")), "owner_control");
+    }
+
+    @Test public void watchingNeverFallsBackToScreenshots() throws Exception {
+        refusal(watch(0), "screenshot_consent");
+        assertEquals(0, service.captures);
+    }
+
+    @Test public void agentsCannotWatch() throws Exception {
+        OwnerVideo.setSourceForTest(new Pictures());
+        refusal(call("take_watch", new JSONObject().put(RpcDispatcher.PARAM_CALLER_ID, "agent")), "owner_control");
+    }
+
+    @Test public void pausingWhileAPictureIsTakenLeavesNoVideoBehind() throws Exception {
+        Pictures pictures = new Pictures() {
+            @Override public OwnerVideo.Batch poll(Screenshot shot, long after) {
+                TakeControl.freeze();
+                return super.poll(shot, after);
+            }
+        };
+        OwnerVideo.setSourceForTest(pictures);
+        assertTrue(watch(0).has("error_code"));
+        assertTrue(pictures.stops > 0);
+        assertEquals(0, pictures.cursor);
     }
 
     @Test public void aStillViewerNeverGetsVideo() throws Exception {

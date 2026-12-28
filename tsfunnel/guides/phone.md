@@ -44,6 +44,8 @@ Use `phone.key("backspace")` or `phone.key("paste")` in a focused editor. Check 
 3. For image pixels include `coord_space:"screenshot"` and the latest `screenshot_id` at the top level for zoom or gestures, or inside `crop`. After each capture use the new image and ID. Recheck the position before tapping. On `stale_screenshot` capture again.
 4. To keep the JPEG, pass its separate `file_id` as `source` to `files` with `action:"copy"` and `destination:"gallery"` before it expires.
 
+For a single coordinate tap, `raw:true` skips the covering window check. If a floating control disappears or passes touches through, the app underneath may receive the tap. Use `phone.click({x:90,y:130,raw:true})` only when that risk is acceptable. Never retry `obscured` automatically with `raw:true`. Verify the effect afterward.
+
 ## Reply or use a notification button
 
 Read `phone.notifications()` and verify the app, sender, conversation and message. For a draft, stop before dispatch.

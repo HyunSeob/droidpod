@@ -427,6 +427,17 @@ in `phone.scroll` for both swipe endpoints, in `phone.drag` and `phone.pinch`, a
 with `stale_screenshot` even if the new image has the same dimensions. Omitting the ID uses this
 client's latest mapping. Omitting both fields uses physical screen pixels.
 
+### Raw coordinate taps
+
+If a floating control moves, disappears or lets touches through, a tap can reach the app underneath.
+Only when that risk is acceptable, use `phone.click({x:90,y:130,raw:true})` to skip the covering
+window check for one tap. Android chooses the recipient. Verify the result before another input.
+Never retry `obscured` automatically with `raw:true`.
+
+Omitting `raw` or passing `false` keeps the usual checks. With `true`, supply both coordinates
+and omit selectors, node IDs, long presses and double taps. Screenshot mapping, bounds, Pause,
+lock screen, DroidPod UI and Sensitive App Guard checks still apply.
+
 ### AMOLED black screen
 
 Only the owner can start this mode on the phone. DroidPod keeps the black layer in place
@@ -716,7 +727,8 @@ the answer of a `update` whose access ended while it asked GitHub.
 ## Safety behaviors
 
 - **Click:** several distinct targets for one `text` → `ambiguous_selector` with `candidates[]` instead of
-  a guess. A coordinate tap under a heads-up notification, the status bar or another overlay → `obscured`.
+  a guess. By default a notification, system bar or overlay can block a coordinate tap
+  with `obscured` (see [raw coordinate taps](#raw-coordinate-taps)).
   Locked phone → `device_locked` (see [the lock screen](#the-lock-screen)).
 - **Type:** by default, use a focused field, `node_id` or `target`. Otherwise expect `no_focused_field`
   with candidates. See [editors missing from the tree](#editors-missing-from-the-tree) for the optional

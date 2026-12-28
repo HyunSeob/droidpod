@@ -607,7 +607,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             "text", "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within", "index", "max", "settle");
     private static final Set<String> CLICK_KEYS = keys(
             "node_id", "target", "text", "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within", "index",
-            "x", "y", "coord_space", "screenshot_id", "long_click", "double_click",
+            "x", "y", "coord_space", "screenshot_id", "raw", "long_click", "double_click",
             "return_screenshot", "return_tree", "settle");
     private static final Set<String> DRAG_KEYS = keys(
             "from_node_id", "from", "x1", "y1", "to_node_id", "to", "x2", "y2",
@@ -642,7 +642,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean valid;
         switch (key) {
             case "grid": case "only_interactive": case "editable": case "clickable":
-            case "long_click": case "double_click": case "return_tree": case "return_screenshot":
+            case "raw": case "long_click": case "double_click": case "return_tree": case "return_screenshot":
             case "append": case "ime_fallback": case "submit": case "exact": case "allow_deep_link":
             case "only_replyable": case "allow_duplicate":
                 strictBool(p, key, input);
@@ -3873,6 +3873,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throw BridgeException.notSent("invalid_args", "Coordinate clicks need both x and y.");
         }
         boolean byNode = nodeId != null || sel != null;
+        boolean raw = p.optBoolean("raw", false);
+        if (raw && (!hasCoords || longClick || doubleClick)) {
+            throw BridgeException.notSent("invalid_args", "Use raw:true only for a single tap with x and y.");
+        }
         if (hasCoordMod && !hasCoords) {
             throw BridgeException.notSent("invalid_args", "Use coord_space and screenshot_id with x and y only.");
         }
@@ -3900,7 +3904,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         "(" + tx + "," + ty + ") is outside the " + ctx.width + "x" + ctx.height + " screen.");
             }
             aimCursor(tx, ty, waitCursor(settleMode));
-            rejectIfCovered(tx, ty, -1, true);
+            if (raw) {
+                // aimCursor rechecks Pause and protected windows. Recheck the lock after the glide too.
+                guardInput(false);
+            } else {
+                rejectIfCovered(tx, ty, -1, true);
+            }
             if (doubleClick) {
                 cursorPress(tx, ty, DOUBLE_TAP_TOTAL_MS);
                 requireCompleted(doubleTap(tx, ty));

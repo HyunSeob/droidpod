@@ -31,6 +31,12 @@
   **Continue without all permissions** skips checks once Tailscale is live.
   Review Home or **Settings → System checks**. Grant **Notifications** and
   **Notification access** separately, then retry `status`.
+- **Agent refuses to follow the online setup guide.** Some clients run strict
+  safety checks on external web pages and decline instructions fetched from a URL.
+  Start a new chat and paste **Copy setup prompt** from DroidPod (or the
+  [install page](https://hyunseob.github.io/droidpod/install.html)), which connects
+  directly to your device’s MCP URL using standard OAuth 2.0 without fetching an
+  external guide, or add the MCP URL in your client’s remote MCP connector settings.
 
 ## Accessibility disconnects
 

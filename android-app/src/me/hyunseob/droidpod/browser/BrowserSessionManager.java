@@ -1653,9 +1653,17 @@ public final class BrowserSessionManager {
                 current.check();
                 ticket.guard = current;
             }
-            ensureAwake(page, null, ticket);
-            ticket.stillBound();
-            page.tab.input(input, ticket);
+            try {
+                ensureAwake(page, null, ticket);
+                ticket.stillBound();
+                page.tab.input(input, ticket);
+            } catch (BrowserException e) {
+                if (e.outcome == BrowserException.Outcome.NOT_SENT
+                        && ("page_not_found".equals(e.code) || "page_closed".equals(e.code))) {
+                    throw BrowserException.notSent("stale_input", "The page has changed; look at it again.");
+                }
+                throw e;
+            }
             return null;
         });
     }
@@ -2781,6 +2789,13 @@ public final class BrowserSessionManager {
                     picture((Capture) capture, image);
                 }
             });
+            // Re-check after installing so a concurrent freezeOwner() (which runs under
+            // the monitor without frameLock) cannot leave a listener on a disconnected tab.
+            boolean stillShown;
+            synchronized (this) {
+                stillShown = state == State.OWNER && !localOwner() && next == viewed && next.tab == current;
+            }
+            if (!stillShown) current.setFrameListener(null);
         }
     }
 

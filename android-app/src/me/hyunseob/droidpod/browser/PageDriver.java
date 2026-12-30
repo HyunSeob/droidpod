@@ -1620,17 +1620,18 @@ final class PageDriver {
             }""";
 
     private static final String REACHES = "function(hit) {" + SELF + """
-            const acts = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],'
-                + '[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],'
-                + '[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=treeitem],'
-                + '[role=combobox],[role=listbox],[role=slider],[role=spinbutton],[role=textbox],[role=searchbox]';
+            const acts = 'a[href],button,input,select,textarea,summary';
+            const roles = new Set(['button','link','checkbox','radio','switch','tab','menuitem',
+                'menuitemcheckbox','menuitemradio','option','treeitem','combobox','listbox',
+                'slider','spinbutton','textbox','searchbox']);
+            const hasRole = n => (n.getAttribute('role') || '').trim().toLowerCase().split(/\\s+/).some(r => roles.has(r));
             // Only real CSSPseudoElement objects have .element; HTMLFormElement can expose
             // a named child control as form.element, which would otherwise cycle.
             const pseudo = n => typeof CSSPseudoElement !== 'undefined' && n instanceof CSSPseudoElement
                 || !!n && n.nodeType === undefined && n.element && n.element.nodeType === 1;
             const up = n => pseudo(n) ? n.element : (n.assignedSlot || n.parentNode || n.host);
             const editingHost = n => n.isContentEditable && !(n.parentElement && n.parentElement.isContentEditable);
-            const interactive = n => editingHost(n) || n.matches(acts);
+            const interactive = n => editingHost(n) || n.matches(acts) || hasRole(n);
             for (let n = hit, steps = 0; n && steps < 512; n = up(n), steps++) {
               if (n === e) return {reaches: true};
               if (n.nodeType !== 1) continue;
@@ -1642,7 +1643,7 @@ final class PageDriver {
             const isPseudo = pseudo(hit);
             const owner = isPseudo ? hit.element : hit;
             if (owner && owner.nodeType === 1 && owner !== document.body && owner !== document.documentElement
-                && !e.isContentEditable && !e.matches(acts) && !e.matches('[tabindex]:not([tabindex="-1"])')
+                && !e.isContentEditable && !e.matches(acts) && !hasRole(e) && !e.matches('[tabindex]:not([tabindex="-1"])')
                 && (isPseudo || getComputedStyle(e).pointerEvents === 'none')) {
               const er = e.getBoundingClientRect();
               for (let n = up(e), steps = 0; n && steps < 512; n = up(n), steps++) {
@@ -1654,7 +1655,7 @@ final class PageDriver {
                     return {reaches: false};
                   }
                 }
-                if (n === owner) return {reaches: s.cursor === 'pointer' && !n.isContentEditable && !n.matches(acts)};
+                if (n === owner) return {reaches: s.cursor === 'pointer' && !n.isContentEditable && !n.matches(acts) && !hasRole(n)};
                 if (interactive(n)) return {reaches: false};
               }
             }

@@ -450,7 +450,13 @@ public class PageDriverChromiumTest {
                 <div id=ariaCard style="position:relative;cursor:pointer;width:160px;height:40px" onclick="window.hit.push('ariaCard')">
                   <div id=ariaCheck role=checkbox onclick="window.hit.push('ariaCheck')">Check me</div>
                 </div>
-                <style>#ariaCard::after { content: ''; position: absolute; inset: 0; }</style>
+                <div id=ariaCard2 style="position:relative;cursor:pointer;width:160px;height:40px" onclick="window.hit.push('ariaCard')">
+                  <div id=ariaFallback role="switch checkbox" onclick="window.hit.push('ariaFallback')">Toggle</div>
+                </div>
+                <div id=ariaCard3 style="position:relative;cursor:pointer;width:160px;height:40px" onclick="window.hit.push('ariaCard')">
+                  <div id=ariaUpper role=" CHECKBOX " onclick="window.hit.push('ariaUpper')">Upper</div>
+                </div>
+                <style>#ariaCard::after,#ariaCard2::after,#ariaCard3::after { content: ''; position: absolute; inset: 0; }</style>
                 <div style="position:relative;width:160px;height:40px">
                   <button id=underForm style="width:160px;height:40px" onclick="window.hit.push('underForm')">Under</button>
                   <form style="position:absolute;inset:0;margin:0"><output name=element style="display:block;width:160px;height:40px"></output></form>
@@ -475,7 +481,7 @@ public class PageDriverChromiumTest {
         driver.click(Mode.DESKTOP, peNode, op);
         driver.settle(op);
         assertEquals("email,own,ceFalse,ceHost,wrap,peWrap", page.eval("window.hit.join(',')"));
-        for (String blockedId : List.of("#blocked", "#clipped", "#ariaCheck", "#underForm", "#ceInner")) {
+        for (String blockedId : List.of("#blocked", "#clipped", "#ariaCheck", "#ariaFallback", "#ariaUpper", "#underForm", "#ceInner")) {
             BrowserException ex = org.junit.Assert.assertThrows(blockedId, BrowserException.class,
                     () -> driver.click(Mode.DESKTOP, one(blockedId), op));
             assertEquals(blockedId, "obscured", ex.code);

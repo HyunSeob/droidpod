@@ -56,6 +56,7 @@ final class FramePump<P> {
     private boolean missed;
     private boolean waiting;
     private boolean held;
+    private long holdArmed;
     private long last = -FRAME_MS;
 
     FramePump(Machine<P> machine, int width, int height) {
@@ -138,18 +139,27 @@ final class FramePump<P> {
      */
     long changed(boolean hold) {
         long now = ++version;
-        // Hold even while detached so re-attaching right after a background navigation
+        // Hold even while detached so re-attaching after any background navigation
         // cannot serve pixels from the previous document under the new origin.
+        // Only start the fallback timer once a listener is attached.
         held = hold;
-        if (held) {
-            machine.later(HOLD_MS, () -> shown(now));
-        }
+        if (held && listening()) armHold();
         return now;
     }
 
-    /** The version currently held waiting for its first paint, or 0. Engine thread. */
-    long heldVersion() {
-        return held ? version : 0;
+    /**
+     * If a document change is still waiting for its first paint, arms the fallback
+     * timeout once for this version and returns the version to await, or 0 otherwise.
+     * Engine thread.
+     */
+    long armHold() {
+        if (!held) return 0;
+        long now = version;
+        if (holdArmed != now) {
+            holdArmed = now;
+            machine.later(HOLD_MS, () -> shown(now));
+        }
+        return now;
     }
 
     /** The document that {@link #changed} told of is on display. */

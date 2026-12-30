@@ -1699,7 +1699,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             if (listener != null) {
                 main.post(() -> {
                     if (closed || browser.isClosed()) return;
-                    long waiting = pump.heldVersion();
+                    long waiting = pump.armHold();
                     if (waiting != 0) awaitShown(waiting);
                 });
             }
@@ -1712,7 +1712,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 if (closed || browser.isClosed()) return;
                 lift();
                 if (listener == null) return;
-                long waiting = pump.heldVersion();
+                long waiting = pump.armHold();
                 if (waiting != 0) awaitShown(waiting);
                 else browser.invalidate();
             });

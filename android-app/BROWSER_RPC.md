@@ -286,6 +286,9 @@ inventory. If a tab command returns `busy`, the viewer keeps the session and use
 the returned `version` to resume the stream without replaying the command.
 An idle response includes `unchanged: true`, current `page` and
 `origin`, and `wake_failed: true` if the selected tab failed to wake.
+A user-gesture popup from the active tab takes the remote view immediately and
+returns to its opener when closed; automatic popups stay in the tab list without
+taking focus.
 A new picture has an `id` greater than `after` and includes `page`, `document`,
 `origin`, `mime_type`, `base64`, `image_width` and `image_height`.
 One pixel is one CSS pixel. A picture

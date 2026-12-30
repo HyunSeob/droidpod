@@ -2,6 +2,7 @@ package me.hyunseob.droidpod.browser;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -54,6 +55,10 @@ public class PageDriverTest {
         Chromium child;
         int childChecks, vanishAt;
         int scrollY;
+        /** Optional visual viewport metrics for scaled mobile layouts. */
+        JSONObject visualViewport;
+        /** Last parameters passed to DOM.getNodeForLocation. */
+        JSONObject lastLocationParams;
         /** What is on top everywhere, or 0. */
         int cover;
 
@@ -122,8 +127,12 @@ public class PageDriverTest {
                 case "Page.createIsolatedWorld":
                     if ("C".equals(p.getString("frameId")) && ++childChecks == vanishAt) return null;
                     return "{\"executionContextId\":7}";
-                case "Page.getLayoutMetrics":
-                    return "{\"cssLayoutViewport\":{\"pageX\":0,\"pageY\":" + scrollY + ",\"clientWidth\":1425}}";
+                case "Page.getLayoutMetrics": {
+                    JSONObject metrics = new JSONObject().put("cssLayoutViewport",
+                            new JSONObject().put("pageX", 0).put("pageY", scrollY).put("clientWidth", 1425));
+                    if (visualViewport != null) metrics.put("cssVisualViewport", visualViewport);
+                    return metrics.toString();
+                }
                 case "Accessibility.getFullAXTree":
                     if ("C".equals(p.getString("frameId"))) return new JSONObject().put("nodes", child.ax).toString();
                     treeRead = true;
@@ -145,6 +154,7 @@ public class PageDriverTest {
                             + (top + b[3]) + "," + b[0] + "," + (top + b[3]) + "]]}";
                 }
                 case "DOM.getNodeForLocation": {
+                    lastLocationParams = p;
                     // In the document's coordinates, as Chromium takes them.
                     if (cover > 0) return "{\"backendNodeId\":" + cover + "}";
                     for (Map.Entry<Integer, double[]> e : boxes.entrySet()) {
@@ -406,6 +416,30 @@ public class PageDriverTest {
         page.cover = 0;
         page.helpers.put("use_type", "{\"refused\":\"node_disabled\"}");
         fails("node_disabled", () -> driver.click(Mode.DESKTOP, buy, op));
+    }
+
+    @Test
+    public void hitTestHonorsPointerEventsNone() throws Exception {
+        driver.click(Mode.DESKTOP, node("Buy"), op);
+        assertNotNull(page.lastLocationParams);
+        assertFalse("ignorePointerEventsNone must stay false",
+                page.lastLocationParams.optBoolean("ignorePointerEventsNone", false));
+    }
+
+    @Test
+    public void unscaledMobileViewportMapsSnapshotClickAndFits() throws Exception {
+        // Matches real Cefrium OSR layout metrics for a 390x844 mobile page without <meta name=viewport>.
+        page.visualViewport = new JSONObject().put("offsetX", 0).put("offsetY", 0)
+                .put("clientWidth", 1000.0).put("clientHeight", 2164.0).put("scale", 0.39);
+        page.node(9, 1, "button", "Wide");
+        page.boxes.put(9, new double[] {500, 200, 200, 80});
+        assertTrue("scaled visual viewport fits mobile width", driver.fits(Mode.MOBILE, op));
+        Snapshot seen = driver.snapshot(Mode.MOBILE, 400, op);
+        Node wide = seen.nodes().stream().filter(n -> "Wide".equals(n.name())).findFirst().orElseThrow();
+        driver.click(Mode.MOBILE, wide, op);
+        assertEquals(600, page.lastLocationParams.getInt("x"));
+        assertEquals(240, page.lastLocationParams.getInt("y"));
+        assertEquals("[click 234,94]", page.done.toString());
     }
 
     @Test

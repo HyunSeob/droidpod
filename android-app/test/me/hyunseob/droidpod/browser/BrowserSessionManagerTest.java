@@ -192,6 +192,7 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().sleepingPopup();
         new BrowserSessionManagerTest().wakeInterrupted();
         new BrowserSessionManagerTest().popups();
+        new BrowserSessionManagerTest().remotePopups();
         new BrowserSessionManagerTest().labels();
         new BrowserSessionManagerTest().references();
         new BrowserSessionManagerTest().targets();
@@ -1015,6 +1016,43 @@ public final class BrowserSessionManagerTest {
         m.release(call());
         that(engine.tabs.get(0).closed && engine.tabs.get(2).closed, "release closes windows too");
         that(first.popup("https://late.example/") == null, "a closed page opens nothing");
+    }
+
+    private void remotePopups() throws Exception {
+        FakeTab first = open();
+        begin("viewer", "p1");
+        first.picture("opener");
+        OwnerFrame initial = m.ownerFrame("viewer", 0, soon());
+        eq("p1", initial.page(), "remote viewer starts on opener");
+        long tabsBefore = m.ownerStatus().tabsVersion();
+
+        // An automatic background popup stays in the tab list without hijacking the view.
+        FakeTab auto = first.popup("https://ads.example/", false, true);
+        that(auto != null, "automatic popup admitted");
+        eq("p1", m.ownerStatus().page(), "automatic popup does not hijack remote view");
+        that(first.frames != null && auto.frames == null, "frame stream stays on opener");
+        that(m.ownerStatus().tabsVersion() > tabsBefore, "tab inventory version bumps");
+
+        // A user-gesture popup (such as Google OAuth) takes the remote view immediately.
+        FakeTab oauth = first.popup("https://accounts.example/oauth", true, true);
+        that(oauth != null, "gesture popup admitted");
+        eq("p3", m.ownerStatus().page(), "gesture popup becomes active remote page");
+        eq(null, first.frames, "opener frame listener detached");
+        that(oauth.frames != null, "popup frame listener attached");
+        oauth.picture("signin");
+        OwnerFrame popupFrame = m.ownerFrame("viewer", initial.id(), soon());
+        eq("p3", popupFrame.page(), "stream delivers popup frame");
+        eq("https://accounts.example", popupFrame.origin(), "stream reports popup origin");
+        eq("signin", new String(popupFrame.image().bytes()), "popup pixels arrive");
+
+        // Closing the popup returns the remote viewer back to its opener.
+        oauth.listener.onClosed(oauth);
+        eq("p1", m.ownerStatus().page(), "closing popup returns remote view to opener");
+        that(first.frames != null, "opener frame listener re-attached");
+        first.picture("signed-in");
+        OwnerFrame back = m.ownerFrame("viewer", popupFrame.id(), soon());
+        eq("p1", back.page(), "stream resumes opener frames");
+        eq("signed-in", new String(back.image().bytes()), "opener pixels arrive");
     }
 
     private static long count(FakeTab tab, String what) {

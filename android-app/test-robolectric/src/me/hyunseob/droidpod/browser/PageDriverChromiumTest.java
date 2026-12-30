@@ -414,6 +414,70 @@ public class PageDriverChromiumTest {
         assertFalse(seen(), seen().contains("hunter22"));
     }
 
+    @Test
+    public void clicksPassThroughPointerEventsNoneOwnPseudoElementsAndWrapperLabels() throws Exception {
+        page.show("""
+                <style>
+                  .spin { position: relative; width: 220px; }
+                  .spin::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+                  #own { position: relative; width: 160px; height: 40px; }
+                  #own::after { content: ''; position: absolute; inset: 0; }
+                  #wrap { position: relative; cursor: pointer; width: 160px; height: 40px; }
+                  #wrap::after { content: ''; position: absolute; inset: 0; }
+                  #peWrap { cursor: pointer; width: 160px; height: 40px; }
+                  #peSpan { pointer-events: none; }
+                  #blockedWrap { position: relative; width: 160px; height: 40px; }
+                  #cover { position: absolute; inset: 0; z-index: 5; }
+                </style>
+                <div class=spin>
+                  <button id=email onclick="window.hit.push('email')"><span>Continue with email</span></button>
+                </div>
+                <button id=own onclick="window.hit.push('own')">Own pseudo</button>
+                <button id=ceFalse aria-label="Save item" onclick="window.hit.push('ceFalse')">
+                  <span contenteditable=false>Save</span>
+                </button>
+                <div id=wrap onclick="window.hit.push('wrap')"><span id=wrapLabel>Custom button</span></div>
+                <div id=peWrap onclick="window.hit.push('peWrap')"><span id=peSpan>Pass through label</span></div>
+                <div id=blockedWrap>
+                  <button id=blocked onclick="window.hit.push('blocked')">Covered</button>
+                  <div id=cover></div>
+                </div>
+                <div id=clipBox style="position:relative;overflow:clip;cursor:pointer;height:20px;width:160px">
+                  <div style="height:120px"></div>
+                  <div id=clipped style="cursor:pointer" onclick="window.hit.push('clipped')"><span>Clipped</span></div>
+                </div>
+                <style>#clipBox::after { content: ''; position: absolute; inset: 0; }</style>
+                <script>window.hit = [];</script>""");
+        driver.click(Mode.DESKTOP, one("#email"), op);
+        driver.click(Mode.DESKTOP, one("#own"), op);
+        assertEquals("Save item", name("#ceFalse"));
+        driver.click(Mode.DESKTOP, one("#ceFalse"), op);
+        Node wrapNode = driver.snapshot(Mode.DESKTOP, 100, op).nodes().stream()
+                .filter(n -> "Custom button".equals(n.name())).findFirst().orElseThrow();
+        driver.click(Mode.DESKTOP, wrapNode, op);
+        Node peNode = driver.snapshot(Mode.DESKTOP, 100, op).nodes().stream()
+                .filter(n -> "Pass through label".equals(n.name())).findFirst().orElseThrow();
+        driver.click(Mode.DESKTOP, peNode, op);
+        driver.settle(op);
+        assertEquals("email,own,ceFalse,wrap,peWrap", page.eval("window.hit.join(',')"));
+        BrowserException obscured = org.junit.Assert.assertThrows(BrowserException.class,
+                () -> driver.click(Mode.DESKTOP, one("#blocked"), op));
+        assertEquals("obscured", obscured.code);
+        BrowserException clipped = org.junit.Assert.assertThrows(BrowserException.class,
+                () -> driver.click(Mode.DESKTOP, one("#clipped"), op));
+        assertEquals("obscured", clipped.code);
+    }
+
+    @Test
+    public void contenteditableElementsWithValuePropertyTakeText() throws Exception {
+        page.show("<ul><li id=li contenteditable=true>old</li></ul>"
+                + "<button id=btn contenteditable=true>old2</button>");
+        driver.type(one("#li"), "updated", false, op);
+        assertEquals("updated", page.eval("li.textContent"));
+        driver.type(one("#btn"), "renamed", false, op);
+        assertEquals("renamed", page.eval("btn.textContent"));
+    }
+
     private static JSONObject historyAt(int index) throws Exception {
         return historyAt(index, false);
     }

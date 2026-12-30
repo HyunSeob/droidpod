@@ -2470,6 +2470,8 @@ public final class BrowserSessionManager {
             // Reserve both the popup and any renderer already being opened.
             capacity = liveLimit - ++opening;
         }
+        Page switchedFrom = null;
+        Page switchedTo = null;
         try {
             // The callback already runs on the engine thread. Never wait for ops here.
             sleepExcessTabs(capacity, ticket, from);
@@ -2487,21 +2489,33 @@ public final class BrowserSessionManager {
                 if (target != null && !blank(target) && blank(popup.url())) child.requestedPopupUrl = target;
                 child.agentUsed = from.agentUsed;
                 child.ownerTab = localOwner() && popup.surface();
-                if (localOwner() && viewed == from) {
-                    unpresent();
-                    viewed = child;
-                    host.watchChanged();
+                if (viewed == from && (localOwner() || state == State.OWNER && gesture)) {
+                    if (localOwner()) {
+                        unpresent();
+                        viewed = child;
+                        used(child);
+                        host.watchChanged();
+                    } else {
+                        // A user-initiated popup (such as OAuth) takes the remote viewer;
+                        // automatic background popups stay in the tab list.
+                        switchedFrom = from;
+                        switchedTo = child;
+                        viewed = child;
+                        used(child);
+                        frame = null;
+                    }
                 }
                 if (newPages.size() == SUMMARY_TABS) newPages.remove(0);
                 newPages.add(child.label);
                 notifyAll();
-                return true;
             }
         } catch (BrowserException interrupted) {
             synchronized (this) { return ticket.began == epoch && blockPopup(opener); }
         } finally {
             synchronized (this) { opening--; }
         }
+        if (switchedFrom != null) show(switchedFrom, switchedTo);
+        return true;
     }
 
     // ---- With the monitor held ---------------------------------------------------------------
@@ -2744,8 +2758,8 @@ public final class BrowserSessionManager {
     private void show(Page before, Page next) {
         Tab old, current;
         synchronized (this) {
-            old = before == null || before == next ? null : before.tab;
-            current = next == null || localOwner() ? null : next.tab;
+            old = before == null || before == next || before == viewed ? null : before.tab;
+            current = next == null || next != viewed || localOwner() || state != State.OWNER ? null : next.tab;
         }
         if (old != null) old.setFrameListener(null);
         if (current == null) return;

@@ -489,7 +489,7 @@
     <string name="diag_copy">진단 정보 복사</string>
     <string name="diag_check">Public Funnel 자가진단</string>
     <string name="diag_checking">확인 중…</string>
-    <string name="diag_note">이 휴대폰에서 자체 HTTPS 서비스에 연결합니다. 다른 네트워크에서의 접속이나 MCP 인증 성공 여부는 알 수 없습니다. TLS 횟수에는 자가진단도 포함됩니다. 복사를 누르면 아래 내용만 클립보드에 저장되며 자동 전송되지 않습니다.</string>
+    <string name="diag_note">이 휴대폰에서 Funnel의 공개 주소마다 자체 HTTPS 서비스에 연결합니다. 다른 네트워크에서의 접속이나 MCP 인증 성공 여부는 알 수 없습니다. TLS 횟수에는 자가진단도 포함됩니다. 복사를 누르면 아래 내용만 클립보드에 저장되며 자동 전송되지 않습니다.</string>
     <string name="diag_private">Tailnet 전용 모드에서는 공개 연결을 검사하지 않습니다. 복사를 누르면 아래 내용만 클립보드에 저장되며 자동 전송되지 않습니다.</string>
     <string name="diag_local">%1$s · 일시중지 %2$s\n서비스 실행 중 %3$s\ntsfunnel 시작 %4$s\nRPC 수신 대기 %5$s · 마지막 RPC %6$s</string>
     <string name="diag_rpc_slow">최근 느린 RPC · %1$s · %2$s · %3$d ms · 단계 %4$s · 루트 없음 %5$d · 누적 예산 초과 %6$d회</string>
@@ -534,6 +534,7 @@
     <string name="diag_crash">비정상 종료</string>
     <string name="diag_anr">앱 응답 없음</string>
     <string name="diag_success">이 휴대폰에서 HTTPS 응답 확인</string>
+    <string name="diag_partial">Funnel 일부 장애 · 일부 Tailscale 인그레스로는 이 휴대폰이 응답했지만 나머지는 실패</string>
     <string name="diag_dns">DNS 조회 실패</string>
     <string name="diag_tcp">TCP 연결 실패 또는 비공개 주소</string>
     <string name="diag_tls">TLS 핸드셰이크 실패</string>
@@ -546,6 +547,8 @@
     <string name="diag_expired">키 만료</string>
     <string name="diag_login">로그인 필요</string>
     <string name="diag_milestones">시작 후 경과 · TCP %1$s · TLS %2$s</string>
+    <string name="diag_ingress">%1$s 인그레스 · %3$d개 중 %2$d개 응답 · 실패 단계 TCP %4$d, TLS %5$d, HTTP %6$d</string>
+    <string name="diag_ingress_unreachable">%1$s 인그레스 · TCP 연결 안 됨(%2$d개 시도) · 장애로 집계하지 않음</string>
     <string name="diag_control_lost">로컬 제어 실패</string>
     <string name="diag_control_back">로컬 제어 응답</string>
     <string name="diag_joined">Tailscale 연결됨</string>

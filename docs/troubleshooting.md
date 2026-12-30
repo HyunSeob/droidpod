@@ -65,15 +65,40 @@ A dash means no observation.
 - **Last MCP request** includes rejections and other clients. Reused connections
   need no new handshake. Unchanged times may mean the attempt never reached the phone.
 - **Check Public Funnel** tests only this phone’s route to its anonymous `/health`
-  (15 seconds, no redirects, no MCP). It increments connection and TLS counts
-  but excludes the probe from **Last HTTP**. TCP and TLS times are cumulative.
+  (15 seconds, no redirects, no MCP). It looks up the Funnel hostname and requests
+  `/health` once through each public address, up to 16 across IPv4 and IPv6. Each
+  request that arrives increments connection and TLS counts but not **Last HTTP**.
+  TCP and TLS times are cumulative, from the fastest endpoint that got furthest.
   Blank stages did not complete. Local DNS or routing can differ from the client’s.
+  See [how to read the result](#partial-funnel-outages).
 
 **Copy diagnostics** puts versions, API level, times, counts and status on the
 clipboard as sensitive data. Review before sharing. It excludes addresses, IDs,
 credentials, content and raw logs. No automatic upload or MCP access.
 The latest sample and 24 events survive updates. Android 11+ may report an
 exit time and reason. Abrupt exits can leave gaps.
+
+### Partial Funnel outages
+
+A `*.ts.net` name resolves to several Tailscale ingress servers. If some of them
+fail, clients connect or time out depending on the address they pick. The check
+reports each IP family separately, with counts by the stage that failed.
+
+| Result | Meaning |
+| --- | --- |
+| **HTTPS responded on this phone** | Every ingress endpoint this network can reach answered. |
+| **Partial Funnel outage** | The phone answered through at least one endpoint, so its server, certificate and Funnel setup work. The others failed on the way. Check [Tailscale status](https://status.tailscale.com) and retry. Restarting, resetting the node or pairing again does not repair an ingress server. |
+| **TCP connection failed**, **TLS handshake failed** or **Missing or unexpected HTTP response** | No endpoint answered. The label names the furthest stage any of them reached. The cause can be this phone, its network or Funnel. Check **Listener ready** and Tailscale **Online** first. |
+| **DNS lookup failed** | No address was found, so no endpoint was tried. |
+
+**Not counted as an outage** means that no endpoint of that IP family accepted TCP
+while the other family’s did. Networks with only IPv4 or only IPv6 look like this.
+The check cannot tell this apart from an outage of the whole family, so if the
+network does support both, try again from another one.
+
+While a partial outage lasts, clients that try another address after a timeout can
+still connect. If the client runs inside your tailnet,
+[Tailnet Only](setup.md#network-mode-public-funnel-or-tailnet-only) does not use Funnel ingress.
 
 ## Diagnosing TLS delays
 

@@ -91,11 +91,23 @@ final class LegacyScreenCapture {
         return isLegacy() && BridgeState.get().legacyScreenshotReady;
     }
 
-    /** The live screen capture consent, or null. For the owner's video only. */
+    /** The live screen capture consent if it covers the owner's video, or null. */
     static MediaProjection projection() {
         synchronized (LOCK) {
-            return projection;
+            return BridgeState.get().takeVideoAllowed ? projection : null;
         }
+    }
+
+    /**
+     * Android 10 and older: whether the consent for screenshots may also feed
+     * the owner's video. Only the owner changes it, on the phone. It is off
+     * after every new consent. Newer versions ask for the consent for video only.
+     */
+    static void allowVideo(boolean on) {
+        synchronized (LOCK) {
+            BridgeState.update(bs -> bs.takeVideoAllowed = on && bs.legacyScreenshotReady);
+        }
+        if (!on) OwnerVideo.release();
     }
 
     static void setBackendForTest(Backend b) {
@@ -212,13 +224,21 @@ final class LegacyScreenCapture {
                 // Ready flips with the session, under the same lock. Pending
                 // was cleared at the top; a newer dialog may own it by now,
                 // so it is not cleared again here.
-                BridgeState.update(bs -> bs.legacyScreenshotReady = true);
+                BridgeState.update(bs -> {
+                    bs.legacyScreenshotReady = true;
+                    bs.takeVideoAllowed = !isLegacy();
+                });
             }
             return true;
         } catch (Exception e) {
             releaseSession(app, gen);
             return false;
         }
+    }
+
+    private static void noConsent(BridgeState.Editor bs) {
+        bs.legacyScreenshotReady = false;
+        bs.takeVideoAllowed = false;
     }
 
     private static boolean isCurrent(long gen) {
@@ -390,7 +410,7 @@ final class LegacyScreenCapture {
             if (!isLegacy() && activeGeneration == 0) return;
             gen = ++generation;
             activeGeneration = 0;
-            BridgeState.update(bs -> bs.legacyScreenshotReady = false);
+            BridgeState.update(LegacyScreenCapture::noConsent);
         }
         stopProjectionAndService(ctx, gen);
     }
@@ -402,7 +422,7 @@ final class LegacyScreenCapture {
             if (gen != generation) return;
             generation++;
             activeGeneration = 0;
-            BridgeState.update(bs -> bs.legacyScreenshotReady = false);
+            BridgeState.update(LegacyScreenCapture::noConsent);
         }
         stopProjectionAndService(ctx, gen);
     }

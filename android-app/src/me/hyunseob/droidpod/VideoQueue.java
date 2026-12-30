@@ -20,13 +20,22 @@ final class VideoQueue {
     static final class Unit {
         final byte[] data;
         final boolean key;
-        /** When the display drew the picture, on the uptime clock. */
+        /** When the encoder got the picture, on the uptime clock. */
         final long at;
+        /** The earliest time at which the display can have drawn it, or 0 if unknown. */
+        final long drawnAt;
+        /** Shows exactly what the picture before it shows. */
+        final boolean repeat;
+        /** Perhaps not a picture of the screen. Goes out only together with the next one. */
+        final boolean unsettled;
 
-        Unit(byte[] data, boolean key, long at) {
+        Unit(byte[] data, boolean key, long at, long drawnAt, boolean repeat, boolean unsettled) {
             this.data = data;
             this.key = key;
             this.at = at;
+            this.drawnAt = drawnAt;
+            this.repeat = repeat;
+            this.unsettled = unsettled;
         }
     }
 
@@ -78,8 +87,13 @@ final class VideoQueue {
             return null;
         }
         List<Unit> out = new ArrayList<>(units);
+        Unit held = holding() ? out.remove(out.size() - 1) : null;
         if (!out.isEmpty()) cursor++;
         clear();
+        if (held != null) {
+            units.addLast(held);
+            bytes = held.data.length;
+        }
         return out;
     }
 
@@ -88,9 +102,13 @@ final class VideoQueue {
         return cursor;
     }
 
-    /** Whether nothing more can follow until the encoder makes a key picture. */
+    /** Whether the viewer has nothing to show until the encoder makes another picture. */
     synchronized boolean waiting() {
-        return needKey;
+        return needKey || cursor == 0 && units.size() == 1 && holding();
+    }
+
+    private boolean holding() {
+        return !units.isEmpty() && units.peekLast().unsettled;
     }
 
     /** The bit rate that the connection seems to carry. */

@@ -12,7 +12,7 @@ you return or end it. Use a trusted browser on a separate device for remote cont
 
 - For phone control, unlock the phone. Android 9–10 also need [local capture consent](troubleshooting.md#screenshot-consent).
   Secure windows stay hidden, including DroidPod on Android 11–12.
-- For a moving picture on Android 11+, turn on [smooth video](#smooth-video) at the phone first.
+- For a moving picture, turn on [smooth video](#smooth-video) at the phone first.
 - Public Funnel works in Safari. Tailnet Only requires a route into the tailnet.
 - Takeover and return leave [black screen mode](security.md#display-controls) unchanged.
   On Android 13, double-tap the phone to uncover it. On Android 14+ the viewer
@@ -42,7 +42,8 @@ By default the viewer gets about three pictures a second, the most that Android
 allows for accessibility screenshots. On Android 11 or later, choose **Home → Access &
 Protection → Smooth video in Take Control → Turn on** on the phone and approve Android’s prompt.
 On Android 14+ choose the entire screen. The phone then sends H.264 video at up to 30 pictures a second.
-On Android 9–10 the consent for screenshots covers video too.
+On Android 9–10 tap **Enable screenshots** first, then **Turn on** in the same place. Android has one consent
+for both there, so DroidPod keeps video off until you choose it. **Turn off** ends only the video.
 
 Only the phone can grant this. Neither an agent nor the remote viewer can answer
 the prompt. Agents never receive the video, and nothing is recorded: the phone captures
@@ -52,7 +53,7 @@ client’s access, restarting the app or stopping the share from Android ends it
 Turn it on again at the phone.
 
 The viewer goes back to pictures by itself in black screen mode, if the phone cannot
-encode video and in a browser that cannot decode it. Secure windows are black in the video.
+encode video or its encoder stops, and in a browser that cannot decode it. Secure windows are black in the video.
 
 ## Watch while an agent works
 
@@ -67,10 +68,11 @@ pairing code. Agents still cannot use protected apps.
 An agent’s invitation opens the same way, but that agent waits for you until the invitation
 expires. Only to look, open `/take` yourself.
 
-One browser can watch at a time: a newer one replaces it. Watching ends when another browser
-takes control, on Pause and when you sign out. It has no fallback to pictures, which would use up
+One browser can watch at a time: a newer one replaces it. Watching ends when anyone
+takes control of the phone or the managed browser, on Pause and when you sign out. It does not come back by itself,
+however short the interruption was. It has no fallback to pictures, which would use up
 the agents’ screenshots. It waits while black screen mode is on. Without smooth video or in a
-browser that cannot decode it, `/take` offers **Take control** right away.
+browser that cannot decode it, also if that only turns out while watching, `/take` offers **Take control** right away.
 Watching always runs over HTTPS and never uses P2P.
 
 ## Return control

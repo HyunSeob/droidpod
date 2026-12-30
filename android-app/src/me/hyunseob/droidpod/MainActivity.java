@@ -746,23 +746,24 @@ public class MainActivity extends Activity {
             legacyScreenshotButton.setOnClickListener(v -> requestCaptureConsent());
             accessCard.addView(settingRow(getString(R.string.legacy_screenshot_title),
                     legacyDesc, legacyScreenshotButton), topMargin(14));
-        } else {
-            // Newer versions need no consent for screenshots, only for video.
-            addDivider(accessCard, 14);
-            TextView videoDesc = text(getString(R.string.take_video_desc), 12, TEXT_DIM, false);
-            videoDesc.setLineSpacing(dp(2), 1f);
-            takeVideoButton = button(getString(R.string.take_video_on), false);
-            takeVideoButton.setOnClickListener(v -> {
-                if (BridgeState.get().legacyScreenshotReady) {
-                    LegacyScreenCapture.release(this);
-                    updateUi();
-                } else {
-                    requestCaptureConsent();
-                }
-            });
-            accessCard.addView(settingRow(getString(R.string.take_video_title),
-                    videoDesc, takeVideoButton), topMargin(14));
         }
+
+        // Newer versions need no consent for screenshots, only for video. Older
+        // ones have one consent for both, so video is a choice of its own there.
+        addDivider(accessCard, 14);
+        TextView videoDesc = text(getString(LegacyScreenCapture.isLegacy()
+                ? R.string.take_video_legacy_desc : R.string.take_video_desc), 12, TEXT_DIM, false);
+        videoDesc.setLineSpacing(dp(2), 1f);
+        takeVideoButton = button(getString(R.string.take_video_on), false);
+        takeVideoButton.setOnClickListener(v -> {
+            boolean on = !BridgeState.get().takeVideoAllowed;
+            if (LegacyScreenCapture.isLegacy()) LegacyScreenCapture.allowVideo(on);
+            else if (on) requestCaptureConsent();
+            else LegacyScreenCapture.release(this);
+            updateUi();
+        });
+        accessCard.addView(settingRow(getString(R.string.take_video_title),
+                videoDesc, takeVideoButton), topMargin(14));
 
         addDivider(accessCard, 14);
 
@@ -1227,9 +1228,11 @@ public class MainActivity extends Activity {
         }
         if (takeVideoButton != null) {
             BridgeState bs = ui.st;
-            setText(takeVideoButton, getString(bs.legacyScreenshotReady ? R.string.take_video_off
-                    : bs.legacyConsentPending ? R.string.legacy_screenshot_waiting : R.string.take_video_on));
-            setEnabled(takeVideoButton, bs.legacyScreenshotReady || !bs.legacyConsentPending && !ui.paused);
+            boolean legacy = LegacyScreenCapture.isLegacy();
+            setText(takeVideoButton, getString(bs.takeVideoAllowed ? R.string.take_video_off
+                    : bs.legacyConsentPending && !legacy ? R.string.legacy_screenshot_waiting : R.string.take_video_on));
+            setEnabled(takeVideoButton, bs.takeVideoAllowed
+                    || (legacy ? bs.legacyScreenshotReady : !bs.legacyConsentPending && !ui.paused));
         }
 
         // ---- Settings views

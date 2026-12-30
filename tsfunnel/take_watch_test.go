@@ -222,6 +222,60 @@ func TestWatchEndsWhenThePhoneChangesHands(t *testing.T) {
 	}
 }
 
+// A watch that waits a second for a locked phone must not miss that someone had
+// the phone meanwhile, or that it was paused.
+func TestAWaitingWatchDoesNotOutliveAnInterruption(t *testing.T) {
+	epoch := int64(7)
+	for name, c := range map[string]struct {
+		want      string
+		interrupt func(*testing.T, *watchTest)
+	}{
+		"take and return": {"owner_control", func(t *testing.T, w *watchTest) {
+			m, code := w.takeOperation(context.Background(), "claim", "second", takeMessage{})
+			if code != "" {
+				t.Fatal(code)
+			}
+			end := takeMessage{Session: m.(map[string]string)["session"]}
+			if _, code := w.takeOperation(context.Background(), "release", "second", end); code != "" {
+				t.Fatal(code)
+			}
+		}},
+		"pause and resume": {"server_paused", func(_ *testing.T, w *watchTest) {
+			w.setPaused(true)
+			w.setPaused(false)
+		}},
+		// The app reports only the new number when it resumed before the next poll.
+		"a pause between two polls": {"server_paused", func(_ *testing.T, w *watchTest) {
+			w.syncPause(false, &epoch)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWatchTest(t)
+			w.refuse.Store("device_locked")
+			body := w.watch(t, watchVideo, 200)
+			if got := readWatchCode(t, body); got != "device_locked" {
+				t.Fatalf("got %q", got)
+			}
+			c.interrupt(t, w)
+			if w.take.blocked() || w.isPaused() {
+				t.Fatal("the interruption is not over")
+			}
+			w.refuse.Store("")
+			asked := w.phone.asked.Load()
+			if got := readWatchCode(t, body); got != c.want {
+				t.Fatalf("got %q, want %q", got, c.want)
+			}
+			if rest, err := io.ReadAll(body); err != nil || len(rest) != 0 || w.phone.asked.Load() != asked {
+				t.Fatalf("the watch went on: %d bytes, %v", len(rest), err)
+			}
+			// Watching again is the owner's own decision.
+			if first, _ := readTakeBinary(t, w.watch(t, watchVideo, 200)); !first.Key {
+				t.Fatalf("a new watch: %+v", first)
+			}
+		})
+	}
+}
+
 func TestWatchDropsAPictureTakenWhileThePhoneChangedHands(t *testing.T) {
 	w := newWatchTest(t)
 	inner := w.phone

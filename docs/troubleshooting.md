@@ -127,7 +127,8 @@ grant consent. Check that `status.screenshot_consent` reads `granted`.
 
 On Android 11 and later screenshots need no consent. The same events turn off
 [smooth video in Take Control](take-control.md#smooth-video), which then continues with pictures.
-[Watching](take-control.md#watch-while-an-agent-works) waits until it is on again.
+[Watching](take-control.md#watch-while-an-agent-works) ends on Pause and otherwise waits until it is on again.
+On Android 9 and 10 it is a separate choice there too, and off after every new consent.
 
 ## Known limitations
 

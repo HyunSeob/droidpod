@@ -13,25 +13,30 @@ import (
 // new one replaces it.
 type takeWatch struct {
 	done chan struct{}
+	code string // Why it ended. Set once, before done is closed.
+}
+
+// endWatchLocked ends the running watch for good. The start of a pause or of
+// a private turn calls it, because a watch that waits between two requests to
+// the phone may only look again after the phone was given back.
+func (t *takeControl) endWatchLocked(code string) {
+	if s := t.watch; s != nil {
+		t.watch, s.code = nil, code
+		close(s.done)
+	}
 }
 
 // watchState says why the owner may not watch now. Checked before each request
 // to the phone and again before its answer leaves the server, so that nothing
-// is sent after a pause, a sign-out or the start of a private turn.
+// is sent after a pause, a sign-out or the start of a private turn. An ended
+// watch stays ended, whatever the phone allows by now.
 func (a *App) watchState(owner string, s *takeWatch) string {
-	return a.withWatch(owner, func(t *takeControl) string {
-		if t.watch != s {
-			return "busy"
-		}
-		return ""
-	})
+	return a.withWatch(owner, func(*takeControl) string { return s.code })
 }
 
 func (a *App) startWatch(owner string, s *takeWatch) string {
 	return a.withWatch(owner, func(t *takeControl) string {
-		if t.watch != nil {
-			close(t.watch.done)
-		}
+		t.endWatchLocked("busy")
 		t.watch = s
 		return ""
 	})

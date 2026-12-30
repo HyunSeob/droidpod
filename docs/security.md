@@ -93,7 +93,8 @@ hashes. The `droidpod_owner` cookie uses HttpOnly, SameSite=Strict and Secure ov
 An invitation or MCP token alone cannot grant viewer access. The active phone viewer
 can see the pairing code, change settings and operate protected apps. Android
 still controls capture and the lock screen. [Smooth video](take-control.md#smooth-video) needs a
-separate consent on the phone and stops at every handoff. It goes to the active viewer or, while
+separate consent on the phone (on Android 9–10, a separate choice after the screenshot consent) and stops at
+every handoff, also of the managed browser. It goes to the active viewer or, while
 nobody is in control, to one signed-in browser that [watches](take-control.md#watch-while-an-agent-works).
 That browser sees the same screen but cannot send input, and agents and webhooks keep running.
 In control, agents and webhooks stay blocked until

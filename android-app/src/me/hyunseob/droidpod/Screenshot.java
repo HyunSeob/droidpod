@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.json.JSONObject;
@@ -33,6 +34,11 @@ final class Screenshot {
 
         static ScreenContext sizeOnly(int width, int height) {
             return new ScreenContext(width, height, 0, null, -1);
+        }
+
+        boolean same(ScreenContext o) {
+            return width == o.width && height == o.height && rotation == o.rotation
+                    && windowId == o.windowId && Objects.equals(fgPkg, o.fgPkg);
         }
     }
 

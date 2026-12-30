@@ -24,6 +24,7 @@ public final class Tests {
         BrowserSessionManagerTest.run();
         FramePumpTest.run();
         VideoQueueTest.run();
+        VideoTimingTest.run();
         System.out.println(Check.checks + " checks, " + Check.failures + " failed");
         if (Check.failures > 0) System.exit(1);
     }

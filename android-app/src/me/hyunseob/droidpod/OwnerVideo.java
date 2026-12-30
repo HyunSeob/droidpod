@@ -39,8 +39,6 @@ final class OwnerVideo {
     private static final int MAX_RATE = 5_000_000;
     // A closed tab stops asking. The encoder must not outlive it for long.
     private static final long IDLE_MS = 3000;
-    // An encoder that has shown nothing by now is not going to.
-    private static final long START_MS = 2500;
 
     private static final Object LOCK = new Object();
     /** The projection whose encoder failed. A new consent tries again. */
@@ -49,19 +47,21 @@ final class OwnerVideo {
     private static MediaProjection owner;
     private static VirtualDisplay mirror;
     private static OwnerVideo running;
+    /** Counts the times that the phone changed hands. A request from before the last one starts nothing. */
+    private static long turn;
 
     private final HandlerThread thread = new HandlerThread("droidpod-owner-video");
     private final Handler handler;
     private final int screenWidth, screenHeight;
     private final long startedAt = SystemClock.uptimeMillis();
+    private final VideoTiming timing = new VideoTiming(startedAt);
     private final VideoQueue queue;
     private MediaCodec codec;
     private Surface surface;
     private byte[] parameters = new byte[0];
     private int rate;
-    private boolean delivered;
     private volatile long polledAt = startedAt;
-    /** When the display drew the newest picture that the viewer has. */
+    /** The earliest time at which the display drew the newest picture that the viewer has. */
     private long pictureAt;
 
     /** What one frame request gets. Empty units mean that the picture has not changed. */
@@ -79,7 +79,7 @@ final class OwnerVideo {
 
     /** Pictures without an encoder, for tests. */
     interface Source {
-        Batch poll(Screenshot shot, long after);
+        Batch poll(Screenshot shot, long after, long change);
 
         void stop();
     }
@@ -109,20 +109,33 @@ final class OwnerVideo {
         }
     }
 
+    /** Names who has the phone now. Read it before the checks that a request must pass. */
+    static long turn() {
+        synchronized (LOCK) {
+            return turn;
+        }
+    }
+
     /**
      * The pictures since {@code after}, or null while the viewer has to wait
      * for one that it can start from. Never blocks on the encoder.
+     *
+     * @param asked {@link #turn} when the request came in. If the phone has
+     *     changed hands since, nothing starts and nothing is returned.
+     * @param change when the screen last changed. If no picture from after it
+     *     comes by itself, the display is made to draw one.
      */
-    static Batch poll(Context ctx, Screenshot shot, long after) {
-        Source fake = source;
-        if (fake != null) return fake.poll(shot, after);
+    static Batch poll(Context ctx, Screenshot shot, long after, long asked, long change) {
         MediaProjection projection = LegacyScreenCapture.projection();
-        if (projection == null) return null;
         synchronized (LOCK) {
+            if (asked != turn) return null;
+            Source fake = source;
+            if (fake != null) return fake.poll(shot, after, change);
+            if (projection == null) return null;
             OwnerVideo v = running;
             if (v != null && (owner != projection || v.screenWidth != shot.screenWidth
                     || v.screenHeight != shot.screenHeight)) {
-                stop();
+                halt();
                 v = null;
             }
             long now = SystemClock.uptimeMillis();
@@ -136,38 +149,49 @@ final class OwnerVideo {
                 return null;
             }
             v.polledAt = now;
+            if (v.timing.stalled(now) || v.timing.untimed()) {
+                // The viewer continues with pictures instead of a frozen screen.
+                v.fail(new IllegalStateException("no usable output"));
+                return null;
+            }
             List<VideoQueue.Unit> units = v.queue.take(after);
             if (units == null) {
                 v.requestKey();
                 return null;
             }
-            if (units.isEmpty() && v.queue.waiting()) {
-                if (!v.delivered && now - v.startedAt > START_MS) v.fail(new IllegalStateException("no output"));
-                return null;
-            }
-            if (!units.isEmpty()) {
-                v.delivered = true;
-                v.pictureAt = units.get(units.size() - 1).at;
-            }
+            if (units.isEmpty() && v.queue.waiting()) return null;
+            if (!units.isEmpty()) v.pictureAt = units.get(units.size() - 1).drawnAt;
+            if (v.timing.redraw(v.pictureAt, change, now)) v.redraw();
             return new Batch(units, v.queue.cursor(), v.pictureAt);
         }
     }
 
-    /** Ends the video at once. The consent, if any, stays for the next viewer. */
+    /**
+     * The phone changes hands: ends the video at once and drops what is
+     * queued. Requests that are already on their way cannot start it again.
+     * The consent, if any, stays for the next viewer.
+     */
     static void stop() {
-        Source fake = source;
-        if (fake != null) fake.stop();
         synchronized (LOCK) {
+            turn++;
+            halt();
+        }
+    }
+
+    private static void halt() {
+        synchronized (LOCK) {
+            Source fake = source;
+            if (fake != null) fake.stop();
             OwnerVideo v = running;
             running = null;
             if (v != null) v.close();
         }
     }
 
-    /** The screen capture consent ended. */
+    /** The screen capture consent ended, or no longer covers video. */
     static void release() {
         synchronized (LOCK) {
-            stop();
+            halt();
             failed = null;
             owner = null;
             VirtualDisplay display = mirror;
@@ -190,7 +214,7 @@ final class OwnerVideo {
         // would cost as much as many seconds of an idle screen.
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3600);
         // Some decoders hold the last picture back until another one follows.
-        format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000);
+        format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, VideoTiming.REPEAT_US);
         format.setInteger(MediaFormat.KEY_PRIORITY, 0);
         if (Build.VERSION.SDK_INT >= 29) format.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, FPS);
         codec.setCallback(new MediaCodec.Callback() {
@@ -236,7 +260,7 @@ final class OwnerVideo {
         synchronized (LOCK) {
             if (running != this) return;
             long left = polledAt + IDLE_MS - SystemClock.uptimeMillis();
-            if (left <= 0) stop();
+            if (left <= 0) halt();
             else handler.postDelayed(this::stopWhenIdle, left);
         }
     }
@@ -262,11 +286,14 @@ final class OwnerVideo {
             data = all;
         }
         long now = SystemClock.uptimeMillis();
-        // The display stamps pictures on the same clock. If an encoder
-        // restamps them, assume that the picture is older than it looks.
+        // The display stamps pictures on the same clock. For how long they
+        // have waited, a stamp that cannot be right counts as one frame.
         long at = info.presentationTimeUs / 1000;
         if (at > now || now - at > 1000) at = now - 1000 / FPS;
-        boolean kept = queue.add(new VideoQueue.Unit(data, key, at), now);
+        long drawnAt = timing.drawnAt(info.presentationTimeUs, now);
+        boolean kept = queue.add(new VideoQueue.Unit(data, key, at, drawnAt, timing.repeat(),
+                timing.unsettled()), now);
+        if (kept && !queue.waiting() && !timing.unsettled()) timing.arrived();
         int target = queue.rate();
         if (target != rate) {
             rate = target;
@@ -281,13 +308,23 @@ final class OwnerVideo {
         }
     }
 
-    // A still screen gives the encoder nothing to make a key picture from.
-    // Attaching the surface again makes the display draw it once more.
     private void requestKey() {
         try {
             Bundle b = new Bundle();
             b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
             codec.setParameters(b);
+        } catch (Exception e) {
+            fail(e);
+            return;
+        }
+        redraw();
+    }
+
+    // A still screen gives the encoder nothing to make a picture from.
+    // Attaching the surface again makes the display draw it once more.
+    private void redraw() {
+        try {
+            timing.attached(SystemClock.uptimeMillis());
             mirror.setSurface(null);
             mirror.setSurface(surface);
         } catch (Exception e) {
@@ -300,7 +337,7 @@ final class OwnerVideo {
             if (running != this) return;
             Log.w(TAG, "Take Control video stopped, using pictures: " + e.getClass().getSimpleName());
             failed = LegacyScreenCapture.projection();
-            stop();
+            halt();
         }
     }
 

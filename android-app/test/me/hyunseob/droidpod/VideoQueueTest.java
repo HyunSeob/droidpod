@@ -10,10 +10,35 @@ final class VideoQueueTest {
         aKeyPictureReplacesWhatItMakesUseless();
         aSlowViewerSkipsAheadAtALowerRate();
         hugePicturesNeverPileUp();
+        aPictureThatMayBeBlackWaitsForTheNext();
     }
 
     private static VideoQueue.Unit unit(boolean key, long at) {
-        return new VideoQueue.Unit(new byte[100], key, at);
+        return new VideoQueue.Unit(new byte[100], key, at, at, false, false);
+    }
+
+    private static VideoQueue.Unit unsettled(boolean key, long at) {
+        return new VideoQueue.Unit(new byte[100], key, at, at, false, true);
+    }
+
+    private static void aPictureThatMayBeBlackWaitsForTheNext() {
+        VideoQueue q = new VideoQueue(1000, 8000);
+        q.add(unsettled(true, 0), 0);
+        Check.that(q.waiting(), "nothing to show yet");
+        Check.eq(0, q.take(0).size(), "held back");
+        Check.eq(0L, q.cursor(), "and not counted");
+        q.add(unit(false, 17), 17);
+        Check.that(!q.waiting(), "ready");
+        Check.eq(2, q.take(0).size(), "both at once, so only the second one stays on the screen");
+        q.add(unit(false, 50), 50);
+        q.add(unsettled(false, 80), 80);
+        List<VideoQueue.Unit> out = q.take(1);
+        Check.eq(1, out.size(), "what is certain goes out");
+        Check.eq(50L, out.get(0).at, "without the last one");
+        Check.that(!q.waiting(), "the viewer has a picture");
+        Check.eq(0, q.take(2).size(), "still held back");
+        q.add(unit(false, 97), 97);
+        Check.eq(2, q.take(2).size(), "nothing is lost");
     }
 
     private static void startsWithAKeyPicture() {
@@ -87,9 +112,9 @@ final class VideoQueueTest {
         VideoQueue q = new VideoQueue(1000, 8000);
         q.add(unit(true, 0), 0);
         q.take(0);
-        Check.that(q.add(new VideoQueue.Unit(new byte[1 << 20], false, 1), 1), "one fits");
-        Check.that(q.add(new VideoQueue.Unit(new byte[1 << 20], false, 2), 2), "two fit");
-        Check.that(!q.add(new VideoQueue.Unit(new byte[1 << 20], false, 3), 3), "three do not");
+        Check.that(q.add(new VideoQueue.Unit(new byte[1 << 20], false, 1, 1, false, false), 1), "one fits");
+        Check.that(q.add(new VideoQueue.Unit(new byte[1 << 20], false, 2, 2, false, false), 2), "two fit");
+        Check.that(!q.add(new VideoQueue.Unit(new byte[1 << 20], false, 3, 3, false, false), 3), "three do not");
         Check.eq(0, q.take(1).size(), "all dropped together");
     }
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -201,6 +202,7 @@ func (t *takeControl) interrupt() {
 	defer t.mu.Unlock()
 	t.cancelIdleLocked()
 	t.freezeLocked()
+	t.endWatchLocked("server_paused")
 	clear(t.pending)
 	t.request, t.client, t.bound = "", rpcCaller{}, takeRequest{}
 }
@@ -347,6 +349,9 @@ func (a *App) setTakeBlockedLocked(block bool) error {
 	}
 	if a.take.blocked() != block {
 		a.take.epoch.Add(1)
+	}
+	if block {
+		a.take.endWatchLocked("owner_control")
 	}
 	return nil
 }
@@ -947,6 +952,7 @@ type takeFrame struct {
 	// H.264 instead of a JPEG: the size of each access unit in Image, and
 	// whether a decoder can start with the first.
 	Units       *[]int `json:"units,omitempty"`
+	Repeats     int    `json:"repeats,omitempty"` // Units at the end that show the same as the one before.
 	Key         bool   `json:"key,omitempty"`
 	VideoCursor uint64 `json:"video_cursor,omitempty"`
 	BeforeInput bool   `json:"before_input,omitempty"`
@@ -956,9 +962,9 @@ type takeFrame struct {
 // its fields. A decoder can only start with a key picture.
 func (f *takeFrame) validVideo(m takeMessage) bool {
 	if f.VideoCursor == 0 {
-		return f.Units == nil && !f.Key && !f.BeforeInput
+		return f.Units == nil && !f.Key && !f.BeforeInput && f.Repeats == 0
 	}
-	if !m.Video || f.PatchHeight != 0 || f.Unchanged != (f.Units == nil) || f.Unchanged && f.Key ||
+	if !m.Video || f.PatchHeight != 0 || f.Unchanged != (f.Units == nil) || f.Unchanged && (f.Key || f.Repeats != 0) ||
 		m.videoAfter == 0 && !f.Key {
 		return false
 	}
@@ -972,7 +978,10 @@ func (f *takeFrame) validVideo(m takeMessage) bool {
 		}
 		total += n
 	}
-	return len(*f.Units) <= 120 && base64.StdEncoding.EncodedLen(total) == len(f.Image)
+	// Count the bytes, not the characters: with padding, up to three totals
+	// have the same encoded length, and the browser cuts the units by size.
+	size := base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(f.Image, "=")))
+	return len(*f.Units) <= 120 && f.Repeats >= 0 && f.Repeats <= len(*f.Units) && size == total
 }
 
 func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame, string) {

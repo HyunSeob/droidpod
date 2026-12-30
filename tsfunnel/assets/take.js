@@ -55,10 +55,10 @@ function gateError(err) {
   }
 }
 
-async function status() {
+async function status(problem = '') {
   gate('', labels.take_connecting);
   try {
-    const info = await post('api/status', {request, ...(videoSupported && {video:true})});
+    const info = await post('api/status', {request, ...(playsVideo && {video:true})});
     if (info.paused) throw new Error('server_paused');
     if (info.state === 'active') throw new Error('busy');
     const reconnect = info.state === 'disconnected';
@@ -69,7 +69,7 @@ async function status() {
     $('site').textContent = info.origin || labels.take_browser_no_origin;
     $('chooseBrowser').hidden = info.state !== 'idle' || browser;
     // The phone screen opens for watching, and control is one tap away there.
-    const watchable = info.video && !reconnect;
+    const watchable = playsVideo && info.video && !reconnect;
     $('watch').hidden = !watchable;
     $('recover').hidden = !browser || !reconnect;
     $('decline').hidden = !browser || reconnect;
@@ -85,7 +85,7 @@ async function status() {
     $('client').textContent = info.client || '';
     $('claim').textContent = reconnect ? labels.take_reconnect : labels.take_claim;
     $('setup').open = setupOnly;
-    gate('ready', info.retry ? labels.take_offline : info.lost ? labels.take_browser_missing : reconnect ? reconnectNotice({browser}) : '');
+    gate('ready', info.retry ? labels.take_offline : info.lost ? labels.take_browser_missing : reconnect ? reconnectNotice({browser}) : problem, !!problem);
     if (setupOnly) {
       $('direct').hidden = false;
       $('start').hidden = true;
@@ -221,7 +221,8 @@ function stop(v) {
 
 // The phone sends H.264 when its owner allowed screen capture. Every other
 // phone, screen or browser uses JPEGs, so losing the decoder is never fatal.
-const videoSupported = typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function';
+// A decoder that failed once is not tried again until the page is reloaded.
+let playsVideo = typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function';
 
 function closeVideo(v) {
   const video = v.video;
@@ -234,9 +235,14 @@ function closeVideo(v) {
 
 // Go back to JPEGs for this session. Records already on their way still
 // build on the video, so skip everything up to the first complete image.
-function stillsOnly(v) {
+function stillsOnly(v, broken) {
   if (live !== v || v.ending || v.stills) return;
-  if (v.watch) return disconnect(v, labels.take_watch_failed);
+  if (broken) playsVideo = false;
+  if (v.watch) {
+    // Only video can be watched. Offer control, which works with pictures.
+    stop(v);
+    return status(labels.take_watch_failed);
+  }
   v.stills = 'waiting';
   v.frame = null;
   clearScreen(v);
@@ -275,7 +281,7 @@ function avcConfig(sps, pps) {
 
 function openVideo(v, sps, pps) {
   closeVideo(v);
-  const video = v.video = {time:0, shown:0};
+  const video = v.video = {time:0, shown:0, records:[]};
   video.decoder = new VideoDecoder({
     output(image) {
       if (v.video !== video) return image.close();
@@ -284,12 +290,12 @@ function openVideo(v, sps, pps) {
       video.shown = image.timestamp;
       if (video.shown >= video.time) video.finish?.();
     },
-    error() { if (v.video === video) stillsOnly(v); },
+    error() { if (v.video === video) stillsOnly(v, true); },
   });
   video.decoder.configure(avcConfig(sps, pps));
 }
 
-// Decode every picture of a record, and return the newest one to draw.
+// Decode every picture of a record, and wait for the last one to come out.
 async function decodeVideo(v, frame) {
   let offset = 0;
   for (const size of frame.units) {
@@ -309,6 +315,11 @@ async function decodeVideo(v, frame) {
     v.video.decoder.decode(new EncodedVideoChunk({type:key ? 'key' : 'delta', timestamp:++v.video.time, data}));
   }
   const video = v.video;
+  // A picture and its repeats look the same. This record describes them all.
+  const repeats = frame.repeats || 0;
+  const from = repeats < frame.units.length ? video.time - repeats :
+    video.records.at(-1)?.from ?? video.time - repeats + 1;
+  video.records.push({from, frame});
   // Some decoders release a picture only when the next one goes in. Notice
   // that once, then draw what is there instead of waiting for every picture.
   if (video.shown < video.time && !video.late) {
@@ -320,11 +331,17 @@ async function decodeVideo(v, frame) {
     clearTimeout(timer);
     video.finish = null;
   }
-  // Seconds of video without a single picture: this browser cannot show it.
-  if (v.video === video && !video.shown && video.time > 60) throw new Error('unsupported');
-  const image = video.image;
-  video.image = null;
-  return image;
+  // Seconds of video without a new picture: this browser cannot show it.
+  if (v.video === video && video.time - video.shown > 60) throw new Error('unsupported');
+}
+
+// A decoder can be behind the records. An input must name the picture that the
+// owner sees, so find the newest record that is not about a later one. The
+// phone refuses an older number once the screen has changed since.
+function shownRecord(video) {
+  const {records, drawn} = video;
+  while (records.length > 1 && records[1].from <= drawn) records.shift();
+  return records.length && records[0].from <= drawn ? records[0].frame : null;
 }
 
 function reconnectNotice({browser, watch}) {
@@ -429,7 +446,7 @@ async function release() {
   setEditor(false);
   // Keep the stream open until the phone acknowledges the explicit return.
   if ($('confirm').open) $('confirm').close();
-  const watching = consent?.video && !v.browser;
+  const watching = consent?.video && playsVideo && !v.browser;
   if (watching) switching(v);
   else gate('', labels.take_connecting);
   try {
@@ -779,7 +796,7 @@ async function stream(v) {
     watchdog(v);
     const res = await fetch('/take/api/' + (v.watch ? 'watch' : 'stream'), {
       method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
-      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session:v.session, binary:true, ...(videoSupported && {video:true})}),
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session:v.session, binary:true, ...(playsVideo && {video:true})}),
       signal, redirect: 'error',
     });
     if (!res.ok) {
@@ -824,22 +841,12 @@ async function showFrame(v, frame, render) {
       x < 0 || y < 0 || rows < 0 || cols <= 0 || x + cols > w || y + rows > h ||
       (!rows && (y || 'patch_width' in frame || 'patch_x' in frame)) ||
       (rows && frame.unchanged)) throw new Error('invalid_frame');
+  if (frame.video_cursor) return showVideo(v, frame, render);
+  closeVideo(v);
   if ((rows || frame.unchanged) && (!v.buffer || v.buffer.width !== w || v.buffer.height !== h)) {
     throw new Error('invalid_frame');
   }
-  if (frame.units) {
-    let image;
-    try {
-      image = await decodeVideo(v, frame);
-    } catch {
-      return stillsOnly(v);
-    }
-    if (live !== v || v.ending || render !== v.render) return image?.close();
-    if (image) {
-      drawBuffer(v, w, h, image, 0, 0, w, h);
-      image.close();
-    }
-  } else if (!frame.unchanged) {
+  if (!frame.unchanged) {
     const image = new Image();
     try {
       const type = frame.mime_type === 'image/png' ? 'image/png' : 'image/jpeg';
@@ -857,6 +864,39 @@ async function showFrame(v, frame, render) {
     }
     drawBuffer(v, w, h, image, x, y);
   }
+  present(v, frame);
+}
+
+async function showVideo(v, frame, render) {
+  if (frame.unchanged) {
+    const last = v.video?.records.at(-1);
+    if (!last) return stillsOnly(v);
+    last.frame = frame; // A new number for the same picture.
+  } else {
+    try {
+      await decodeVideo(v, frame);
+    } catch {
+      return stillsOnly(v, !!v.video); // Without a decoder, only its first picture was missing.
+    }
+    if (live !== v || v.ending || render !== v.render) return;
+  }
+  const video = v.video;
+  if (!video) return;
+  const image = video.image;
+  video.image = null;
+  if (image) video.drawn = image.timestamp;
+  const shown = shownRecord(video);
+  if (image) {
+    const {image_width: w, image_height: h} = shown || frame;
+    drawBuffer(v, w, h, image, 0, 0, w, h);
+    image.close();
+  }
+  if (shown) present(v, shown);
+}
+
+// Put the buffer on the screen, and let inputs name what it shows.
+function present(v, frame) {
+  const {image_width: w, image_height: h} = frame;
   if (frame.seq < v.seq && !v.browser) return;
   if (v.browser) {
     // A history update can change the document counter while the field

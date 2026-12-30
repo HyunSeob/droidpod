@@ -1186,16 +1186,17 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             }
             if (!surface && !closed) liftPointers();
             if (closed) return;
-            long now = pump.changed(true);
+            pump.changed(true);
             listener.onDocument(this, isLoaded);
-            if (pump.listening()) awaitShown(now);
+            FramePump.Hold hold = pump.armHold();
+            if (hold != null) awaitShown(hold);
         }
 
-        private void awaitShown(long version) {
+        private void awaitShown(FramePump.Hold hold) {
             browser.executeDevToolsMethod("Runtime.evaluate", PageDriver.SHOWN, (ok, json) -> {
                 // Asked too early it ends with the old document; then the pump waits for its own time.
-                // Never let SHOWN's own 1 s fallback release a hold after every viewer detached.
-                if (ok && pump.listening()) pump.shown(version);
+                // Bound to the attach generation so a late reply from an earlier attach cannot clear a new hold.
+                if (ok) pump.shown(hold);
             });
         }
 
@@ -1700,8 +1701,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             if (listener != null) {
                 main.post(() -> {
                     if (closed || browser.isClosed() || !pump.listening()) return;
-                    long waiting = pump.armHold();
-                    if (waiting != 0) awaitShown(waiting);
+                    FramePump.Hold hold = pump.armHold();
+                    if (hold != null) awaitShown(hold);
                 });
             }
         }
@@ -1713,8 +1714,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 if (closed || browser.isClosed()) return;
                 lift();
                 if (listener == null || !pump.listening()) return;
-                long waiting = pump.armHold();
-                if (waiting != 0) awaitShown(waiting);
+                FramePump.Hold hold = pump.armHold();
+                if (hold != null) awaitShown(hold);
                 else browser.invalidate();
             });
         }

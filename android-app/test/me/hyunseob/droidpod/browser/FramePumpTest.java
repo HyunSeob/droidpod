@@ -289,34 +289,40 @@ public final class FramePumpTest {
         eq(0, machine.repaints, "no repaint while detached");
         // Re-attaching after a long background navigation still holds stale pixels until shown.
         pump.listen(viewer);
-        eq(token, pump.armHold(), "hold remains active and arms timeout on attach");
+        FramePump.Hold hold = pump.armHold();
+        that(hold != null && hold.version() == token, "hold remains active and arms timeout on attach");
         draw("stale opener");
         eq(0, machine.copies, "stale pixels dropped while held");
-        pump.shown(token);
-        eq(0L, pump.armHold(), "shown clears hold");
+        pump.shown(hold);
+        eq(null, pump.armHold(), "shown clears hold");
         eq(1, machine.repaints, "repaint requested once shown");
         draw("new opener");
         machine.encodeAll();
         eq(List.of("new opener"), viewer.seen, "only the new document paints");
 
-        // Detaching before first paint invalidates the armed timeout so re-attaching later still holds.
+        // Detaching before first paint invalidates both the armed timeout and any stale SHOWN callback.
         pump.listen(null);
         long second = pump.changed(true);
-        eq(0L, pump.armHold(), "detached pump does not arm timeout");
+        eq(null, pump.armHold(), "detached pump does not arm timeout");
         pump.listen(viewer);
-        eq(second, pump.armHold(), "armed on first attach");
+        FramePump.Hold firstAttach = pump.armHold();
+        that(firstAttach != null && firstAttach.version() == second, "armed on first attach");
         pump.listen(null);
         machine.pass(FramePump.HOLD_MS * 10);
         pump.listen(viewer);
-        eq(second, pump.armHold(), "hold survived detach and re-arms full timeout on re-attach");
+        FramePump.Hold secondAttach = pump.armHold();
+        that(secondAttach != null && secondAttach.version() == second, "hold survived detach and re-arms on re-attach");
+        // A late SHOWN callback from the earlier attach generation must not release the new hold.
+        pump.shown(firstAttach);
+        that(pump.armHold() != null, "stale SHOWN callback from earlier generation ignored");
         int copiesBefore = machine.copies;
         draw("stale after detach");
         eq(copiesBefore, machine.copies, "stale pixels still dropped after detach/re-attach");
         int before = machine.repaints;
         machine.pass(FramePump.HOLD_MS - 1);
-        eq(second, pump.armHold(), "fallback timer respects full HOLD_MS from re-attach");
+        that(pump.armHold() != null, "fallback timer respects full HOLD_MS from re-attach");
         machine.pass(1);
-        eq(0L, pump.armHold(), "fallback timeout releases hold");
+        eq(null, pump.armHold(), "fallback timeout releases hold");
         eq(before + 1, machine.repaints, "repaint requested on fallback timeout");
     }
 

@@ -134,6 +134,10 @@ final class FramePump<P> {
         version++;
     }
 
+    /** Binds a hold wait (both timeout and async SHOWN callback) to one document and listener generation. */
+    record Hold(long version, long gen) {
+    }
+
     /**
      * The tab shows another document. An engine goes on drawing the old one
      * until the new one has something to show; those pictures would pass for
@@ -154,24 +158,27 @@ final class FramePump<P> {
 
     /**
      * If a document change is still waiting for its first paint, arms the fallback
-     * timeout once for this version and listener generation and returns the version
-     * to await, or 0 otherwise. Engine thread.
+     * timeout once for this version and listener generation and returns the token
+     * to pass to {@link #shown(Hold)}, or null otherwise. Engine thread.
      */
-    long armHold() {
-        if (!held || !listening()) return 0;
+    Hold armHold() {
+        if (!held || !listening()) return null;
         long now = version;
         long gen = attachGen.get();
         if (holdArmed != now || holdGen != gen) {
             holdArmed = now;
             holdGen = gen;
-            machine.later(HOLD_MS, () -> onHoldTimeout(now, gen));
+            Hold token = new Hold(now, gen);
+            machine.later(HOLD_MS, () -> shown(token));
+            return token;
         }
-        return now;
+        return new Hold(now, gen);
     }
 
-    private void onHoldTimeout(long document, long gen) {
-        if (!held || document != version || gen != attachGen.get() || !listening()) return;
-        shown(document);
+    /** Releases the hold only if the same document and listener generation are still active. */
+    void shown(Hold hold) {
+        if (hold == null || !held || hold.version != version || hold.gen != attachGen.get() || !listening()) return;
+        shown(hold.version);
     }
 
     /** The document that {@link #changed} told of is on display. */

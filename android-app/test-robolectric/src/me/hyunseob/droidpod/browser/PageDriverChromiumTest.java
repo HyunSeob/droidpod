@@ -332,7 +332,8 @@ public class PageDriverChromiumTest {
         visual.click(Mode.DESKTOP, one("#q"), op);
         visual.type(one("#q"), "test", false, op);
         assertTrue(visual.scroll(true, null, op));
-        Object center = page.eval("Math.floor(innerWidth / 2) + ',' + Math.floor(innerHeight / 2) + ',1'");
+        Object center = page.eval("Math.floor((visualViewport ? visualViewport.width * visualViewport.scale : innerWidth) / 2)"
+                + " + ',' + Math.floor((visualViewport ? visualViewport.height * visualViewport.scale : innerHeight) / 2) + ',1'");
         assertEquals(List.of("80,50,0", "80,50,0", center), events);
     }
 

@@ -217,10 +217,14 @@ final class PageDriver {
             boolean inView = false;
             for (int[] point : points(places, view.clickArea())) {
                 inView = true;
-                if (!hits(e, target, point, view, op)) continue;
+                int clickX = view.clickX(point[0], mode);
+                int clickY = view.clickY(point[1], mode);
+                // Hit-test the exact CSS coordinate that the rounded OSR viewport pixel maps back to.
+                int[] actual = {view.hitCssX(clickX), view.hitCssY(clickY)};
+                if (!hits(e, target, actual, view, op)) continue;
                 // The layout or the node may have changed while this was found out.
                 if (!same(e, op)) throw stale();
-                hand.click(view.clickX(point[0], mode), view.clickY(point[1], mode), op);
+                hand.click(clickX, clickY, op);
                 return;
             }
             throw refused(inView ? "obscured" : "not_visible");
@@ -1161,6 +1165,14 @@ final class PageDriver {
             if (scale == 1) return visualCssY;
             return Math.max(0, Math.min(mode.height - 1, (int) Math.round(visualCssY * scale)));
         }
+
+        int hitCssX(int clickX) {
+            return scale == 1 ? clickX : (int) Math.round(clickX / scale);
+        }
+
+        int hitCssY(int clickY) {
+            return scale == 1 ? clickY : (int) Math.round(clickY / scale);
+        }
     }
 
     private Viewport viewport(Mode mode, Op op) throws BrowserException {
@@ -1638,13 +1650,12 @@ final class PageDriver {
               if (n.localName === 'label' && n.control === e) return {reaches: true};
               if (interactive(n)) return {reaches: false};
             }
-            // A non-interactive label inside a custom clickable wrapper (cursor: pointer)
-            // may hit the wrapper's own pseudo-element or pass through pointer-events: none.
-            const isPseudo = pseudo(hit);
-            const owner = isPseudo ? hit.element : hit;
-            if (owner && owner.nodeType === 1 && owner !== document.body && owner !== document.documentElement
-                && !e.isContentEditable && !e.matches(acts) && !hasRole(e) && !e.matches('[tabindex]:not([tabindex="-1"])')
-                && (isPseudo || getComputedStyle(e).pointerEvents === 'none')) {
+            // A non-interactive label with pointer-events: none cannot receive direct clicks
+            // itself; clicks at its box always pass through to its clickable cursor: pointer wrapper.
+            if (!pseudo(hit) && hit && hit.nodeType === 1 && hit !== document.body && hit !== document.documentElement
+                && getComputedStyle(e).pointerEvents === 'none'
+                && !e.isContentEditable && !e.matches(acts) && !hasRole(e)
+                && !e.hasAttribute('onclick') && !e.matches('[tabindex]:not([tabindex="-1"])')) {
               const er = e.getBoundingClientRect();
               for (let n = up(e), steps = 0; n && steps < 512; n = up(n), steps++) {
                 if (n.nodeType !== 1) continue;
@@ -1655,8 +1666,10 @@ final class PageDriver {
                     return {reaches: false};
                   }
                 }
-                if (n === owner) return {reaches: s.cursor === 'pointer' && !n.isContentEditable && !n.matches(acts) && !hasRole(n)};
-                if (interactive(n)) return {reaches: false};
+                if (n === hit) return {reaches: s.cursor === 'pointer' && !n.isContentEditable && !n.matches(acts) && !hasRole(n)};
+                if (interactive(n) || n.hasAttribute('onclick') || n.matches('[tabindex]:not([tabindex="-1"])')) {
+                  return {reaches: false};
+                }
               }
             }
             return {reaches: false};

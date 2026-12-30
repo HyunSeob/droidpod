@@ -422,8 +422,8 @@ public class PageDriverChromiumTest {
                   .spin::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 2; }
                   #own { position: relative; width: 160px; height: 40px; }
                   #own::after { content: ''; position: absolute; inset: 0; }
-                  #wrap { position: relative; cursor: pointer; width: 160px; height: 40px; }
-                  #wrap::after { content: ''; position: absolute; inset: 0; }
+                  #buyCard { position: relative; cursor: pointer; width: 160px; height: 40px; }
+                  #buyCard::after { content: ''; position: absolute; inset: 0; }
                   #peWrap { cursor: pointer; width: 160px; height: 40px; }
                   #peSpan { pointer-events: none; }
                   #blockedWrap { position: relative; width: 160px; height: 40px; }
@@ -436,7 +436,7 @@ public class PageDriverChromiumTest {
                 <button id=ceFalse aria-label="Save item" onclick="window.hit.push('ceFalse')">
                   <span contenteditable=false>Save</span>
                 </button>
-                <div id=wrap onclick="window.hit.push('wrap')"><span id=wrapLabel>Custom button</span></div>
+                <div id=buyCard onclick="window.hit.push('buyCard')"><div id=cancelChild onclick="window.hit.push('cancelChild')">Cancel</div></div>
                 <div id=peWrap onclick="window.hit.push('peWrap')"><span id=peSpan>Pass through label</span></div>
                 <div id=blockedWrap>
                   <button id=blocked onclick="window.hit.push('blocked')">Covered</button>
@@ -473,21 +473,18 @@ public class PageDriverChromiumTest {
         assertEquals("Save item", name("#ceFalse"));
         driver.click(Mode.DESKTOP, one("#ceFalse"), op);
         driver.click(Mode.DESKTOP, one("#ceHost"), op);
-        Node wrapNode = driver.snapshot(Mode.DESKTOP, 100, op).nodes().stream()
-                .filter(n -> "Custom button".equals(n.name())).findFirst().orElseThrow();
-        driver.click(Mode.DESKTOP, wrapNode, op);
         Node peNode = driver.snapshot(Mode.DESKTOP, 100, op).nodes().stream()
                 .filter(n -> "Pass through label".equals(n.name())).findFirst().orElseThrow();
         driver.click(Mode.DESKTOP, peNode, op);
         driver.settle(op);
-        assertEquals("email,own,ceFalse,ceHost,wrap,peWrap", page.eval("window.hit.join(',')"));
-        for (String blockedId : List.of("#blocked", "#clipped", "#ariaCheck", "#ariaFallback", "#ariaUpper", "#underForm", "#ceInner")) {
+        assertEquals("email,own,ceFalse,ceHost,peWrap", page.eval("window.hit.join(',')"));
+        for (String blockedId : List.of("#blocked", "#clipped", "#buyCard > #cancelChild", "#ariaCheck", "#ariaFallback", "#ariaUpper", "#underForm", "#ceInner")) {
             BrowserException ex = org.junit.Assert.assertThrows(blockedId, BrowserException.class,
                     () -> driver.click(Mode.DESKTOP, one(blockedId), op));
             assertEquals(blockedId, "obscured", ex.code);
         }
         assertEquals("refused targets never fired parent handlers",
-                "email,own,ceFalse,ceHost,wrap,peWrap", page.eval("window.hit.join(',')"));
+                "email,own,ceFalse,ceHost,peWrap", page.eval("window.hit.join(',')"));
     }
 
     @Test

@@ -439,8 +439,9 @@ public class PageDriverTest {
         Snapshot seen = driver.snapshot(Mode.MOBILE, 400, op);
         Node wide = seen.nodes().stream().filter(n -> "Wide".equals(n.name())).findFirst().orElseThrow();
         driver.click(Mode.MOBILE, wide, op);
+        // Hit-test checks the exact CSS coordinate that the rounded DIP click (234,94) maps back to.
         assertEquals(600, page.lastLocationParams.getInt("x"));
-        assertEquals(240, page.lastLocationParams.getInt("y"));
+        assertEquals(241, page.lastLocationParams.getInt("y"));
         assertEquals("[click 234,94]", page.done.toString());
 
         // Panned visual viewport: quads already subtract visual pageX/pageY, so click must not subtract offset again.
@@ -453,7 +454,7 @@ public class PageDriverTest {
         Node panned = driver.snapshot(Mode.MOBILE, 400, op).nodes().stream()
                 .filter(n -> "Panned".equals(n.name())).findFirst().orElseThrow();
         driver.click(Mode.MOBILE, panned, op);
-        assertEquals(700, page.lastLocationParams.getInt("x"));
+        assertEquals(701, page.lastLocationParams.getInt("x"));
         assertEquals(1743, page.lastLocationParams.getInt("y"));
         assertEquals("[click 98,211]", page.done.toString());
     }

@@ -56,7 +56,10 @@ final class FramePump<P> {
     private boolean missed;
     private boolean waiting;
     private boolean held;
+    /** Bumped whenever listeners attach or detach, invalidating stale fallback timeouts. */
+    private final java.util.concurrent.atomic.AtomicLong attachGen = new java.util.concurrent.atomic.AtomicLong();
     private long holdArmed;
+    private long holdGen;
     private long last = -FRAME_MS;
 
     FramePump(Machine<P> machine, int width, int height) {
@@ -68,6 +71,7 @@ final class FramePump<P> {
     /** Whom to send pictures to from now on, or null. Any thread. */
     void listen(FrameListener next) {
         listener = next;
+        attachGen.incrementAndGet();
     }
 
     boolean listening() {
@@ -81,6 +85,7 @@ final class FramePump<P> {
     void display(LocalFrameListener next, boolean interactive) {
         this.interactive = interactive;
         local = next;
+        attachGen.incrementAndGet();
         if (next != null) machine.later(0, () -> {
             if (local == next && !held) machine.repaint();
         });
@@ -149,17 +154,24 @@ final class FramePump<P> {
 
     /**
      * If a document change is still waiting for its first paint, arms the fallback
-     * timeout once for this version and returns the version to await, or 0 otherwise.
-     * Engine thread.
+     * timeout once for this version and listener generation and returns the version
+     * to await, or 0 otherwise. Engine thread.
      */
     long armHold() {
-        if (!held) return 0;
+        if (!held || !listening()) return 0;
         long now = version;
-        if (holdArmed != now) {
+        long gen = attachGen.get();
+        if (holdArmed != now || holdGen != gen) {
             holdArmed = now;
-            machine.later(HOLD_MS, () -> shown(now));
+            holdGen = gen;
+            machine.later(HOLD_MS, () -> onHoldTimeout(now, gen));
         }
         return now;
+    }
+
+    private void onHoldTimeout(long document, long gen) {
+        if (!held || document != version || gen != attachGen.get() || !listening()) return;
+        shown(document);
     }
 
     /** The document that {@link #changed} told of is on display. */

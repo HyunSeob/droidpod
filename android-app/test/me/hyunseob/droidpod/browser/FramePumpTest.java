@@ -299,15 +299,22 @@ public final class FramePumpTest {
         machine.encodeAll();
         eq(List.of("new opener"), viewer.seen, "only the new document paints");
 
-        // Fallback timeout after re-attach eventually releases a blank/static new document.
+        // Detaching before first paint invalidates the armed timeout so re-attaching later still holds.
         pump.listen(null);
         long second = pump.changed(true);
-        machine.pass(FramePump.HOLD_MS * 5);
+        eq(0L, pump.armHold(), "detached pump does not arm timeout");
         pump.listen(viewer);
-        eq(second, pump.armHold(), "second background navigation still held on attach");
+        eq(second, pump.armHold(), "armed on first attach");
+        pump.listen(null);
+        machine.pass(FramePump.HOLD_MS * 10);
+        pump.listen(viewer);
+        eq(second, pump.armHold(), "hold survived detach and re-arms full timeout on re-attach");
+        int copiesBefore = machine.copies;
+        draw("stale after detach");
+        eq(copiesBefore, machine.copies, "stale pixels still dropped after detach/re-attach");
         int before = machine.repaints;
         machine.pass(FramePump.HOLD_MS - 1);
-        eq(second, pump.armHold(), "fallback timer respects full HOLD_MS from attach");
+        eq(second, pump.armHold(), "fallback timer respects full HOLD_MS from re-attach");
         machine.pass(1);
         eq(0L, pump.armHold(), "fallback timeout releases hold");
         eq(before + 1, machine.repaints, "repaint requested on fallback timeout");

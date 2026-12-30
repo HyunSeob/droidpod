@@ -1194,7 +1194,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private void awaitShown(long version) {
             browser.executeDevToolsMethod("Runtime.evaluate", PageDriver.SHOWN, (ok, json) -> {
                 // Asked too early it ends with the old document; then the pump waits for its own time.
-                if (ok) pump.shown(version);
+                // Never let SHOWN's own 1 s fallback release a hold after every viewer detached.
+                if (ok && pump.listening()) pump.shown(version);
             });
         }
 
@@ -1698,7 +1699,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             pump.display(listener, interactive);
             if (listener != null) {
                 main.post(() -> {
-                    if (closed || browser.isClosed()) return;
+                    if (closed || browser.isClosed() || !pump.listening()) return;
                     long waiting = pump.armHold();
                     if (waiting != 0) awaitShown(waiting);
                 });
@@ -1711,7 +1712,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             main.post(() -> {
                 if (closed || browser.isClosed()) return;
                 lift();
-                if (listener == null) return;
+                if (listener == null || !pump.listening()) return;
                 long waiting = pump.armHold();
                 if (waiting != 0) awaitShown(waiting);
                 else browser.invalidate();

@@ -513,7 +513,7 @@
     <string name="diag_copy">Copy diagnostics</string>
     <string name="diag_check">Check Public Funnel</string>
     <string name="diag_checking">Checking…</string>
-    <string name="diag_note">The check calls this phone’s own HTTPS service. It cannot confirm access from other networks or MCP sign-in. TLS counts include checks. Copy puts the report below on your clipboard. Nothing is sent automatically.</string>
+    <string name="diag_note">The check calls this phone’s own HTTPS service through each public Funnel address. It cannot confirm access from other networks or MCP sign-in. TLS counts include checks. Copy puts the report below on your clipboard. Nothing is sent automatically.</string>
     <string name="diag_private">Public checks are off in Tailnet Only. Copy puts the report below on your clipboard. Nothing is sent automatically.</string>
     <string name="diag_local">%1$s · Paused %2$s\nService running %3$s\ntsfunnel started %4$s\nRPC listening %5$s · Last RPC %6$s</string>
     <string name="diag_rpc_slow">Last slow RPC · %1$s · %2$s · %3$d ms · phase %4$s · root unavailable %5$d · over budget %6$d total</string>
@@ -558,6 +558,7 @@
     <string name="diag_crash">Crash</string>
     <string name="diag_anr">App not responding</string>
     <string name="diag_success">HTTPS responded on this phone</string>
+    <string name="diag_partial">Partial Funnel outage · This phone answered through some Tailscale ingress endpoints but not others</string>
     <string name="diag_dns">DNS lookup failed</string>
     <string name="diag_tcp">TCP connection failed or address not public</string>
     <string name="diag_tls">TLS handshake failed</string>
@@ -570,6 +571,8 @@
     <string name="diag_expired">Key expired</string>
     <string name="diag_login">Sign-in required</string>
     <string name="diag_milestones">Since start · TCP %1$s · TLS %2$s</string>
+    <string name="diag_ingress">%1$s ingress · %2$d of %3$d responded · Failed at TCP %4$d, TLS %5$d, HTTP %6$d</string>
+    <string name="diag_ingress_unreachable">%1$s ingress · No TCP connection (%2$d tried) · Not counted as an outage</string>
     <string name="diag_control_lost">Local control failed</string>
     <string name="diag_control_back">Local control responded</string>
     <string name="diag_joined">Joined Tailscale</string>

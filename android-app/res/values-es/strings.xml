@@ -495,7 +495,7 @@
     <string name="diag_copy">Copiar diagnóstico</string>
     <string name="diag_check">Probar Public Funnel</string>
     <string name="diag_checking">Comprobando…</string>
-    <string name="diag_note">La prueba conecta con el servicio HTTPS del propio teléfono. No confirma el acceso desde otras redes ni la autenticación MCP. Los recuentos TLS incluyen las pruebas. Copiar guarda el informe en el portapapeles. No se envía automáticamente.</string>
+    <string name="diag_note">La prueba conecta con el servicio HTTPS del propio teléfono a través de cada dirección pública de Funnel. No confirma el acceso desde otras redes ni la autenticación MCP. Los recuentos TLS incluyen las pruebas. Copiar guarda el informe en el portapapeles. No se envía automáticamente.</string>
     <string name="diag_private">Las pruebas públicas están desactivadas en Solo Tailnet. Copiar guarda el informe en el portapapeles. No se envía automáticamente.</string>
     <string name="diag_local">%1$s · En pausa %2$s\nServicio activo %3$s\nInicio de tsfunnel %4$s\nRPC en escucha %5$s · Última RPC %6$s</string>
     <string name="diag_rpc_slow">Última RPC lenta · %1$s · %2$s · %3$d ms · fase %4$s · raíces no disponibles %5$d · fuera de límite %6$d en total</string>
@@ -540,6 +540,7 @@
     <string name="diag_crash">Cierre inesperado</string>
     <string name="diag_anr">La app no responde</string>
     <string name="diag_success">Respuesta HTTPS en este teléfono</string>
+    <string name="diag_partial">Fallo parcial de Funnel · Este teléfono respondió a través de algunos puntos de entrada de Tailscale, pero no de otros</string>
     <string name="diag_dns">Falló la consulta DNS</string>
     <string name="diag_tcp">Falló la conexión TCP o la dirección no es pública</string>
     <string name="diag_tls">Falló la negociación TLS</string>
@@ -552,6 +553,8 @@
     <string name="diag_expired">Clave caducada</string>
     <string name="diag_login">Se requiere iniciar sesión</string>
     <string name="diag_milestones">Desde el inicio · TCP %1$s · TLS %2$s</string>
+    <string name="diag_ingress">Entrada %1$s · Respondieron %2$d de %3$d · Fallos en TCP %4$d, TLS %5$d, HTTP %6$d</string>
+    <string name="diag_ingress_unreachable">Entrada %1$s · Sin conexión TCP (%2$d intentos) · No se cuenta como fallo</string>
     <string name="diag_control_lost">Falló el control local</string>
     <string name="diag_control_back">Respondió el control local</string>
     <string name="diag_joined">Conectado a Tailscale</string>

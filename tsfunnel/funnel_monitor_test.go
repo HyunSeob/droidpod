@@ -30,8 +30,10 @@ func TestFunnelRecoveryWhileNodeOnline(t *testing.T) {
 		a.net.setRebind(func(context.Context) error { rebinds.Add(1); return nil })
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		go a.monitorFunnel(ctx, func(context.Context) (funnelResult, bool) {
-			checks.Add(1)
+		go a.monitorFunnel(ctx, func(_ context.Context, allEndpoints bool) (funnelResult, bool) {
+			if (checks.Add(1) > 1) != allEndpoints {
+				t.Error("only confirmations should check every ingress")
+			}
 			return funnelResult{Result: "tls", transientTLS: true}, true
 		})
 		synctest.Wait()
@@ -84,16 +86,16 @@ func TestFunnelRecoveryDiscardsStaleFailures(t *testing.T) {
 		a := idleFunnel(t)
 		a.net.setRebind(func(context.Context) error { t.Fatal("unexpected rebind"); return nil })
 		for _, code := range []string{"ok", "dns", "tcp", "tls", "http", "unavailable"} {
-			a.recoverFunnel(t.Context(), func(context.Context) (funnelResult, bool) { return funnelResult{Result: code}, true })
+			a.recoverFunnel(t.Context(), func(context.Context, bool) (funnelResult, bool) { return funnelResult{Result: code}, true })
 		}
-		for _, scenario := range []string{"success", "manual check busy", "new route", "pause cycle", "owner cycle", "traffic during confirmation"} {
+		for _, scenario := range []string{"ok", "partial", "manual check busy", "new route", "pause cycle", "owner cycle", "traffic during confirmation"} {
 			calls := 0
-			a.recoverFunnel(t.Context(), func(context.Context) (funnelResult, bool) {
+			a.recoverFunnel(t.Context(), func(context.Context, bool) (funnelResult, bool) {
 				calls++
 				switch scenario {
-				case "success":
+				case "ok", "partial":
 					if calls == 2 {
-						return funnelResult{Result: "ok"}, true
+						return funnelResult{Result: scenario}, true
 					}
 				case "manual check busy":
 					if calls == 2 {
@@ -135,7 +137,7 @@ func TestFunnelRecoveryRebindError(t *testing.T) {
 					}
 					return context.DeadlineExceeded
 				})
-				backoff := a.recoverFunnel(t.Context(), func(context.Context) (funnelResult, bool) {
+				backoff := a.recoverFunnel(t.Context(), func(context.Context, bool) (funnelResult, bool) {
 					checks++
 					if checks == 3 && scenario == "path recovered" {
 						return funnelResult{Result: "ok"}, true

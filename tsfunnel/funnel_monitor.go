@@ -14,7 +14,7 @@ const (
 // The control connection can stay up while the Funnel ingress path stalls.
 // Only our own fresh TLS probes count. Public handshake failures and missing
 // client requests alone never trigger a rebind or a process restart.
-func (a *App) monitorFunnel(ctx context.Context, probe func(context.Context) (funnelResult, bool)) {
+func (a *App) monitorFunnel(ctx context.Context, probe func(context.Context, bool) (funnelResult, bool)) {
 	timer := time.NewTimer(funnelIdle)
 	defer timer.Stop()
 	for {
@@ -57,20 +57,20 @@ func (a *App) canProbeIdleFunnel() bool {
 
 // Keep probes off the node watchdog's poll loop. Discard both observations
 // if the network, pause state or owner turn changed while we waited.
-func (a *App) recoverFunnel(ctx context.Context, probe func(context.Context) (funnelResult, bool)) bool {
+func (a *App) recoverFunnel(ctx context.Context, probe func(context.Context, bool) (funnelResult, bool)) bool {
 	network, pause, owner := a.net.changes.Load(), a.pauseEpoch.Load(), a.take.epoch.Load()
 	eligible := func() bool {
 		return ctx.Err() == nil && a.canProbeIdleFunnel() && network == a.net.changes.Load() &&
 			pause == a.pauseEpoch.Load() && owner == a.take.epoch.Load()
 	}
-	failedTLS := func() bool {
+	failedTLS := func(allEndpoints bool) bool {
 		if !eligible() {
 			return false
 		}
-		result, ok := probe(ctx)
+		result, ok := probe(ctx, allEndpoints)
 		return ok && result.transientTLS
 	}
-	if !failedTLS() {
+	if !failedTLS(false) {
 		return false
 	}
 	// Rebind reports whether it ran even when it failed. Allow one retry
@@ -81,7 +81,7 @@ func (a *App) recoverFunnel(ctx context.Context, probe func(context.Context) (fu
 			return false
 		case <-time.After(funnelConfirm):
 		}
-		if !failedTLS() || !eligible() {
+		if !failedTLS(true) || !eligible() {
 			return false
 		}
 		rctx, cancel := context.WithTimeout(ctx, 10*time.Second)

@@ -75,6 +75,21 @@ credentials, content and raw logs. No automatic upload or MCP access.
 The latest sample and 24 events survive updates. Android 11+ may report an
 exit time and reason. Abrupt exits can leave gaps.
 
+### Automatic reconnection
+
+DroidPod refreshes the Tailscale connection when Android reports a network
+return, even if the phone keeps the same IP address. It retries a failed or
+deferred refresh up to three times using the latest network state.
+
+In **Public Funnel** mode, a paired phone checks its own anonymous `/health`
+over a fresh connection after five minutes without HTTP requests. These checks
+can use mobile data. They require a validated network and an online Tailscale
+node. DroidPod skips them during Pause, Take Control and active requests.
+Two TLS failures 30 seconds apart on the same network trigger a connection
+refresh followed by a 30-minute wait before the next automatic check. This
+does not restart the server or reset pairing. Android sleep can delay checks.
+Like a manual check, a successful result only covers the route from this phone.
+
 ## Diagnosing TLS delays
 
 Reuse one HTTP client and connection pool across calls. Both modes support

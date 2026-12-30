@@ -23,10 +23,18 @@ func (a *App) controlFunnelCheck(w http.ResponseWriter, r *http.Request) {
 	if !readControlBody(w, r, &struct{}{}) {
 		return
 	}
-	if !a.funnelMode || a.transport.Load() == nil || !strings.HasSuffix(hostOnly(a.publicBase), ".ts.net") ||
-		!a.checkingFunnel.CompareAndSwap(false, true) {
+	result, ok := a.probeFunnel(r.Context())
+	if !ok {
 		writeControlJSON(w, http.StatusConflict, map[string]bool{"ok": false})
 		return
+	}
+	writeControlJSON(w, http.StatusOK, result)
+}
+
+func (a *App) probeFunnel(ctx context.Context) (funnelResult, bool) {
+	if !a.funnelMode || a.transport.Load() == nil || !strings.HasSuffix(hostOnly(a.publicBase), ".ts.net") ||
+		!a.checkingFunnel.CompareAndSwap(false, true) {
+		return funnelResult{}, false
 	}
 	defer a.checkingFunnel.Store(false)
 	// No proxy, cookies, credentials, connection reuse or redirects. The only
@@ -35,7 +43,7 @@ func (a *App) controlFunnelCheck(w http.ResponseWriter, r *http.Request) {
 	tr := &http.Transport{DialContext: dialer.DialContext, DisableKeepAlives: true,
 		DisableCompression: true, MaxResponseHeaderBytes: 8192, TLSHandshakeTimeout: 10 * time.Second}
 	target := url.URL{Scheme: "https", Host: hostOnly(a.publicBase), Path: "/health"}
-	writeControlJSON(w, http.StatusOK, checkFunnel(r.Context(), tr, target.String()))
+	return checkFunnel(ctx, tr, target.String()), true
 }
 
 // Check the resolved address at the socket. A private or MagicDNS answer

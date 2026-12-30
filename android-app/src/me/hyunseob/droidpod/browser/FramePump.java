@@ -81,7 +81,7 @@ final class FramePump<P> {
         this.interactive = interactive;
         local = next;
         if (next != null) machine.later(0, () -> {
-            if (local == next) machine.repaint();
+            if (local == next && !held) machine.repaint();
         });
     }
 
@@ -138,18 +138,25 @@ final class FramePump<P> {
      */
     long changed(boolean hold) {
         long now = ++version;
-        held = hold && listening();
+        // Hold even while detached so re-attaching right after a background navigation
+        // cannot serve pixels from the previous document under the new origin.
+        held = hold;
         if (held) {
             machine.later(HOLD_MS, () -> shown(now));
         }
         return now;
     }
 
+    /** The version currently held waiting for its first paint, or 0. Engine thread. */
+    long heldVersion() {
+        return held ? version : 0;
+    }
+
     /** The document that {@link #changed} told of is on display. */
     void shown(long document) {
         if (!held || document != version) return;
         held = false;
-        machine.repaint();
+        if (listening()) machine.repaint();
     }
 
     /** The page was drawn. {@code pixels} copies what is there, and is only asked during this call. */

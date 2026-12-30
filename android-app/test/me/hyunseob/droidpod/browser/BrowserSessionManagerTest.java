@@ -1049,10 +1049,40 @@ public final class BrowserSessionManagerTest {
         oauth.listener.onClosed(oauth);
         eq("p1", m.ownerStatus().page(), "closing popup returns remote view to opener");
         that(first.frames != null, "opener frame listener re-attached");
+        // An in-flight input targeting the just-closed popup is stale_input, not a fatal disconnect.
+        refused("stale_input", () -> m.ownerInput("viewer", "p3", popupFrame.document(), 1,
+                OwnerInput.touch(Phase.UP, 10, 10, 0), soon()), "closed popup input is stale_input");
         first.picture("signed-in");
         OwnerFrame back = m.ownerFrame("viewer", popupFrame.id(), soon());
         eq("p1", back.page(), "stream resumes opener frames");
         eq("signed-in", new String(back.image().bytes()), "opener pixels arrive");
+
+        // Concurrent ownerSelect back to p1 while addPopup is swapping listeners cannot leave p1 detached.
+        CountDownLatch started = new CountDownLatch(1);
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        Thread switcher = new Thread(() -> {
+            started.countDown();
+            try {
+                m.ownerSelect("viewer", "p1", soon());
+            } catch (Throwable t) {
+                error.set(t);
+            }
+        });
+        first.onListen = () -> {
+            switcher.start();
+            try {
+                that(started.await(2, TimeUnit.SECONDS), "switcher started");
+                Thread.sleep(30);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        FakeTab raced = first.popup("https://accounts.example/raced", true, true);
+        that(raced != null, "second gesture popup admitted");
+        switcher.join(2_000);
+        eq(null, error.get(), "concurrent ownerSelect succeeded");
+        eq("p1", m.ownerStatus().page(), "owner selection won");
+        that(first.frames != null && raced.frames == null, "frame listener matches final selection");
     }
 
     private static long count(FakeTab tab, String what) {

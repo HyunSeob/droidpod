@@ -1188,10 +1188,13 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             if (closed) return;
             long now = pump.changed(true);
             listener.onDocument(this, isLoaded);
-            if (!pump.listening()) return;
+            if (pump.listening()) awaitShown(now);
+        }
+
+        private void awaitShown(long version) {
             browser.executeDevToolsMethod("Runtime.evaluate", PageDriver.SHOWN, (ok, json) -> {
                 // Asked too early it ends with the old document; then the pump waits for its own time.
-                if (ok) pump.shown(now);
+                if (ok) pump.shown(version);
             });
         }
 
@@ -1693,6 +1696,13 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         @Override
         public void setLocalListener(LocalFrameListener listener, boolean interactive) {
             pump.display(listener, interactive);
+            if (listener != null) {
+                main.post(() -> {
+                    if (closed || browser.isClosed()) return;
+                    long waiting = pump.heldVersion();
+                    if (waiting != 0) awaitShown(waiting);
+                });
+            }
         }
 
         @Override
@@ -1701,7 +1711,10 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             main.post(() -> {
                 if (closed || browser.isClosed()) return;
                 lift();
-                if (listener != null) browser.invalidate();
+                if (listener == null) return;
+                long waiting = pump.heldVersion();
+                if (waiting != 0) awaitShown(waiting);
+                else browser.invalidate();
             });
         }
 

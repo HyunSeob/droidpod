@@ -149,9 +149,10 @@ public class PageDriverTest {
                 case "DOM.getContentQuads": {
                     double[] b = boxes.get(p.has("objectId") ? p.getInt("objectId") : p.getInt("backendNodeId"));
                     if (b == null) return "{\"quads\":[]}";
-                    double top = b[1] - scrollY;
-                    return "{\"quads\":[[" + b[0] + "," + top + "," + (b[0] + b[2]) + "," + top + "," + (b[0] + b[2]) + ","
-                            + (top + b[3]) + "," + b[0] + "," + (top + b[3]) + "]]}";
+                    double left = b[0] - (visualViewport == null ? 0 : visualViewport.optDouble("pageX", 0));
+                    double top = b[1] - (visualViewport == null ? scrollY : visualViewport.optDouble("pageY", scrollY));
+                    return "{\"quads\":[[" + left + "," + top + "," + (left + b[2]) + "," + top + "," + (left + b[2]) + ","
+                            + (top + b[3]) + "," + left + "," + (top + b[3]) + "]]}";
                 }
                 case "DOM.getNodeForLocation": {
                     lastLocationParams = p;
@@ -430,6 +431,7 @@ public class PageDriverTest {
     public void unscaledMobileViewportMapsSnapshotClickAndFits() throws Exception {
         // Matches real Cefrium OSR layout metrics for a 390x844 mobile page without <meta name=viewport>.
         page.visualViewport = new JSONObject().put("offsetX", 0).put("offsetY", 0)
+                .put("pageX", 0).put("pageY", 0)
                 .put("clientWidth", 1000.0).put("clientHeight", 2164.0).put("scale", 0.39);
         page.node(9, 1, "button", "Wide");
         page.boxes.put(9, new double[] {500, 200, 200, 80});
@@ -440,6 +442,20 @@ public class PageDriverTest {
         assertEquals(600, page.lastLocationParams.getInt("x"));
         assertEquals(240, page.lastLocationParams.getInt("y"));
         assertEquals("[click 234,94]", page.done.toString());
+
+        // Panned visual viewport: quads already subtract visual pageX/pageY, so click must not subtract offset again.
+        page.done.clear();
+        page.visualViewport = new JSONObject().put("offsetX", 505).put("offsetY", 1321)
+                .put("pageX", 505).put("pageY", 1321)
+                .put("clientWidth", 390.0).put("clientHeight", 844.0).put("scale", 0.5);
+        page.node(10, 1, "button", "Panned");
+        page.boxes.put(10, new double[] {650, 1693, 100, 100});
+        Node panned = driver.snapshot(Mode.MOBILE, 400, op).nodes().stream()
+                .filter(n -> "Panned".equals(n.name())).findFirst().orElseThrow();
+        driver.click(Mode.MOBILE, panned, op);
+        assertEquals(700, page.lastLocationParams.getInt("x"));
+        assertEquals(1743, page.lastLocationParams.getInt("y"));
+        assertEquals("[click 98,211]", page.done.toString());
     }
 
     @Test

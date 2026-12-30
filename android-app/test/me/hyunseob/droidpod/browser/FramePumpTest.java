@@ -106,6 +106,7 @@ public final class FramePumpTest {
         new FramePumpTest().resizeWhileEncoding();
         new FramePumpTest().navigationWhileEncoding();
         new FramePumpTest().oldPageStillDrawn();
+        new FramePumpTest().backgroundNavigationHoldsUntilShown();
         new FramePumpTest().viewers();
         new FramePumpTest().failures();
     }
@@ -278,6 +279,30 @@ public final class FramePumpTest {
         draw("an empty page");
         machine.encodeAll();
         eq(List.of("the new page", "an empty page"), viewer.seen, "it is shown as it is");
+    }
+
+    /** A background tab that navigated while detached stays held when re-attached. */
+    private void backgroundNavigationHoldsUntilShown() {
+        long token = pump.changed(true);
+        eq(token, pump.heldVersion(), "background navigation starts held");
+        // Re-attaching immediately must not pass old pixels under the new document.
+        pump.listen(viewer);
+        draw("stale opener");
+        eq(0, machine.copies, "stale pixels dropped while held");
+        pump.shown(token);
+        eq(0L, pump.heldVersion(), "shown clears hold");
+        eq(1, machine.repaints, "repaint requested once shown");
+        draw("new opener");
+        machine.encodeAll();
+        eq(List.of("new opener"), viewer.seen, "only the new document paints");
+
+        // Unattended background navigation must not trigger a repaint on timeout.
+        pump.listen(null);
+        int repaints = machine.repaints;
+        pump.changed(true);
+        machine.pass(FramePump.HOLD_MS + 10);
+        eq(0L, pump.heldVersion(), "hold expires");
+        eq(repaints, machine.repaints, "no repaint without any listener");
     }
 
     private void viewers() {

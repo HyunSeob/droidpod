@@ -483,6 +483,8 @@ public final class BrowserSessionManager {
     private Tab displayedSource;
     private long displayedDocument;
     private ManagedBrowserEngine.LocalFrameListener display;
+    /** Serializes off-screen frame-listener transitions across engine and RPC threads. Lock order: frameLock -> this. */
+    private final Object frameLock = new Object();
     private OwnerFrame frame;
     private long lastFrame;
     /** The owner's last input. One that arrives late or twice is dropped, never delivered. */
@@ -1631,7 +1633,11 @@ public final class BrowserSessionManager {
                 requireViewer(session);
                 if (number <= lastInput) throw BrowserException.notSent("stale_input", "Already used.");
                 lastInput = number;
-                page = page(label);
+                // A popup that closed itself before the viewer saw the next frame is stale, not fatal.
+                page = pages.get(label);
+                if (page == null) {
+                    throw BrowserException.notSent("stale_input", "The page has changed; look at it again.");
+                }
                 Guard current = () -> {
                     requireViewer(session);
                     // A remote editor can retain focus across an address change. Local
@@ -2756,24 +2762,26 @@ public final class BrowserSessionManager {
 
     /** Moves the owner's picture from one tab to another. Not with the monitor held: the engine may answer at once. */
     private void show(Page before, Page next) {
-        Tab old, current;
-        synchronized (this) {
-            old = before == null || before == next || before == viewed ? null : before.tab;
-            current = next == null || next != viewed || localOwner() || state != State.OWNER ? null : next.tab;
-        }
-        if (old != null) old.setFrameListener(null);
-        if (current == null) return;
-        current.setFrameListener(new ManagedBrowserEngine.FrameListener() {
-            @Override
-            public Object onCapture() {
-                return capture(next, current);
+        synchronized (frameLock) {
+            Tab old, current;
+            synchronized (this) {
+                old = before == null || before == next || before == viewed ? null : before.tab;
+                current = next == null || next != viewed || localOwner() || state != State.OWNER ? null : next.tab;
             }
+            if (old != null) old.setFrameListener(null);
+            if (current == null) return;
+            current.setFrameListener(new ManagedBrowserEngine.FrameListener() {
+                @Override
+                public Object onCapture() {
+                    return capture(next, current);
+                }
 
-            @Override
-            public void onFrame(Object capture, Frame image) {
-                picture((Capture) capture, image);
-            }
-        });
+                @Override
+                public void onFrame(Object capture, Frame image) {
+                    picture((Capture) capture, image);
+                }
+            });
+        }
     }
 
     private synchronized Capture capture(Page page, Tab source) {

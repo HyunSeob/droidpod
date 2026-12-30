@@ -291,7 +291,7 @@ returns to its opener when closed; automatic popups stay in the tab list without
 taking focus.
 A new picture has an `id` greater than `after` and includes `page`, `document`,
 `origin`, `mime_type`, `base64`, `image_width` and `image_height`.
-One pixel is one CSS pixel. A picture
+One pixel is one viewport pixel (one CSS pixel when page scale is 1). A picture
 that was drawn before a navigation, a resize or a change of the page in view is
 never delivered after it.
 

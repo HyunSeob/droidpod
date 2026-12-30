@@ -447,11 +447,26 @@ public class PageDriverChromiumTest {
                   <div id=clipped style="cursor:pointer" onclick="window.hit.push('clipped')"><span>Clipped</span></div>
                 </div>
                 <style>#clipBox::after { content: ''; position: absolute; inset: 0; }</style>
+                <div id=ariaCard style="position:relative;cursor:pointer;width:160px;height:40px" onclick="window.hit.push('ariaCard')">
+                  <div id=ariaCheck role=checkbox onclick="window.hit.push('ariaCheck')">Check me</div>
+                </div>
+                <style>#ariaCard::after { content: ''; position: absolute; inset: 0; }</style>
+                <div style="position:relative;width:160px;height:40px">
+                  <button id=underForm style="width:160px;height:40px" onclick="window.hit.push('underForm')">Under</button>
+                  <form style="position:absolute;inset:0;margin:0"><output name=element style="display:block;width:160px;height:40px"></output></form>
+                </div>
+                <div id=ceHost contenteditable=true style="width:160px;height:40px" onclick="window.hit.push('ceHost')">
+                  <span>Editable child</span>
+                </div>
+                <button id=ceInner style="padding:0;border:0;width:160px;height:40px" onclick="window.hit.push('ceInner')">
+                  <span contenteditable=true style="display:block;width:160px;height:40px">Inner edit</span>
+                </button>
                 <script>window.hit = [];</script>""");
         driver.click(Mode.DESKTOP, one("#email"), op);
         driver.click(Mode.DESKTOP, one("#own"), op);
         assertEquals("Save item", name("#ceFalse"));
         driver.click(Mode.DESKTOP, one("#ceFalse"), op);
+        driver.click(Mode.DESKTOP, one("#ceHost"), op);
         Node wrapNode = driver.snapshot(Mode.DESKTOP, 100, op).nodes().stream()
                 .filter(n -> "Custom button".equals(n.name())).findFirst().orElseThrow();
         driver.click(Mode.DESKTOP, wrapNode, op);
@@ -459,13 +474,36 @@ public class PageDriverChromiumTest {
                 .filter(n -> "Pass through label".equals(n.name())).findFirst().orElseThrow();
         driver.click(Mode.DESKTOP, peNode, op);
         driver.settle(op);
-        assertEquals("email,own,ceFalse,wrap,peWrap", page.eval("window.hit.join(',')"));
-        BrowserException obscured = org.junit.Assert.assertThrows(BrowserException.class,
-                () -> driver.click(Mode.DESKTOP, one("#blocked"), op));
-        assertEquals("obscured", obscured.code);
-        BrowserException clipped = org.junit.Assert.assertThrows(BrowserException.class,
-                () -> driver.click(Mode.DESKTOP, one("#clipped"), op));
-        assertEquals("obscured", clipped.code);
+        assertEquals("email,own,ceFalse,ceHost,wrap,peWrap", page.eval("window.hit.join(',')"));
+        for (String blockedId : List.of("#blocked", "#clipped", "#ariaCheck", "#underForm", "#ceInner")) {
+            BrowserException ex = org.junit.Assert.assertThrows(blockedId, BrowserException.class,
+                    () -> driver.click(Mode.DESKTOP, one(blockedId), op));
+            assertEquals(blockedId, "obscured", ex.code);
+        }
+        assertEquals("refused targets never fired parent handlers",
+                "email,own,ceFalse,ceHost,wrap,peWrap", page.eval("window.hit.join(',')"));
+    }
+
+    @Test
+    public void pannedMobileVisualViewportRemainsClickable() throws Exception {
+        page.need("Emulation.setDeviceMetricsOverride",
+                "{\"width\":390,\"height\":844,\"deviceScaleFactor\":1,\"mobile\":true}");
+        try {
+            page.show("""
+                    <meta name=viewport content="width=1000,initial-scale=1">
+                    <div style="width:1000px;height:3000px;position:relative">
+                      <button id=far style="position:absolute;left:650px;top:1693px;width:100px;height:100px"
+                              onclick="window.farHit=true">Far</button>
+                    </div>""");
+            driver.click(Mode.MOBILE, one("#far"), op);
+            driver.settle(op);
+            assertEquals(true, page.eval("window.farHit === true"));
+            // Verify visual viewport was actually panned away from (0,0).
+            assertTrue((Boolean) page.eval("visualViewport.offsetLeft > 0 && visualViewport.offsetTop > 0"));
+        } finally {
+            page.need("Emulation.setDeviceMetricsOverride",
+                    "{\"width\":1440,\"height\":900,\"deviceScaleFactor\":1,\"mobile\":false}");
+        }
     }
 
     @Test

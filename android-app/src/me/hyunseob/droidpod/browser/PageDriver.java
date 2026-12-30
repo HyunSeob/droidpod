@@ -215,7 +215,7 @@ final class PageDriver {
             if (places.isEmpty()) throw refused("not_visible");
             Viewport view = viewport(mode, op);
             boolean inView = false;
-            for (int[] point : points(places, view.visible())) {
+            for (int[] point : points(places, view.clickArea())) {
                 inView = true;
                 if (!hits(e, target, point, view, op)) continue;
                 // The layout or the node may have changed while this was found out.
@@ -1134,21 +1134,32 @@ final class PageDriver {
         return call("Page.createIsolatedWorld", params("frameId", frame, "worldName", WORLD), false, op);
     }
 
-    /** What of the document the screen shows, and how CSS layout pixels map to OSR viewport pixels. */
-    private record Viewport(double layoutX, double layoutY, double offsetX, double offsetY,
+    /**
+     * What of the document the screen shows, and how CSS coordinates map to OSR viewport pixels.
+     *
+     * <p>{@code DOMSnapshot.captureSnapshot} returns document bounds (shifted by layout scroll to
+     * layout-viewport coordinates, where the visible area starts at {@code (offsetX, offsetY)}).
+     * {@code DOM.getContentQuads} already accounts for visual-viewport pan, so its quads live in
+     * {@code (0, 0)..(width, height)} and convert to document coordinates via {@code (visualPageX, visualPageY)}.
+     */
+    private record Viewport(double visualPageX, double visualPageY, double offsetX, double offsetY,
                             double width, double height, double scale) {
         double[] visible() {
             return new double[] {offsetX, offsetY, offsetX + width, offsetY + height};
         }
 
-        int clickX(int cssX, Mode mode) {
-            if (scale == 1 && offsetX == 0) return cssX;
-            return Math.max(0, Math.min(mode.width - 1, (int) Math.round((cssX - offsetX) * scale)));
+        double[] clickArea() {
+            return new double[] {0, 0, width, height};
         }
 
-        int clickY(int cssY, Mode mode) {
-            if (scale == 1 && offsetY == 0) return cssY;
-            return Math.max(0, Math.min(mode.height - 1, (int) Math.round((cssY - offsetY) * scale)));
+        int clickX(int visualCssX, Mode mode) {
+            if (scale == 1) return visualCssX;
+            return Math.max(0, Math.min(mode.width - 1, (int) Math.round(visualCssX * scale)));
+        }
+
+        int clickY(int visualCssY, Mode mode) {
+            if (scale == 1) return visualCssY;
+            return Math.max(0, Math.min(mode.height - 1, (int) Math.round(visualCssY * scale)));
         }
     }
 
@@ -1164,8 +1175,13 @@ final class PageDriver {
             return new Viewport(layout.optDouble("pageX", 0), layout.optDouble("pageY", 0),
                     0, 0, mode.width, mode.height, 1);
         }
-        return new Viewport(layout.optDouble("pageX", 0), layout.optDouble("pageY", 0),
-                visual.optDouble("offsetX", 0), visual.optDouble("offsetY", 0), width, height, scale);
+        double offsetX = visual.optDouble("offsetX", 0);
+        double offsetY = visual.optDouble("offsetY", 0);
+        double visualPageX = visual.has("pageX") ? visual.optDouble("pageX", 0)
+                : layout.optDouble("pageX", 0) + offsetX;
+        double visualPageY = visual.has("pageY") ? visual.optDouble("pageY", 0)
+                : layout.optDouble("pageY", 0) + offsetY;
+        return new Viewport(visualPageX, visualPageY, offsetX, offsetY, width, height, scale);
     }
 
     /** Whether a click at a point reaches the element, and nothing else that acts on it first. */
@@ -1173,8 +1189,8 @@ final class PageDriver {
         // Asked in the document's CSS coordinates, while honoring CSS pointer-events: none
         // (ignorePointerEventsNone=true would include transparent pass-through overlays).
         JSONObject hit = call("DOM.getNodeForLocation", params(
-                "x", point[0] + (int) Math.round(view.layoutX),
-                "y", point[1] + (int) Math.round(view.layoutY),
+                "x", point[0] + (int) Math.round(view.visualPageX),
+                "y", point[1] + (int) Math.round(view.visualPageY),
                 "ignorePointerEventsNone", false), false, op);
         int dom = hit == null ? 0 : hit.optInt("backendNodeId");
         if (dom == 0) return false;
@@ -1604,22 +1620,32 @@ final class PageDriver {
             }""";
 
     private static final String REACHES = "function(hit) {" + SELF + """
-            const acts = 'a[href],button,input,select,textarea,summary,[role=button],[role=link]';
-            const up = n => n.element || n.assignedSlot || n.parentNode || n.host;
-            for (let n = hit; n; n = up(n)) {
+            const acts = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],'
+                + '[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],'
+                + '[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=treeitem],'
+                + '[role=combobox],[role=listbox],[role=slider],[role=spinbutton],[role=textbox],[role=searchbox]';
+            // Only real CSSPseudoElement objects have .element; HTMLFormElement can expose
+            // a named child control as form.element, which would otherwise cycle.
+            const pseudo = n => typeof CSSPseudoElement !== 'undefined' && n instanceof CSSPseudoElement
+                || !!n && n.nodeType === undefined && n.element && n.element.nodeType === 1;
+            const up = n => pseudo(n) ? n.element : (n.assignedSlot || n.parentNode || n.host);
+            const editingHost = n => n.isContentEditable && !(n.parentElement && n.parentElement.isContentEditable);
+            const interactive = n => editingHost(n) || n.matches(acts);
+            for (let n = hit, steps = 0; n && steps < 512; n = up(n), steps++) {
               if (n === e) return {reaches: true};
               if (n.nodeType !== 1) continue;
               if (n.localName === 'label' && n.control === e) return {reaches: true};
-              if (n.isContentEditable || n.matches(acts)) return {reaches: false};
+              if (interactive(n)) return {reaches: false};
             }
             // A non-interactive label inside a custom clickable wrapper (cursor: pointer)
             // may hit the wrapper's own pseudo-element or pass through pointer-events: none.
-            const owner = hit.element || hit;
-            if (owner.nodeType === 1 && owner !== document.body && owner !== document.documentElement
-                && !e.isContentEditable && !e.matches(acts)
-                && (hit.element || getComputedStyle(e).pointerEvents === 'none')) {
+            const isPseudo = pseudo(hit);
+            const owner = isPseudo ? hit.element : hit;
+            if (owner && owner.nodeType === 1 && owner !== document.body && owner !== document.documentElement
+                && !e.isContentEditable && !e.matches(acts) && !e.matches('[tabindex]:not([tabindex="-1"])')
+                && (isPseudo || getComputedStyle(e).pointerEvents === 'none')) {
               const er = e.getBoundingClientRect();
-              for (let n = up(e); n; n = up(n)) {
+              for (let n = up(e), steps = 0; n && steps < 512; n = up(n), steps++) {
                 if (n.nodeType !== 1) continue;
                 const s = getComputedStyle(n);
                 if (/hidden|clip|scroll|auto/.test(s.overflowX + ' ' + s.overflowY)) {
@@ -1629,7 +1655,7 @@ final class PageDriver {
                   }
                 }
                 if (n === owner) return {reaches: s.cursor === 'pointer' && !n.isContentEditable && !n.matches(acts)};
-                if (n.isContentEditable || n.matches(acts)) return {reaches: false};
+                if (interactive(n)) return {reaches: false};
               }
             }
             return {reaches: false};

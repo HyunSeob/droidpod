@@ -85,9 +85,12 @@ In **Public Funnel** mode, a paired phone checks its own anonymous `/health`
 over a fresh connection after five minutes without HTTP requests. These checks
 can use mobile data. They require a validated network and an online Tailscale
 node. DroidPod skips them during Pause, Take Control and active requests.
-Two TLS failures 30 seconds apart on the same network trigger a connection
-refresh followed by a 30-minute wait before the next automatic check. This
-does not restart the server or reset pairing. Android sleep can delay checks.
+Two TLS timeouts or dropped handshakes 30 seconds apart on the same network
+trigger a connection refresh. Certificate errors do not trigger recovery.
+If the refresh fails, DroidPod checks again after 30 seconds and retries once
+if the problem persists. A successful refresh delays the next automatic check
+by 30 minutes. This does not restart the server or reset pairing.
+Android sleep can delay checks.
 Like a manual check, a successful result only covers the route from this phone.
 
 ## Diagnosing TLS delays

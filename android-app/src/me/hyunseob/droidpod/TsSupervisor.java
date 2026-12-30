@@ -367,8 +367,12 @@ final class TsSupervisor {
             ConnectivityManager cm = (ConnectivityManager) svc.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return;
             networkCallback = new ConnectivityManager.NetworkCallback() {
+                // Accessed only on Android's serial callback thread.
+                private Network awaitingValidation;
+
                 @Override
                 public void onAvailable(Network network) {
+                    awaitingValidation = null;
                     blockedNetwork = null;
                     scheduleNetworkPush("available", true);
                 }
@@ -380,7 +384,12 @@ final class TsSupervisor {
 
                 @Override
                 public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
-                    scheduleNetworkPush("capabilities_changed", false);
+                    // Validation can drop and return before the coalesced
+                    // snapshot, with no change to the network or its IPs.
+                    boolean validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                    boolean restored = validated && network.equals(awaitingValidation);
+                    awaitingValidation = validated ? null : network;
+                    scheduleNetworkPush("capabilities_changed", restored);
                 }
 
                 @Override

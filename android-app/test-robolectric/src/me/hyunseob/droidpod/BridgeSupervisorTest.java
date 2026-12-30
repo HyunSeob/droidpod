@@ -149,9 +149,23 @@ public class BridgeSupervisorTest {
             assertTrue(burst.contains("rmnet0"));
             shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
             shadowOf(cm).setNetworkCapabilities(net, caps);
-            b.pushNetwork("capabilities_changed", false);
+            cb.onCapabilitiesChanged(net, caps);
+            settleNetwork(b);
             assertTrue(f.takeRequests().contains("\"validated\":true"));
-            b.pushNetwork("capabilities_changed", false);
+
+            // A brief loss of validation need not change the default network
+            // or any address. The final snapshot alone misses the outage.
+            shadowOf(caps).removeCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            cb.onCapabilitiesChanged(net, caps);
+            shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            cb.onCapabilitiesChanged(net, caps);
+            cb.onLinkPropertiesChanged(net, lp);
+            settleNetwork(b);
+            String restored = f.takeRequests();
+            assertEquals(1, restored.lines().count());
+            assertTrue(restored.contains("\"validated\":true"));
+            cb.onCapabilitiesChanged(net, caps);
+            settleNetwork(b);
             assertEquals("", f.takeRequests());
 
             cb.onBlockedStatusChanged(net, true);

@@ -64,6 +64,9 @@ type funnelResult struct {
 	Elapsed   int64  `json:"elapsed_ms"`
 	Connected int64  `json:"connected_ms"`
 	Secure    int64  `json:"secure_ms"`
+	// Local recovery hint only. Keep the diagnostic stage for all TLS
+	// failures without treating certificate or protocol errors as link loss.
+	transientTLS bool
 }
 
 func checkFunnel(parent context.Context, tr http.RoundTripper, target string) funnelResult {
@@ -72,7 +75,8 @@ func checkFunnel(parent context.Context, tr http.RoundTripper, target string) fu
 	connected.Store(-1)
 	secure.Store(-1)
 	result := func(code string) funnelResult {
-		return funnelResult{code, time.Since(start).Milliseconds(), connected.Load(), secure.Load()}
+		return funnelResult{Result: code, Elapsed: time.Since(start).Milliseconds(),
+			Connected: connected.Load(), Secure: secure.Load()}
 	}
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
@@ -91,7 +95,14 @@ func checkFunnel(parent context.Context, tr http.RoundTripper, target string) fu
 	req.Header.Set(probeHeader, "1")
 	resp, err := tr.RoundTrip(req)
 	if err != nil {
-		return result(stage.Load().(string))
+		out := result(stage.Load().(string))
+		if out.Result == "tls" {
+			var ne net.Error
+			out.transientTLS = (errors.As(err, &ne) && ne.Timeout()) ||
+				errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+				errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+		}
+		return out
 	}
 	defer resp.Body.Close()
 	var health struct {

@@ -32,7 +32,7 @@ func TestFunnelRecoveryWhileNodeOnline(t *testing.T) {
 		defer cancel()
 		go a.monitorFunnel(ctx, func(context.Context) (funnelResult, bool) {
 			checks.Add(1)
-			return funnelResult{Result: "tls"}, true
+			return funnelResult{Result: "tls", transientTLS: true}, true
 		})
 		synctest.Wait()
 		time.Sleep(funnelIdle)
@@ -83,7 +83,7 @@ func TestFunnelRecoveryDiscardsStaleFailures(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := idleFunnel(t)
 		a.net.setRebind(func(context.Context) error { t.Fatal("unexpected rebind"); return nil })
-		for _, code := range []string{"ok", "dns", "tcp", "http", "unavailable"} {
+		for _, code := range []string{"ok", "dns", "tcp", "tls", "http", "unavailable"} {
 			a.recoverFunnel(t.Context(), func(context.Context) (funnelResult, bool) { return funnelResult{Result: code}, true })
 		}
 		for _, scenario := range []string{"success", "manual check busy", "new route", "pause cycle", "owner cycle", "traffic during confirmation"} {
@@ -110,11 +110,50 @@ func TestFunnelRecoveryDiscardsStaleFailures(t *testing.T) {
 						a.transport.Load().request(false, 1, true, false)
 					}
 				}
-				return funnelResult{Result: "tls"}, true
+				return funnelResult{Result: "tls", transientTLS: true}, true
 			})
 			if calls == 0 {
 				t.Fatal(scenario)
 			}
 		}
 	})
+}
+
+func TestFunnelRecoveryRebindError(t *testing.T) {
+	for _, scenario := range []string{"retry succeeds", "retry fails", "path recovered", "route changed"} {
+		t.Run(scenario, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := idleFunnel(t)
+				checks, attempts := 0, 0
+				a.net.setRebind(func(context.Context) error {
+					attempts++
+					if scenario == "route changed" {
+						a.net.changes.Add(1)
+					}
+					if attempts == 2 && scenario == "retry succeeds" {
+						return nil
+					}
+					return context.DeadlineExceeded
+				})
+				backoff := a.recoverFunnel(t.Context(), func(context.Context) (funnelResult, bool) {
+					checks++
+					if checks == 3 && scenario == "path recovered" {
+						return funnelResult{Result: "ok"}, true
+					}
+					return funnelResult{Result: "tls", transientTLS: true}, true
+				})
+				wantRebinds, wantChecks := 2, 3
+				if scenario == "route changed" {
+					wantRebinds, wantChecks = 1, 2
+				} else if scenario == "path recovered" {
+					wantRebinds = 1
+				}
+				success := scenario == "retry succeeds"
+				rechecked := len(a.watchdog.Load().recheck) != 0
+				if backoff != success || attempts != wantRebinds || checks != wantChecks || rechecked != success {
+					t.Fatalf("attempts=%d checks=%d backoff=%t", attempts, checks, backoff)
+				}
+			})
+		})
+	}
 }

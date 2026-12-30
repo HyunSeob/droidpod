@@ -7,8 +7,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -146,7 +148,24 @@ func TestCheckFunnelOneBoundedAnonymousRequest(t *testing.T) {
 	if calls.Load() != 4 {
 		t.Fatal("unexpected retry or redirect")
 	}
-	if got := checkFunnel(t.Context(), &http.Transport{}, server.URL+"/health"); got.Result != "tls" || got.Connected < 0 || got.Secure != -1 {
+	if got := checkFunnel(t.Context(), &http.Transport{}, server.URL+"/health"); got.Result != "tls" || got.transientTLS || got.Connected < 0 || got.Secure != -1 {
 		t.Fatalf("untrusted TLS: %+v", got)
+	}
+}
+
+type failedHandshake struct{ err error }
+
+func (f failedHandshake) RoundTrip(r *http.Request) (*http.Response, error) {
+	httptrace.ContextClientTrace(r.Context()).TLSHandshakeStart()
+	return nil, f.err
+}
+
+func TestFunnelCheckTransientTLS(t *testing.T) {
+	for _, err := range []error{io.EOF, io.ErrUnexpectedEOF, context.DeadlineExceeded,
+		&net.OpError{Op: "read", Err: syscall.ECONNRESET}, syscall.EPIPE} {
+		got := checkFunnel(t.Context(), failedHandshake{err}, "https://example.test/health")
+		if !got.transientTLS || got.Result != "tls" {
+			t.Errorf("handshake %v: %+v", err, got)
+		}
 	}
 }

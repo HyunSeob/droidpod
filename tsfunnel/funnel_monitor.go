@@ -68,24 +68,32 @@ func (a *App) recoverFunnel(ctx context.Context, probe func(context.Context) (fu
 			return false
 		}
 		result, ok := probe(ctx)
-		return ok && result.Result == "tls"
+		return ok && result.transientTLS
 	}
 	if !failedTLS() {
 		return false
 	}
-	select {
-	case <-ctx.Done():
-		return false
-	case <-time.After(funnelConfirm):
+	// Rebind reports whether it ran even when it failed. Allow one retry
+	// only after a fresh confirmation. Only success earns the long backoff.
+	for range 2 {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(funnelConfirm):
+		}
+		if !failedTLS() || !eligible() {
+			return false
+		}
+		rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		ran, err := a.net.rebind(rctx, "funnel_tls")
+		cancel()
+		if err != nil {
+			continue
+		}
+		if ran {
+			a.watchdog.Load().recheckSoon()
+		}
+		return ran
 	}
-	if !failedTLS() || !eligible() {
-		return false
-	}
-	rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	rebound, _ := a.net.rebind(rctx, "funnel_tls")
-	if rebound {
-		a.watchdog.Load().recheckSoon()
-	}
-	return rebound
+	return false
 }

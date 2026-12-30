@@ -324,6 +324,17 @@ public final class FramePumpTest {
         machine.pass(1);
         eq(null, pump.armHold(), "fallback timeout releases hold");
         eq(before + 1, machine.repaints, "repaint requested on fallback timeout");
+
+        // Detaching a local watcher while a remote viewer stays attached must not invalidate the live hold wait.
+        pump.display((w, h, pixels) -> {}, false);
+        long third = pump.changed(true);
+        FramePump.Hold shared = pump.armHold();
+        that(shared != null && shared.version() == third, "hold armed with both remote and local listeners");
+        pump.display(null);
+        int beforeShared = machine.repaints;
+        machine.pass(FramePump.HOLD_MS);
+        eq(null, pump.armHold(), "fallback timeout still releases hold for the remaining remote listener");
+        eq(beforeShared + 1, machine.repaints, "remaining remote listener still gets repaint");
     }
 
     private void viewers() {

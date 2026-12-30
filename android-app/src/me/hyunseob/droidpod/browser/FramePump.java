@@ -70,8 +70,13 @@ final class FramePump<P> {
 
     /** Whom to send pictures to from now on, or null. Any thread. */
     void listen(FrameListener next) {
-        listener = next;
-        attachGen.incrementAndGet();
+        synchronized (attachGen) {
+            boolean was = listening();
+            listener = next;
+            // Only bump when transitioning between detached and listening so detaching
+            // one viewer while another remains active never cancels the live hold wait.
+            if (was != listening()) attachGen.incrementAndGet();
+        }
     }
 
     boolean listening() {
@@ -84,8 +89,11 @@ final class FramePump<P> {
 
     void display(LocalFrameListener next, boolean interactive) {
         this.interactive = interactive;
-        local = next;
-        attachGen.incrementAndGet();
+        synchronized (attachGen) {
+            boolean was = listening();
+            local = next;
+            if (was != listening()) attachGen.incrementAndGet();
+        }
         if (next != null) machine.later(0, () -> {
             if (local == next && !held) machine.repaint();
         });

@@ -107,6 +107,9 @@ public interface ManagedBrowserEngine {
          */
         void onDocument(Tab tab, boolean loaded);
 
+        /** Invalidate geometry and queued input without replacing the document. */
+        void onResize(Tab tab);
+
         default boolean onDialog(Tab tab, BrowserDialog detail, DialogAnswer answer) { return false; }
         default long remoteTurn(Tab tab) { return 0; }
         default void onDownload(Tab tab, long turn, boolean saved) {}

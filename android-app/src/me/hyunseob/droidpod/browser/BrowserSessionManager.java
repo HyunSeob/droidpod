@@ -700,6 +700,8 @@ public final class BrowserSessionManager {
         return BrowserException.notSent("stale_input", "This browser request is no longer current.");
     }
 
+    private enum PageChange { ADDRESS, VIEWPORT, DOCUMENT }
+
     private final ManagedBrowserEngine.TabListener tabListener = new ManagedBrowserEngine.TabListener() {
         @Override public boolean onDialog(Tab tab, BrowserDialog detail, ManagedBrowserEngine.DialogAnswer answer) {
             return offerDialog(tab, detail, answer);
@@ -722,12 +724,20 @@ public final class BrowserSessionManager {
 
         @Override
         public void onDocument(Tab tab, boolean loaded) {
+            update(tab, loaded ? PageChange.DOCUMENT : PageChange.ADDRESS);
+        }
+
+        @Override public void onResize(Tab tab) {
+            update(tab, PageChange.VIEWPORT);
+        }
+
+        private void update(Tab tab, PageChange change) {
             Page shown;
             synchronized (BrowserSessionManager.this) {
                 Page page = pageOf(tab);
                 if (page == null) return;
                 if (!blank(tab.url())) page.clearPending();
-                changed(page, loaded);
+                changed(page, change);
                 shown = state == State.OWNER && page == viewed ? page : null;
             }
             // The last picture was of what is gone, and there may be nothing new to draw.
@@ -772,7 +782,7 @@ public final class BrowserSessionManager {
             synchronized (BrowserSessionManager.this) {
                 Page page = pageOf(tab);
                 if (page == null) return;
-                changed(page, true);
+                changed(page, PageChange.DOCUMENT);
                 page.crashed = true;
             }
         }
@@ -936,7 +946,7 @@ public final class BrowserSessionManager {
     public Location goTo(Call call, String label, String url) throws BrowserException {
         BrowserUrls.requireOpenable(url, host::isOwnHost);
         return usePage(call, label, Access.GOTO, url, (page, ticket) -> {
-            leaveDocument(page);
+            invalidateBeforeNavigation(page);
             page.tab.load(url, ticket);
             return page.location();
         });
@@ -944,7 +954,7 @@ public final class BrowserSessionManager {
 
     public void back(Call call, String label) throws BrowserException {
         act(call, label, (page, ticket) -> {
-            leaveDocument(page);
+            invalidateBeforeNavigation(page);
             page.tab.back(ticket);
             return null;
         });
@@ -952,7 +962,7 @@ public final class BrowserSessionManager {
 
     public void reload(Call call, String label) throws BrowserException {
         act(call, label, (page, ticket) -> {
-            leaveDocument(page);
+            invalidateBeforeNavigation(page);
             page.tab.reload(ticket);
             return null;
         });
@@ -961,7 +971,7 @@ public final class BrowserSessionManager {
     /** Gives the page the other size. What was seen of it before no longer counts. */
     public void resize(Call call, String label, Mode mode) throws BrowserException {
         act(call, label, (page, ticket) -> {
-            leaveDocument(page);
+            invalidateBeforeNavigation(page);
             page.tab.resize(mode, ticket);
             return null;
         });
@@ -1093,16 +1103,22 @@ public final class BrowserSessionManager {
     }
 
     public void stage(Call call, String id, FileChunk chunk) throws BrowserException {
+        if (!id.matches("upload_[a-zA-Z0-9_-]{32}")) throw BrowserUpload.invalid();
+        if (chunk == null) {
+            // A renderer operation may have refused the preceding chunk as busy.
+            // Cancellation only removes this reservation. Upload rechecks it at commit.
+            synchronized (this) {
+                checkFileCaller(call);
+                new Ticket(epoch, call.deadline(), call.stopped()).check();
+                dropStage(id);
+            }
+            return;
+        }
         agent(call, ticket -> {
-            if (!id.matches("upload_[a-zA-Z0-9_-]{32}")) throw BrowserUpload.invalid();
             Stage item;
             synchronized (this) {
                 ticket.check();
                 checkFileCaller(call);
-                if (chunk == null) {
-                    dropStage(id);
-                    return null;
-                }
                 if (chunk.offset == 0) {
                     if (staged.containsKey(id)) throw BrowserUpload.invalid();
                     reserveFile(chunk.size);
@@ -1684,7 +1700,7 @@ public final class BrowserSessionManager {
                         || surface != null && (!surface.active() || viewed != page)) throw pageChanged();
                 page.install(next, navigate ? url : null);
                 installed = true;
-                changed(page, true);
+                changed(page, PageChange.DOCUMENT);
             }
             old.close();
             // Surface creation needs its Android view attached during the initial load.
@@ -2169,7 +2185,7 @@ public final class BrowserSessionManager {
                 return ownerStatus();
             }
             ensureAwake(page, null, ticket);
-            leaveDocument(page);
+            invalidateBeforeNavigation(page);
             page.tab.reload(ticket);
             return ownerStatus();
         });
@@ -2196,9 +2212,7 @@ public final class BrowserSessionManager {
                 page = page(label);
             }
             ensureAwake(page, null, ticket, destination);
-            synchronized (this) {
-                changed(page, true);
-            }
+            invalidateBeforeNavigation(page);
             work.run(page, ticket);
             return ownerStatus();
         });
@@ -2626,8 +2640,10 @@ public final class BrowserSessionManager {
         return page.document;
     }
 
-    private synchronized void leaveDocument(Page page) {
-        changed(page, true);
+    // Refuse stale inputs immediately. Navigation may fail or stay in the same
+    // document, so only a confirmed replacement can retire its selected files.
+    private synchronized void invalidateBeforeNavigation(Page page) {
+        changed(page, PageChange.VIEWPORT);
     }
 
     // ---- Renderer lifetime ---------------------------------------------------------------
@@ -2739,7 +2755,7 @@ public final class BrowserSessionManager {
             historyBytes += history.length;
         }
         invalidateTabs();
-        changed(victim, true);
+        changed(victim, PageChange.DOCUMENT);
     }
 
     /** Called off the UI thread. Coalesce pressure while busy or paused. */
@@ -2833,7 +2849,7 @@ public final class BrowserSessionManager {
                 dropHistory(page);
                 live.add(page);
                 used(page);
-                changed(page, true);
+                changed(page, PageChange.DOCUMENT);
                 installed = true;
             }
         } finally {
@@ -2963,11 +2979,11 @@ public final class BrowserSessionManager {
         page.loaded = page.document;
     }
 
-    private void changed(Page page, boolean loaded) {
-        if (loaded) discardFiles(page);
+    private void changed(Page page, PageChange change) {
+        if (change == PageChange.DOCUMENT) discardFiles(page);
         invalidate(page);
         page.revision = page.document;
-        if (loaded) page.content = page.loaded = page.document;
+        if (change != PageChange.ADDRESS) page.content = page.loaded = page.document;
     }
 
     private void invalidate(Page page) {

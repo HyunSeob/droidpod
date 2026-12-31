@@ -215,6 +215,7 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().remoteFiles();
         new BrowserSessionManagerTest().remoteControls();
         new BrowserSessionManagerTest().agentFiles();
+        new BrowserSessionManagerTest().cancelUploadWhileBusy();
         new BrowserSessionManagerTest().ownerInput();
         new BrowserSessionManagerTest().ownerPages();
         new BrowserSessionManagerTest().disconnect();
@@ -1465,6 +1466,40 @@ public final class BrowserSessionManagerTest {
         eq("p1", begin("viewer", "").page(), "the page the agent asked about");
     }
 
+    private void cancelUploadWhileBusy() throws Exception {
+        FakeTab tab = open();
+        String id = "upload_" + "a".repeat(32);
+        world.uploadRoot = Files.createTempDirectory("test-busy-upload").toFile();
+        try {
+            var first = new BrowserSessionManager.FileChunk(0, "release.apk", 1024, new byte[]{1});
+            m.stage(call(), id, first);
+            tab.before = () -> {
+                // The snapshot owns the renderer lock on this thread. Go sends
+                // cleanup on another RPC after the next chunk is turned away.
+                var cleanup = new java.util.concurrent.FutureTask<Void>(() -> {
+                    var next = new BrowserSessionManager.FileChunk(1, first.name(), first.size(), first.data());
+                    refused("busy", () -> m.stage(call(), id, next), "renderer busy");
+                    refused("task_not_found", () -> m.stage(call("other", task), id, null), "wrong client");
+                    var old = new Call("agent", task, soon(), () -> false, 99);
+                    refused("task_not_found", () -> m.stage(old, id, null), "wrong generation");
+                    m.stage(call(), id, null);
+                    return null;
+                });
+                new Thread(cleanup).start();
+                try { cleanup.get(3, TimeUnit.SECONDS); }
+                catch (Exception e) { throw new AssertionError(e); }
+            };
+            m.snapshot(call(), "p1");
+            world.drain();
+            eq(0, world.uploadRoot.list().length, "busy transfer releases its partial file");
+            m.stage(call(), id, first);
+        } finally {
+            m.freeze();
+            world.drain();
+            Files.delete(world.uploadRoot.toPath());
+        }
+    }
+
     private void agentFiles() throws Exception {
         FakeTab tab = open();
         String id = "upload_" + "a".repeat(32);
@@ -1491,6 +1526,10 @@ public final class BrowserSessionManagerTest {
             m.upload(call(), "p1", field, id);
             eq(3L, tab.uploaded.length(), "complete selection");
             refused("file_id_not_found", () -> m.upload(call(), "p1", field, id), "consumed");
+            m.resize(call(), "p1", Mode.MOBILE);
+            tab.listener.onDocument(tab, false);
+            world.drain();
+            eq(3L, tab.uploaded.length(), "resize and same-document navigation preserve the upload");
             tab.listener.onDocument(tab, true);
             world.drain();
             that(!tab.uploaded.exists(), "deleted when document replaced");
@@ -1607,6 +1646,10 @@ public final class BrowserSessionManagerTest {
                     eq(i, input.read(), "ordered file chunks");
                 }
             }
+            page.noHistory = true;
+            refused("no_history", () -> m.ownerBack("viewer", "p1", soon()), "no document was loaded");
+            world.drain();
+            eq((long) size, choice.selected.length(), "a refused Back keeps the file readable");
             Choice pending = new Choice();
             that(page.listener.onFileChoice(page, List.of(), false, pending), "another field");
             m.ownerSelect("viewer", "p2", soon());

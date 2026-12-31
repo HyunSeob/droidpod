@@ -900,12 +900,49 @@ test('remote playback needs a gesture and stops when the selected tab changes', 
   await flush();
   assert.deepEqual(played, []);
   await el.webSound.onclick();
+  // The sound POST completed before the last silent stream record arrived.
+  push({page:'p1', unchanged:true, version:0, tabs_version:1});
+  await flush();
+  assert.equal(closed, 0);
   push(pcm);
   await flush();
   assert.deepEqual(played, [[.5,-.5]]);
   assert.deepEqual(calls.find(c => c.dialogOp === 'sound'),
     {op:'dialog',session:'web',page:'p1',document:9,dialogOp:'sound'});
   push({page:'p2', unchanged:true, tabs_version:2});
+  await flush();
+  assert.equal(closed, 1);
+  assert.equal(el.webSound['aria-pressed'], 'false');
+});
+
+test('a pending media request cannot let a busy tab command blank the last picture', async () => {
+  let complete;
+  const dialog = new Promise(resolve => { complete = resolve; });
+  const {claim, el, calls, push} = await browserViewer({dialog, tab:{error:'busy', version:0}});
+  await claim();
+  const pdf = el.webPDF.onclick();
+  await flush();
+  assert.equal(el.webBack.disabled, true);
+  await el.webBack.onclick();
+  assert.equal(calls.some(c => c.op === 'tab'), false);
+  complete({ok:true});
+  await pdf;
+  push({page:'p1', unchanged:true, version:0, tabs_version:1});
+  await flush();
+  assert.equal(el.screen.hidden, false);
+  assert.equal(el.webBack.disabled, false);
+});
+
+test('sound startup cannot follow a navigation before the first PCM packet', async () => {
+  let closed = 0;
+  class AudioContext {
+    async resume() {}
+    async close() { closed++; }
+  }
+  const {claim, el, push} = await browserViewer({AudioContext});
+  await claim();
+  await el.webSound.onclick();
+  push({...webFrame, id:2, document:10});
   await flush();
   assert.equal(closed, 1);
   assert.equal(el.webSound['aria-pressed'], 'false');

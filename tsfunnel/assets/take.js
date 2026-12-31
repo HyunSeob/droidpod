@@ -1054,6 +1054,7 @@ $('siteDialog').oncancel = e => { e.preventDefault(); answerSite('cancel'); };
 function stopSound(v) {
   if (v.audio) v.audio.close().catch(() => {});
   v.audio = null;
+  v.soundTarget = null;
   v.playAt = 0;
   $('webSound').setAttribute('aria-pressed','false');
 }
@@ -1062,7 +1063,15 @@ function playSound(v, frame) {
   if (frame.download) warn(v.tabWarning = frame.download === 'saved' ? labels.take_web_saved : labels.take_web_failed);
   const ctx = v.audio;
   if (!ctx) return;
-  if (!frame.sound && !v.startingSound) return stopSound(v);
+  // The command response can overtake silent frames already in the stream.
+  // Only the first sound frame confirms playback for this page and document.
+  const target = v.soundTarget;
+  if (frame.page !== target.page || frame.document && frame.document !== target.document) return stopSound(v);
+  if (!frame.sound) {
+    if (target.started) stopSound(v);
+    return;
+  }
+  target.started = true;
   if (!frame.audio || document.hidden || ctx.state !== 'running') return;
   const bytes = decode(frame.audio);
   const pcm = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -1081,23 +1090,34 @@ function playSound(v, frame) {
 
 async function media(op) {
   const v = live;
-  if (!v?.browser || !v.frame || v.ending || v.changing || v.sending || v.mediaPending) return;
+  if (!v?.browser || !v.frame || v.ending || v.changing || v.sending) return;
   const target = {session:v.session, page:v.page, document:v.document, op};
-  v.mediaPending = true;
+  // Media and tab commands take the same server lock. Queue canvas input
+  // as usual, and keep the current image until navigation can actually start.
+  v.sending = 1;
+  controls();
   try {
     if (op === 'sound') {
-      v.startingSound = true;
+      v.soundTarget = {page:v.page, document:v.document, started:false};
       v.audio = new AudioContext();
       await v.audio.resume();
-      if (live !== v || v.page !== target.page || v.document !== target.document) return stopSound(v);
+      if (live !== v || !v.audio) return;
+      if (v.page !== target.page || v.document !== target.document) return stopSound(v);
     }
     if (op === 'mute') stopSound(v);
     await post('api/dialog', target);
     if (live === v && op === 'sound' && v.audio) $('webSound').setAttribute('aria-pressed','true');
   } catch {
+    if (live !== v) return;
     if (op === 'sound') stopSound(v);
-    if (live === v) warn(v.tabWarning = labels.take_input_failed);
-  } finally { v.mediaPending = v.startingSound = false; }
+    warn(v.tabWarning = labels.take_input_failed);
+  } finally {
+    v.sending = 0;
+    if (live === v) {
+      if (v.queue.length) drainInputs(v);
+      else controls();
+    }
+  }
 }
 
 $('webMore').onclick = () => {

@@ -133,8 +133,9 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   Go assigns a random `upload_` handle. Each chunk has a basename, total byte
   size, contiguous byte offset and up to 512 KiB encoded as unpadded base64url.
   Go checks the optional SHA-256 before sending the last chunk. Android checks
-  the task, caller and generation on each request. Cancellation drops the
-  named transfer. The phone holds at most 32 staged or selected files and
+  the task, caller and generation on each request. Cancellation releases only
+  the named reservation, even while the renderer is busy.
+  The phone holds at most 32 staged or selected files and
   512 MiB in total. Unselected handles expire after five idle minutes.
 - `browser_upload` implements `page.upload(target, {file_id})`. It accepts a
   complete `upload_` from this task once or copies a live `file_` from this
@@ -144,8 +145,9 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   world. Only the driver can pass the private staged path to
   `DOM.setFileInputFiles`, after checking the task, document, URL and handle
   again at commit. The site may immediately read and submit the file.
-  Check the site before retrying an uncertain input. Navigation or close
-  removes the document's copies. Pause, revocation, handoff and task end
+  Check the site before retrying an uncertain input. Replacing the document
+  or closing the tab removes its copies. A resize, a same-document history
+  change or a refused navigation keeps them. Pause, revocation, handoff and task end
   discard the task's staged and selected files.
 - `browser_paste` implements `page.paste(target?: WebTarget): BrowserReceipt`.
   It pins the target or focused editor, checks the clipboard locally, focuses
@@ -363,7 +365,8 @@ does not identify an embedded frame.
 - Confirmed downloads and PDFs go to the phone's Downloads. The browser
   checks the remote turn and tab before publishing. A frame can report
   `download` as `saved` or `failed`. A successful command acknowledges
-  dispatch only.
+  dispatch only. A second PDF request during generation on that tab returns
+  `busy` with `outcome: "not_sent"`.
 
 ### Remote file selection
 
@@ -508,8 +511,9 @@ uses the device languages by default and preserves explicit request headers.
 Only a foreground native tab in solo browsing can ask to use the camera or
 microphone. The request must come from the displayed HTTPS origin. Each grant
 requires Android permission and a fresh local decision. If Android permission
-is missing, the site must ask again after the system prompt. Leaving a tab
-with a grant closes its renderer to stop capture. Remote viewers, agents and
+is missing, the site must ask again after the system prompt. A grant applies
+only to the current document. Leaving a tab with a grant or an active capture
+closes its renderer to stop capture. Remote viewers, agents and
 all other site permission requests are denied.
 
 Completed downloads appear in Android Downloads. HTTP and HTTPS addresses

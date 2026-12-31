@@ -677,6 +677,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 @Override public void respond(String text, Op op) throws BrowserException {
                     use(op, () -> {
                         if (document != seen) throw BrowserException.notSent("stale_input", "The page changed.");
+                        if (text != null && detail.kind().equals("print")) requirePdfIdle();
                         op.commit();
                         completion.accept(text);
                         return null;
@@ -707,7 +708,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         }
 
         private int pdfId;
-        private boolean printing, captureGranted;
+        private boolean printing, captureGranted, capturing;
+        private void requirePdfIdle() throws BrowserException {
+            if (printing) throw BrowserException.notSent("busy", "A PDF is already being saved.");
+        }
+
         private void pdf(long turn) {
             if (printing || turn == 0 || listener.remoteTurn(this) != turn) return;
             int id = --pdfId;
@@ -750,6 +755,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             use(op, () -> {
                 long turn = listener.remoteTurn(this);
                 if (turn == 0 || document != seen) throw BrowserException.notSent("stale_input", "The page changed.");
+                if (action.equals("pdf")) requirePdfIdle();
                 op.commit();
                 switch (action) {
                     case "sound" -> {
@@ -1044,7 +1050,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             if (surface) {
                 // Media-player suspension alone cannot revoke getUserMedia tracks.
                 // Park the native renderer so no capture survives leaving this tab.
-                if (captureGranted) { close(); return; }
+                if (captureGranted || capturing) { close(); return; }
                 browser.setPageVisible(false);
                 browser.onPause();
             } else {
@@ -1331,6 +1337,9 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private void newDocument(boolean isLoaded) {
             document++;
             if (isLoaded) {
+                // A grant belongs to the old document. Keep tracking any actual
+                // capture until Chromium reports it has stopped.
+                captureGranted = false;
                 loaded = document;
                 keyboard = focused = TextInput.NONE;
                 composing = false;
@@ -1502,7 +1511,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override
         public void onMediaAccessChanged(CefriumBrowser from, boolean camera, boolean microphone) {
-            if ((camera || microphone) && (!surface || !captureGranted || human() == null)) close();
+            capturing = camera || microphone;
+            if (capturing && (!surface || !captureGranted || human() == null)) close();
         }
 
         @Override
@@ -1733,7 +1743,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 // a place on the page from before is good for anything.
                 pump.resized(next.width, next.height);
                 loaded = ++document;
-                listener.onDocument(this, true);
+                listener.onResize(this);
                 if (!surface) browser.setSize(next.width, next.height);
                 else desktopLayout();
                 return null;

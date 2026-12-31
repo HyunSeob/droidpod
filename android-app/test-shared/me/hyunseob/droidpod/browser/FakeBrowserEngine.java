@@ -288,7 +288,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public void resize(Mode mode, Op op) throws BrowserException {
             enter(op);
             this.mode = mode;
-            listener.onDocument(this, true);
+            listener.onResize(this);
         }
 
         @Override

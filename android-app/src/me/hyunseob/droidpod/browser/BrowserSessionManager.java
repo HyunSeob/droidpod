@@ -1,5 +1,6 @@
 package me.hyunseob.droidpod.browser;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayDeque;
@@ -122,6 +123,10 @@ public final class BrowserSessionManager {
         boolean sensitiveGuardEnabled();
 
         String pasteText(long deadline) throws BrowserException;
+
+        default AgentFile agentFile(String client, String id) { return null; }
+        default File uploadRoot() { return null; }
+        default String uploadUri(File file) throws BrowserException { throw BrowserUpload.storage(); }
 
         Saved load();
 
@@ -490,7 +495,231 @@ public final class BrowserSessionManager {
     /** The owner's last input. One that arrives late or twice is dropped, never delivered. */
     private long lastInput;
 
+    private record PendingDialog(Page page, Tab tab, long document, String id, BrowserDialog detail,
+                                 ManagedBrowserEngine.DialogAnswer answer) {}
+    private PendingDialog dialog;
+    private ViewerAudio audio;
+    private Tab sounding;
+    private String downloadNotice;
+
+    private boolean remote(Tab tab) {
+        return state == State.OWNER && !localOwner() && takeover != 0 && returning == 0
+                && viewed != null && viewed.tab == tab && tab != null && !tab.surface()
+                && !viewed.crashed && !tab.closed() && !host.paused() && !host.disabled()
+                && !BrowserUrls.origin(viewed.committedUrl()).isEmpty()
+                && refusal(viewed.committedUrl(), true) == null;
+    }
+
+    private synchronized boolean offerDialog(Tab tab, BrowserDialog detail, ManagedBrowserEngine.DialogAnswer answer) {
+        if (!remote(tab) || choice != null || dialog != null || !detail.bounded()) return false;
+        String id = token();
+        dialog = new PendingDialog(viewed, tab, viewed.document, id, detail, answer);
+        host.schedule(() -> {
+            synchronized (BrowserSessionManager.this) {
+                if (dialog != null && dialog.id.equals(id)) cancelDialog();
+            }
+        }, FILE_IDLE_MS);
+        return true;
+    }
+
+    private void cancelDialog() {
+        PendingDialog old = dialog;
+        dialog = null;
+        if (old != null) old.answer.cancel();
+    }
+
+    private void clearViewerControls() {
+        cancelChoice();
+        cancelDialog();
+        downloadNotice = null;
+        if (sounding != null) sounding.stopViewerAudio();
+        sounding = null;
+        audio = null;
+    }
+
+    /** Only an authenticated remote viewer can fetch page text or answer this single-use prompt. */
+    public BrowserDialog ownerDialog(String session, long turn, String label, long document, String id,
+                                     String action, String text, long deadline) throws BrowserException {
+        return owner(session, deadline, ticket -> {
+            PendingDialog pending;
+            synchronized (this) {
+                requireTurn(session, turn);
+                pending = dialog;
+                if (turn == 0 || pending == null || !pending.id.equals(id) || !pending.page.label.equals(label)
+                        || document != pending.document || !remote(pending.tab)) throw staleChoice();
+                if (action.equals("show")) return pending.detail;
+                if (!(action.equals("cancel") || action.equals("accept") && pending.detail.valid(text))) {
+                    throw BrowserException.notSent("invalid_args", "Invalid response to browser prompt.");
+                }
+                ticket.guard = () -> {
+                    requireTurn(session, turn);
+                    if (dialog != pending || !remote(pending.tab) || viewed.document != document) throw staleChoice();
+                    dialog = null;
+                };
+            }
+            pending.answer.respond(action.equals("accept") ? text : null, ticket);
+            return null;
+        });
+    }
+
+    public void ownerMedia(String session, long turn, String label, long document, String action, long deadline)
+            throws BrowserException {
+        owner(session, deadline, ticket -> {
+            Tab tab;
+            ViewerAudio next = action.equals("sound") ? new ViewerAudio() : null;
+            synchronized (this) {
+                requireTurn(session, turn);
+                if (turn == 0 || viewed == null || !viewed.label.equals(label) || !remote(viewed.tab)
+                        || document != viewed.document) throw staleChoice();
+                tab = viewed.tab;
+                ticket.guard = () -> {
+                    requireTurn(session, turn);
+                    if (!remote(tab) || viewed.document != document) throw staleChoice();
+                    if (next != null || action.equals("mute")) {
+                        audio = next;
+                        sounding = next == null ? null : tab;
+                    }
+                };
+            }
+            tab.viewerMedia(action, next, ticket);
+            return null;
+        });
+    }
+
+    public record FilePrompt(String id, long document, String accept, boolean multiple, int maxBytes, int maxFiles) {}
+    private record Choice(FilePrompt prompt, Page page, Tab tab, ManagedBrowserEngine.FileChoice answer,
+                          BrowserUpload upload) {}
+    private record Selected(Page page, BrowserUpload upload, int count) {}
+    private final List<Selected> selectedFiles = new ArrayList<>();
+    private Choice choice;
+    private long choiceExpiry;
+    private static final long FILE_IDLE_MS = 5 * 60_000;
+
+    // A chooser belongs only to the visible off-screen document of a remote owner.
+    private synchronized boolean offerFiles(Tab tab, List<String> accept, boolean multiple,
+                                            ManagedBrowserEngine.FileChoice answer) {
+        if (!remote(tab) || choice != null || dialog != null) return false;
+        int bytes = BrowserUpload.MAX_BYTES, count = BrowserUpload.MAX_FILES;
+        for (Selected kept : selectedFiles) {
+            bytes -= kept.upload.total;
+            count -= kept.count;
+        }
+        String id = token();
+        String types = accept.stream().limit(32)
+                .filter(t -> t != null && t.length() <= 80 && t.matches("[a-zA-Z0-9./*+_-]+"))
+                .collect(java.util.stream.Collectors.joining(","));
+        FilePrompt prompt = new FilePrompt(id, viewed.document, types, multiple, bytes, multiple ? count : Math.min(count, 1));
+        choice = new Choice(prompt, viewed, tab, answer, new BrowserUpload());
+        choiceExpiry = host.now() + FILE_IDLE_MS;
+        host.schedule(() -> expireChoice(id), FILE_IDLE_MS);
+        return true;
+    }
+
+    private synchronized void expireChoice(String id) {
+        if (choice == null || !choice.prompt.id.equals(id)) return;
+        long left = choiceExpiry - host.now();
+        if (left > 0) host.schedule(() -> expireChoice(id), left);
+        else cancelChoice();
+    }
+
+    private void cancelChoice() {
+        Choice old = choice;
+        choice = null;
+        if (old == null) return;
+        old.answer.cancel();
+        host.background(old.upload::discard);
+    }
+
+    private void discardFiles(Page page) {
+        if (page == null || page == viewed) clearViewerControls();
+        if (staged.isEmpty() && selectedFiles.isEmpty()) return;
+        List<BrowserUpload> expired = new ArrayList<>();
+        if (page == null) {
+            for (Stage item : staged.values()) expired.add(item.upload);
+            staged.clear();
+        }
+        selectedFiles.removeIf(kept -> (page == null || page == kept.page) && expired.add(kept.upload));
+        if (!expired.isEmpty()) host.background(() -> expired.forEach(BrowserUpload::discard));
+    }
+
+    public record FileChunk(int offset, String name, int size, byte[] data) {}
+
+    /** A chunk appends only. A separate explicit commit is the only operation that delivers files. */
+    public void ownerFile(String session, long turn, String label, long document, String id, String op,
+                          int index, FileChunk chunk, long deadline) throws BrowserException {
+        owner(session, deadline, ticket -> {
+            Choice pending;
+            synchronized (this) {
+                requireTurn(session, turn);
+                pending = choice;
+                if (pending == null || !pending.prompt.id.equals(id) || turn == 0 || localOwner()
+                        || !pending.page.label.equals(label) || pending.prompt.document != document) throw staleChoice();
+                if ("cancel".equals(op)) {
+                    cancelChoice();
+                    return null;
+                }
+                ticket.guard = () -> {
+                    requireTurn(session, turn);
+                    if (pending != choice || viewed != pending.page || viewed.document != document
+                            || viewed.tab != pending.tab || pending.tab.closed() || host.disabled()
+                            || refusal(viewed.committedUrl(), true) != null
+                            || host.now() >= choiceExpiry) throw staleChoice();
+                };
+                ticket.stillBound();
+                choiceExpiry = host.now() + FILE_IDLE_MS;
+            }
+            try {
+                if ("chunk".equals(op) && chunk != null) {
+                    pending.upload.append(host.uploadRoot(), index, chunk.offset, chunk.name, chunk.size, chunk.data,
+                            pending.prompt.maxBytes, pending.prompt.maxFiles);
+                    ticket.stillBound();
+                } else if ("select".equals(op)) {
+                    List<File> files = pending.upload.complete(index);
+                    String[] uris = new String[files.size()];
+                    for (int i = 0; i < files.size(); i++) uris[i] = host.uploadUri(files.get(i));
+                    Guard current = ticket.guard;
+                    ticket.guard = () -> {
+                        current.check();
+                        choice = null;
+                        // Chromium can read the bytes well after the chooser returns.
+                        selectedFiles.add(new Selected(pending.page, pending.upload, files.size()));
+                    };
+                    pending.answer.select(uris, ticket);
+                } else throw BrowserUpload.invalid();
+            } catch (BrowserException | RuntimeException e) {
+                synchronized (this) {
+                    if (choice == pending) cancelChoice();
+                }
+                throw e;
+            }
+            return null;
+        });
+    }
+
+    private static BrowserException staleChoice() {
+        return BrowserException.notSent("stale_input", "This browser request is no longer current.");
+    }
+
     private final ManagedBrowserEngine.TabListener tabListener = new ManagedBrowserEngine.TabListener() {
+        @Override public boolean onDialog(Tab tab, BrowserDialog detail, ManagedBrowserEngine.DialogAnswer answer) {
+            return offerDialog(tab, detail, answer);
+        }
+
+        @Override public long remoteTurn(Tab tab) {
+            synchronized (BrowserSessionManager.this) { return remote(tab) ? takeover : 0; }
+        }
+
+        @Override public void onDownload(Tab tab, long turn, boolean saved) {
+            synchronized (BrowserSessionManager.this) {
+                if (remote(tab) && turn == takeover) downloadNotice = saved ? "saved" : "failed";
+            }
+        }
+
+        @Override
+        public boolean onFileChoice(Tab tab, List<String> accept, boolean multiple, ManagedBrowserEngine.FileChoice answer) {
+            return offerFiles(tab, accept, multiple, answer);
+        }
+
         @Override
         public void onDocument(Tab tab, boolean loaded) {
             Page shown;
@@ -819,6 +1048,142 @@ public final class BrowserSessionManager {
         return type(call, label, target, text, false);
     }
 
+    /** Only an entry uploaded by this caller to the short-lived file store. */
+    public record AgentFile(String name, byte[] bytes) {}
+
+    private static final class Stage {
+        final BrowserUpload upload = new BrowserUpload();
+        final int size;
+        long expires;
+
+        Stage(int size) { this.size = size; }
+    }
+
+    // Only this task's client can stage files. A handoff invalidates all handles.
+    private final Map<String, Stage> staged = new LinkedHashMap<>();
+
+    private void reserveFile(int size) throws BrowserException {
+        int bytes = BrowserUpload.MAX_BYTES;
+        for (Selected kept : selectedFiles) bytes -= kept.upload.total;
+        for (Stage item : staged.values()) bytes -= item.size;
+        if (size <= 0 || size > bytes || selectedFiles.size() + staged.size() >= BrowserUpload.MAX_FILES) {
+            throw BrowserException.notSent("file_too_large", "The browser file limit would be exceeded.");
+        }
+    }
+
+    private synchronized void expireStage(String id, Stage item) {
+        if (staged.get(id) != item) return;
+        long left = item.expires - host.now();
+        if (left > 0) host.schedule(() -> expireStage(id, item), left);
+        else dropStage(id);
+    }
+
+    private void dropStage(String id) {
+        Stage item = staged.remove(id);
+        if (item != null) host.background(item.upload::discard);
+    }
+
+    private void checkFileCaller(Call call) throws BrowserException {
+        requireTask(call);
+        if (call.authGen() != authGen || revokedClients.contains(call.client())) throw noTask();
+    }
+
+    private static BrowserException missingFile() {
+        return BrowserException.notSent("file_id_not_found", "Upload the file again with this client.");
+    }
+
+    public void stage(Call call, String id, FileChunk chunk) throws BrowserException {
+        agent(call, ticket -> {
+            if (!id.matches("upload_[a-zA-Z0-9_-]{32}")) throw BrowserUpload.invalid();
+            Stage item;
+            synchronized (this) {
+                ticket.check();
+                checkFileCaller(call);
+                if (chunk == null) {
+                    dropStage(id);
+                    return null;
+                }
+                if (chunk.offset == 0) {
+                    if (staged.containsKey(id)) throw BrowserUpload.invalid();
+                    reserveFile(chunk.size);
+                    item = new Stage(chunk.size);
+                    item.expires = host.now() + FILE_IDLE_MS;
+                    staged.put(id, item);
+                    host.schedule(() -> expireStage(id, item), FILE_IDLE_MS);
+                } else {
+                    item = staged.get(id);
+                    if (item == null || host.now() >= item.expires) throw missingFile();
+                    item.expires = host.now() + FILE_IDLE_MS;
+                }
+            }
+            try {
+                item.upload.append(host.uploadRoot(), 0, chunk.offset, chunk.name, chunk.size, chunk.data, item.size, 1);
+                synchronized (this) {
+                    ticket.check();
+                    checkFileCaller(call);
+                    if (staged.get(id) != item) throw missingFile();
+                }
+            } catch (BrowserException | RuntimeException e) {
+                synchronized (this) {
+                    if (staged.get(id) == item) dropStage(id);
+                }
+                throw e;
+            }
+            return null;
+        });
+    }
+
+    public Receipt upload(Call call, String label, Target target, String id) throws BrowserException {
+        return input(call, label, (page, ticket) -> {
+            // File inputs are commonly hidden behind a styled button. CSS targets
+            // use the driver's file-specific lookup, including hidden inputs.
+            Node node = target.css() == null ? resolve(page, target, ticket) : null;
+            if (node == null) ticket.bind(page, document(page));
+            Stage item;
+            AgentFile source;
+            synchronized (this) {
+                ticket.check();
+                checkFileCaller(call);
+                source = id.startsWith("file_") ? host.agentFile(call.client(), id) : null;
+                if (source != null) {
+                    reserveFile(source.bytes.length);
+                    item = new Stage(source.bytes.length);
+                } else {
+                    item = staged.get(id);
+                    if (item == null || host.now() >= item.expires) throw missingFile();
+                }
+            }
+            try {
+                if (source != null) {
+                    for (int at = 0; at < item.size; at += BrowserUpload.CHUNK) {
+                        ticket.check();
+                        byte[] part = java.util.Arrays.copyOfRange(source.bytes, at, Math.min(item.size, at + BrowserUpload.CHUNK));
+                        item.upload.append(host.uploadRoot(), 0, at, source.name, item.size, part, item.size, 1);
+                    }
+                }
+                File file = item.upload.complete(1).get(0);
+                Guard bound = ticket.guard;
+                ticket.guard = () -> {
+                    bound.check();
+                    checkFileCaller(call);
+                    String url = page.tab.url();
+                    String denied = refusal(url, true);
+                    if (denied != null) throw BrowserUrls.refused(denied);
+                    if (BrowserUrls.origin(url).isEmpty()) throw BrowserUrls.refused("blocked_scheme");
+                    if (source == null) {
+                        if (staged.get(id) != item || host.now() >= item.expires) throw missingFile();
+                        staged.remove(id);
+                    } else if (host.agentFile(call.client(), id) == null) throw missingFile();
+                    selectedFiles.add(new Selected(page, item.upload, 1));
+                };
+                page.tab.upload(node, target.css(), file, ticket);
+                return true;
+            } finally {
+                if (source != null && !ticket.committed) item.upload.discard();
+            }
+        }, true);
+    }
+
     public Receipt paste(Call call, String label, Target target) throws BrowserException {
         return input(call, label, (page, ticket) -> {
             Node node = target == null ? null : resolve(page, target, ticket);
@@ -1070,10 +1435,17 @@ public final class BrowserSessionManager {
         for (Page page : live) if (page.surface() && !page.tab.parked()) page.tab.configurationChanged();
     }
 
+    public synchronized void printPage(LocalView seen) {
+        if (presentation != null && accepts(presentation, false) && presentation.host().active()
+                && seen.document() == presentation.document() && viewed.label.equals(seen.page())) {
+            presentation.tab().printPage();
+        }
+    }
+
     public synchronized void surfaceAction(LocalView seen, boolean fullscreen) {
         if (!localOwner() || returning != 0 || host.paused() || host.disabled() || takeover != seen.status().takeover()
                 || viewed == null || !viewed.label.equals(seen.page()) || viewed.tab == null || viewed.tab.parked()
-                || fullscreen && !viewed.surface()) return;
+                || fullscreen && viewed.document != seen.document()) return;
         if (fullscreen) viewed.tab.exitFullscreen();
         else viewed.tab.stop();
     }
@@ -1110,6 +1482,11 @@ public final class BrowserSessionManager {
     public synchronized boolean accepts(Presentation token, boolean file) {
         return token != null && (token == presentation || file && token == fileReturn)
                 && current(token.tab(), token.turn(), token.document());
+    }
+
+    public synchronized boolean canCapture(Presentation token) {
+        return solo() && accepts(token, false) && token.tab().surface() && !viewed.agentUsed
+                && token.host().active();
     }
 
     public synchronized void resetInput(Presentation token) {
@@ -1562,6 +1939,7 @@ public final class BrowserSessionManager {
                     store(new Saved(saved.generation(), true, !(LOCAL.equals(session) && task == null)));
                 }
                 before = viewed;
+                discardFiles(null);
                 epoch++;
                 turn++;
                 refs.clear();
@@ -1589,15 +1967,20 @@ public final class BrowserSessionManager {
     }
 
     public record ViewerUpdate(OwnerFrame frame, String page, String origin, long tabsVersion, int tabCount,
-                               boolean wakeFailed) {}
+                               boolean wakeFailed, FilePrompt chooser, String dialog, long dialogDocument,
+                               boolean sound, byte[] audio, String notice) {}
 
     /** Take the frame and selection atomically, without building an inventory per paint. */
     public synchronized ViewerUpdate viewerUpdate(String session, long after, long deadline) throws BrowserException {
         OwnerFrame latest = ownerFrame(session, after, deadline);
         checkTitles();
+        String notice = downloadNotice;
+        downloadNotice = null;
         return new ViewerUpdate(latest, viewed == null ? "" : viewed.label,
                 viewed == null ? "" : BrowserUrls.origin(viewed.committedUrl()), tabsVersion, pages.size(),
-                viewed != null && viewed.wakeFailed);
+                viewed != null && viewed.wakeFailed, choice == null ? null : choice.prompt,
+                dialog == null ? null : dialog.id, dialog == null ? 0 : dialog.document,
+                audio != null, audio == null ? null : audio.drain(), notice);
     }
 
     /** The newest picture after {@code after}, or null when none came before the deadline. */
@@ -1681,7 +2064,10 @@ public final class BrowserSessionManager {
                 ticket.check();
                 if (page(label) != next) throw pageChanged();
                 before = viewed;
-                if (before != next) unpresent();
+                if (before != next) {
+                    clearViewerControls();
+                    unpresent();
+                }
                 viewed = next;
                 used(next);
                 frame = null;
@@ -1731,6 +2117,7 @@ public final class BrowserSessionManager {
                     page = add(tab, OpenedBy.OWNER, null);
                     before = viewed;
                     unpresent();
+                    clearViewerControls();
                     executing = viewed = page;
                     frame = null;
                 }
@@ -1959,6 +2346,7 @@ public final class BrowserSessionManager {
         List<Tab> stopping;
         synchronized (this) {
             epoch++;
+            discardFiles(null);
             if (state == State.OWNER) freezeOwner();
             notifyAll();
             stopping = allTabs();
@@ -2005,6 +2393,7 @@ public final class BrowserSessionManager {
                 revokedClients.clear();
             }
             if (client != null) revokedClients.add(client);
+            else discardFiles(null);
             if (localOwner() && (client == null || client.equals(taskClient))) freezeOwner();
             if (task == null || (client != null && !client.equals(taskClient))) return;
             if (state == State.READY || state == State.WAITING) closed = endAgentWork();
@@ -2514,6 +2903,7 @@ public final class BrowserSessionManager {
                         // automatic background popups stay in the tab list.
                         switchedFrom = from;
                         switchedTo = child;
+                        clearViewerControls();
                         viewed = child;
                         used(child);
                         frame = null;
@@ -2574,12 +2964,14 @@ public final class BrowserSessionManager {
     }
 
     private void changed(Page page, boolean loaded) {
+        if (loaded) discardFiles(page);
         invalidate(page);
         page.revision = page.document;
         if (loaded) page.content = page.loaded = page.document;
     }
 
     private void invalidate(Page page) {
+        if (page == viewed) clearViewerControls();
         page.document = ++lastDocument;
         page.crashed = false;
         refs.values().removeIf(ref -> ref.page == page);
@@ -2595,6 +2987,7 @@ public final class BrowserSessionManager {
 
     /** The owner's connection has no control from here on. */
     private void leaveOwner() {
+        discardFiles(null);
         returning = 0;
         if (localOwner()) display(null);
         unpresent();
@@ -2606,6 +2999,7 @@ public final class BrowserSessionManager {
 
     private void forget(Page page) {
         if (!pages.remove(page.label, page)) return;
+        discardFiles(page);
         if (page == viewed) unpresent();
         if (page.automatic) {
             automaticPopups--;
@@ -2630,6 +3024,7 @@ public final class BrowserSessionManager {
     }
 
     private void suspend(String label, boolean local) {
+        discardFiles(null);
         epoch++;
         refs.clear();
         state = State.WAITING;
@@ -2641,6 +3036,7 @@ public final class BrowserSessionManager {
 
     /** Takes the agent's and the sites' tabs out of the task; the caller closes them. */
     private List<Page> endAgentWork() {
+        discardFiles(null);
         epoch++;
         List<Page> closed = new ArrayList<>();
         for (Page page : pages.values()) {

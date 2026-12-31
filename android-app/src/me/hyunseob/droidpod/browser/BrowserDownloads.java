@@ -16,13 +16,15 @@ import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import me.hyunseob.droidpod.R;
 
 /** Chromium writes into private cache. Only a completed file becomes visible in Downloads (API 29+). */
 final class BrowserDownloads {
-    private record Pending(File file, String name, String type) {}
+    private record Pending(File file, String name, String type, BooleanSupplier current, Consumer<Boolean> done) {}
     private static final ExecutorService copies = Executors.newSingleThreadExecutor();
     private final Context app;
     private final Map<Integer, Pending> pending = new HashMap<>();
@@ -40,9 +42,15 @@ final class BrowserDownloads {
     }
 
     String start(int id, String suggested, String type) {
-        File file = new File(app.getCacheDir(), "browser-" + UUID.randomUUID());
-        pending.put(id, new Pending(file, name(suggested), type));
         message(R.string.browser_downloading);
+        return start(id, suggested, type, () -> true,
+                ok -> message(ok ? R.string.browser_saved : R.string.browser_download_failed));
+    }
+
+    String start(int id, String suggested, String type, BooleanSupplier current, Consumer<Boolean> done) {
+        File file = new File(app.getCacheDir(), "browser-" + UUID.randomUUID());
+        pending.put(id, new Pending(file, name(suggested), type, current, done));
+
         return file.getAbsolutePath();
     }
 
@@ -56,10 +64,16 @@ final class BrowserDownloads {
         Pending item = pending.remove(id);
         if (item == null) return;
         copies.execute(() -> {
-            boolean ok = complete && publish(app.getContentResolver(), item.file, item.name, item.type);
+            boolean ok = complete && item.current.getAsBoolean()
+                    && publish(app.getContentResolver(), item.file, item.name, item.type, item.current);
             item.file.delete();
-            message(ok ? R.string.browser_saved : R.string.browser_download_failed);
+            item.done.accept(ok);
         });
+    }
+
+    boolean expired(int id) {
+        Pending item = pending.get(id);
+        return item != null && !item.current.getAsBoolean();
     }
 
     void cancel() {
@@ -67,6 +81,10 @@ final class BrowserDownloads {
     }
 
     static boolean publish(ContentResolver resolver, File file, String name, String type) {
+        return publish(resolver, file, name, type, () -> true);
+    }
+
+    private static boolean publish(ContentResolver resolver, File file, String name, String type, BooleanSupplier current) {
         Uri destination = null;
         try {
             ContentValues values = new ContentValues();
@@ -80,6 +98,7 @@ final class BrowserDownloads {
                 if (stream == null) throw new IOException();
                 Files.copy(file.toPath(), stream);
             }
+            if (!current.getAsBoolean()) throw new IOException();
             values.clear();
             values.put(MediaStore.MediaColumns.IS_PENDING, 0);
             if (resolver.update(destination, values, null, null) != 1) throw new IOException();

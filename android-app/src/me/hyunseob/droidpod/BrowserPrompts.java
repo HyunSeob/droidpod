@@ -9,9 +9,14 @@ import android.net.Uri;
 import android.view.WindowManager;
 import android.webkit.MimeTypeMap;
 import android.widget.CheckBox;
+import android.widget.DatePicker;
 import android.widget.EditText;
+import android.widget.ScrollView;
+import android.widget.TimePicker;
 import android.widget.LinearLayout;
 import java.net.URISyntaxException;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -19,6 +24,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import me.hyunseob.droidpod.browser.BrowserDialog;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Presentation;
 
 /** One foreground window owns the answers. No page input goes to an implicit intent unchecked. */
@@ -151,6 +157,125 @@ public final class BrowserPrompts {
         show(builder);
         if (dialog == null) answer.accept(null);
         else cancel = () -> answer.accept(null);
+    }
+
+    /** Keep local forms in the same secure, presentation-bound window as script dialogs. */
+    public void picker(BrowserDialog detail, Consumer<String> answer) {
+        if (!valid() || dialog != null) {
+            answer.accept(null);
+            return;
+        }
+        EditText value = new EditText(activity);
+        value.setSaveEnabled(false);
+        value.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+        value.setSingleLine();
+        value.setHint(switch (detail.kind()) {
+            case "date" -> "YYYY-MM-DD";
+            case "month" -> "YYYY-MM";
+            case "week" -> "YYYY-W01";
+            case "datetime-local" -> "YYYY-MM-DDTHH:mm";
+            case "time" -> "HH:mm";
+            default -> "#RRGGBB";
+        });
+        value.setText(detail.value());
+        value.selectAll();
+        LinearLayout panel = new LinearLayout(activity);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(value);
+        if (detail.kind().equals("date")) {
+            LocalDate date = detail.value().isEmpty() ? LocalDate.now() : LocalDate.parse(detail.value());
+            DatePicker calendar = new DatePicker(activity);
+            calendar.init(date.getYear(), date.getMonthValue() - 1, date.getDayOfMonth(),
+                    (view, year, month, day) -> value.setText(LocalDate.of(year, month + 1, day).toString()));
+            if (detail.value().isEmpty()) value.setText(date.toString());
+            panel.addView(calendar);
+        } else if (detail.kind().equals("time")) {
+            LocalTime time = detail.value().isEmpty() ? LocalTime.now().withSecond(0).withNano(0)
+                    : LocalTime.parse(detail.value());
+            TimePicker clock = new TimePicker(activity);
+            clock.setIs24HourView(android.text.format.DateFormat.is24HourFormat(activity));
+            clock.setHour(time.getHour());
+            clock.setMinute(time.getMinute());
+            clock.setOnTimeChangedListener((view, hour, minute) ->
+                    value.setText(time.withHour(hour).withMinute(minute).toString()));
+            if (detail.value().isEmpty()) value.setText(time.toString());
+            panel.addView(clock);
+        } else if (detail.kind().equals("color")) {
+            int[] rgb = {android.graphics.Color.parseColor(detail.value())};
+            for (int shift : new int[]{16, 8, 0}) {
+                android.widget.SeekBar slider = new android.widget.SeekBar(activity);
+                slider.setMax(255);
+                slider.setProgress(rgb[0] >> shift & 255);
+                slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                    public void onStartTrackingTouch(android.widget.SeekBar bar) {}
+                    public void onStopTrackingTouch(android.widget.SeekBar bar) {}
+                    public void onProgressChanged(android.widget.SeekBar bar, int n, boolean user) {
+                        rgb[0] = rgb[0] & ~(255 << shift) | n << shift;
+                        value.setText(String.format(Locale.ROOT, "#%06x", rgb[0] & 0xffffff));
+                        value.setBackgroundTintList(android.content.res.ColorStateList.valueOf(rgb[0]));
+                    }
+                });
+                panel.addView(slider);
+            }
+        }
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(panel);
+        show(new AlertDialog.Builder(activity).setTitle(detail.kind().equals("color")
+                ? R.string.browser_pick_color : R.string.browser_pick_date).setView(scroll)
+                .setPositiveButton(android.R.string.ok, null).setNegativeButton(android.R.string.cancel, null));
+        AlertDialog current = dialog;
+        if (current == null) { answer.accept(null); return; }
+        cancel = () -> answer.accept(null);
+        current.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+            if (current != dialog || cancel == null) return;
+            String text = value.getText().toString().trim();
+            if (!detail.valid(text)) {
+                value.setError(activity.getString(R.string.browser_pick_invalid));
+                return;
+            }
+            cancel = null;
+            current.dismiss();
+            answer.accept(valid() ? text : null);
+        });
+    }
+
+    public void print(java.util.function.Supplier<android.print.PrintDocumentAdapter> make) {
+        if (!valid() || dialog != null) return;
+        show(new AlertDialog.Builder(activity).setTitle(R.string.browser_print)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (d, which) -> {
+                    if (dialog != d || !valid()) return;
+                    try {
+                        activity.getSystemService(android.print.PrintManager.class).print("DroidPod", make.get(), null);
+                    } catch (RuntimeException unavailable) { activity.hint(R.string.toast_browser_failed); }
+                }));
+    }
+
+    public void capture(String origin, boolean camera, boolean mic, Consumer<Boolean> answer) {
+        if (!valid() || !activity.canCapture(token) || dialog != null || !camera && !mic) {
+            answer.accept(false);
+            return;
+        }
+        List<String> needs = new ArrayList<>();
+        if (camera) needs.add(android.Manifest.permission.CAMERA);
+        if (mic) needs.add(android.Manifest.permission.RECORD_AUDIO);
+        needs.removeIf(name -> activity.checkSelfPermission(name) == android.content.pm.PackageManager.PERMISSION_GRANTED);
+        int question = camera && mic ? R.string.browser_capture_both
+                : camera ? R.string.browser_capture_camera : R.string.browser_capture_mic;
+        String message = activity.getString(question) + "\n\n" + activity.getString(R.string.browser_capture_window);
+        if (!needs.isEmpty()) message += "\n\n" + activity.getString(R.string.browser_capture_retry);
+        show(new AlertDialog.Builder(activity).setTitle(origin).setMessage(message)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (d, which) -> {
+                    if (dialog != d || cancel == null) return;
+                    cancel = null;
+                    boolean allowed = valid() && activity.canCapture(token);
+                    answer.accept(allowed && needs.isEmpty());
+                    // The OS prompt can suspend the activity. Never keep a site grant pending across it.
+                    if (allowed && !needs.isEmpty()) activity.requestPermissions(needs.toArray(new String[0]), 8271);
+                }));
+        if (dialog == null) answer.accept(false);
+        else cancel = () -> answer.accept(false);
     }
 
     public void choose(List<String> accepted, boolean many, Consumer<String[]> answer) {
@@ -311,7 +436,7 @@ public final class BrowserPrompts {
             actions.add(() -> activity.startActivity(Intent.createChooser(
                     new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)));
         }
-        if (activity.allowed(image)) {
+        if (activity.allowed(image) || memoryUrl(image)) {
             labels.add(activity.getString(R.string.browser_save_image));
             actions.add(() -> download.accept(image));
         }

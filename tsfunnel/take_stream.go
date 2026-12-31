@@ -268,6 +268,12 @@ func (s *takeStream) record(data any) ([]byte, error) {
 		data = &meta
 	}
 	meta, err := json.Marshal(data)
+	// A long origin and the optional sound packet can compete for metadata
+	// space. Drop sound first and preserve the existing transport limit.
+	if f, ok := data.(*takeFrame); ok && len(meta) > 16<<10 && f.Audio != "" {
+		f.Audio = ""
+		meta, err = json.Marshal(f)
+	}
 	if err != nil || len(meta) > 16<<10 || len(image) > base64.StdEncoding.EncodedLen(maxJPEG) {
 		return nil, errors.New("invalid take record")
 	}

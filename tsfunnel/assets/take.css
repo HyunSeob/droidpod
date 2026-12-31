@@ -200,6 +200,9 @@ svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 1.8; stroke
   [data-layout=bottom] #nav, [data-layout=bottom] #tools { gap: 2px }
 }
 dialog { width: min(390px, 90%); background: #1c2026; border: 1px solid #353d47; border-radius: 16px; padding: 20px }
+#fileSite { display: block; font-weight: 600; margin-bottom: 8px }
+#filePicker, #fileProgress { width: 100%; margin: 6px 0 16px }
+#fileError { color: #f0b072 }
 dialog p { margin-top: 0 }
 dialog button + button { margin-top: 10px }
 dialog::backdrop { background: #080a0dba }
@@ -237,3 +240,14 @@ dialog::backdrop { background: #080a0dba }
   #browserBar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 0 18px }
   #browserBar .decisions { max-width: 42vw; grid-area: 1 / 2 / 3 / 3 }
 }
+#mediaBar { grid-column: 1 / -1; flex-wrap: wrap }
+#mediaBar button { flex: auto }
+#webSound[aria-pressed=true] { color: #85e89d; background: #193e2b }
+#siteOrigin { display: block; font: 600 14px/1.5 ui-monospace, monospace; overflow-wrap: anywhere }
+#siteTitle { margin: 12px 0; font-size: 18px }
+#siteText { max-height: 30vh; overflow: auto; white-space: pre-wrap }
+#siteOptions { width: 100%; background: #141619; color: inherit; border: 1px solid #353d47; border-radius: 8px; font-size: 16px }
+#siteOptions option { padding: 8px; white-space: normal }
+#siteButtons { margin: 16px 0 0; padding: 0; border: 0 }
+#siteError { color: #ffaca4 }
+#siteEnd { color: #ffaca4; margin-top: 16px }

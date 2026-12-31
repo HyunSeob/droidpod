@@ -1297,7 +1297,7 @@ func (s *scriptRun) preflight(name string) bool {
 func browserRequiresOutcome(action string) bool {
 	switch action {
 	case "browser_click", "browser_type", "browser_scroll", "browser_press",
-		"browser_paste", "browser_cdp", "browser_evaluate":
+		"browser_paste", "browser_upload", "browser_cdp", "browser_evaluate":
 		return true
 	}
 	return false

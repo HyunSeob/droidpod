@@ -86,8 +86,8 @@ task waits for your tabs to close. If a previous takeover is still on hold
 after a restart, tap **End previous session** on the start screen.
 
 On the phone you can choose files, download to Downloads, respond to site
-dialogs and select one or more options from a list. Native date, time and
-color pickers are unavailable. Use the site's text fields if offered.
+dialogs and select one or more options from a list. Use **⋮ → Print or save as PDF**
+to open Android's print options.
 Open a **New tab** for fullscreen video. Long-press links or images for more actions.
 DroidPod asks before opening an external app.
 
@@ -156,6 +156,55 @@ DroidPod cannot tell whether the agent has left a script in the page you take
 over. Such a script can see what you type there, passwords included. To enter a
 password, choose **New tab** and open the site yourself: that tab starts without
 the scripts of the agent's page.
+
+### Which browser controls are available?
+
+| Site feature | Remote viewer | Foreground local viewer |
+| --- | --- | --- |
+| File input | Choose on the viewing device and send to the page | Android document picker |
+| Selection list | Choose one or more options | Choose one or more options |
+| JavaScript alert, confirmation or prompt | Respond in the viewer | Respond in a secure dialog |
+| Date, time and color | Use the viewing browser’s controls | Use the picker or enter a value |
+| Download | Confirm saving to Downloads on the phone | Saved to Downloads on the phone |
+| Print | **⋯ → Save PDF on phone** | **⋮ → Print or save as PDF** |
+| Audio | Turn on **⋯ → Sound** for the current page | Plays on the phone |
+| Full screen | **⋯ → Full screen** where supported. **Exit video** leaves the site's video player. | Use **New tab** for video |
+| Link or image menu | Right-click | Long-press |
+| Android Autofill and opening other apps | Unavailable | Use **New tab** for Autofill. Confirm opening an app. |
+| Camera and microphone | Unavailable | Only when browsing on your own, outside an agent task |
+
+Keep the page open while saving. Check Downloads on the phone for the finished
+file. This also works when a site offers an in-memory file as a same-origin
+`blob:` or `data:` download. These addresses cannot open as pages.
+
+**Check the site before sharing your camera or microphone.** Use a secure
+HTTPS page on the phone. If Android asks for permission, grant it only if
+you want to share, then try the site's button again. Confirm the site request.
+Leaving that tab stops capture and reloads the page when you return, so save
+any edits first. Other site permission requests are declined.
+
+### Send a file from the remote viewer
+
+**Check the site before sending.** The viewer shows the top-level site.
+Embedded content or scripts left by an agent can read files you send.
+For private files, open the site yourself in a **New tab**.
+
+1. Choose the site's upload button. In **Choose files from this device**,
+   select the file on the device running `/take`. For example, choose
+   `sample.apk` for an APK upload.
+2. Choose **Send to page**. The progress bar shows the transfer to the
+   phone. **Cancel** stops it before the page receives the files.
+3. Wait for the site to confirm its own upload or submit its form. Keep
+   the viewer open and connected until then. A disconnect removes the
+   temporary copies on the phone.
+
+The viewer can hold up to 32 files and 512 MiB in total, subject to free
+phone storage. A pending choice expires after five minutes without progress.
+If interrupted, check the site before choosing the files again. If your
+device hides the viewer when opening its file picker, use a desktop browser
+or choose the file locally on the phone.
+
+### Finish the browser task
 
 **Return control** lets the named client see signed-in pages again after a fresh
 snapshot. **End task** closes all tabs. Any paired client can start a new task

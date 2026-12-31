@@ -31,6 +31,17 @@ Use `page.snapshot()` for the current URL, title, nodes and refs. Check `truncat
 
 For an image call `screenshot` with `target:"browser"`, the current `task_id` and `page` label. Use page selectors for input. Browser images have no Android coordinate mapping.
 
+## Upload a file
+
+Verify permission, site and field before selecting a file. The site can send it immediately.
+Use a `file_id` from this client's HTTP `POST /files`. For APKs or files up to 512 MiB,
+use `POST /files?purpose=browser&task_id=<live-task-id>` with the same OAuth bearer
+token, raw bytes, `Content-Length` and `X-Filename`. This single-use handle expires
+after five idle minutes. Use `page.upload({css:'input[type="file"]'}, {file_id: String(args.file_id)})`
+in the same task. CSS also matches hidden inputs. Wait for the site to finish before
+navigating, handing off or releasing. Check the site before retrying.
+Use `request_control` when the owner should choose the file.
+
 ## Protect clipboard and owner data
 
 With permission, `page.paste({css:"#note"})` focuses one editor and inserts a single Android text clip up to 64 KiB without submitting. Omit the selector for the current selection. Use `phone.key("paste")` for the focused Android editor in a phone run. Both can briefly take phone focus. Sensitive App Guard blocks marked clips and sensitive destinations by default. The receipt omits the clip, but the destination can read it.

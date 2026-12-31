@@ -154,7 +154,7 @@ Use `page.paste({css:"#note"})` to focus one editable element and insert the And
 
 `browser.open(url)` defaults to mobile (390 × 844). For the desktop layout (1440 × 900), use `browser.open(url, {mode:"desktop"})`. Change the preset with `page.resize("mobile")` and take a fresh snapshot. Use `page.scroll("down", {target:"@21"})` for a scrollable element or omit the options for the viewport. `page.wait` defaults to visible and 10 seconds. Set `timeout_ms` from 0 to 30000. Localhost, loopback, link-local, unspecified addresses and DroidPod's own host are blocked. Private LAN sites are allowed.
 
-If the first open has an unknown outcome, check `status` for a recovered task ID before deciding what to do. A lost task requires a new start. Never replay an uncertain input. Release a finished browser task with `target:"browser"` and `task_id`. Release preserves signed-in site data and owner-opened tabs. A new browser task waits until the owner closes those tabs. Solo browsing leaves phone tools available when the owner switches away. The full-screen browser is `protected_ui`. The optional floating preview takes no lease and disappears before phone reads, inputs and screenshots, including in mixed runs. A ready task expires after ten idle minutes. A running script keeps its browser task active even during long phone operations. Waiting for the owner or an active or disconnected owner hold suspends expiry. Only the phone owner can choose files or download them while controlling the foreground tab.
+If the first open has an unknown outcome, check `status` for a recovered task ID before deciding what to do. A lost task requires a new start. Never replay an uncertain input. Release a finished browser task with `target:"browser"` and `task_id`. Release preserves signed-in site data and owner-opened tabs. A new browser task waits until the owner closes those tabs. Solo browsing leaves phone tools available when the owner switches away. The full-screen browser is `protected_ui`. The optional floating preview takes no lease and disappears before phone reads, inputs and screenshots, including in mixed runs. A ready task expires after ten idle minutes. A running script keeps its browser task active even during long phone operations. Waiting for the owner or an active or disconnected owner hold suspends expiry. Site downloads require the [owner viewer](take-control.md#which-browser-controls-are-available) and go to Downloads on the phone.
 
 Two functions cover what the others cannot do. Prefer `snapshot`, `find` and `click` where they are enough.
 
@@ -170,6 +170,43 @@ const metrics = page.cdp("Page.getLayoutMetrics")
 - `page.cdp(method, params?)` calls one Chromium DevTools method on that page. There are no events. Calls time out after four seconds. A hung tab can close. Use `screenshot` for captures and `page.resize` for viewport changes. Debugger and profiler domains are blocked. `params` is a plain object that may contain nested JSON arrays, up to 64 KiB and the result up to 256 KiB. A refusal by Chromium is `cdp_failed`. Methods that reach past the page, such as those of `Browser`, `Target` and `Fetch`, are `unsupported`.
 - Both count as an input. `evaluate_failed`, `cdp_failed` and `output_too_large` carry `outcome: "sent"`: the page may have changed. After `unknown`, observe before you decide what remains.
 - Scripts left in a page can observe the owner during both local and remote Take Control. The live document stays open. Leave nothing behind before `request_control`. See [Security](security.md).
+
+### Upload a file to a site
+
+Get permission for the file and destination first. Verify the site and the
+input. The site can send the file as soon as it receives the selection.
+To let the owner choose, use `request_control` and ask them to activate the
+site's upload button in the [remote viewer](take-control.md#send-a-file-from-the-remote-viewer)
+or on the phone.
+
+For a direct upload, start a browser task and use the same OAuth client for both steps.
+
+1. Send the file to DroidPod. An ordinary [HTTP upload](#file-transfers) works
+   for supported types up to 8 MiB. For APKs, AABs or other binary files, use
+   `POST /files?purpose=browser&task_id=<live-task-id>` with the OAuth bearer
+   token, raw bytes, `Content-Length` and `X-Filename` (a safe basename).
+   Optionally include `X-Sha256` as 64 lowercase hex digits. Allow up to 30
+   seconds per 512 KiB of input. Send one browser upload at a time. A
+   concurrent transfer returns `busy`. Success returns HTTP 201 with `file_id`,
+   `filename`, `size_bytes` and `sha256`. The browser-only handle expires
+   after five idle minutes and works once in that task. It cannot be used
+   to save, install or download files on the phone.
+2. Continue the same task with `run`. Pass the returned ID in `args.file_id`.
+   Use a unique CSS selector for a hidden input. A visible input also
+   accepts a snapshot reference. Each call selects one file.
+
+```ts
+const page = browser.page("p1")
+return page.upload({css:'input[type="file"]'}, {file_id: String(args.file_id)})
+```
+
+Check the site's progress or submit its form if needed. A receipt confirms
+selection only. Keep the task and document open until the site finishes.
+After an uncertain result, inspect the page before retrying. A missing,
+consumed or expired handle gives `file_id_not_found`. Staged files and
+selections share a limit of 32 files and 512 MiB, subject to phone storage.
+Pause, revocation, owner handoff and task end remove browser copies. Phone
+paths, inbox entries and screenshot handles are ineligible.
 
 ## Owner handoff
 
@@ -533,7 +570,7 @@ When MediaStore renames a file because the name is already taken, `file_name` an
 | Situation | `error_code` | What the caller does |
 | --- | --- | --- |
 | No usable handle for this client: never existed, expired, evicted, cleared, or issued to another client | `file_id_not_found` | List inbox files again or take a fresh screenshot / `POST /files` upload |
-| Inline `write` / `get` exceeds 700 KiB, or HTTP `/files` exceeds 8 MiB | `file_too_large` (or HTTP `413` if a Base64 `/mcp` request exceeds the 1 MiB body limit) | Use `POST /files` + `files copy` (up to 8 MiB) or `GET /files/{id}` for downloads |
+| Inline `write` / `get` exceeds 700 KiB, or ordinary HTTP `/files` exceeds 8 MiB | `file_too_large` (or HTTP `413` if a Base64 `/mcp` request exceeds the 1 MiB body limit) | Use `POST /files` + `files copy` (up to 8 MiB) or `GET /files/{id}` for downloads |
 | Disallowed MIME type or content magic bytes do not match declared `mime_type` | `invalid_file_type` | Supply an allowed type whose bytes match (`gallery`: JPEG/PNG/WebP; `downloads`: also PDF/TXT/CSV) |
 | Provided `sha256` does not match decoded bytes | `checksum_mismatch` | Recompute lowercase hex SHA-256 of the raw file bytes and retry |
 | Reused `operation_id` with different file/destination/name | `operation_id_conflict` | Choose a fresh `operation_id` for each distinct write |

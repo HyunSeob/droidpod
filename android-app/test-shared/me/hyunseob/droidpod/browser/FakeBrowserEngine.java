@@ -341,6 +341,25 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
             value = text;
         }
 
+        public ViewerAudio sound;
+
+        @Override public void viewerMedia(String action, ViewerAudio audio, Op op) throws BrowserException {
+            op.commit();
+            sound = audio;
+        }
+
+        @Override public void stopViewerAudio() { sound = null; }
+
+        public java.io.File uploaded;
+
+        @Override
+        public void upload(Node node, String css, java.io.File file, Op op) throws BrowserException {
+            enter(op);
+            if (node != null) requirePresent(node);
+            send("upload", op);
+            uploaded = file;
+        }
+
         @Override
         public void paste(Node node, PasteSource source, boolean guarded, Op op) throws BrowserException {
             enter(op);

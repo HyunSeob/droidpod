@@ -35,15 +35,15 @@ When `browser_status` reports `available: false`, check `reason`:
 
 Success is `{"ok": true, ...}`. Failure is `{"error_code", "error", "outcome"?}`:
 
-- `outcome: "sent"`: `browser_click`, `browser_type`, `browser_paste`, `browser_press`, `browser_scroll`,
-  `browser_evaluate`, `browser_cdp` or `browser_owner_input` was delivered once.
+- `outcome: "sent"`: `browser_click`, `browser_type`, `browser_paste`, `browser_upload`, `browser_press`, `browser_scroll`,
+  `browser_evaluate`, `browser_cdp`, `browser_owner_input`, `browser_owner_dialog` or `browser_owner_file` was delivered once.
   With `evaluate_failed`, `cdp_failed` or `output_too_large` it was delivered as
   well and may have changed the page. Such an answer has no `task`.
 - `outcome: "not_sent"`: refused, nothing happened.
 - `outcome: "unknown"`: it may have reached the page. Look first, never repeat.
 - No `outcome`: a page did not load, or something could not be read.
 
-Every agent action but `browser_status`, `browser_touch`, `browser_release` and `browser_invite`
+Every agent action but `browser_status`, `browser_touch`, `browser_stage`, `browser_release` and `browser_invite`
 also answers with the task as it is by now:
 
 ```json
@@ -94,6 +94,8 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
 | `browser_read_field` | `task_id`, `page`, `target` | `value` (20,000 characters), `truncated` |
 | `browser_click` | `task_id`, `page`, `target` | `outcome`, `popups`: `[{label, openedBy, opener}]`, `blockedPopups?` |
 | `browser_type` | `task_id`, `page`, `target`, `text` (10,000 characters), `submit?=false` | the same, optional Enter after typing |
+| `browser_stage` | `task_id`, `file_id`, either `name`, `size`, `offset`, `data` or `cancel:true` | `ok` only, no page input |
+| `browser_upload` | `task_id`, `page`, `target`, `file_id` | popup receipt, no file data |
 | `browser_paste` | `task_id`, `page`, `target?` | the same popup receipt, no clipboard data |
 | `browser_press` | `task_id`, `page`, `key` (WebKey) | the same |
 | `browser_scroll` | `task_id`, `page`, `direction`: `up` or `down`, `target?` | the same, `moved` |
@@ -127,6 +129,24 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
 - `browser_type` replaces a field's contents or selects an option by text.
   With `submit:true`, a sensitive target is refused with `sensitive_field`
   before typing. Enter also checks the focused field before dispatch.
+- `browser_stage` carries raw HTTP uploads for the browser over the sealed link.
+  Go assigns a random `upload_` handle. Each chunk has a basename, total byte
+  size, contiguous byte offset and up to 512 KiB encoded as unpadded base64url.
+  Go checks the optional SHA-256 before sending the last chunk. Android checks
+  the task, caller and generation on each request. Cancellation drops the
+  named transfer. The phone holds at most 32 staged or selected files and
+  512 MiB in total. Unselected handles expire after five idle minutes.
+- `browser_upload` implements `page.upload(target, {file_id})`. It accepts a
+  complete `upload_` from this task once or copies a live `file_` from this
+  client's HTTP upload store. Paths, URIs, inbox and screenshot IDs are
+  unavailable. CSS also matches hidden inputs and must identify one element.
+  The driver checks for an enabled, non-directory file input in its isolated
+  world. Only the driver can pass the private staged path to
+  `DOM.setFileInputFiles`, after checking the task, document, URL and handle
+  again at commit. The site may immediately read and submit the file.
+  Check the site before retrying an uncertain input. Navigation or close
+  removes the document's copies. Pause, revocation, handoff and task end
+  discard the task's staged and selected files.
 - `browser_paste` implements `page.paste(target?: WebTarget): BrowserReceipt`.
   It pins the target or focused editor, checks the clipboard locally, focuses
   an explicit target and rechecks focus, editability, document and policy before
@@ -205,7 +225,8 @@ port. The engine is asked inside the app.
     `HeapProfiler`, `Memory`, `Preload`, `Profiler`, `PWA`, `Security`, `SystemInfo`,
     `Target`, `Tethering` and `Tracing`.
   - File and input methods include `DOM.setFileInputFiles`, `Input.dispatchDragEvent`,
-    `Input.setIgnoreInputEvents`, `Page.handleFileChooser` and `Page.setDownloadBehavior`.
+    `DOM.getFileInfo`, `Input.setIgnoreInputEvents`, `Page.handleFileChooser`,
+    `Page.setInterceptFileChooserDialog` and `Page.setDownloadBehavior`.
   - Network methods include `Network.setRequestInterception`,
     `Network.continueInterceptedRequest`, `Network.loadNetworkResource`,
     `Network.emulateNetworkConditions`, `Network.emulateNetworkConditionsByRule`
@@ -231,13 +252,15 @@ port. The engine is asked inside the app.
 | `browser_owner_frame` | `session`, `after?=0`, `wait_ms?=10000` | The next picture, see below. |
 | `browser_owner_tabs` | `session`, `offset?=-1` | At most 200 owner tab rows. The default offset follows the active tab. |
 | `browser_owner_input` | `session`, `page`, `document`, `seq`, `kind`, ... | One input, see below. |
+| `browser_owner_dialog` | `session`, `takeover`, `page`, `document`, `op`, `dialog?`, `text?` | Read or answer a site dialog, control playback or save a PDF. |
+| `browser_owner_file` | `session`, `takeover`, `page`, `document`, `chooser`, `op`, ... | Stage, select or cancel files for the current remote chooser. |
 | `browser_owner_tab` | `session`, `op`, ... | `select`, `back`, `reload` or `close` with `page`; `goto` with `page`, `url`; `resize` with `page`, `mode`; `open` with `url`, `mode?="mobile"`. |
 | `browser_owner_disconnect` | `session`, `takeover?` | Nobody has the browser until the owner comes back or ends the task. |
 | `browser_owner_return` | `session`, `page`, `takeover?` | Gives the task back. Take a snapshot before input. A sleeping tab may first be replaced or closed under the [agent action rules](#agent-actions). |
 | `browser_owner_end` | `session?`, `takeover?` | Ends the task, closes all tabs and preserves site data. Any paired client may start a new task. |
 | `browser_revoke` | `client_id?` | Detaches that client, or all clients when omitted. A single revoke preserves the owner viewer. Revoke All also sends an unbound `take_end`. |
 
-Except for frames, tab inventory and input, owner actions answer with
+Except for frames, tab inventory, dialogs, file operations and input, owner actions answer with
 `available`, `reason?`, `state`, `client_id`, `task_id?`, `locked`, `used`,
 `tabs`, `page?` with `origin?` for the page in view, `prepare_token?` and
 `takeover?`. The begin and tab commands substitute `tabs_version` and
@@ -305,11 +328,73 @@ arrive when a page has only changed its own address.
 | --- | --- |
 | `touch` | `phase`: `down`, `move`, `up` or `cancel`; `x`, `y`; `pointer?=0` |
 | `mouse` | `phase`, `x`, `y` |
+| `context` | `x`, `y` for one right click |
 | `wheel` | `x`, `y`, `dx`, `dy`; a positive `dy` moves down the page |
 | `key` | `key`: `enter`, `tab`, `backspace`, `delete`, `escape`, `left`, `right`, `up`, `down`, `home`, `end`, `page_up`, `page_down`, `space` |
 | `compose` | `text` still being put together, such as a Korean syllable; replaces the one before |
 | `commit` | `text` that is finished; takes the place of what was composed |
 | `finish_composing`, `cancel_composing` | |
+
+### Remote dialogs and media
+
+A frame, including an idle frame, can announce a one-use `dialog` and
+`dialog_document`. A script may block the first paint, so the document comes
+from the pending dialog. The owner can use `POST /take/api/dialog` for the
+current session, turn, page and document. Only `op: "show"` returns the
+prompt's `detail` with its kind, plain-text message, initial value, verified
+script origin if known, selection labels and indices or picker constraints.
+A missing script origin means embedded content. The top-level origin alone
+does not identify an embedded frame.
+
+- `accept` and `cancel` consume that dialog once. For `accept`, `text` is the
+  prompt answer, a comma-separated list of distinct enabled row indices in
+  ascending order, an HTML date, time, local date and time, week, month or
+  RGB color, `image` for a context-menu download, or empty for confirmation.
+  The app checks ranges, step and the original document at delivery.
+  A selection has at most 2,000 rows and 64,000 UTF-16 units of labels.
+- Only one file or site prompt can wait at once. A site prompt expires after
+  five minutes. Leaving the tab, changing documents or losing control cancels
+  the prompt without returning control to the agent.
+- Without a dialog ID, `sound`, `mute`, `pdf` and `exit_fullscreen` refer to
+  the document of the displayed picture. Audio starts off. While enabled,
+  `sound: true` and optional `audio` carry up to 200 ms of the selected tab's
+  playback as Base64 mono 16 kHz signed little-endian 16-bit PCM per frame.
+  Old samples can be dropped. Switching documents or turns stops the stream.
+- Confirmed downloads and PDFs go to the phone's Downloads. The browser
+  checks the remote turn and tab before publishing. A frame can report
+  `download` as `saved` or `failed`. A successful command acknowledges
+  dispatch only.
+
+### Remote file selection
+
+A file input on the selected remote tab can add `chooser` to an owner frame,
+including an unchanged frame. It holds a one-use `id`, `document`, bounded
+`accept` hints, `multiple`, `max_files` and `max_bytes`. The frame origin is the
+top-level site. An embedded frame may be the actual recipient. Scripts on
+the page can read the selected files. The viewer requires a separate owner
+decision before sending any bytes.
+
+`POST /take/api/file` uses the same origin, owner session, viewer and command
+checks as other viewer inputs. The viewer names the page, document and chooser
+ID. Go supplies the takeover number and sends each operation over the sealed
+link. Each successful operation returns `ok` and `outcome: "sent"`.
+
+| `op` | Additional arguments | Effect |
+| --- | --- | --- |
+| `chunk` | `index`, `name`, `size`, `offset`, `data` | Append up to 512 KiB of bytes in order, encoded as unpadded base64url. File indices and byte offsets start at zero. One empty chunk represents an empty file. |
+| `select` | `count` | Require exactly that many complete files and recheck the turn, chooser, renderer and document at delivery. |
+| `cancel` | | Cancel the callback and discard partial files. |
+
+Android accepts leaf names only and allocates a separate private cache
+directory for each file. Chromium receives read-only content URIs from a
+non-exported provider. Live selections share a limit of 32 files and 512 MiB.
+A pending request expires after five idle minutes or on a tab or document
+change. Selected files stay readable for a later form submission until the
+document is replaced, the tab closes or the viewer leaves. Disconnect, Pause,
+return and end discard pending and selected files. Startup removes leftovers
+after process death. No file is added to Downloads or the MCP file store.
+Only the owner can answer this chooser. Agent uploads use a separate input
+during the agent turn. The DevTools restrictions above still apply.
 
 ## On the phone
 
@@ -409,19 +494,28 @@ tabs and parked surfaces reopen on a native surface. All tabs share one
 profile, four renderer slots and the same URL checks. Popups from the
 selected page become active and inherit its warning about prior agent use.
 
-Only the foreground, unlocked local owner gets audio, page dialogs, file
-selection, context menus and confirmed external app links. A missing app can
-fall back to a checked web URL. Single and multiple selection lists use the
-viewer's secure dialog. Native date, time and color pickers are cancelled.
-Pages cannot launch Android printing or the engine's account chooser.
-A file choice can return before the viewer resumes. Only the original
-activity, renderer, turn and document can receive it. A script dialog shows
-the calling frame’s verified origin or a generic embedded-content label.
-From the second script dialog in a document, the owner can suppress further
-dialogs until the next navigation. The browser
+The foreground, unlocked local viewer uses Android's document picker,
+secure site dialogs, selection lists, date, time and color controls, context
+menus and the Android print dialog. External app links require local
+confirmation. A missing app can fall back to a checked web URL. The engine's
+account chooser stays disabled. A file choice can return before the viewer
+resumes. Only the original activity, renderer, turn and document can receive
+it. A script dialog shows the calling frame’s verified origin or a generic
+embedded-content label. From the second script dialog in a document, the
+local owner can suppress further dialogs until the next navigation. The browser
 uses the device languages by default and preserves explicit request headers.
-Completed HTTP and HTTPS downloads appear in Android Downloads. Downloads
-from `blob:` and `data:` URLs are unsupported.
+
+Only a foreground native tab in solo browsing can ask to use the camera or
+microphone. The request must come from the displayed HTTPS origin. Each grant
+requires Android permission and a fresh local decision. If Android permission
+is missing, the site must ask again after the system prompt. Leaving a tab
+with a grant closes its renderer to stop capture. Remote viewers, agents and
+all other site permission requests are denied.
+
+Completed downloads appear in Android Downloads. HTTP and HTTPS addresses
+pass the usual URL checks. A download callback may also save a same-origin
+`blob:` or a `data:` resource from an allowed page. Neither scheme can open
+a document or frame.
 
 Native navigation returns once dispatched. The address bar and tab origins
 show only committed addresses. A popup's requested URL can be retried on
@@ -545,7 +639,7 @@ Refusals: `invalid_args`, `invalid_url`, `blocked_scheme`, `blocked_address`,
 `not_visible`, `obscured`, `sensitive_field`, `no_history`, `unsupported`,
 `clipboard_empty`, `clipboard_protected`, `clipboard_unavailable`, `invalid_state`,
 `accessibility_disabled`, `screen_off`, `device_locked`, `blocked_app`,
-`update_running`.
+`update_running`, `file_id_not_found`, `file_too_large`.
 
 Failures: `navigation_failed`, `navigation_timeout`, `page_changed`,
 `page_too_large`, `evaluate_failed`, `cdp_failed`, `output_too_large`,

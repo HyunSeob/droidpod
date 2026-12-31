@@ -215,6 +215,10 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
                 && (file || resumed) && unlocked() && rpc.accepts(token, file);
     }
 
+    boolean canCapture(Presentation token) {
+        return acceptsPrompt(token, false) && rpc.canCapture(token);
+    }
+
     public BrowserPrompts pagePrompts(Presentation token) {
         return prompts.token == token && acceptsPrompt(token, false) ? prompts : null;
     }
@@ -922,6 +926,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             item(panel, R.string.browser_reload, page, () -> navigate(Navigation.RELOAD, ""));
             item(panel, R.string.browser_back, page && view.back(), () -> navigate(Navigation.BACK, ""));
             item(panel, R.string.browser_forward, page && view.forward(), () -> navigate(Navigation.FORWARD, ""));
+            item(panel, R.string.browser_print, page, () -> rpc.printPage(view));
             item(panel, modeLabel(), page, () -> navigate(Navigation.MODE, ""));
             if (!view.surface()) {
                 item(panel, R.string.browser_reset_zoom, true, canvas::resetZoom);

@@ -66,6 +66,8 @@ public class MergedManifestTest {
         for (Element e : children(manifest, "uses-permission", "uses-permission-sdk-23")) found.add(get(e, "name"));
         assertEquals(new TreeSet<>(List.of(
                 P + "ACCESS_NETWORK_STATE",
+                P + "CAMERA",
+                P + "RECORD_AUDIO",
                 P + "CREDENTIAL_MANAGER_QUERY_CANDIDATE_CREDENTIALS",
                 P + "FOREGROUND_SERVICE",
                 P + "FOREGROUND_SERVICE_MEDIA_PROJECTION",

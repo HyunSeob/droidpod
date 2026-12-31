@@ -85,6 +85,19 @@ public interface ManagedBrowserEngine {
     /** Identity is significant, even when reattaching the same renderer to the same host. */
     record Presentation(SurfaceHost host, Tab tab, long turn, long document, EditorFocus editor) {}
 
+    interface DialogAnswer {
+        void cancel();
+        void respond(String text, Op op) throws BrowserException;
+    }
+
+    interface FileChoice {
+        /** Asynchronous. Safe from any thread. */
+        void cancel();
+
+        /** Recheck and commit on the engine thread immediately before answering. */
+        void select(String[] uris, Op op) throws BrowserException;
+    }
+
     /** What happens to tabs on its own. Called on the engine's thread; must not block. */
     interface TabListener {
         /**
@@ -93,6 +106,15 @@ public interface ManagedBrowserEngine {
          * pages do that show something else without loading.
          */
         void onDocument(Tab tab, boolean loaded);
+
+        default boolean onDialog(Tab tab, BrowserDialog detail, DialogAnswer answer) { return false; }
+        default long remoteTurn(Tab tab) { return 0; }
+        default void onDownload(Tab tab, long turn, boolean saved) {}
+
+        /** True transfers responsibility for answering this off-screen chooser to the manager. */
+        default boolean onFileChoice(Tab tab, List<String> accept, boolean multiple, FileChoice choice) {
+            return false;
+        }
 
         /** A visual cue only. Coordinates are in the current viewport, never input text. */
         default void onPointer(Tab tab, int x, int y, int scroll) {}
@@ -171,7 +193,7 @@ public interface ManagedBrowserEngine {
 
     /** Input of the owner's, already bound to the document it was meant for. */
     record OwnerInput(Kind kind, Phase phase, float x, float y, float dx, float dy, int pointer, Key key, String text) {
-        public enum Kind { TOUCH, MOUSE, WHEEL, KEY, COMPOSE, COMMIT, FINISH_COMPOSING, CANCEL_COMPOSING }
+        public enum Kind { TOUCH, MOUSE, CONTEXT, WHEEL, KEY, COMPOSE, COMMIT, FINISH_COMPOSING, CANCEL_COMPOSING }
 
         public enum Phase { DOWN, MOVE, UP, CANCEL }
 
@@ -182,6 +204,10 @@ public interface ManagedBrowserEngine {
 
         public static OwnerInput touch(Phase phase, float x, float y, int pointer) {
             return new OwnerInput(Kind.TOUCH, phase, x, y, 0, 0, pointer, null, null);
+        }
+
+        public static OwnerInput context(float x, float y) {
+            return new OwnerInput(Kind.CONTEXT, null, x, y, 0, 0, 0, null, null);
         }
 
         public static OwnerInput mouse(Phase phase, float x, float y) {
@@ -214,7 +240,7 @@ public interface ManagedBrowserEngine {
 
         /** Whether it lands at a place on the page, which has to be the one the owner sees. */
         public boolean pointed() {
-            return kind == Kind.TOUCH || kind == Kind.MOUSE || kind == Kind.WHEEL;
+            return kind == Kind.TOUCH || kind == Kind.MOUSE || kind == Kind.CONTEXT || kind == Kind.WHEEL;
         }
 
         /** Never the text: these objects may end up in a log. */
@@ -291,8 +317,18 @@ public interface ManagedBrowserEngine {
          */
         void click(Node node, Op op) throws BrowserException;
 
+        default void viewerMedia(String action, ViewerAudio audio, Op op) throws BrowserException {
+            throw BrowserException.notSent("unsupported", "Viewer media unavailable.");
+        }
+
+        default void stopViewerAudio() {}
+        default void printPage() {}
+
         /** Replaces what a field holds, or picks the option of a list with this text. */
         void type(Node node, String text, boolean submit, Op op) throws BrowserException;
+
+        /** Select a staged file by pinned node or unique CSS, including a hidden input. */
+        void upload(Node node, String css, java.io.File file, Op op) throws BrowserException;
 
         /** Inserts at the selection. A null node means the currently focused editor. */
         void paste(Node node, PasteSource source, boolean guarded, Op op) throws BrowserException;

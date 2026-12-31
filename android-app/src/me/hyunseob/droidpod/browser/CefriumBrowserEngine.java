@@ -667,10 +667,119 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             return ((BrowserActivity) current.host()).pagePrompts(current);
         }
 
+        /** Deliver callbacks once, on Chromium's thread, for the original document and owner only. */
+        private boolean remoteDialog(BrowserDialog detail, java.util.function.Consumer<String> completion) {
+            if (surface || closed) return false;
+            long seen = document;
+            return listener.onDialog(this, detail, new DialogAnswer() {
+                @Override public void cancel() { main.post(() -> completion.accept(null)); }
+
+                @Override public void respond(String text, Op op) throws BrowserException {
+                    use(op, () -> {
+                        if (document != seen) throw BrowserException.notSent("stale_input", "The page changed.");
+                        op.commit();
+                        completion.accept(text);
+                        return null;
+                    });
+                }
+            });
+        }
+
+        private void picker(BrowserDialog detail, java.util.function.Consumer<String> completion) {
+            BrowserPrompts ui = human();
+            if (ui != null) ui.picker(detail, completion);
+            else if (!remoteDialog(detail, completion)) completion.accept(null);
+        }
+
+        private boolean downloadAllowed(String target) {
+            if (target == null || BrowserUrls.origin(url).isEmpty() || policy.refusal(url, true) != null) return false;
+            if (target.startsWith("data:")) return true;
+            if (target.startsWith("blob:")) {
+                String from = target.substring(5);
+                return BrowserUrls.origin(from).equals(BrowserUrls.origin(url)) && policy.refusal(from, true) == null;
+            }
+            return !BrowserUrls.origin(target).isEmpty() && policy.refusal(target, true) == null;
+        }
+
+        private String remoteFile(int id, String name, String type, long turn) {
+            return downloads.start(id, name, type, () -> !closed && turn != 0 && listener.remoteTurn(this) == turn,
+                    saved -> listener.onDownload(this, turn, saved));
+        }
+
+        private int pdfId;
+        private boolean printing, captureGranted;
+        private void pdf(long turn) {
+            if (printing || turn == 0 || listener.remoteTurn(this) != turn) return;
+            int id = --pdfId;
+            printing = true;
+            String path = remoteFile(id, "page.pdf", "application/pdf", turn);
+            try {
+                browser.printToPdf(path, (ignored, ok) -> {
+                    printing = false;
+                    downloads.finish(id, ok);
+                });
+            } catch (RuntimeException failure) {
+                printing = false;
+                downloads.finish(id, false);
+            }
+        }
+
+        @Override public void printPage() {
+            BrowserPrompts ui = human();
+            if (ui != null) ui.print(() -> browser.createPrintDocumentAdapter("DroidPod"));
+        }
+
+        private boolean printRequested() {
+            BrowserPrompts ui = human();
+            if (ui != null) main.post(() -> { if (human() == ui) printPage(); });
+            else {
+                long turn = listener.remoteTurn(this);
+                if (turn != 0) remoteDialog(new BrowserDialog("print", "", "", ""), result -> {
+                    if (result != null) pdf(turn);
+                });
+            }
+            return true;
+        }
+
+        @Override public void viewerMedia(String action, ViewerAudio audio, Op op) throws BrowserException {
+            long seen = document;
+            use(op, () -> {
+                long turn = listener.remoteTurn(this);
+                if (turn == 0 || document != seen) throw BrowserException.notSent("stale_input", "The page changed.");
+                op.commit();
+                switch (action) {
+                    case "sound" -> {
+                        // Cefrium redirects only this tab's PCM to the handler, away from the speakers.
+                        browser.setAudioHandler(new com.cefrium.CefriumAudioHandler() {
+                            @Override public void onAudioStreamStarted(int channels, int rate) { audio.start(channels, rate); }
+                            @Override public void onAudioStreamPacket(ByteBuffer data, int frames, long pts) {
+                                audio.packet(data, frames);
+                            }
+                        });
+                        browser.setAudioMuted(false);
+                    }
+                    case "mute" -> muteViewer();
+                    case "pdf" -> pdf(turn);
+                    case "exit_fullscreen" -> browser.exitFullscreen();
+                    default -> throw BrowserException.notSent("invalid_args", "Invalid viewer command.");
+                }
+                return null;
+            });
+        }
+
+        private void muteViewer() {
+            if (closed || browser.isClosed()) return;
+            browser.setAudioMuted(true);
+            browser.setAudioHandler(null);
+            if (shown && human() != null) browser.setAudioMuted(false);
+        }
+
+        @Override public void stopViewerAudio() { main.post(this::muteViewer); }
+
         private void configureHuman() {
             // Surface browsers retain an Activity even while hidden. Consume every
             // request that would otherwise open an unmanaged SDK or system dialog.
-            browser.setPrintHandler(() -> true);
+            browser.setPrintHandler(this::printRequested);
             browser.setIdentityHandler((site, accounts, request) -> {
                 request.cancel();
                 return true;
@@ -679,10 +788,6 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 @Override public boolean onShowSelect(SelectItem[] items, int selected, boolean multiple,
                         SelectCallback answer) {
                     BrowserPrompts ui = human();
-                    if (ui == null) {
-                        answer.cancel();
-                        return true;
-                    }
                     int[] indices = java.util.stream.IntStream.range(0, items.length)
                             .filter(i -> items[i].enabled && (items[i].type == SelectItem.OPTION
                                     || items[i].type == SelectItem.CHECKABLE_OPTION)).toArray();
@@ -691,25 +796,53 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     int row = -1;
                     for (int i = 0; i < indices.length; i++) {
                         SelectItem item = items[indices[i]];
-                        labels[i] = item.label;
+                        labels[i] = item.label == null ? "" : item.label;
                         if (multiple) checked[i] = item.checked;
                         if (indices[i] == selected) row = i;
                     }
-                    ui.select(labels, row, checked, rows -> {
-                        if (rows == null || human() != ui) answer.cancel();
+                    java.util.function.Consumer<int[]> send = rows -> {
+                        if (rows == null || ui != null && human() != ui) answer.cancel();
                         else answer.select(java.util.Arrays.stream(rows).map(i -> indices[i]).toArray());
-                    });
+                    };
+                    if (ui != null) ui.select(labels, row, checked, send);
+                    else {
+                        var chosen = new java.util.ArrayList<Integer>();
+                        for (int i = 0; i < labels.length; i++) if (multiple ? checked[i] : row == i) chosen.add(i);
+                        var detail = new BrowserDialog("select", "", "", "", List.of(labels), chosen, multiple, "", "", 0);
+                        if (labels.length == 0 || !remoteDialog(detail, text -> send.accept(
+                                text == null ? null : detail.rows(text)))) answer.cancel();
+                    }
                     return true;
                 }
 
                 @Override public boolean onShowDateTime(int type, double value, double min, double max,
                         double step, DateTimeCallback answer) {
-                    answer.cancel();
+                    String kind = switch (type) {
+                        case DATE -> "date";
+                        case TIME -> "time";
+                        case MONTH -> "month";
+                        case WEEK -> "week";
+                        case DATE_TIME_LOCAL -> "datetime-local";
+                        default -> "";
+                    };
+                    if (kind.isEmpty()) answer.cancel();
+                    else {
+                        BrowserDialog detail = BrowserDialog.picker(kind, value, min, max, step);
+                        picker(detail, text -> {
+                            if (text == null) answer.cancel();
+                            else answer.set(detail.number(text));
+                        });
+                    }
                     return true;
                 }
 
                 @Override public boolean onShowColor(int color, int[] suggestions, ColorCallback answer) {
-                    answer.cancel();
+                    String initial = String.format(java.util.Locale.ROOT, "#%06x", color & 0xffffff);
+                    BrowserDialog detail = new BrowserDialog("color", "", "", initial);
+                    picker(detail, text -> {
+                        if (text == null) answer.cancel();
+                        else answer.set((int) detail.number(text));
+                    });
                     return true;
                 }
             });
@@ -720,28 +853,40 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             if (surface) browser.getSurfaceContainer().addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
                 if (mode == Mode.DESKTOP && (r - l != or - ol || b - t != ob - ot)) desktopLayout();
             });
-            if (surface) browser.setOnFullscreenChangedListener(active -> {
+            browser.setOnFullscreenChangedListener(active -> {
                 BrowserPrompts ui = human();
                 if (ui != null) ui.fullscreen(active);
-                else if (active && !closed) browser.exitFullscreen();
+                else if (active && !closed && listener.remoteTurn(this) == 0) browser.exitFullscreen();
             });
             browser.setDownloadClient(new CefriumDownloadClient() {
                 @Override public void onBeforeDownload(CefriumBrowser from, CefriumBrowser.DownloadItem item,
                         CefriumBrowser.BeforeDownloadCallback answer) {
                     BrowserPrompts ui = human();
-                    if (ui == null || policy.refusal(item.getUrl(), true) != null) {
-                        if (ui != null) ui.invalidDownload(item.getUrl());
-                        else if (!surface) refuse("download");
+                    String target = item.getUrl();
+                    if (!downloadAllowed(target)) {
+                        if (ui != null) ui.invalidDownload(target);
                         answer.cancel();
                         return;
                     }
-                    answer.allow(downloads.start(item.getId(), item.getSuggestedName(), item.getMimeType()));
+                    if (ui != null) {
+                        answer.allow(downloads.start(item.getId(), item.getSuggestedName(), item.getMimeType()));
+                        return;
+                    }
+                    long turn = listener.remoteTurn(PageTab.this);
+                    String name = BrowserDownloads.name(item.getSuggestedName());
+                    if (turn == 0 || !remoteDialog(new BrowserDialog("download", "", name, ""), text -> {
+                        if (text == null || turn != listener.remoteTurn(PageTab.this) || !downloadAllowed(target)) answer.cancel();
+                        else answer.allow(remoteFile(item.getId(), name, item.getMimeType(), turn));
+                    })) {
+                        if (!surface && turn == 0) refuse("download");
+                        answer.cancel();
+                    }
                 }
 
                 @Override public void onDownloadUpdated(CefriumBrowser from, CefriumBrowser.DownloadItem item) {
                     if (item.isComplete() || item.isCanceled() || item.isInterrupted()) {
                         downloads.finish(item.getId(), item.isComplete());
-                    }
+                    } else if (downloads.expired(item.getId())) item.cancel();
                 }
             });
         }
@@ -894,6 +1039,9 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             shown = false;
             main.removeCallbacks(checkHistory);
             if (surface) {
+                // Media-player suspension alone cannot revoke getUserMedia tracks.
+                // Park the native renderer so no capture survives leaving this tab.
+                if (captureGranted) { close(); return; }
                 browser.setPageVisible(false);
                 browser.onPause();
             } else {
@@ -1290,8 +1438,21 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         public boolean onJsDialog(CefriumBrowser from, CefriumJsDialogType type, String message, String text,
                 CefriumBrowser.JsDialogCallback answer) {
             BrowserPrompts ui = human();
-            if (ui == null) answer.continueDialog(type == CefriumJsDialogType.ALERT, "");
-            else {
+            if (ui == null) {
+                long turn = listener.remoteTurn(this);
+                long seen = document;
+                boolean alert = type == CefriumJsDialogType.ALERT;
+                if (turn == 0) answer.continueDialog(alert, "");
+                else main.post(() -> {
+                    String kind = alert ? "alert" : type == CefriumJsDialogType.PROMPT ? "prompt" : "confirm";
+                    var detail = new BrowserDialog(kind, origin.consume(), message == null ? "" : message,
+                            kind.equals("prompt") && text != null ? text : "");
+                    if (seen != document || listener.remoteTurn(this) != turn ||
+                            !remoteDialog(detail, value -> answer.continueDialog(value != null, value == null ? "" : value))) {
+                        answer.continueDialog(alert, "");
+                    }
+                });
+            } else {
                 // The event and the native callback are dispatched in the same turn.
                 BrowserPrompts.Dialogs page = dialogs;
                 main.post(() -> {
@@ -1315,7 +1476,30 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         @Override
         public void onPermissionRequest(CefriumBrowser from, CefriumPermissionRequest request) {
-            request.deny();
+            BrowserPrompts ui = human();
+            var permissions = request.getPermissions();
+            boolean camera = permissions.contains(com.cefrium.CefriumPermission.CAMERA);
+            boolean mic = permissions.contains(com.cefrium.CefriumPermission.MICROPHONE);
+            String origin = BrowserUrls.origin(request.getOrigin());
+            long seen = document;
+            if (!surface || ui == null || permissions.isEmpty() || permissions.size() != (camera ? 1 : 0) + (mic ? 1 : 0)
+                    || !origin.startsWith("https://") || !origin.equals(BrowserUrls.origin(url))
+                    || policy.refusal(request.getOrigin(), true) != null) {
+                request.deny();
+                return;
+            }
+            ui.capture(origin, camera, mic, allowed -> {
+                if (!allowed || human() != ui || seen != document || !origin.equals(BrowserUrls.origin(url))) request.deny();
+                else {
+                    captureGranted = true;
+                    request.grant();
+                }
+            });
+        }
+
+        @Override
+        public void onMediaAccessChanged(CefriumBrowser from, boolean camera, boolean microphone) {
+            if ((camera || microphone) && (!surface || !captureGranted || human() == null)) close();
         }
 
         @Override
@@ -1323,9 +1507,26 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 CefriumFileChooserCallback answer) {
             BrowserPrompts ui = human();
             boolean many = params.getMode() == CefriumFileChooserParams.Mode.OPEN_MULTIPLE;
-            if (ui == null || !many && params.getMode() != CefriumFileChooserParams.Mode.OPEN) answer.cancel();
-            else {
-                long seen = document;
+            long seen = document;
+            if (!many && params.getMode() != CefriumFileChooserParams.Mode.OPEN) answer.cancel();
+            else if (ui == null) {
+                if (surface || closed || !listener.onFileChoice(this, params.getAcceptTypes(), many, new FileChoice() {
+                    @Override public void cancel() {
+                        main.post(answer::cancel);
+                    }
+
+                    @Override public void select(String[] uris, Op op) throws BrowserException {
+                        onMain(op, () -> {
+                            if (closed || browser.isClosed() || document != seen) {
+                                throw BrowserException.notSent("stale_input", "The page has changed.");
+                            }
+                            op.commit();
+                            answer.select(uris);
+                            return null;
+                        });
+                    }
+                })) answer.cancel();
+            } else {
                 ui.choose(params.getAcceptTypes(), many, uris -> {
                     if (closed) return;
                     if (uris == null || document != seen) answer.cancel();
@@ -1342,8 +1543,13 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             String image = menu.getMediaType() == CefriumContextMenu.MediaType.IMAGE ? menu.getSourceUrl() : null;
             if (ui != null && (image != null || link != null && !link.isEmpty())) {
                 ui.context(link, image, target -> {
-                    if (human() == ui && policy.refusal(target, true) == null) browser.startDownload(target);
+                    if (human() == ui && downloadAllowed(target)) browser.startDownload(target);
                 });
+            } else if (ui == null && listener.remoteTurn(this) != 0) {
+                String href = link != null && !BrowserUrls.origin(link).isEmpty() && policy.refusal(link, true) == null ? link : "";
+                boolean canSave = downloadAllowed(image);
+                if (!href.isEmpty() || canSave) remoteDialog(new BrowserDialog("context", "", href, canSave ? "image" : ""),
+                        text -> { if (text != null && canSave && downloadAllowed(image)) browser.startDownload(image); });
             }
             menu.cancel();
             return true;
@@ -1480,6 +1686,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         @Override
         public void click(Node node, Op op) throws BrowserException {
             new Visit().page.click(mode, node, op);
+        }
+
+        @Override
+        public void upload(Node node, String css, File file, Op op) throws BrowserException {
+            new Visit().page.upload(node, css, file, op);
         }
 
         @Override
@@ -1797,6 +2008,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     }, Math.max(0, Math.min(mode.width - 1, input.x())),
                             Math.max(0, Math.min(mode.height - 1, input.y())), input.pointer());
                 }
+                case CONTEXT -> browser.sendMouseClick(x, y, CefriumBrowser.MOUSE_BUTTON_RIGHT);
                 case MOUSE -> {
                     switch (input.phase()) {
                         case DOWN -> {

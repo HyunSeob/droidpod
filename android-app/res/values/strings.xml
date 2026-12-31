@@ -641,7 +641,16 @@
     <string name="browser_popups_blocked">Too many pop-ups. Try again in a few seconds.</string>
     <string name="browser_embedded">Embedded content on this page</string>
     <string name="browser_stop_dialogs">Stop dialogs from this page</string>
-    <string name="browser_memory_download">Blob and data URL downloads are not supported yet.</string>
+    <string name="browser_pick_date">Choose a date or time</string>
+    <string name="browser_pick_color">Choose a color</string>
+    <string name="browser_pick_invalid">Check the format, range and interval.</string>
+    <string name="browser_print">Print or save as PDF</string>
+    <string name="browser_capture_both">Allow this site to use the camera and microphone?</string>
+    <string name="browser_capture_camera">Allow this site to use the camera?</string>
+    <string name="browser_capture_mic">Allow this site to use the microphone?</string>
+    <string name="browser_capture_window">Leaving this tab stops capture and reloads the page when you return.</string>
+    <string name="browser_capture_retry">Grant Android access first, then try again on the site.</string>
+    <string name="browser_memory_download">This page cannot open this file link.</string>
     <string name="browser_invalid">Use an allowed HTTP or HTTPS address.</string>
     <string name="browser_resume">Open the browser to continue browsing.</string>
     <string name="browser_enabled_title">Let agents use the browser</string>

@@ -6,6 +6,8 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Base64;
 import android.util.Log;
+import androidx.core.content.FileProvider;
+import java.io.File;
 import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -124,6 +126,23 @@ final class BrowserRpc {
                     throw BrowserException.notSent(e.code, e.getMessage());
                 } catch (Exception e) {
                     throw BrowserException.notSent("clipboard_unavailable", "Could not read the clipboard.");
+                }
+            }
+
+            @Override public BrowserSessionManager.AgentFile agentFile(String client, String id) {
+                FileTransferStore.Entry entry = FileTransferStore.shared().find(client, id);
+                return entry == null ? null : new BrowserSessionManager.AgentFile(entry.filename, entry.bytes);
+            }
+
+            @Override public File uploadRoot() {
+                return BrowserUploadProvider.root(app);
+            }
+
+            @Override public String uploadUri(File file) throws BrowserException {
+                try {
+                    return FileProvider.getUriForFile(app, app.getPackageName() + ".browser.upload", file).toString();
+                } catch (RuntimeException unavailable) {
+                    throw BrowserException.notSent("storage_error", "Could not open the selected file.");
                 }
             }
 
@@ -461,6 +480,10 @@ final class BrowserRpc {
         return manager.accepts(token, file);
     }
 
+    boolean canCapture(ManagedBrowserEngine.Presentation token) {
+        return manager.canCapture(token);
+    }
+
     void resetInput(ManagedBrowserEngine.Presentation token) {
         manager.resetInput(token);
     }
@@ -488,6 +511,7 @@ final class BrowserRpc {
     void checkAddress(String url) throws BrowserException { manager.checkAddress(url); }
     void configureSurfaces() { manager.configureSurfaces(); }
     void stop(LocalView seen) { manager.surfaceAction(seen, false); }
+    void printPage(LocalView seen) { manager.printPage(seen); }
     void exitFullscreen(LocalView seen) { manager.surfaceAction(seen, true); }
 
     String tabOrigin(String page) { return manager.tabOrigin(page); }
@@ -553,12 +577,15 @@ final class BrowserRpc {
         switch (action) {
             case "browser_click":
             case "browser_type":
+            case "browser_upload":
             case "browser_paste":
             case "browser_press":
             case "browser_scroll":
             case "browser_evaluate":
             case "browser_cdp":
             case "browser_owner_input":
+            case "browser_owner_dialog":
+            case "browser_owner_file":
                 return true;
             default:
                 return false;
@@ -622,6 +649,13 @@ final class BrowserRpc {
                         "DroidPod is installing an update and is about to restart.");
             }
             Call call = new Call(client, a.string("task_id", ""), deadline, () -> request.stale(ctx), a.number("_auth_gen", 1));
+            if (action.equals("browser_stage")) {
+                boolean cancel = a.flag("cancel");
+                if (cancel) a.only("task_id", "file_id", "cancel");
+                else a.only("task_id", "file_id", "offset", "name", "size", "data");
+                manager.stage(call, a.string("file_id"), cancel ? null : a.chunk());
+                return ok();
+            }
             if (action.equals("browser_touch")) {
                 a.only("task_id");
                 manager.touch(call);
@@ -692,6 +726,9 @@ final class BrowserRpc {
                 boolean cut = value.length() > MAX_VALUE;
                 return ok().put("value", cut ? value.substring(0, MAX_VALUE) : value).put("truncated", cut);
             }
+            case "browser_upload":
+                a.only("task_id", "page", "target", "file_id");
+                return receipt(manager.upload(call, a.page(), a.target(true), a.string("file_id")));
             case "browser_click":
                 a.only("task_id", "page", "target");
                 return receipt(manager.click(call, a.page(), a.target(true)));
@@ -788,6 +825,14 @@ final class BrowserRpc {
                 var current = manager.viewerUpdate(session, a.number("after", 0), until);
                 OwnerFrame frame = current.frame();
                 JSONObject answer = viewerMeta(current.tabsVersion(), current.tabCount(), current.wakeFailed());
+                if (current.dialog() != null) answer.put("dialog", current.dialog()).put("dialog_document", current.dialogDocument());
+                if (current.sound()) answer.put("sound", true);
+                if (current.audio() != null) answer.put("audio", Base64.encodeToString(current.audio(), Base64.NO_WRAP));
+                if (current.notice() != null) answer.put("download", current.notice());
+                var choice = current.chooser();
+                if (choice != null) answer.put("chooser", new JSONObject().put("id", choice.id())
+                        .put("document", choice.document()).put("accept", choice.accept()).put("multiple", choice.multiple())
+                        .put("max_bytes", choice.maxBytes()).put("max_files", choice.maxFiles()));
                 if (frame == null) return answer.put("unchanged", true)
                         .put("page", current.page()).put("origin", current.origin());
                 return image(answer.put("id", frame.id()).put("page", frame.page()).put("document", frame.document())
@@ -811,6 +856,47 @@ final class BrowserRpc {
                 }
                 manager.ownerInput(session, a.page(), a.number("document", -1), a.number("seq", -1), a.input(), deadline);
                 return ok();
+            case "browser_owner_dialog": {
+                if (Updater.installing()) throw BridgeException.notSent(UpdateRules.RUNNING, "An update is running.");
+                String op = a.string("op");
+                long turn = a.number("takeover", 0), document = a.number("document", 0);
+                if (op.equals("sound") || op.equals("mute") || op.equals("pdf") || op.equals("exit_fullscreen")) {
+                    a.only("session", "takeover", "page", "document", "op");
+                    manager.ownerMedia(session, turn, a.page(), document, op, deadline);
+                    return ok();
+                }
+                if (op.equals("accept")) a.only("session", "takeover", "page", "document", "dialog", "op", "text");
+                else a.only("session", "takeover", "page", "document", "dialog", "op");
+                var d = manager.ownerDialog(session, turn, a.page(), document, a.string("dialog"), op,
+                        a.string("text", ""), deadline);
+                if (d == null) return ok();
+                return ok().put("detail", new JSONObject().put("kind", d.kind()).put("origin", d.origin())
+                        .put("message", d.message()).put("value", d.value()).put("labels", new JSONArray(d.labels()))
+                        .put("selected", new JSONArray(d.selected())).put("multiple", d.multiple())
+                        .put("min", d.min()).put("max", d.max()).put("step", d.step()));
+            }
+            case "browser_owner_file": {
+                if (Updater.installing()) throw BridgeException.notSent(UpdateRules.RUNNING, "An update is running.");
+                String op = a.string("op");
+                BrowserSessionManager.FileChunk chunk = null;
+                int index = -1;
+                switch (op) {
+                    case "chunk" -> {
+                        a.only("session", "takeover", "page", "document", "chooser", "op", "index", "offset", "name", "size", "data");
+                        index = a.integer("index", -1);
+                        chunk = a.chunk();
+                    }
+                    case "select" -> {
+                        a.only("session", "takeover", "page", "document", "chooser", "op", "count");
+                        index = a.integer("count", -1);
+                    }
+                    case "cancel" -> a.only("session", "takeover", "page", "document", "chooser", "op");
+                    default -> throw invalid("Invalid file operation.");
+                }
+                manager.ownerFile(session, a.number("takeover", 0), a.page(), a.number("document", -1),
+                        a.string("chooser"), op, index, chunk, deadline);
+                return ok();
+            }
             case "browser_owner_tab":
                 return owner(tab(session, a, deadline), false);
             case "browser_owner_disconnect": {
@@ -1058,6 +1144,17 @@ final class BrowserRpc {
             return value;
         }
 
+        BrowserSessionManager.FileChunk chunk() throws BridgeException {
+            String data = string("data", null);
+            if (data == null) throw invalid("Missing file chunk.");
+            try {
+                return new BrowserSessionManager.FileChunk(integer("offset", -1), string("name"),
+                        integer("size", -1), java.util.Base64.getUrlDecoder().decode(data));
+            } catch (IllegalArgumentException e) {
+                throw invalid("Invalid file chunk.");
+            }
+        }
+
         String text() throws BridgeException {
             if (!p.has("text")) throw invalid("text is required.");
             return string("text", "");
@@ -1165,6 +1262,9 @@ final class BrowserRpc {
                     int pointer = integer("pointer", 0);
                     if (pointer < 0 || pointer > 9) throw invalid("pointer is out of range.");
                     return OwnerInput.touch(phase(), real("x"), real("y"), pointer);
+                case "context":
+                    only("session", "page", "document", "seq", "kind", "x", "y");
+                    return OwnerInput.context(real("x"), real("y"));
                 case "mouse":
                     only("session", "page", "document", "seq", "kind", "phase", "x", "y");
                     return OwnerInput.mouse(phase(), real("x"), real("y"));

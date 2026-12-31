@@ -34,7 +34,7 @@ final class DevToolsRules {
     private static final Set<String> METHODS = Set.of(
             // Files of the app's, such as its keys, handed to a page.
             "DOM.setFileInputFiles", "Input.dispatchDragEvent", "Page.handleFileChooser",
-            "Page.setDownloadBehavior",
+            "Page.setDownloadBehavior", "DOM.getFileInfo", "Page.setInterceptFileChooserDialog",
             // As Fetch, and a request that is not the page's own.
             "Network.setRequestInterception", "Network.continueInterceptedRequest", "Network.loadNetworkResource",
             // Keep a page responsive when the owner takes over.

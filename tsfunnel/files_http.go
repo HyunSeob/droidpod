@@ -77,7 +77,7 @@ func (a *App) recordFileHTTP(caller rpcCaller, detail string, startedMs int64, o
 }
 
 // handleFileUpload handles POST /files (raw binary or multipart/form-data) and
-// returns a short-lived client-bound file_id (up to 8 MiB) for files copy.
+// returns a short-lived client-bound file_id. Browser-only uploads stream separately.
 func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 	epoch := a.take.epoch.Load()
 	if epoch&1 != 0 {
@@ -107,6 +107,11 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 	expectedSha := strings.TrimSpace(r.Header.Get("X-Sha256"))
 	if expectedSha == "" {
 		expectedSha = strings.TrimSpace(r.URL.Query().Get("sha256"))
+	}
+
+	if r.URL.Query().Get("purpose") == "browser" {
+		a.stageBrowserFile(ctx, w, r, caller, epoch, started, rawFilename, expectedSha)
+		return
 	}
 
 	data, declaredMIME, partFilename, errCode, status, errMsg := a.readUploadPayload(w, r)

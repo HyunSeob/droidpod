@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -71,12 +72,15 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 		"status": "", "touch": "task_id", "open": "url mode task_id", "tabs": "task_id", "goto": "task_id page url",
 		"back": "task_id page", "reload": "task_id page", "close": "task_id page", "resize": "task_id page mode",
 		"snapshot": "task_id page", "find": "task_id page target", "read_field": "task_id page target",
-		"click": "task_id page target", "paste": "task_id page target", "press": "task_id page key", "type": "task_id page target text submit", "scroll": "task_id page direction target",
+		"click": "task_id page target", "paste": "task_id page target", "upload": "task_id page target file_id", "press": "task_id page key", "type": "task_id page target text submit", "scroll": "task_id page direction target",
 		"wait": "task_id page target state timeout_ms", "screenshot": "task_id page format", "release": "task_id",
 		"evaluate": "task_id page script arg", "cdp": "task_id page method params",
 		"invite": "task_id page", "owner_status": "", "owner_invite": "page", "invite_end": "", "owner_begin": "session page task_id prepare_token",
 		"owner_frame": "session after wait_ms", "owner_tabs": "session offset", "owner_input": "session page document seq kind phase pointer x y dx dy key text",
-		"owner_tab": "session page op mode url", "owner_disconnect": "session takeover", "owner_return": "session page takeover",
+		"stage":        "task_id file_id name size offset data cancel",
+		"owner_dialog": "session takeover page document dialog op text",
+		"owner_file":   "session takeover page document chooser op index offset size name data count",
+		"owner_tab":    "session page op mode url", "owner_disconnect": "session takeover", "owner_return": "session page takeover",
 		"owner_end": "session takeover", "revoke": "client_id",
 	}[action]
 	if !ok {
@@ -85,7 +89,7 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 	if action == "owner_input" {
 		allowed = "session page document seq kind " + map[string]string{
 			"compose": "text", "commit": "text", "key": "key", "touch": "x y phase pointer",
-			"mouse": "x y phase", "wheel": "x y dx dy",
+			"context": "x y", "mouse": "x y phase", "wheel": "x y dx dy",
 		}[optString(p, "kind")]
 		if (p["kind"] == "compose" || p["kind"] == "commit") && p["text"] != "한" {
 			t.Error("wrong composition text")
@@ -156,7 +160,7 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 		m["nodes"] = []any{map[string]string{"ref": "@1", "role": "button", "name": "View"}}
 	case "read_field":
 		m["value"] = "test"
-	case "click", "type", "press", "paste", "scroll":
+	case "click", "type", "press", "paste", "upload", "scroll":
 		if p["target"] == "@999" {
 			return map[string]any{"outcome": "not_sent", "error_code": "stale_ref"}
 		}
@@ -182,6 +186,7 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 	case "invite_end":
 		f.state, f.id = "idle", ""
 	case "owner_begin":
+		m["takeover"] = 17
 		f.locked, f.state = true, "owner_active"
 	case "owner_disconnect":
 		f.state = "owner_disconnected"
@@ -296,6 +301,127 @@ func TestBrowserRecoverReturnedSleeper(t *testing.T) {
 				t.Fatal(out, b.list())
 			}
 		})
+	}
+}
+
+func TestRemoteDialogBoundToViewerFrameAndTurn(t *testing.T) {
+	a, b, f := browserApp(t)
+	key := browserLink(t, a, startWeb(t, a, webCaller))
+	f.mu.Lock()
+	f.hook = func(req bridgeRequest) any {
+		switch req.Action {
+		case "browser_owner_frame":
+			if req.Params["after"] == float64(1) {
+				return map[string]any{"ok": true, "page": "p1", "origin": testOrigin, "unchanged": true,
+					"dialog": "one", "dialog_document": 42, "sound": true, "audio": "AAAA"}
+			}
+		case "browser_owner_dialog":
+			if req.Params["takeover"] != float64(17) || req.Params["page"] != "p1" || req.Params["document"] != float64(42) {
+				t.Error("missing turn or document")
+			}
+			if req.Params["op"] == "accept" && req.Params["text"] != "answer" {
+				t.Error("missing response")
+			}
+			return map[string]any{"ok": true, "outcome": "sent", "detail": map[string]any{"kind": "prompt", "message": "page text"}}
+		}
+		return nil
+	}
+	f.mu.Unlock()
+	view, post := takeBrowserWithClaim(t, a, takeMessage{Request: key, Origin: testOrigin})
+	post("frame", view, 200)
+	msg := takeMessage{Session: view.Session, Page: "p1", Document: 42, Dialog: "one", Op: "show"}
+	post("dialog", msg, 409)
+	view.After = 1
+	var frame takeFrame
+	if json.NewDecoder(post("frame", view, 200).Body).Decode(&frame) != nil || !frame.Unchanged || frame.Dialog != "one" || !frame.Sound || frame.Audio != "AAAA" {
+		t.Fatal("idle frame lost dialog or audio")
+	}
+	invalid := msg
+	invalid.Session = "other"
+	post("dialog", invalid, 409)
+	invalid.Session, invalid.Document = view.Session, 41
+	post("dialog", invalid, 409)
+	invalid.Document, invalid.Dialog = 42, "previous"
+	post("dialog", invalid, 409)
+	var detail struct{ Message string }
+	if json.NewDecoder(post("dialog", msg, 200).Body).Decode(&detail) != nil || detail.Message != "page text" {
+		t.Fatal("owner could not fetch prompt")
+	}
+	msg.Op, msg.Text = "accept", "answer"
+	detail.Message = ""
+	if json.NewDecoder(post("dialog", msg, 200).Body).Decode(&detail) != nil || detail.Message != "" {
+		t.Fatal("accept leaked the prompt")
+	}
+	post("dialog", msg, 409)
+	msg.Op, msg.Text, msg.Dialog = "mute", "", ""
+	post("dialog", msg, 200)
+	post("disconnect", view, 200)
+	post("dialog", msg, 409)
+	if b.count("browser_owner_dialog") != 3 || !a.take.blocked() {
+		t.Fatal("stale or replayed response delivered, or owner hold lifted")
+	}
+}
+
+func TestRemoteFileBoundToViewerFrameAndTurn(t *testing.T) {
+	a, b, f := browserApp(t)
+	key := browserLink(t, a, startWeb(t, a, webCaller))
+	encoded := base64.RawURLEncoding.EncodedLen(512 << 10)
+	f.mu.Lock()
+	f.hook = func(req bridgeRequest) any {
+		switch req.Action {
+		case "browser_owner_frame":
+			if req.Params["after"] == float64(1) {
+				return map[string]any{"ok": true, "page": "p1", "origin": testOrigin, "unchanged": true,
+					"chooser": filePrompt{ID: "one", Document: 42, Accept: ".apk", MaxFiles: 1, MaxBytes: 512 << 20}}
+			}
+		case "browser_owner_file":
+			if req.Params["takeover"] != float64(17) || req.Params["chooser"] != "one" || req.Params["document"] != float64(42) {
+				t.Error("missing chooser binding")
+			}
+			if req.Params["op"] == "chunk" && (len(optString(req.Params, "data")) != encoded || req.Params["name"] != "app.apk") {
+				t.Error("missing or short chunk")
+			}
+			return map[string]any{"ok": true, "outcome": "sent"}
+		}
+		return nil
+	}
+	f.mu.Unlock()
+	view, post := takeBrowserWithClaim(t, a, takeMessage{Request: key, Origin: testOrigin})
+	post("frame", view, 200)
+	msg := takeMessage{Session: view.Session, Page: "p1", Document: 42, Chooser: "one", Op: "chunk", Name: "app.apk", Size: 180 << 20, Data: strings.Repeat("A", encoded)}
+	post("file", msg, 409) // No chooser yet.
+	view.After = 1
+	var frame takeFrame
+	if json.NewDecoder(post("frame", view, 200).Body).Decode(&frame) != nil || !frame.Unchanged || frame.Chooser == nil || frame.Chooser.Accept != ".apk" {
+		t.Fatal("idle frames must carry file requests")
+	}
+	invalid := msg
+	invalid.Data = ""
+	invalid.Session = "other"
+	post("file", invalid, 409)
+	invalid.Session, invalid.Document = view.Session, 41
+	post("file", invalid, 409)
+	invalid.Document, invalid.Chooser = 42, "previous"
+	post("file", invalid, 409)
+	invalid.Chooser, invalid.Size = "one", (512<<20)+1
+	post("file", invalid, 409)
+	post("input", msg, 400) // Only the owner file endpoint accepts chunk-sized bodies.
+	post("file", msg, 200)
+	msg.Op, msg.Data, msg.Count = "select", "", 1
+	post("file", msg, 200)
+	post("file", msg, 409)
+	post("disconnect", view, 200)
+	post("file", msg, 409)
+	if b.count("browser_owner_file") != 2 || !a.take.blocked() {
+		t.Fatal("stale or replayed selection delivered, or owner hold lifted")
+	}
+	req := httptest.NewRequest(http.MethodPost, a.publicBase+"/take/api/file", strings.NewReader("{}"))
+	req.Header.Set("Origin", a.publicBase)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	a.ServeHTTP(rec, req)
+	if rec.Code != 401 {
+		t.Fatal(rec.Code)
 	}
 }
 

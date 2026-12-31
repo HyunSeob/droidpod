@@ -3,6 +3,8 @@ package me.hyunseob.droidpod.browser;
 import static me.hyunseob.droidpod.Check.eq;
 import static me.hyunseob.droidpod.Check.that;
 
+import java.io.File;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -41,6 +43,10 @@ public final class BrowserSessionManagerTest {
 
         @Override public void background(Runnable work) { jobs.add(work); }
         void drain() { while (!jobs.isEmpty()) jobs.remove().run(); }
+        File uploadRoot;
+        @Override public File uploadRoot() { return uploadRoot; }
+        @Override public String uploadUri(File file) { return file.getAbsolutePath(); }
+
         boolean guarded = true;
         int reads;
         Runnable duringRead = () -> {};
@@ -192,6 +198,7 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().sleepingPopup();
         new BrowserSessionManagerTest().wakeInterrupted();
         new BrowserSessionManagerTest().popups();
+        new BrowserSessionManagerTest().remotePopups();
         new BrowserSessionManagerTest().labels();
         new BrowserSessionManagerTest().references();
         new BrowserSessionManagerTest().targets();
@@ -205,6 +212,10 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().takeoverDuringAnInput();
         new BrowserSessionManagerTest().takeoverDuringEvaluation();
         new BrowserSessionManagerTest().invitation();
+        new BrowserSessionManagerTest().remoteFiles();
+        new BrowserSessionManagerTest().remoteControls();
+        new BrowserSessionManagerTest().agentFiles();
+        new BrowserSessionManagerTest().cancelUploadWhileBusy();
         new BrowserSessionManagerTest().ownerInput();
         new BrowserSessionManagerTest().ownerPages();
         new BrowserSessionManagerTest().disconnect();
@@ -1017,6 +1028,93 @@ public final class BrowserSessionManagerTest {
         that(first.popup("https://late.example/") == null, "a closed page opens nothing");
     }
 
+    private void remotePopups() throws Exception {
+        FakeTab first = open();
+        begin("viewer", "p1");
+        first.picture("opener");
+        OwnerFrame initial = m.ownerFrame("viewer", 0, soon());
+        eq("p1", initial.page(), "remote viewer starts on opener");
+        long tabsBefore = m.ownerStatus().tabsVersion();
+
+        // An automatic background popup stays in the tab list without hijacking the view.
+        FakeTab auto = first.popup("https://ads.example/", false, true);
+        that(auto != null, "automatic popup admitted");
+        eq("p1", m.ownerStatus().page(), "automatic popup does not hijack remote view");
+        that(first.frames != null && auto.frames == null, "frame stream stays on opener");
+        that(m.ownerStatus().tabsVersion() > tabsBefore, "tab inventory version bumps");
+
+        // A user-gesture popup (such as Google OAuth) takes the remote view immediately.
+        FakeTab oauth = first.popup("https://accounts.example/oauth", true, true);
+        that(oauth != null, "gesture popup admitted");
+        eq("p3", m.ownerStatus().page(), "gesture popup becomes active remote page");
+        eq(null, first.frames, "opener frame listener detached");
+        that(oauth.frames != null, "popup frame listener attached");
+        oauth.picture("signin");
+        OwnerFrame popupFrame = m.ownerFrame("viewer", initial.id(), soon());
+        eq("p3", popupFrame.page(), "stream delivers popup frame");
+        eq("https://accounts.example", popupFrame.origin(), "stream reports popup origin");
+        eq("signin", new String(popupFrame.image().bytes()), "popup pixels arrive");
+
+        // Closing the popup mid-flight before input dispatch also normalizes to stale_input.
+        oauth.closed = true;
+        refused("stale_input", () -> m.ownerInput("viewer", "p3", popupFrame.document(), 1,
+                OwnerInput.touch(Phase.UP, 10, 10, 0), soon()), "mid-flight page_closed is stale_input");
+        oauth.closed = false;
+        // Closing the popup returns the remote viewer back to its opener.
+        oauth.listener.onClosed(oauth);
+        eq("p1", m.ownerStatus().page(), "closing popup returns remote view to opener");
+        that(first.frames != null, "opener frame listener re-attached");
+        // An in-flight input targeting the just-closed popup is stale_input, not a fatal disconnect.
+        refused("stale_input", () -> m.ownerInput("viewer", "p3", popupFrame.document(), 2,
+                OwnerInput.touch(Phase.UP, 10, 10, 0), soon()), "closed popup input is stale_input");
+        first.picture("signed-in");
+        OwnerFrame back = m.ownerFrame("viewer", popupFrame.id(), soon());
+        eq("p1", back.page(), "stream resumes opener frames");
+        eq("signed-in", new String(back.image().bytes()), "opener pixels arrive");
+
+        // Concurrent ownerSelect back to p1 while addPopup is swapping listeners cannot leave p1 detached.
+        CountDownLatch started = new CountDownLatch(1);
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        Thread switcher = new Thread(() -> {
+            started.countDown();
+            try {
+                m.ownerSelect("viewer", "p1", soon());
+            } catch (Throwable t) {
+                error.set(t);
+            }
+        });
+        first.onListen = () -> {
+            switcher.start();
+            try {
+                that(started.await(2, TimeUnit.SECONDS), "switcher started");
+                Thread.sleep(30);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        FakeTab raced = first.popup("https://accounts.example/raced", true, true);
+        that(raced != null, "second gesture popup admitted");
+        switcher.join(2_000);
+        eq(null, error.get(), "concurrent ownerSelect succeeded");
+        eq("p1", m.ownerStatus().page(), "owner selection won");
+        that(first.frames != null && raced.frames == null, "frame listener matches final selection");
+
+        // Concurrent freezeOwner (disconnect) while addPopup is installing a listener cannot leave it attached.
+        world.offset += 5001;
+        first.onListen = () -> {
+            try {
+                m.ownerDisconnect("viewer");
+            } catch (BrowserException e) {
+                throw new AssertionError(e);
+            }
+        };
+        FakeTab frozen = first.popup("https://accounts.example/frozen", true, true);
+        that(frozen != null, "popup admitted before disconnect");
+        eq(State.DISCONNECTED, state(), "viewer disconnected during popup switch");
+        eq(null, first.frames, "opener detached after disconnect");
+        eq(null, frozen.frames, "popup listener cleared after concurrent freezeOwner");
+    }
+
     private static long count(FakeTab tab, String what) {
         return tab.done.stream().filter(what::equals).count();
     }
@@ -1366,6 +1464,209 @@ public final class BrowserSessionManagerTest {
         open();
         m.invite(call(), "p1");
         eq("p1", begin("viewer", "").page(), "the page the agent asked about");
+    }
+
+    private void cancelUploadWhileBusy() throws Exception {
+        FakeTab tab = open();
+        String id = "upload_" + "a".repeat(32);
+        world.uploadRoot = Files.createTempDirectory("test-busy-upload").toFile();
+        try {
+            var first = new BrowserSessionManager.FileChunk(0, "release.apk", 1024, new byte[]{1});
+            m.stage(call(), id, first);
+            tab.before = () -> {
+                // The snapshot owns the renderer lock on this thread. Go sends
+                // cleanup on another RPC after the next chunk is turned away.
+                var cleanup = new java.util.concurrent.FutureTask<Void>(() -> {
+                    var next = new BrowserSessionManager.FileChunk(1, first.name(), first.size(), first.data());
+                    refused("busy", () -> m.stage(call(), id, next), "renderer busy");
+                    refused("task_not_found", () -> m.stage(call("other", task), id, null), "wrong client");
+                    var old = new Call("agent", task, soon(), () -> false, 99);
+                    refused("task_not_found", () -> m.stage(old, id, null), "wrong generation");
+                    m.stage(call(), id, null);
+                    return null;
+                });
+                new Thread(cleanup).start();
+                try { cleanup.get(3, TimeUnit.SECONDS); }
+                catch (Exception e) { throw new AssertionError(e); }
+            };
+            m.snapshot(call(), "p1");
+            world.drain();
+            eq(0, world.uploadRoot.list().length, "busy transfer releases its partial file");
+            m.stage(call(), id, first);
+        } finally {
+            m.freeze();
+            world.drain();
+            Files.delete(world.uploadRoot.toPath());
+        }
+    }
+
+    private void agentFiles() throws Exception {
+        FakeTab tab = open();
+        String id = "upload_" + "a".repeat(32);
+        Target field = Target.css("#apk");
+        var first = new BrowserSessionManager.FileChunk(0, "release.apk", 3, new byte[]{1, 2});
+        var last = new BrowserSessionManager.FileChunk(2, "release.apk", 3, new byte[]{3});
+        world.uploadRoot = Files.createTempDirectory("test-agent-upload").toFile();
+        try {
+            refused("task_not_found", () -> m.stage(call("other", task), id, first), "no foreign upload");
+            refused("task_not_found", () -> m.stage(call("agent", "gone"), id, first), "wrong task");
+            refused("file_too_large", () -> m.stage(call(), id, new BrowserSessionManager.FileChunk(
+                    0, "x", BrowserUpload.MAX_BYTES + 1, first.data())), "bounded disk");
+            m.stage(call(), id, first);
+            refused("invalid_args", () -> m.upload(call(), "p1", field, id), "incomplete");
+            refused("task_not_found", () -> m.stage(call("other", task), id, null), "foreign cancellation");
+            m.stage(call(), id, last);
+            refused("task_not_found", () -> m.upload(call("other", task), "p1", field, id), "foreign selection");
+            tab.before = () -> tab.listener.onDocument(tab, true);
+            refused("stale_ref", () -> m.upload(call(), "p1", field, id), "page changed");
+            tab.url = "https://phone.tail1.ts.net/take";
+            refused("protected_ui", () -> m.upload(call(), "p1", field, id), "own host");
+            tab.url = URL;
+            that(tab.uploaded == null, "refused input never delivered");
+            m.upload(call(), "p1", field, id);
+            eq(3L, tab.uploaded.length(), "complete selection");
+            refused("file_id_not_found", () -> m.upload(call(), "p1", field, id), "consumed");
+            m.resize(call(), "p1", Mode.MOBILE);
+            tab.listener.onDocument(tab, false);
+            world.drain();
+            eq(3L, tab.uploaded.length(), "resize and same-document navigation preserve the upload");
+            tab.listener.onDocument(tab, true);
+            world.drain();
+            that(!tab.uploaded.exists(), "deleted when document replaced");
+            m.stage(call(), id, first);
+            m.stage(call(), id, null);
+            refused("file_id_not_found", () -> m.stage(call(), id, last), "cancelled");
+            m.stage(call(), id, first);
+            world.offset += 301_000;
+            refused("file_id_not_found", () -> m.stage(call(), id, last), "idle");
+            m.invite(call(), "p1");
+            world.drain();
+            eq(0, world.uploadRoot.list().length, "handoff clears staging");
+            refused("waiting_for_owner", () -> m.stage(call(), id, first), "owner hold");
+        } finally {
+            m.freeze();
+            world.drain();
+            Files.delete(world.uploadRoot.toPath());
+        }
+    }
+
+    private void remoteControls() throws Exception {
+        var date = BrowserDialog.picker("date", 86400000, 0, 2 * 86400000, 86400000);
+        that(date.valid("1970-01-01") && !date.valid("1970-01-04") && !date.valid("1970-02-30"), "date bounds");
+        var time = BrowserDialog.picker("time", 0, 23 * 3600000, 3600000, 60000);
+        that(time.valid("23:59") && !time.valid("23:59:01") && !time.valid("12:00"), "overnight range and step");
+        var week = BrowserDialog.picker("week", -259200000, Double.NaN, Double.NaN, 604800000);
+        that(week.valid("1970-W01") && !week.valid("1970-W54"), "ISO week");
+        eq("1969-12", BrowserDialog.format("month", -1), "month offset");
+        eq("1970-01-01T00:00", BrowserDialog.format("datetime-local", 0), "local date and time");
+        var color = new BrowserDialog("color", "", "", "");
+        that(color.valid("#ccff00") && !color.valid("#abc"), "opaque RGB");
+        var menu = new BrowserDialog("select", "", "", "", List.of("One", "Two"), List.of(0), true, "", "", 0);
+        that(menu.valid("") && menu.valid("0,1") && !menu.valid("1,1") && !menu.valid("2"), "distinct enabled rows");
+        FakeTab page = open();
+        FakeTab other = open();
+        class Answer implements ManagedBrowserEngine.DialogAnswer {
+            boolean cancelled;
+            String result;
+            @Override public void cancel() { cancelled = true; }
+            @Override public void respond(String text, ManagedBrowserEngine.Op op) throws BrowserException {
+                op.commit();
+                result = text;
+            }
+        }
+        Answer answer = new Answer();
+        that(!page.listener.onDialog(page, menu, answer), "agent has no viewer");
+        long turn = begin("viewer", "p1").takeover();
+        that(!other.listener.onDialog(other, menu, answer), "background tab cannot prompt");
+        that(page.listener.onDialog(page, menu, answer), "selected tab");
+        var v = m.viewerUpdate("viewer", 0, world.now());
+        long doc = v.dialogDocument();
+        refused("owner_control", () -> m.ownerDialog("viewer", turn + 1, "p1", doc, v.dialog(), "show", "", soon()), "wrong turn");
+        refused("stale_input", () -> m.ownerDialog("viewer", turn, "p1", doc + 1, v.dialog(), "show", "", soon()), "wrong document");
+        eq(menu, m.ownerDialog("viewer", turn, "p1", doc, v.dialog(), "show", "", soon()), "owner sees choices");
+        refused("invalid_args", () -> m.ownerDialog("viewer", turn, "p1", doc, v.dialog(), "accept", "2", soon()), "unknown row");
+        m.ownerDialog("viewer", turn, "p1", doc, v.dialog(), "accept", "1", soon());
+        eq("1", answer.result, "delivered");
+        refused("stale_input", () -> m.ownerDialog("viewer", turn, "p1", doc, v.dialog(), "accept", "0", soon()), "replay");
+
+        that(!v.sound(), "silent by default");
+        refused("stale_input", () -> m.ownerMedia("viewer", turn, "p1", doc + 1, "sound", soon()), "wrong audio document");
+        m.ownerMedia("viewer", turn, "p1", doc, "sound", soon());
+        page.sound.start(2, 48000);
+        var samples = java.nio.ByteBuffer.allocate(12000 * 8).order(java.nio.ByteOrder.nativeOrder());
+        for (int i = 0; i < 12000; i++) samples.putFloat(1).putFloat(0);
+        samples.flip();
+        page.sound.packet(samples, 12000);
+        var sound = m.viewerUpdate("viewer", 0, world.now());
+        that(sound.sound() && sound.audio().length == 6400 && sound.audio()[0] == 0 && sound.audio()[1] == 64,
+                "last 200ms, mono 16 kHz little endian");
+        that(m.viewerUpdate("viewer", 0, world.now()).audio() == null, "no replay");
+        that(page.listener.onDialog(page, menu, answer), "next prompt");
+        m.ownerSelect("viewer", "p2", soon());
+        world.drain();
+        that(answer.cancelled && page.sound == null && !m.viewerUpdate("viewer", 0, world.now()).sound(),
+                "switch cancels pending dialog and mutes");
+    }
+
+    private void remoteFiles() throws Exception {
+        FakeTab page = open();
+        FakeTab other = open();
+        long turn = begin("viewer", "p1").takeover();
+        class Choice implements ManagedBrowserEngine.FileChoice {
+            boolean cancelled;
+            File selected;
+
+            @Override public void cancel() { cancelled = true; }
+            @Override public void select(String[] uris, ManagedBrowserEngine.Op op) throws BrowserException {
+                op.commit();
+                selected = new File(uris[0]);
+            }
+        }
+        Choice choice = new Choice();
+        that(!other.listener.onFileChoice(other, List.of(), false, choice), "background tab cannot prompt");
+        that(page.listener.onFileChoice(page, List.of(".apk"), false, choice), "visible document can prompt");
+        var prompt = m.viewerUpdate("viewer", 0, world.now()).chooser();
+        world.uploadRoot = Files.createTempDirectory("test-browser-upload").toFile();
+        try {
+            byte[] bytes = new byte[BrowserUpload.CHUNK];
+            int size = 19 * bytes.length;
+            for (int offset = 0; offset < size; offset += bytes.length) {
+                bytes[0] = (byte) (offset / bytes.length);
+                m.ownerFile("viewer", turn, "p1", prompt.document(), prompt.id(), "chunk", 0,
+                        new BrowserSessionManager.FileChunk(offset, "owner.apk", size, bytes), soon());
+            }
+            that(choice.selected == null, "a complete upload still needs select");
+            refused("owner_control", () -> m.ownerFile("viewer", turn + 1, "p1", prompt.document(), prompt.id(),
+                    "select", 1, null, soon()), "wrong turn");
+            m.ownerFile("viewer", turn, "p1", prompt.document(), prompt.id(), "select", 1, null, soon());
+            eq((long) size, choice.selected.length(), "larger than the agent upload limit");
+            try (var input = new java.io.RandomAccessFile(choice.selected, "r")) {
+                for (int i = 0; i < 19; i++) {
+                    input.seek((long) i * bytes.length);
+                    eq(i, input.read(), "ordered file chunks");
+                }
+            }
+            page.noHistory = true;
+            refused("no_history", () -> m.ownerBack("viewer", "p1", soon()), "no document was loaded");
+            world.drain();
+            eq((long) size, choice.selected.length(), "a refused Back keeps the file readable");
+            Choice pending = new Choice();
+            that(page.listener.onFileChoice(page, List.of(), false, pending), "another field");
+            m.ownerSelect("viewer", "p2", soon());
+            world.drain();
+            that(pending.cancelled && choice.selected.exists(), "switch cancels only the pending choice");
+            pending = new Choice();
+            that(other.listener.onFileChoice(other, List.of(), false, pending), "selected tab");
+            world.paused = true;
+            m.freeze();
+            world.drain();
+            that(pending.cancelled && !choice.selected.exists(), "pause removes all staged files");
+            that(m.ownerStatus().locked(), "cleanup never returns the task");
+        } finally {
+            m.freeze();
+            world.drain();
+            Files.delete(world.uploadRoot.toPath());
+        }
     }
 
     private void ownerInput() throws Exception {
@@ -2170,7 +2471,7 @@ public final class BrowserSessionManagerTest {
                 "Network.emulateNetworkConditionsByRule", "Network.overrideNetworkState",
                 "Emulation.setCPUThrottlingRate", "Page.captureScreenshot", "Emulation.setDeviceMetricsOverride", "Debugger.pause",
                 "HeapProfiler.enable", "Profiler.start", "Page.crash", "Emulation.setVirtualTimePolicy",
-                "Page.setDownloadBehavior", "Page.close", "DOM.setFileInputFiles", "Input.dispatchDragEvent", "Target.getTargets",
+                "Page.setDownloadBehavior", "Page.close", "DOM.getFileInfo", "Page.setInterceptFileChooserDialog", "DOM.setFileInputFiles", "Input.dispatchDragEvent", "Target.getTargets",
                 "Target.attachToTarget", "Target.sendMessageToTarget", "Fetch.enable", "Fetch.continueRequest",
                 "Network.setRequestInterception", "Network.loadNetworkResource", "Security.setIgnoreCertificateErrors",
                 "Tracing.start", "Tethering.bind", "SystemInfo.getInfo", "Extensions.loadUnpacked"}) {

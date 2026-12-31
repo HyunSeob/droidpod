@@ -38,6 +38,7 @@ type browserTab struct {
 type browserCoordinator struct {
 	mu        sync.Mutex
 	cleanupMu sync.Mutex
+	uploadMu  sync.Mutex // One streaming HTTP body at a time, independent of viewer claims.
 	cleanup   bool
 	revision  uint64
 	active    *browserRun
@@ -256,7 +257,7 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 	switch o.name {
 	case "open", "wait", "scroll", "evaluate", "cdp":
 		maxArgs = 2
-	case "type":
+	case "type", "upload":
 		minArgs, maxArgs = 2, 2
 	case "paste":
 		minArgs = 0
@@ -285,6 +286,7 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 			switch {
 			case o.name == "open" && k == "mode" && (v == "desktop" || v == "mobile"):
 			case (o.name == "scroll" || o.name == "type") && k == "target":
+			case o.name == "upload" && k == "file_id":
 			case o.name == "type" && k == "submit":
 				if _, ok := v.(bool); !ok {
 					invalid()
@@ -302,6 +304,12 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 	}
 	if target, supplied := p["target"]; (supplied || o.name == "type") && !validWebTarget(target) {
 		fail("invalid_args", webTargetGuide)
+	}
+	if o.name == "upload" {
+		id := optString(p, "file_id")
+		if !isValidFileID(id) || !(strings.HasPrefix(id, "file_") || strings.HasPrefix(id, "upload_")) {
+			invalid()
+		}
 	}
 	if o.name == "press" && !slices.Contains(webKeys, optString(p, "key")) {
 		invalid()
@@ -505,7 +513,7 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 			return bad()
 		}
 		return value
-	case "click", "type", "press", "paste":
+	case "click", "type", "press", "paste", "upload":
 		if m["popups"] == nil {
 			m["popups"] = []any{}
 		}

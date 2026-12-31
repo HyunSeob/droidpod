@@ -9,6 +9,7 @@ import static org.robolectric.Shadows.shadowOf;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.net.Uri;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import java.time.Duration;
@@ -20,9 +21,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import me.hyunseob.droidpod.browser.BrowserDialog;
 import me.hyunseob.droidpod.browser.BrowserException;
 import me.hyunseob.droidpod.browser.FakeBrowserEngine;
 import me.hyunseob.droidpod.browser.FakeBrowserEngine.FakeTab;
+import me.hyunseob.droidpod.browser.ManagedBrowserEngine;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Reply;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -529,7 +532,7 @@ public class BrowserRpcTest {
     public void ownersAndAgentsHaveTheirOwnActions() throws Exception {
         open();
         for (String action : new String[] {"browser_owner_status", "browser_owner_invite", "browser_invite_end",
-                "browser_owner_begin", "browser_owner_frame", "browser_owner_tabs", "browser_owner_input", "browser_owner_tab",
+                "browser_owner_begin", "browser_owner_frame", "browser_owner_tabs", "browser_owner_input", "browser_owner_dialog", "browser_owner_file", "browser_owner_tab",
                 "browser_owner_disconnect", "browser_owner_return", "browser_owner_end",
                 "browser_revoke", "browser_clear_profile", "browser_nothing"}) {
             refused(agent(action, "{'session':'viewer','client_id':'agent'}"), "owner_control");
@@ -574,6 +577,164 @@ public class BrowserRpcTest {
         assertEquals("[load]", engine.last().done.toString());
         BridgeService.setPaused(ctx, false);
         ok(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"));
+    }
+
+    private static class Picker implements ManagedBrowserEngine.FileChoice {
+        int cancelled;
+        String[] selected;
+        Runnable beforeCommit = () -> {};
+
+        @Override public void cancel() { cancelled++; }
+        @Override public void select(String[] uris, ManagedBrowserEngine.Op op) throws BrowserException {
+            beforeCommit.run();
+            op.commit();
+            selected = uris;
+        }
+    }
+
+    private String offer(FakeTab tab, Picker picker, long turn, boolean multiple) throws Exception {
+        // Robolectric initializes providers lazily and keeps FileProvider's path cache
+        // across test applications. Attach this application's provider first.
+        try (var provider = ctx.getContentResolver().acquireContentProviderClient(ctx.getPackageName() + ".browser.upload")) {
+            assertTrue(provider != null);
+        }
+        tab.picture("shown");
+        long id = owner("browser_owner_frame", "{'session':'viewer'}").getLong("id");
+        assertTrue(tab.listener.onFileChoice(tab, List.of(".apk", "text/plain", "bad,option"), multiple, picker));
+        JSONObject idle = owner("browser_owner_frame", "{'session':'viewer','after':" + id + ",'wait_ms':0}");
+        assertTrue(idle.getBoolean("unchanged"));
+        JSONObject prompt = idle.getJSONObject("chooser");
+        assertEquals(".apk,text/plain", prompt.getString("accept"));
+        assertEquals(multiple, prompt.getBoolean("multiple"));
+        assertFalse(owner("browser_owner_status", "{}").has("chooser"));
+        return "{'session':'viewer','page':'p1','takeover':" + turn + ",'document':" + prompt.getLong("document")
+                + ",'chooser':'" + prompt.getString("id") + "',";
+    }
+
+    private static final String CHUNK = "'op':'chunk','index':0,'name':'sample.apk','size':4,'offset':0,'data':'UEs'}";
+    private static final String SELECT = "'op':'select','count':1}";
+
+    @Test
+    public void directUploadUsesOnlyCallerHandlesAndNeverPaths() throws Exception {
+        FakeTab tab = open();
+        String target = "{'task_id':'$T','page':'p1','target':{'css':'#apk'},";
+        String id = "upload_" + "a".repeat(32);
+        String stage = "{'task_id':'$T','file_id':'" + id + "',";
+        String select = target + "'file_id':'" + id + "'}";
+        refused(agent("browser_upload", target + "'path':'/data/local/tmp/a.apk'}"), "invalid_args");
+        refused(agent("browser_upload", select), "file_id_not_found");
+        refused(agent("browser_stage", stage + "'name':'../a','offset':0,'size':3,'data':'YWJj'}"), "invalid_args");
+        ok(agent("browser_stage", stage + "'name':'a.apk','offset':0,'size':3,'data':'YWJj'}"));
+        assertEquals("sent", ok(agent("browser_upload", select)).getString("outcome"));
+        assertEquals("a.apk", tab.uploaded.getName());
+        assertEquals("abc", new String(java.nio.file.Files.readAllBytes(tab.uploaded.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+        refused(agent("browser_upload", select), "file_id_not_found");
+        FileTransferStore store = FileTransferStore.shared();
+        try {
+            for (String client : new String[]{"other", "agent"}) {
+                var entry = store.put(client, new byte[]{97}, "doc.txt", "text/plain", "", 1);
+                JSONObject result = agent("browser_upload", target + "'file_id':'" + entry.id + "'}");
+                if (client.equals("other")) refused(result, "file_id_not_found");
+                else {
+                    ok(result);
+                    assertEquals("doc.txt", tab.uploaded.getName());
+                    assertEquals("a", new String(java.nio.file.Files.readAllBytes(tab.uploaded.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+        } finally {
+            store.clear();
+        }
+    }
+
+    @Test
+    public void remoteSitePromptIsAvailableOnlyToItsOwnerAndDocument() throws Exception {
+        FakeTab tab = open();
+        long turn = owner("browser_owner_begin", "{'session':'viewer'}").getLong("takeover");
+        var result = new AtomicReference<String>();
+        var prompt = new BrowserDialog("prompt", "https://shop.example", "page text", "initial");
+        assertTrue(tab.listener.onDialog(tab, prompt, new ManagedBrowserEngine.DialogAnswer() {
+            @Override public void cancel() { result.set("cancelled"); }
+            @Override public void respond(String text, ManagedBrowserEngine.Op op) throws BrowserException {
+                op.commit();
+                result.set(text);
+            }
+        }));
+        var frame = owner("browser_owner_frame", "{'session':'viewer','wait_ms':0}");
+        assertFalse(frame.toString().contains("page text"));
+        String at = "{'session':'viewer','takeover':" + turn + ",'page':'p1','document':" + frame.getLong("dialog_document")
+                + ",'dialog':'" + frame.getString("dialog") + "',";
+        String show = at + "'op':'show'}";
+        refused(agent("browser_owner_dialog", show), "owner_control");
+        refused(call("", "browser_owner_dialog", show.replace("p1", "p2")), "stale_input");
+        JSONObject reply = owner("browser_owner_dialog", show);
+        assertEquals("sent", reply.getString("outcome"));
+        assertEquals("page text", reply.getJSONObject("detail").getString("message"));
+        owner("browser_owner_dialog", at + "'op':'accept','text':'response'}");
+        assertEquals("response", result.get());
+        refused(call("", "browser_owner_dialog", show), "stale_input");
+    }
+
+    @Test
+    public void remoteChooserDeliversOnlyCompletePrivateFilesOnce() throws Exception {
+        FakeTab tab = open();
+        Picker picker = new Picker();
+        assertFalse(tab.listener.onFileChoice(tab, List.of(), false, picker));
+        long turn = owner("browser_owner_begin", "{'session':'viewer'}").getLong("takeover");
+        String at = offer(tab, picker, turn, true);
+        refused(agent("browser_owner_file", at + CHUNK), "owner_control");
+        refused(call("", "browser_owner_file", at.replace("viewer", "other") + CHUNK), "owner_control");
+        refused(call("", "browser_owner_file", at.replace("p1", "p2") + CHUNK), "stale_input");
+        owner("browser_owner_file", at + CHUNK);
+        owner("browser_owner_file", at + CHUNK.replace("offset':0", "offset':2").replace("UEs", "AwQ"));
+        owner("browser_owner_file", at + CHUNK.replace("index':0", "index':1").replace("size':4", "size':2"));
+        assertNull(picker.selected);
+        String send = at + "'op':'select','count':2}";
+        owner("browser_owner_file", send);
+        assertEquals(2, picker.selected.length);
+        assertFalse(picker.selected[0].equals(picker.selected[1]));
+        Uri uri = Uri.parse(picker.selected[0]);
+        assertEquals("content", uri.getScheme());
+        assertEquals("sample.apk", uri.getLastPathSegment());
+        try (var stream = ctx.getContentResolver().openInputStream(uri)) {
+            org.junit.Assert.assertArrayEquals(new byte[] {80, 75, 3, 4}, stream.readAllBytes());
+        }
+        refused(call("", "browser_owner_file", send), "stale_input");
+        owner("browser_owner_disconnect", "{'session':'viewer'}");
+        assertEquals(0, picker.cancelled);
+        java.io.File root = new java.io.File(ctx.getCacheDir(), "browser-upload");
+        for (int i = 0; i < 100 && root.list().length != 0; i++) Thread.sleep(10);
+        assertEquals(0, root.list().length);
+    }
+
+    @Test
+    public void remoteChooserRejectsTraversalReplayAndLateSelection() throws Exception {
+        FakeTab tab = open();
+        long turn = owner("browser_owner_begin", "{'session':'viewer'}").getLong("takeover");
+        for (String bad : List.of(CHUNK.replace("sample.apk", "../secret"), CHUNK.replace("size':4", "size':536870913"),
+                CHUNK.replace("offset':0", "offset':1"), CHUNK.replace("index':0", "index':1"), CHUNK, SELECT)) {
+            Picker picker = new Picker();
+            String at = offer(tab, picker, turn, false);
+            if (bad.equals(CHUNK) || bad.equals(SELECT)) owner("browser_owner_file", at + CHUNK);
+            refused(call("", "browser_owner_file", at + bad), "invalid_args");
+            assertNull(picker.selected);
+            assertEquals(1, picker.cancelled);
+        }
+        Picker picker = new Picker();
+        String at = offer(tab, picker, turn, false);
+        owner("browser_owner_file", at + CHUNK.replace("size':4", "size':2"));
+        picker.beforeCommit = () -> tab.listener.onDocument(tab, true);
+        refused(call("", "browser_owner_file", at + SELECT), "stale_input");
+        assertNull(picker.selected);
+        assertEquals(1, picker.cancelled);
+        Picker next = new Picker();
+        String current = offer(tab, next, turn, false);
+        refused(call("", "browser_owner_file", at + CHUNK), "stale_input");
+        owner("browser_owner_file", current + "'op':'cancel'}");
+        assertEquals(1, next.cancelled);
+        Picker last = new Picker();
+        offer(tab, last, turn, false);
+        owner("browser_owner_return", "{'session':'viewer','page':'p1'}");
+        assertEquals(1, last.cancelled);
     }
 
     @Test

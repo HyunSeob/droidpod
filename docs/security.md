@@ -127,6 +127,19 @@ Turning off **Let agents use the browser** closes every tab and blocks new tasks
   the sites you sign in to, and enter passwords in a **New tab** that you open during Take Control: it starts
   without the scripts of the agent's page. If you doubt a client, also clear the site data on the phone.
 
+- **A site can read a file as soon as you select it.** Check the destination
+  before sending from the [remote viewer](take-control.md#send-a-file-from-the-remote-viewer).
+  Embedded frames and scripts already running in the tab may receive the file.
+  During its own turn a client can [attach files it uploaded](tools.md#upload-a-file-to-a-site)
+  to DroidPod. A script cannot give the browser an arbitrary phone path.
+  Removing DroidPod's temporary copy cannot recall data a site has received.
+
+- **Camera and microphone access requires a local decision.** Only the
+  displayed HTTPS site in a solo tab can ask. Android permission alone
+  cannot approve a site. Leaving the tab stops capture. Remote **Sound**
+  sends only the selected tab’s playback to the owner. See
+  [browser controls](take-control.md#which-browser-controls-are-available).
+
 - The floating preview hides during phone actions, captures, takeover and
   protected windows. The full-screen browser is protected from agent phone input.
   Cefrium can log a download URL locally before cancellation. See the

@@ -56,6 +56,8 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
   const fetch = async (path, opts) => {
     const op = path.split('/').pop();
     const payload = JSON.parse(opts.body);
+    if (op === 'dialog') { payload.dialogOp = payload.op; delete payload.op; }
+    if (op === 'file') { payload.fileOp = payload.op; delete payload.op; }
     if (op === 'tab') { payload.tabOp = payload.op; delete payload.op; }
     calls.push({op, ...payload});
     if ((op === 'stream' || op === 'watch') && !api[op]) {
@@ -73,7 +75,7 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
       visualViewport:replies.viewport, requestAnimationFrame:fn => fn()}, navigator, PublicKeyCredential: publicKey,
     document, fetch, history: {replaceState() {}}, location: {hash, host: 'phone.invalid'},
     VideoDecoder:replies.decoder, EncodedVideoChunk:replies.decoder && class { constructor(init) { Object.assign(this, init); } },
-    Blob, ArrayBuffer, URL: {
+    AudioContext:replies.AudioContext, Blob, ArrayBuffer, URL: {
       createObjectURL(blob) { return 'blob:' + blobs.push(blob); },
       revokeObjectURL(url) { revoked.push(url); },
     },
@@ -834,6 +836,193 @@ function browserViewer(extra = {}) {
   return viewer('#web', {frame:webFrame, tabs:{tabs:[{label:'p1'}, {label:'p2'}], tabs_version:1, tab_count:2, offset:0}, status:{state:'pending', target:'browser', page:'p1',
     origin:webFrame.origin, client:'Pickle'}, claim:{target:'browser', session:'web', client:'Pickle'}, ...extra});
 }
+
+test('site prompt text is inert, tied to one document and answered once', async () => {
+  const dialog = {kind:'prompt', origin:'', message:'<img onerror=alert()>', value:'initial'};
+  const {claim, el, calls, push} = await browserViewer({binary:true, dialog});
+  await claim();
+  const request = {page:'p1', origin:webFrame.origin, unchanged:true, dialog:'one', dialog_document:9};
+  push(request);
+  await flush();
+  assert.equal(el.siteDialog.open, true);
+  assert.equal(el.siteText.textContent, dialog.message);
+  assert.equal(el.siteValue.value, 'initial');
+  el.siteValue.value = 'reply';
+  el.siteValue.reportValidity = () => true;
+  await el.siteOK.onclick();
+  push(request);
+  await flush();
+  assert.equal(el.siteDialog.open, false);
+  assert.deepEqual(calls.filter(c => c.op === 'dialog'), [
+    {op:'dialog', session:'web', page:'p1', document:9, dialog:'one', dialogOp:'show'},
+    {op:'dialog', session:'web', page:'p1', document:9, dialog:'one', dialogOp:'accept', text:'reply'},
+  ]);
+});
+
+test('selection sends only row indices and a stale prompt disappears', async () => {
+  const dialog = {kind:'select', labels:['one','two'], selected:[0], multiple:true};
+  const {claim, el, calls, push} = await browserViewer({dialog});
+  await claim();
+  const request = {page:'p1', unchanged:true, dialog:'first', dialog_document:9};
+  push(request);
+  await flush();
+  assert.equal(el.siteOptions.children[0].selected, true);
+  el.siteOptions.selectedOptions = [el.siteOptions.children[1]];
+  await el.siteOK.onclick();
+  assert.equal(calls.find(c => c.dialogOp === 'accept').text, '1');
+  push({...request, dialog:'second'});
+  await flush();
+  assert.equal(el.siteDialog.open, true);
+  push({page:'p1', unchanged:true});
+  await flush();
+  assert.equal(el.siteDialog.open, false);
+  assert.equal(el.siteOptions.children.length, 0);
+});
+
+test('remote playback needs a gesture and stops when the selected tab changes', async () => {
+  const played = [];
+  let closed = 0;
+  class AudioContext {
+    state = 'running';
+    currentTime = 1;
+    async resume() {}
+    async close() { closed++; }
+    createBuffer(channels, length, rate) {
+      assert.deepEqual([channels,length,rate], [1,2,16000]);
+      const samples = new Float32Array(length);
+      return {duration:length/rate, getChannelData:() => samples};
+    }
+    createBufferSource() {
+      return {connect() {}, start() { played.push([...this.buffer.getChannelData()]); }};
+    }
+  }
+  const {claim, el, calls, push} = await browserViewer({AudioContext, binary:true});
+  await claim();
+  const pcm = {page:'p1', unchanged:true, sound:true, audio:'AEAAwA=='};
+  push(pcm);
+  await flush();
+  assert.deepEqual(played, []);
+  await el.webSound.onclick();
+  // The sound POST completed before the last silent stream record arrived.
+  push({page:'p1', unchanged:true, version:0, tabs_version:1});
+  await flush();
+  assert.equal(closed, 0);
+  push(pcm);
+  await flush();
+  assert.deepEqual(played, [[.5,-.5]]);
+  assert.deepEqual(calls.find(c => c.dialogOp === 'sound'),
+    {op:'dialog',session:'web',page:'p1',document:9,dialogOp:'sound'});
+  push({page:'p2', unchanged:true, tabs_version:2});
+  await flush();
+  assert.equal(closed, 1);
+  assert.equal(el.webSound['aria-pressed'], 'false');
+});
+
+test('a pending media request cannot let a busy tab command blank the last picture', async () => {
+  let complete;
+  const dialog = new Promise(resolve => { complete = resolve; });
+  const {claim, el, calls, push} = await browserViewer({dialog, tab:{error:'busy', version:0}});
+  await claim();
+  const pdf = el.webPDF.onclick();
+  await flush();
+  assert.equal(el.webBack.disabled, true);
+  await el.webBack.onclick();
+  assert.equal(calls.some(c => c.op === 'tab'), false);
+  complete({ok:true});
+  await pdf;
+  push({page:'p1', unchanged:true, version:0, tabs_version:1});
+  await flush();
+  assert.equal(el.screen.hidden, false);
+  assert.equal(el.webBack.disabled, false);
+});
+
+test('sound startup cannot follow a navigation before the first PCM packet', async () => {
+  let closed = 0;
+  class AudioContext {
+    async resume() {}
+    async close() { closed++; }
+  }
+  const {claim, el, push} = await browserViewer({AudioContext});
+  await claim();
+  await el.webSound.onclick();
+  push({...webFrame, id:2, document:10});
+  await flush();
+  assert.equal(closed, 1);
+  assert.equal(el.webSound['aria-pressed'], 'false');
+});
+
+test('right click and PDF dispatch target only the current browser picture', async () => {
+  const {claim, el, calls} = await browserViewer();
+  await claim();
+  el.stage.oncontextmenu({...event(200,300), preventDefault() {}});
+  await flush();
+  const click = calls.find(c => c.kind === 'context');
+  assert.deepEqual([click.page,click.document,click.x,click.y], ['p1',9,450,900]);
+  await el.webPDF.onclick();
+  assert.deepEqual(calls.find(c => c.dialogOp === 'pdf'),
+    {op:'dialog',session:'web',page:'p1',document:9,dialogOp:'pdf'});
+});
+
+const chooser = {id:'first', document:9, accept:'.apk', multiple:false, max_bytes:512 << 20, max_files:1};
+const fileFrame = {page:webFrame.page, origin:webFrame.origin, unchanged:true, chooser};
+
+test('idle browser frame opens a chooser, explicit send transfers bounded chunks before selection', async () => {
+  const {claim, el, calls, push} = await browserViewer({binary:true});
+  await claim();
+  push(fileFrame);
+  await flush();
+  assert.equal(el.fileDialog.open, true);
+  assert.equal(el.fileSite.textContent, webFrame.origin);
+  assert.equal(el.filePicker.accept, '.apk');
+  assert.equal(el.filePicker.multiple, false);
+  assert.equal(el.fileSend.disabled, true);
+  const bytes = Buffer.alloc(512 * 1024 + 13, 255);
+  const file = Object.assign(new Blob([bytes]), {name:'app.apk'});
+  el.filePicker.files = [file];
+  el.filePicker.onchange();
+  push(fileFrame);
+  await flush();
+  assert.equal(el.fileSend.disabled, false);
+  assert.equal(calls.filter(c => c.op === 'file').length, 0);
+  await el.fileSend.onclick();
+  const sent = calls.filter(c => c.op === 'file');
+  assert.deepEqual(sent.map(c => c.fileOp), ['chunk','chunk','select']);
+  assert.ok(sent.every(c => c.page === 'p1' && c.document === 9 && c.session === 'web' && c.chooser === 'first'));
+  assert.equal(sent[1].offset, 512 * 1024);
+  assert.equal(sent[1].name, file.name);
+  assert.equal(sent[2].count, 1);
+  assert.deepEqual(Buffer.concat(sent.slice(0,2).map(c => Buffer.from(c.data,'base64url'))), bytes);
+  push(fileFrame);
+  await flush();
+  assert.equal(el.fileDialog.open, false);
+  assert.equal(el.filePicker.value, '');
+});
+
+test('cancel while staging, oversize rejection and document changes cannot submit a file', async () => {
+  const {claim, el, calls, push, api} = await browserViewer({frame:{...webFrame,chooser}});
+  await claim();
+  el.filePicker.files = [{name:'large.apk', size:chooser.max_bytes + 1}];
+  el.filePicker.onchange();
+  assert.equal(el.fileError.hidden, false);
+  assert.equal(el.fileSend.disabled, true);
+  let resume;
+  api.file = new Promise(resolve => { resume = resolve; });
+  el.filePicker.files = [Object.assign(new Blob(['test']), {name:'small.apk'})];
+  el.filePicker.onchange();
+  const sending = el.fileSend.onclick();
+  await flush();
+  el.fileCancel.onclick();
+  resume({ok:true});
+  await sending;
+  assert.deepEqual(calls.filter(c => c.op === 'file').map(c => c.fileOp), ['chunk','cancel']);
+  push({...fileFrame, chooser:{...chooser,id:'second'}});
+  await flush();
+  assert.equal(el.fileDialog.open, true);
+  push({...webFrame, document:10, id:2});
+  await flush();
+  assert.equal(el.fileDialog.open, false);
+  assert.equal(calls.filter(c => c.fileOp === 'select').length, 0);
+});
 
 test('browser consent, changing origin, tabs and explicit return of the selected page', async () => {
   const {claim, el, calls, push, api} = await browserViewer();

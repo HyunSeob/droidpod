@@ -121,6 +121,7 @@ func init() {
 var knownRPCActions = map[string]bool{
 	"browser_status":           true,
 	"browser_touch":            true,
+	"browser_stage":            true,
 	"browser_release":          true,
 	"browser_screenshot":       true,
 	"browser_invite":           true,
@@ -131,6 +132,8 @@ var knownRPCActions = map[string]bool{
 	"browser_owner_frame":      true,
 	"browser_owner_tabs":       true,
 	"browser_owner_input":      true,
+	"browser_owner_dialog":     true,
+	"browser_owner_file":       true,
 	"browser_owner_tab":        true,
 	"browser_owner_disconnect": true,
 	"browser_owner_return":     true,

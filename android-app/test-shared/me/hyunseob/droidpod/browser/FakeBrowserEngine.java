@@ -97,6 +97,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         @Override public boolean canGoBack() { return back; }
         @Override public boolean canGoForward() { return forward; }
         public Runnable whileFlushing;
+        public Runnable onListen;
         @Override public void flush(Op op) throws BrowserException {
             op.check();
             if (whileFlushing != null) whileFlushing.run();
@@ -287,7 +288,7 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         public void resize(Mode mode, Op op) throws BrowserException {
             enter(op);
             this.mode = mode;
-            listener.onDocument(this, true);
+            listener.onResize(this);
         }
 
         @Override
@@ -338,6 +339,25 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
             requirePresent(node);
             send("type " + node.name(), op);
             value = text;
+        }
+
+        public ViewerAudio sound;
+
+        @Override public void viewerMedia(String action, ViewerAudio audio, Op op) throws BrowserException {
+            op.commit();
+            sound = audio;
+        }
+
+        @Override public void stopViewerAudio() { sound = null; }
+
+        public java.io.File uploaded;
+
+        @Override
+        public void upload(Node node, String css, java.io.File file, Op op) throws BrowserException {
+            enter(op);
+            if (node != null) requirePresent(node);
+            send("upload", op);
+            uploaded = file;
         }
 
         @Override
@@ -391,6 +411,9 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
 
         @Override
         public void setFrameListener(FrameListener listener) {
+            Runnable hook = onListen;
+            onListen = null;
+            if (hook != null) hook.run();
             frames = listener;
         }
 

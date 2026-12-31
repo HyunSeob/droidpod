@@ -20,8 +20,9 @@ The owner takes control on `/take` or in the private Android viewer.
 An action of the other kind, or one that does not exist, fails with
 `owner_control`.
 
-`browser_open`, `browser_goto`, `browser_back`, `browser_reload` and
-`browser_wait` may use a `deadline_ms` of up to 45,000. All others are cut to
+`browser_open`, `browser_goto`, `browser_back`, `browser_reload`,
+`browser_wait`, `browser_upload` and `browser_save_download` may use a `deadline_ms`
+of up to 45,000. All other browser actions are cut to
 15,000, `browser_owner_tab` included. A page counts as loaded after 20 seconds
 at the latest, or one second before the deadline.
 
@@ -35,7 +36,7 @@ When `browser_status` reports `available: false`, check `reason`:
 
 Success is `{"ok": true, ...}`. Failure is `{"error_code", "error", "outcome"?}`:
 
-- `outcome: "sent"`: `browser_click`, `browser_type`, `browser_paste`, `browser_upload`, `browser_press`, `browser_scroll`,
+- `outcome: "sent"`: `browser_click`, `browser_type`, `browser_paste`, `browser_upload`, `browser_save_download`, `browser_press`, `browser_scroll`,
   `browser_evaluate`, `browser_cdp`, `browser_owner_input`, `browser_owner_dialog` or `browser_owner_file` was delivered once.
   With `evaluate_failed`, `cdp_failed` or `output_too_large` it was delivered as
   well and may have changed the page. Such an answer has no `task`.
@@ -86,6 +87,7 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
 | `browser_open` | `url`, `mode?="mobile"`, `task_id?` | `page` |
 | `browser_touch` | `task_id` | Renews idle time for this run without consuming popup receipts. Returns only `ok`. |
 | `browser_tabs` | `task_id` | `tabs` |
+| `browser_downloads` | `task_id` | `downloads`: `[{name, file_id, size_bytes, status}]` in start order |
 | `browser_goto` | `task_id`, `page`, `url` | final `url`, `title` |
 | `browser_back`, `browser_reload`, `browser_close` | `task_id`, `page` | |
 | `browser_resize` | `task_id`, `page`, `mode` | |
@@ -95,7 +97,8 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
 | `browser_click` | `task_id`, `page`, `target` | `outcome`, `popups`: `[{label, openedBy, opener}]`, `blockedPopups?` |
 | `browser_type` | `task_id`, `page`, `target`, `text` (10,000 characters), `submit?=false` | the same, optional Enter after typing |
 | `browser_stage` | `task_id`, `file_id`, either `name`, `size`, `offset`, `data` or `cancel:true` | `ok` only, no page input |
-| `browser_upload` | `task_id`, `page`, `target`, `file_id` | popup receipt, no file data |
+| `browser_save_download` | `task_id`, `file_id`, `path` | `outcome`, no file data |
+| `browser_upload` | `task_id`, `page`, `target`, exactly one of `file_id`, `name`, `path` | popup receipt, no file data |
 | `browser_paste` | `task_id`, `page`, `target?` | the same popup receipt, no clipboard data |
 | `browser_press` | `task_id`, `page`, `key` (WebKey) | the same |
 | `browser_scroll` | `task_id`, `page`, `direction`: `up` or `down`, `target?` | the same, `moved` |
@@ -135,12 +138,35 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   Go checks the optional SHA-256 before sending the last chunk. Android checks
   the task, caller and generation on each request. Cancellation releases only
   the named reservation, even while the renderer is busy.
-  The phone holds at most 32 staged or selected files and
-  512 MiB in total. Unselected handles expire after five idle minutes.
-- `browser_upload` implements `page.upload(target, {file_id})`. It accepts a
-  complete `upload_` from this task once or copies a live `file_` from this
-  client's HTTP upload store. Paths, URIs, inbox and screenshot IDs are
-  unavailable. CSS also matches hidden inputs and must identify one element.
+  Unselected HTTP handles expire after five idle minutes.
+- `browser_downloads` lists only this client's live task downloads. The engine
+  checks the page and download URLs, including redirects. An initial HTTP(S)
+  attachment from the blank bootstrap frame needs no committed site document.
+  A download navigation may leave the previous document in place. Poll the
+  inventory separately to observe completion. `size_bytes` counts received bytes.
+  Only `completed` files with matching on-disk size can be selected. Entries
+  start `in_progress`. Interrupted or oversized files become `failed`.
+  The task holds at most 32 files and 512 MiB across downloads, HTTP staging
+  and selections. Progress callbacks check the remaining budget even without
+  a declared length. When the inventory fills, a new entry may replace a failure.
+  Agent downloads stay in private cache by default.
+- `browser_save_download` copies a completed task download to a new shared
+  path. Check the caller, task and owner-enabled Android file access during
+  the copy and before publishing. The shared copy survives task cleanup.
+- `browser_upload` implements `page.upload(target, {path})`, `page.upload(target, {name})` or
+  `page.upload(target, {file_id})`. A name matches exactly one download in
+  this task, otherwise use the `download_` ID to disambiguate. Names are
+  sanitized basenames (128 code points, 240 UTF-8 bytes, no leading dot,
+  separators, controls, format characters or `..`). Never interpret a name
+  as a path or URI. A completed download remains reusable across documents.
+  A shared path requires the same owner grant and volume checks as the
+  sealed `shared_files` action. Stream one regular file into private staging
+  and recheck access at commit. Never send a shared path to the engine.
+  A complete `upload_` works once. The other sources use the same resolver
+  as `files get` for owner-confirmed `inbox_` items and the caller's live
+  `file_` handles (HTTP upload, inline write or phone screenshot). Check expiry,
+  removal, caller and screenshot guard again at selection.
+  CSS also matches hidden inputs and must identify one element.
   The driver checks for an enabled, non-directory file input in its isolated
   world. Only the driver can pass the private staged path to
   `DOM.setFileInputFiles`, after checking the task, document, URL and handle
@@ -148,7 +174,7 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   Check the site before retrying an uncertain input. Replacing the document
   or closing the tab removes its copies. A resize, a same-document history
   change or a refused navigation keeps them. Pause, revocation, handoff and task end
-  discard the task's staged and selected files.
+  cancel outstanding downloads and discard all browser copies.
 - `browser_paste` implements `page.paste(target?: WebTarget): BrowserReceipt`.
   It pins the target or focused editor, checks the clipboard locally, focuses
   an explicit target and rechecks focus, editability, document and policy before
@@ -516,7 +542,7 @@ only to the current document. Leaving a tab with a grant or an active capture
 closes its renderer to stop capture. Remote viewers, agents and
 all other site permission requests are denied.
 
-Completed downloads appear in Android Downloads. HTTP and HTTPS addresses
+Completed owner downloads appear in Android Downloads. HTTP and HTTPS addresses
 pass the usual URL checks. A download callback may also save a same-origin
 `blob:` or a `data:` resource from an allowed page. Neither scheme can open
 a document or frame.
@@ -643,13 +669,13 @@ Refusals: `invalid_args`, `invalid_url`, `blocked_scheme`, `blocked_address`,
 `not_visible`, `obscured`, `sensitive_field`, `no_history`, `unsupported`,
 `clipboard_empty`, `clipboard_protected`, `clipboard_unavailable`, `invalid_state`,
 `accessibility_disabled`, `screen_off`, `device_locked`, `blocked_app`,
-`update_running`, `file_id_not_found`, `file_too_large`.
+`update_running`, `file_id_not_found`, `file_too_large`, `storage_permission_required`.
 
 Failures: `navigation_failed`, `navigation_timeout`, `page_changed`,
 `page_too_large`, `evaluate_failed`, `cdp_failed`, `output_too_large`,
 `wait_timeout`, `screenshot_failed`, `browser_failed`, `deadline_exceeded`,
 `request_cancelled`, `storage_error`, `internal_error`.
 
-For `browser_upload`, an explicit `not_sent` with `storage_error` means
+For `browser_upload` or `browser_save_download`, an explicit `not_sent` with `storage_error` means
 staging failed before the page received the file. A missing receipt for
 this error leaves delivery unknown.

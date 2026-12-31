@@ -614,14 +614,105 @@ public class BrowserRpcTest {
     private static final String CHUNK = "'op':'chunk','index':0,'name':'sample.apk','size':4,'offset':0,'data':'UEs'}";
     private static final String SELECT = "'op':'select','count':1}";
 
+    @Test @Config(shadows = SharedFilesTest.Storage.class)
+    public void saveAndUploadSharedFile() throws Exception {
+        FakeTab tab = open();
+        var root = java.nio.file.Files.createTempDirectory(ctx.getCacheDir().toPath(), "shared");
+        org.robolectric.shadows.ShadowEnvironment.setExternalStorageDirectory(root);
+        SharedFilesTest.Storage.granted = true;
+        var download = tab.listener.agentDownload(tab, "export.csv", -1, () -> {});
+        java.nio.file.Files.write(download.file().toPath(), new byte[]{1,2,3});
+        download.finish(true, 3);
+        String id = ok(agent("browser_downloads", "{'task_id':'$T'}")).getJSONArray("downloads").getJSONObject(0).getString("file_id");
+        String save = "{'task_id':'$T','file_id':'" + id + "','path':'/sdcard/saved.csv'}";
+        refused(agent("browser_save_download", save), "storage_permission_required");
+        Prefs.setFileAccess(ctx, true);
+        refused(call("other", "browser_save_download", save), "task_not_found");
+        ok(agent("browser_save_download", save));
+        refused(agent("browser_save_download", save), "invalid_state");
+        String select = "{'task_id':'$T','page':'p1','target':{'css':'#file'},'path':'/sdcard/saved.csv'}";
+        refused(agent("browser_upload", select.replace("/sdcard/saved.csv", "/data/private")), "invalid_args");
+        ok(agent("browser_upload", select));
+        assertEquals("saved.csv", tab.uploaded.getName());
+        assertFalse(root.resolve("saved.csv").equals(tab.uploaded.toPath()));
+        org.junit.Assert.assertArrayEquals(new byte[]{1,2,3}, java.nio.file.Files.readAllBytes(tab.uploaded.toPath()));
+        ok(agent("browser_release", "{'task_id':'$T'}"));
+        assertTrue(java.nio.file.Files.exists(root.resolve("saved.csv")));
+    }
+
     @Test
-    public void directUploadUsesOnlyCallerHandlesAndNeverPaths() throws Exception {
+    public void taskDownloadsExposeOnlyMetadataAndSelectByNameOrHandle() throws Exception {
+        FakeTab tab = open();
+        String target = "{'task_id':'$T','page':'p1','target':{'css':'#file'},";
+        String list = "{'task_id':'$T'}";
+        refused(agent("browser_downloads", "{'task_id':'$T','page':'p1'}"), "invalid_args");
+        refused(call("other", "browser_downloads", list), "task_not_found");
+        for (String options : List.of("'name':null", "'name':false", "'name':''", "'name':'../x'", "'name':'a/b'",
+                "'name':'a..b'", "'name':'x','file_id':'file_y'", "'file_id':'file_../x'", "'file_id':null")) {
+            refused(agent("browser_upload", target + options + "}"), "invalid_args");
+        }
+        var download = tab.listener.agentDownload(tab, "private-export.csv", -1, () -> {});
+        java.nio.file.Files.write(download.file().toPath(), "secret bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        download.finish(true, 12);
+        var item = ok(agent("browser_downloads", list)).getJSONArray("downloads").getJSONObject(0);
+        assertEquals(4, item.length());
+        assertEquals("completed", item.getString("status"));
+        assertEquals("private-export.csv", item.getString("name"));
+        assertEquals(12, item.getLong("size_bytes"));
+        assertTrue(item.getString("file_id").startsWith("download_"));
+        ok(agent("browser_upload", target + "'name':'private-export.csv'}"));
+        assertEquals(download.file(), tab.uploaded);
+        ok(agent("browser_upload", target + "'file_id':'" + item.getString("file_id") + "'}"));
+        assertEquals("secret bytes", new String(java.nio.file.Files.readAllBytes(tab.uploaded.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+        for (var line : ShadowLog.getLogsForTag("DroidPod")) {
+            assertFalse(line.msg.contains("private-export") || line.msg.contains("secret bytes"));
+        }
+        ok(agent("browser_release", list));
+    }
+
+    public static class GuardService extends PhoneAccessibilityService {
+        boolean guarded;
+        @Override public String sensitiveOnScreen() { return guarded ? "guarded" : null; }
+    }
+
+    @Test
+    public void uploadRechecksInboxAndScreenshotAccessAtCommit() throws Exception {
+        FakeTab tab = open();
+        String target = "{'task_id':'$T','page':'p1','target':{'css':'#file'},'file_id':'";
+        var inbox = InboxStore.add(ctx, "report.txt", "text/plain", new byte[]{97});
+        String select = target + inbox.id + "'}";
+        ok(agent("browser_upload", select));
+        assertEquals("report.txt", tab.uploaded.getName());
+        tab.before = () -> InboxStore.clear(ctx);
+        refused(agent("browser_upload", select), "file_id_not_found");
+        GuardService service = org.robolectric.Robolectric.buildService(GuardService.class).create().get();
+        PhoneAccessibilityService.instance = service;
+        try {
+            String shot = service.images.put("agent", new byte[]{1, 2, 3}, System.currentTimeMillis());
+            String foreign = service.images.put("other", new byte[]{4}, System.currentTimeMillis());
+            refused(agent("browser_upload", target + foreign + "'}"), "file_id_not_found");
+            select = target + shot + "'}";
+            ok(agent("browser_upload", select));
+            assertTrue(tab.uploaded.getName().endsWith(".jpg"));
+            tab.before = () -> service.guarded = true;
+            refused(agent("browser_upload", select), "file_id_not_found");
+            refused(agent("browser_upload", select), "file_id_not_found");
+            service.guarded = false;
+            tab.before = service.images::clear;
+            refused(agent("browser_upload", select), "file_id_not_found");
+        } finally {
+            PhoneAccessibilityService.instance = null;
+        }
+    }
+
+    @Test
+    public void directUploadChecksCallerHandlesAndStoragePermission() throws Exception {
         FakeTab tab = open();
         String target = "{'task_id':'$T','page':'p1','target':{'css':'#apk'},";
         String id = "upload_" + "a".repeat(32);
         String stage = "{'task_id':'$T','file_id':'" + id + "',";
         String select = target + "'file_id':'" + id + "'}";
-        refused(agent("browser_upload", target + "'path':'/data/local/tmp/a.apk'}"), "invalid_args");
+        refused(agent("browser_upload", target + "'path':'/data/local/tmp/a.apk'}"), "storage_permission_required");
         refused(agent("browser_upload", select), "file_id_not_found");
         refused(agent("browser_stage", stage + "'name':'../a','offset':0,'size':3,'data':'YWJj'}"), "invalid_args");
         ok(agent("browser_stage", stage + "'name':'a.apk','offset':0,'size':3,'data':'YWJj'}"));
@@ -826,6 +917,7 @@ public class BrowserRpcTest {
         newProcess();
         assertTrue(TakeControl.blocked(ctx));
         refused(agent("screenshot", "{}"), "owner_control");
+        refused(agent("shared_files", "{'op':'roots','_auth_gen':1}"), "owner_control");
         assertEquals("owner_disconnected", agent("browser_status", "{}").getString("state"));
         // The owner ends it on the phone, where no viewer is left to name.
         ok(call("", "take_end", "{}"));

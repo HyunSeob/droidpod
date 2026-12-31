@@ -296,6 +296,8 @@ public class PageDriverTest {
 
     @Test
     public void navigationFailuresUseTheCurrentChromiumError() {
+        assertTrue(CefriumBrowserEngine.navigationDownload("{\"isDownload\":true,\"errorText\":\"net::ERR_ABORTED\"}"));
+        assertFalse(CefriumBrowserEngine.navigationDownload("{\"errorText\":\"net::ERR_ABORTED\"}"));
         assertEquals(-105, CefriumBrowserEngine.navigationError("{\"errorText\":\"net::ERR_NAME_NOT_RESOLVED\"}"));
         assertEquals(-201, CefriumBrowserEngine.navigationError("{\"errorText\":\"net::ERR_CERT_DATE_INVALID\"}"));
         assertEquals(-102, CefriumBrowserEngine.navigationError("{\"errorText\":\"net::ERR_CONNECTION_REFUSED\"}"));

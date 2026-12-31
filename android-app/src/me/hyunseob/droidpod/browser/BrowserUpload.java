@@ -19,6 +19,39 @@ final class BrowserUpload {
     private boolean discarded;
     int total;
 
+    // Never use an untrusted suggested name as a directory, even inside private cache.
+    static String downloadName(String raw) {
+        if (raw == null || raw.length() > 256) return "download";
+        String name = raw.replaceAll("[\\\\/:*?\"<>|\\p{Cc}\\p{Cf}\\p{Cs}]", "_")
+                .replaceAll("^\\p{Z}+|\\p{Z}+$", "");
+        if (name.isEmpty() || name.startsWith(".") || name.contains("..")
+                || name.codePointCount(0, name.length()) > 128
+                || name.getBytes(StandardCharsets.UTF_8).length > 240) return "download";
+        return name;
+    }
+
+    synchronized File download(File root, String name, long expected) throws BrowserException {
+        if (discarded || root == null || !files.isEmpty()) throw storage();
+        try {
+            Files.createDirectories(root.toPath());
+            if (root.getUsableSpace() < expected + (32L << 20)) throw storage();
+            File dir = Files.createTempDirectory(root.toPath(), "download-").toFile();
+            File file = new File(dir, downloadName(name));
+            files.add(file);
+            return file;
+        } catch (IOException | SecurityException failure) {
+            throw storage();
+        }
+    }
+
+    synchronized boolean downloaded(long received) {
+        if (discarded || files.size() != 1 || received < 0 || received > MAX_BYTES) return false;
+        File file = files.get(0);
+        if (!file.isFile() || file.length() != received) return false;
+        total = size = written = (int) received;
+        return true;
+    }
+
     synchronized void append(File root, int index, int offset, String name, int length, byte[] data,
                              int limit, int count) throws BrowserException {
         if (discarded || index < 0 || index >= count || offset < 0 || length < 0 || offset > length
@@ -65,6 +98,7 @@ final class BrowserUpload {
         discarded = true;
         for (File file : files) {
             file.delete();
+            new File(file.getParentFile(), file.getName() + ".crdownload").delete();
             file.getParentFile().delete();
         }
         files.clear();

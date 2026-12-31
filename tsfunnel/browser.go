@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/dop251/goja"
 )
@@ -226,6 +227,33 @@ func (s *scriptRun) browserObject(label string) (*goja.Object, error) {
 	}
 	return obj, nil
 }
+
+func validDownloadName(name string) bool {
+	return len(name) <= 240 && validateFilename(name) == "" && strings.IndexFunc(name, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	}) < 0
+}
+
+func validUploadID(id string) bool {
+	prefix, suffix, _ := strings.Cut(id, "_")
+	return suffix != "" && isValidFileID(id) && (prefix == "file" || prefix == "upload" || prefix == "inbox" || prefix == "download")
+}
+
+func validUploadSource(p map[string]any) bool {
+	_, hasID := p["file_id"]
+	_, hasName := p["name"]
+	_, hasPath := p["path"]
+	switch {
+	case hasID && !hasName && !hasPath:
+		return validUploadID(optString(p, "file_id"))
+	case hasName && !hasID && !hasPath:
+		return validDownloadName(optString(p, "name"))
+	case hasPath && !hasID && !hasName:
+		return validSharedPath(optString(p, "path"))
+	}
+	return false
+}
+
 func validWebTarget(v any) bool {
 	switch v := v.(type) {
 	case string:
@@ -257,7 +285,7 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 	switch o.name {
 	case "open", "wait", "scroll", "evaluate", "cdp":
 		maxArgs = 2
-	case "type", "upload":
+	case "type", "upload", "saveDownload":
 		minArgs, maxArgs = 2, 2
 	case "paste":
 		minArgs = 0
@@ -280,13 +308,18 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 		if msg := s.pageCode(name, p, c.Argument(1)); msg != "" {
 			fail("invalid_args", msg)
 		}
+	} else if o.name == "saveDownload" {
+		if !validUploadID(optString(p, "file_id")) || !strings.HasPrefix(optString(p, "file_id"), "download_") || !goja.IsString(c.Argument(1)) || !validSharedPath(c.Argument(1).String()) {
+			invalid()
+		}
+		p["path"] = c.Argument(1).String()
 	} else if maxArgs == 2 {
 		opts := s.objArg(name, o.control, c.Argument(1))
 		for k, v := range opts {
 			switch {
 			case o.name == "open" && k == "mode" && (v == "desktop" || v == "mobile"):
 			case (o.name == "scroll" || o.name == "type") && k == "target":
-			case o.name == "upload" && k == "file_id":
+			case o.name == "upload" && (k == "file_id" || k == "name" || k == "path"):
 			case o.name == "type" && k == "submit":
 				if _, ok := v.(bool); !ok {
 					invalid()
@@ -305,11 +338,8 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 	if target, supplied := p["target"]; (supplied || o.name == "type") && !validWebTarget(target) {
 		fail("invalid_args", webTargetGuide)
 	}
-	if o.name == "upload" {
-		id := optString(p, "file_id")
-		if !isValidFileID(id) || !(strings.HasPrefix(id, "file_") || strings.HasPrefix(id, "upload_")) {
-			invalid()
-		}
+	if o.name == "upload" && !validUploadSource(p) {
+		fail("invalid_args", "Provide exactly one file_id, download name or shared storage path.")
 	}
 	if o.name == "press" && !slices.Contains(webKeys, optString(p, "key")) {
 		invalid()
@@ -462,6 +492,25 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 			return bad()
 		}
 		return obj
+	case "saveDownload":
+		return s.vm.ToValue(map[string]any{"outcome": outcomeSent})
+	case "downloads":
+		rows, ok := m["downloads"].([]any)
+		if !ok || len(rows) > 32 {
+			return bad()
+		}
+		for i, row := range rows {
+			d, ok := row.(map[string]any)
+			id, name, status := optString(d, "file_id"), optString(d, "name"), optString(d, "status")
+			size, number := wholeNumber(d["size_bytes"])
+			if !ok || !strings.HasPrefix(id, "download_") || !validUploadID(id) || !validDownloadName(name) ||
+				!number || size < 0 || size > maxBrowserUpload ||
+				(status != "completed" && status != "in_progress" && status != "failed") {
+				return bad()
+			}
+			rows[i] = map[string]any{"file_id": id, "name": name, "status": status, "size_bytes": size}
+		}
+		return s.vm.ToValue(rows)
 	case "tabs":
 		if m["tabs"] == nil {
 			return bad()

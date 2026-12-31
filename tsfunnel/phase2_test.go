@@ -93,9 +93,9 @@ func TestV1SharedGuide(t *testing.T) {
 		c                    rpcCaller
 		names, topic, hidden string
 	}{
-		{fullCaller, "phone browser page", "browser.open", "phone_click"},
-		{webCaller, "phone browser page", "phone.click", "phone_click"},
-		{bothCaller, "phone browser page", "browser.open", "phone_click"},
+		{fullCaller, "phone browser page files", "browser.open", "phone_click"},
+		{webCaller, "phone browser page files", "phone.click", "phone_click"},
+		{bothCaller, "phone browser page files", "browser.open", "phone_click"},
 	} {
 		m, failed := callScriptTool(t, a, tc.c, "help", map[string]any{})
 		if failed || testJSONV1(m["namespaces"]) != testJSONV1(strings.Fields(tc.names)) {
@@ -412,6 +412,9 @@ func TestV1HelpExamplesTypecheck(t *testing.T) {
 	checker := newTSChecker()
 	for _, op := range operations {
 		code, target := op.example, op.receiver
+		if target == "files" {
+			target = "phone"
+		}
 		if target == "page" {
 			target = "browser"
 			code = `const page = browser.page("p1"); ` + code

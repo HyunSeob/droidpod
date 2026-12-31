@@ -91,6 +91,12 @@ ScrollView
               Text "The browser runs on Cefrium (LGPL-3.0-or-later), which includes CEF and Chromium (BSD-3-Clause)." color=#FF9AA4B0 size=12 top=2
             Text "View" color=#FF56D364 size=13 pad=10,8,2,8 tappable
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
+          LinearLayout
+            LinearLayout
+              Text "Shared file access" color=#FFF1F3F5 size=14
+              Text "All paired clients can read, upload, change and permanently delete files across shared storage and SD cards. Turn this on only if you trust every client. Android also requires storage permission." color=#FF9AA4B0 size=12 top=2
+            Switch "" color=#FFFFFFFF size=14 off desc="Shared file access"
+        LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           Text "Scripts" color=#FFF1F3F5 size=16
           Text "Paired clients can run, save and delete TypeScript scripts. DroidPod checks types before each run and save. Tap a saved script to inspect or delete it." color=#FF9AA4B0 size=12 top=4
           Text "Stop all running scripts" color=#FFF0B072 size=13 pad=10,8,2,8 top=6 tappable

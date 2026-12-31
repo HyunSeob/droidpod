@@ -168,6 +168,20 @@ final class Prefs {
         BrowserDisplay.refresh();
     }
 
+    // Odd generations grant access. Switching off invalidates a running transfer even after re-enabling.
+    static long fileAccessGeneration(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("file_access_generation", 0);
+    }
+
+    static boolean fileAccess(Context ctx) {
+        return (fileAccessGeneration(ctx) & 1) != 0;
+    }
+
+    static void setFileAccess(Context ctx, boolean on) {
+        if (fileAccess(ctx) != on) ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putLong("file_access_generation", fileAccessGeneration(ctx) + 1).commit();
+    }
+
     static boolean browserEnabled(Context ctx) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_BROWSER_ENABLED, true);
     }

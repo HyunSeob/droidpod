@@ -539,6 +539,8 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         private TextInput keyboard = TextInput.NONE;
         private boolean composing;
         private BrowserDownloads downloads;
+        private final Map<Integer, Download> agentDownloads = new HashMap<>();
+        private boolean navigatingDownload;
         private volatile int progress = 100;
         private String bootstrap;
         private final BootstrapHistory history = new BootstrapHistory();
@@ -872,7 +874,12 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                         CefriumBrowser.BeforeDownloadCallback answer) {
                     BrowserPrompts ui = human();
                     String target = item.getUrl();
-                    if (!downloadAllowed(target)) {
+                    long turn = listener.remoteTurn(PageTab.this);
+                    boolean agent = ui == null && turn == 0 && !surface && !closed;
+                    // A direct attachment can be the first navigation from the bootstrap frame.
+                    boolean initial = agent && (url.isEmpty() || url.equals("about:blank"))
+                            && !BrowserUrls.origin(target).isEmpty() && policy.refusal(target, true) == null;
+                    if (!initial && !downloadAllowed(target)) {
                         if (ui != null) ui.invalidDownload(target);
                         answer.cancel();
                         return;
@@ -881,19 +888,51 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                         answer.allow(downloads.start(item.getId(), item.getSuggestedName(), item.getMimeType()));
                         return;
                     }
-                    long turn = listener.remoteTurn(PageTab.this);
+                    if (agent) {
+                        int id = item.getId();
+                        Download transfer = listener.agentDownload(PageTab.this, item.getSuggestedName(),
+                                item.getTotalBytes(), () -> main.post(() -> {
+                                    if (agentDownloads.remove(id) != null && !browser.isClosed()) item.cancel();
+                                }));
+                        if (transfer == null) {
+                            answer.cancel();
+                            return;
+                        }
+                        agentDownloads.put(id, transfer);
+                        answer.allow(transfer.file().getAbsolutePath());
+                        synchronized (load) {
+                            if (target != null && target.equals(requested)) {
+                                navigatingDownload = true;
+                                began = true;
+                                loading = false;
+                                error = 0;
+                                quietSince = SystemClock.uptimeMillis();
+                                load.notifyAll();
+                            }
+                        }
+                        return;
+                    }
                     String name = BrowserDownloads.name(item.getSuggestedName());
                     if (turn == 0 || !remoteDialog(new BrowserDialog("download", "", name, ""), text -> {
                         if (text == null || turn != listener.remoteTurn(PageTab.this) || !downloadAllowed(target)) answer.cancel();
                         else answer.allow(remoteFile(item.getId(), name, item.getMimeType(), turn));
                     })) {
-                        if (!surface && turn == 0) refuse("download");
                         answer.cancel();
                     }
                 }
 
                 @Override public void onDownloadUpdated(CefriumBrowser from, CefriumBrowser.DownloadItem item) {
-                    if (item.isComplete() || item.isCanceled() || item.isInterrupted()) {
+                    Download transfer = agentDownloads.get(item.getId());
+                    boolean done = item.isComplete() || item.isCanceled() || item.isInterrupted();
+                    if (transfer != null) {
+                        if (done) {
+                            agentDownloads.remove(item.getId());
+                            transfer.finish(item.isComplete(), item.getReceivedBytes());
+                        } else if (!transfer.progress(item.getReceivedBytes())) {
+                            agentDownloads.remove(item.getId());
+                            item.cancel();
+                        }
+                    } else if (done) {
                         downloads.finish(item.getId(), item.isComplete());
                     } else if (downloads.expired(item.getId())) item.cancel();
                 }
@@ -1118,7 +1157,10 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     if (ok && navigationAccepted(json)) return;
                     synchronized (load) {
                         if (current != navigation) return;
-                        if (error == 0) error = navigationError(json);
+                        // Page.navigate may report net::ERR_ABORTED for a successful download.
+                        if (!navigatingDownload && !(ok && navigationDownload(json)) && error == 0) {
+                            error = navigationError(json);
+                        }
                         quietSince = SystemClock.uptimeMillis();
                         began = true;
                         loading = false;
@@ -1232,6 +1274,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     moved = false;
                     error = 0;
                     requested = "";
+                    navigatingDownload = false;
                     quietSince = SystemClock.uptimeMillis();
                     refused = "";
                 }
@@ -1249,7 +1292,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 synchronized (load) {
                     boolean over = began ? !loading && now - quietSince >= QUIET_MS
                             : (moved || quiet) && now - start >= NO_EFFECT_MS;
-                    if (!refused.isEmpty() && !loading) throw refusal(refused);
+                    if (!refused.isEmpty() && !loading) throw BrowserUrls.refused(refused);
                     if (over && error != 0) {
                         // Chromium's number, never its text, which names the address.
                         throw BrowserException.failed("navigation_failed",
@@ -1268,12 +1311,6 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     }
                 }
             }
-        }
-
-        private BrowserException refusal(String code) {
-            return code.equals("download")
-                    ? BrowserException.failed("unsupported", "The managed browser does not download files.")
-                    : BrowserUrls.refused(code);
         }
 
         private void refuse(String code) {
@@ -2079,7 +2116,11 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             closed = true;
             binding.set(null);
             main.removeCallbacks(checkHistory);
-            if (downloads != null) main.post(downloads::cancel);
+            if (downloads != null) main.post(() -> {
+                downloads.cancel();
+                for (Download transfer : agentDownloads.values()) transfer.finish(false, 0);
+                agentDownloads.clear();
+            });
             pump.listen(null);
             pump.display(null);
             synchronized (load) {
@@ -2111,6 +2152,15 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                 }
             };
             main.post(dispose);
+        }
+    }
+
+    static boolean navigationDownload(String json) {
+        if (json == null) return false;
+        try {
+            return new JSONObject(json).optBoolean("isDownload", false);
+        } catch (JSONException malformed) {
+            return false;
         }
     }
 

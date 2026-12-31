@@ -1461,7 +1461,7 @@ final class PageDriver {
             case "use_type":
                 return BrowserException.notSent("unsupported", "Pick an option of this list with type and its text.");
             default:
-                return BrowserException.notSent("unsupported", "Use page.upload with a file input and a file_id.");
+                return BrowserException.notSent("unsupported", "Use page.upload with a file input and a file_id or download name.");
         }
         return BrowserException.notSent(code, message);
     }

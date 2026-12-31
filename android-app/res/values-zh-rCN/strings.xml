@@ -668,4 +668,6 @@
     <string name="legacy_capture_text">已允许配对的智能体请求截屏</string>
     <string name="toast_legacy_screenshot_on">已允许截屏。</string>
     <string name="toast_legacy_screenshot_off">未允许截屏。</string>
+    <string name="file_access_title">共享存储访问权限</string>
+    <string name="file_access_desc">所有已配对的客户端都可以读取、上传、修改和永久删除共享存储空间和 SD 卡上的文件。仅在信任所有客户端时开启。还需授予 Android 存储权限。</string>
 </resources>

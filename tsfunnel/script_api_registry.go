@@ -20,6 +20,17 @@ type operation struct {
 }
 
 var operations = []operation{
+	{"files", "roots", "shared_files", false, "", "(): readonly string[]", "Shared storage volumes available with file access enabled in DroidPod settings. Use /sdcard for primary storage. All targets support files.", "return files.roots()"},
+	{"files", "list", "shared_files", false, "path", "(path: string, options?: {offset?: number, limit?: number}): FileList", "List a directory. Offset counts entries, limit is 1–100 (default 50).", `return files.list("/sdcard")`},
+	{"files", "search", "shared_files", false, "query", "(query: string, options?: {path?: string, offset?: number, limit?: number}): FileList", "Recursive case-insensitive name substring search across volumes or under path. Offset counts matches. Narrow the path if incomplete.", `return files.search(".pdf",{path:"/sdcard/Documents"})`},
+	{"files", "stat", "shared_files", false, "path", "(path: string): FileInfo", "Get file or directory metadata.", `return files.stat("/sdcard/Download")`},
+	{"files", "read", "shared_files", false, "path", "(path: string, options?: {offset?: number, max_bytes?: number, encoding?: 'utf8'|'base64'}): {data:string, next_offset:number, eof:boolean}", "Read UTF-8 or base64. Byte offset starts at 0. Default 16 KiB, maximum 128 KiB. Continue from next_offset.", `return files.read("/sdcard/Documents/notes.txt")`},
+	{"files", "write", "shared_files", true, "path", "(path: string, data: string, options?: {encoding?: 'utf8'|'base64', mode?: 'create'|'replace'|'append'}): FileReceipt", "Write up to 128 KiB. Default UTF-8, create only. Use replace or append explicitly for an existing file.", `return files.write("/sdcard/Documents/notes.txt","Hello")`},
+	{"files", "mkdir", "shared_files", true, "path", "(path: string): FileReceipt", "Create one directory under an existing directory.", `return files.mkdir("/sdcard/Documents/Reports")`},
+	{"files", "copy", "shared_files", true, "path", "(path: string, to: string): FileReceipt", "Copy a file to a new path without overwriting.", `return files.copy("/sdcard/Download/a.pdf","/sdcard/Documents/a.pdf")`},
+	{"files", "move", "shared_files", true, "path", "(path: string, to: string): FileReceipt", "Rename or move a file or folder within one volume without overwriting.", `return files.move("/sdcard/Download/a.pdf","/sdcard/Download/b.pdf")`},
+	{"files", "delete", "shared_files", true, "path", "(path: string): FileReceipt", "Permanently delete one file or empty directory. Verify the path and authorization first.", `return files.delete("/sdcard/Download/old.txt")`},
+	{"browser", "saveDownload", "browser_save_download", true, "file_id", "(file_id: string, path: string): FileReceipt", "Copy a completed task download to a new shared storage path. Requires file access. The copy persists after release.", `return browser.saveDownload("download_x","/sdcard/Documents/report.pdf")`},
 	{"phone", "read", "get_tree", false, "", "(options?: $): Screen", "JSON by default, up to 120 interactive nodes. Compact format returns a text tree. New trees invalidate node_id.", "return phone.read()"},
 	{"phone", "wait", "wait", false, "text", "(condition: string | $, options?: $): { matched: true, screen?: CompactScreen }", "Wait 5000 ms by default, 0 checks once. Throws wait_timeout. No tree by default.", `phone.wait({hint:"Note"})`},
 	{"phone", "readList", "read_list", true, "", "(options?: $): Action & {items: readonly ListRow[], count: number, scrolls: number, reached_end: boolean, truncated: boolean, stopped_by?: string}", "Scroll down up to 10 times by default. Check stopped_by and truncated.", "return phone.readList({max_scrolls:2})"},
@@ -45,6 +56,7 @@ var operations = []operation{
 	{"phone", "log", "", false, "", "(...values: unknown[]): void", "Up to 200 lines or 16 KiB in the result.", `phone.log("step")`},
 	{"phone", "output", "", false, "", "(key: string, value: unknown): void", "Up to 100 named outputs. Values survive ordinary failures.", `phone.output("count",1)`},
 	{"browser", "open", "browser_open", true, "url", "(url: string, options?: {mode?: 'desktop' | 'mobile'}): Page", "First operation for a new task. Mobile 390×844 by default or desktop 1440×900 with mode: \"desktop\". Up to 10,000 tabs. Inactive tabs may sleep and reload on use. Take a fresh snapshot after a reload. Own host refused.", `return browser.open("https://example.org").snapshot()`},
+	{"browser", "downloads", "browser_downloads", false, "", "(): readonly BrowserDownload[]", "List this task's private site downloads in start order (file_id, name, size_bytes, status). Poll in later runs with the same task_id while in_progress until completed or failed. Use a completed file_id with page.upload before handoff, pause or release.", "return browser.downloads()"},
 	{"browser", "tabs", "browser_tabs", false, "", "(): readonly Tab[]", "List all task labels and popup openers, including sleeping tabs. Summaries show up to 50.", "return browser.tabs()"},
 	{"browser", "page", "browser_tabs", false, "page", "(label: PageLabel): Page", "Resolve a live task label. Never opens a tab.", `return browser.page("p1").snapshot()`},
 	{"page", "goto", "browser_goto", true, "url", "(url: string): {url:string, title:string}", "Return the final URL and title after redirects. Catch navigation_failed. HTTP(S), own host refused.", `try { return page.goto("https://example.org") } catch (e: any) { if (e?.code === "navigation_failed") return e.message; throw e }`},
@@ -56,7 +68,7 @@ var operations = []operation{
 	{"page", "find", "browser_find", false, "target", "(target: WebTarget): Snapshot['nodes']", "All matches on this page.", `return page.find({css:"button"})`},
 	{"page", "readField", "browser_read_field", false, "target", "(target: WebTarget): string", "Read one unique field.", `return page.readField({css:"#total"})`},
 	{"page", "click", "browser_click", true, "target", "(target: WebTarget): ActionReceipt", "Click once. Receipt.popups lists new tabs. The original handle stays bound.", `return page.click("@21")`},
-	{"page", "upload", "browser_upload", true, "target", "(target: WebTarget, options: {file_id: string}): BrowserReceipt", "Select one file from this client's POST /files in a file input. CSS also matches hidden inputs. For APKs or up to 512 MiB use POST /files?purpose=browser&task_id=... with raw bytes, Content-Length and X-Filename. Verify the destination and permission first. A site may send the file immediately. Check the page before retrying.", `return page.upload({css:'input[type="file"]'}, {file_id: "file_..."})`},
+	{"page", "upload", "browser_upload", true, "target", "(target: WebTarget, options: {file_id: string, name?: never, path?: never} | {name: string, file_id?: never, path?: never} | {path: string, file_id?: never, name?: never}): BrowserReceipt", "Select a completed browser download by exact unique basename or file_id, a live files handle (inbox, phone screenshot, write or POST /files), a task upload_ handle or a shared storage path with file access enabled. CSS also matches hidden file inputs. Verify permission and destination first. A site may send the file immediately. Check before retrying.", `return page.upload({css:'input[type="file"]'}, {name: "export.csv"})`},
 	{"page", "paste", "browser_paste", true, "target", "(target?: WebTarget): BrowserReceipt", "Insert one Android text clip (up to 64 KiB) at the selection. Focus the target first or omit it for the focused editor. May briefly take phone focus. Sensitive App Guard refuses marked clips and sensitive fields. Returns popup metadata only. On clipboard_empty or invalid_state copy one text item. Never retry an uncertain paste blindly.", `return page.paste({css:"#note"})`},
 	{"page", "press", "browser_press", true, "key", "(key: WebKey): ActionReceipt", "Press a key in the focused page. WebKey: Enter, Tab, Escape, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, Space.", `page.press("Enter")`},
 	{"page", "type", "browser_type", true, "text", "(text: string, options: {target: WebTarget, submit?: boolean}): ActionReceipt", "Type into one field. submit defaults to false. Set true to press Enter afterwards. Sensitive fields reject submit before typing. Check popups in the receipt.", `return page.type("Hello",{target:{css:"#note"}})`},
@@ -65,6 +77,12 @@ var operations = []operation{
 	{"page", "evaluate", "browser_evaluate", true, "script", "<T = unknown>(script: string, arg?: unknown): T", "Run JavaScript in this page: an expression, or a function called with arg. Awaits a Promise. Returns JSON data or undefined. Script, arg and result are up to 64 KiB each. 3.5 s for synchronous execution, 4 s including Promise resolution. A hung tab may close. Throws evaluate_failed with the page's error. Counts as an input.", `return page.evaluate<string | null>("sel => document.querySelector(sel)?.textContent", "h1")`},
 	{"page", "cdp", "browser_cdp", true, "method", "(method: string, params?: Record<string, unknown>): unknown", "Call one Chromium DevTools method on this page (4 s). Nested JSON arrays allowed in params. Use screenshot and page.resize for captures and viewport changes. Debugger and profilers are blocked. No events. Params are up to 64 KiB, the result up to 256 KiB. Throws cdp_failed with Chromium's error. Page.navigate takes the URLs of goto. Methods that reach past the page are unsupported: Browser, Target, Fetch, Security, Tracing, local files and downloads. Counts as an input.", `return page.cdp("Page.getLayoutMetrics")`},
 }
+
+const fileTypes = `
+  interface FileInfo {path:string, name:string, directory:boolean, size_bytes:number, modified_ms:number}
+  interface FileList {entries:FileInfo[], next_offset:number|null, incomplete:boolean}
+  interface FileReceipt {outcome:"sent"}
+`
 
 const phoneTypes = `
 interface PhoneNode {
@@ -113,6 +131,13 @@ const browserTypes = `  type PageLabel = ` + "`" + `p${number}` + "`" + `
       readonly value?: string
     }[]
     readonly truncated: boolean
+  }
+
+  interface BrowserDownload {
+    readonly file_id: string
+    readonly name: string
+    readonly size_bytes: number
+    readonly status: "in_progress" | "completed" | "failed"
   }
 
   type BrowserReceipt = ActionReceipt
@@ -177,8 +202,9 @@ func apiDeclarations(target string) string {
 	if target != "phone" {
 		b.WriteString(browserTypes)
 	}
-	for _, ns := range []string{"phone", "browser", "page"} {
-		if (ns == "phone" && target == "browser") || (ns != "phone" && target == "phone") {
+	b.WriteString(fileTypes)
+	for _, ns := range []string{"phone", "browser", "page", "files"} {
+		if (ns == "phone" && target == "browser") || (ns != "phone" && ns != "files" && target == "phone") {
 			continue
 		}
 		fmt.Fprintf(&b, "interface %s {\n", typeTitle(ns))
@@ -239,6 +265,9 @@ func scriptGuide(topic string) string {
 	if b.Len() == 0 {
 		return ""
 	}
+	if topic == "files" || strings.HasPrefix(topic, "files.") {
+		b.WriteString(fileTypes)
+	}
 	if topic == "" || topic == "phone" || strings.HasPrefix(topic, "phone.") {
 		b.WriteString("\n" + phoneGuide + "\n")
 	}
@@ -259,7 +288,7 @@ func helpResult(id any, topic string) map[string]any {
 			guides = append(guides, g.Name)
 		}
 		return scriptToolResult(id, map[string]any{
-			"namespaces": []string{"phone", "browser", "page"}, "guides": guides,
+			"namespaces": []string{"phone", "browser", "page", "files"}, "guides": guides,
 			"api_version": scriptAPIVersion, "resource": "droidpod://script-api",
 			"hint": "Ask for a namespace, namespace.method or guide topic.",
 		})

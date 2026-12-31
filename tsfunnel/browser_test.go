@@ -69,10 +69,10 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 	action := strings.TrimPrefix(req.Action, "browser_")
 	p := req.Params
 	allowed, ok := map[string]string{
-		"status": "", "touch": "task_id", "open": "url mode task_id", "tabs": "task_id", "goto": "task_id page url",
+		"status": "", "touch": "task_id", "open": "url mode task_id", "tabs": "task_id", "save_download": "task_id file_id path", "downloads": "task_id", "goto": "task_id page url",
 		"back": "task_id page", "reload": "task_id page", "close": "task_id page", "resize": "task_id page mode",
 		"snapshot": "task_id page", "find": "task_id page target", "read_field": "task_id page target",
-		"click": "task_id page target", "paste": "task_id page target", "upload": "task_id page target file_id", "press": "task_id page key", "type": "task_id page target text submit", "scroll": "task_id page direction target",
+		"click": "task_id page target", "paste": "task_id page target", "upload": "task_id page target file_id name path", "press": "task_id page key", "type": "task_id page target text submit", "scroll": "task_id page direction target",
 		"wait": "task_id page target state timeout_ms", "screenshot": "task_id page format", "release": "task_id",
 		"evaluate": "task_id page script arg", "cdp": "task_id page method params",
 		"invite": "task_id page", "owner_status": "", "owner_invite": "page", "invite_end": "", "owner_begin": "session page task_id prepare_token",
@@ -147,6 +147,8 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 			m["busy"] = true
 			return m
 		}
+	case "downloads":
+		m["downloads"] = []any{map[string]any{"name": "export.csv", "file_id": "download_x", "status": "completed", "size_bytes": 512, "path": "private"}}
 	case "tabs":
 		if len(f.tabs) == 1 && f.tabs[0].Label == "p1" && f.returned == "" {
 			f.tabs = []browserTab{p1, p2, {Label: "p3", OpenedBy: "owner"}}
@@ -160,7 +162,7 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 		m["nodes"] = []any{map[string]string{"ref": "@1", "role": "button", "name": "View"}}
 	case "read_field":
 		m["value"] = "test"
-	case "click", "type", "press", "paste", "upload", "scroll":
+	case "save_download", "click", "type", "press", "paste", "upload", "scroll":
 		if p["target"] == "@999" {
 			return map[string]any{"outcome": "not_sent", "error_code": "stale_ref"}
 		}

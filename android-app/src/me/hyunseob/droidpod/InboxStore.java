@@ -244,6 +244,11 @@ final class InboxStore {
         }
     }
 
+    // IDs are immutable. Expiry, eviction and Clear remove the backing file.
+    static boolean current(Context ctx, Entry entry) {
+        return System.currentTimeMillis() < entry.expiresAt && dataFile(dir(ctx), entry.id).isFile();
+    }
+
     /** Deletes all files in the inbox. */
     static void clear(Context ctx) {
         synchronized (LOCK) {

@@ -12,7 +12,7 @@ import (
 
 func TestPageUploadContract(t *testing.T) {
 	for _, guide := range []string{apiDeclarations("browser"), apiDeclarations("both"), scriptGuide("page.upload"), scriptGuide("browser")} {
-		if !strings.Contains(guide, "upload(target: WebTarget, options: {file_id: string}): BrowserReceipt") {
+		if !strings.Contains(guide, "upload(target: WebTarget, options: {file_id: string, name?: never, path?: never} | {name: string, file_id?: never, path?: never} | {path: string, file_id?: never, name?: never}): BrowserReceipt") {
 			t.Fatal("missing page.upload declaration")
 		}
 	}
@@ -21,12 +21,17 @@ func TestPageUploadContract(t *testing.T) {
 	run := func(src string) map[string]any {
 		return checkedRun(t, a, webCaller, "browser", task, `const p = browser.page("p1"); `+src)
 	}
-	for _, arg := range []string{`"#file"`, `{css:"#file"},{path:"/tmp/x"}`, `{css:"#file"},{file_id:1}`} {
+	for _, arg := range []string{`"#file"`, `{css:"#file"},{url:"/tmp/x"}`, `{css:"#file"},{file_id:1}`, `"@1",{name:1}`, `"@1",{name:"ok",file_id:"file_x"}`} {
 		if m := run("p.upload(" + arg + ")"); m["error_code"] != "type_error" {
 			t.Error("preflight", arg, m["error_code"])
 		}
 	}
-	for _, arg := range []string{`"@0",{file_id:"file_x"}`, `"@1",{}`, `"@1",{file_id:"file_../x"}`, `"@1",{file_id:"inbox_x"}`, `"@1",{file_id:"file_x",path:"x"}`} {
+	for _, arg := range []string{
+		`"@1",{path:"/tmp/x"}`, `"@1",{path:"/sdcard/../x"}`, `"@0",{file_id:"file_x"}`, `"@1",{}`, `"@1",{file_id:"file_../x"}`, `"@1",{file_id:"other_x"}`,
+		`"@1",{name:""}`, `"@1",{name:null}`, `"@1",{name:1}`, `"@1",{name:"../x"}`, `"@1",{name:"x/y"}`,
+		`"@1",{name:"x..y"}`, `"@1",{name:"x",file_id:null}`, `"@1",{name:"x",file_id:undefined}`,
+		`"@1",{name:"x",file_id:"file_x"}`, `"@1",{name:"x",extra:true}`, `"@1",{file_id:"file_x",path:"x"}`,
+	} {
 		if m := run("(p as any).upload(" + arg + ")"); m["error_code"] != "invalid_args" {
 			t.Error("runtime", arg, m["error_code"])
 		}
@@ -145,5 +150,54 @@ func TestBrowserFileStream(t *testing.T) {
 	}
 	if w = send("x.apk", "", browserChunk+1); w.Code != 409 || b.count("browser_stage") != before+1 {
 		t.Fatal("transfer crossed handoff", w.Code)
+	}
+}
+
+func TestBrowserDownloadNames(t *testing.T) {
+	for _, name := range []string{"a", "월간 보고서.csv", strings.Repeat("a", 128), strings.Repeat("가", 80)} {
+		if !validDownloadName(name) {
+			t.Errorf("rejected %q", name)
+		}
+	}
+	for _, name := range []string{".", "..", ".hidden", "a..b", "a/b", `a\b`, "a\n", "a\u202eb", " a", "a ", strings.Repeat("a", 129), strings.Repeat("가", 81)} {
+		if validDownloadName(name) {
+			t.Errorf("accepted %q", name)
+		}
+	}
+}
+
+func TestBrowserDownloads(t *testing.T) {
+	for _, guide := range []string{apiDeclarations("browser"), apiDeclarations("both"), scriptGuide("browser.downloads"), scriptGuide("browser")} {
+		if !strings.Contains(guide, "downloads(): readonly BrowserDownload[]") {
+			t.Fatal("missing browser.downloads declaration")
+		}
+	}
+	a, b, f := browserApp(t)
+	task := startWeb(t, a, webCaller)
+	run := func(src string) map[string]any { return checkedRun(t, a, webCaller, "browser", task, src) }
+	if run("browser.downloads(null)")["error_code"] != "type_error" || run("(browser as any).downloads(false)")["error_code"] != "invalid_args" || b.count("browser_downloads") != 0 {
+		t.Fatal("downloads accepts no options")
+	}
+	got := run(`const files: readonly DroidPod.BrowserDownload[] = browser.downloads(); return files`)
+	if got["ok"] != true || testJSONV1(got["result"]) != `[{"file_id":"download_x","name":"export.csv","size_bytes":512,"status":"completed"}]` {
+		t.Fatal(got)
+	}
+	for _, option := range []string{`{file_id:d.file_id}`, `{name:d.name}`, `{file_id:"inbox_x"}`, `{file_id:"file_x"}`} {
+		out := run(`const d=browser.downloads()[0]; if(d && d.status==="completed") return browser.page("p1").upload({css:"#file"},` + option + `)`)
+		if out["ok"] != true || out["mutating_calls"] != float64(1) {
+			t.Error(option, out)
+		}
+	}
+	if b.count("browser_upload") != 4 {
+		t.Fatal("missing upload")
+	}
+	f.hook = func(req bridgeRequest) any {
+		if req.Action == "browser_downloads" {
+			return map[string]any{"ok": true, "task": map[string]any{"task_id": task, "state": "ready", "tabs": f.tabs}, "downloads": []any{map[string]any{"name": "../x", "file_id": "download_x", "size_bytes": 0, "status": "completed"}}}
+		}
+		return nil
+	}
+	if got := run("return browser.downloads()"); got["error_code"] != "bridge_bad_response" {
+		t.Error(got)
 	}
 }

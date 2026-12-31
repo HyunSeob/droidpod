@@ -143,7 +143,7 @@ func TestHelpWorkflowGuides(t *testing.T) {
 	defer release()
 
 	index, failed := callScriptTool(t, app, fullCaller, "help", nil)
-	if failed || testJSONV1(index["namespaces"]) != `["phone","browser","page"]` ||
+	if failed || testJSONV1(index["namespaces"]) != `["phone","browser","page","files"]` ||
 		testJSONV1(index["guides"]) != `["guide:phone","guide:browser","guide:handoff-and-scripts","guide:ops"]` {
 		t.Fatalf("help index = %v", index)
 	}

@@ -34,6 +34,24 @@ public class SettingsScreenTest {
         });
     }
 
+    @Test @Config(shadows = SharedFilesTest.Storage.class)
+    public void sharedFilesRequireBothTheSwitchAndAndroidAccess() {
+        SharedFilesTest.Storage.granted = false;
+        Transcript log = new Transcript();
+        Screen s = Screen.launch(log);
+        s.tap("Settings");
+        assertFalse(Prefs.fileAccess(s.activity));
+        s.tap("Shared file access");
+        assertTrue(Prefs.fileAccess(s.activity));
+        assertFalse(SharedFiles.enabled(s.activity));
+        assertTrue(log.text(), log.text().contains(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION));
+        SharedFilesTest.Storage.granted = true;
+        s.refresh();
+        assertTrue(SharedFiles.enabled(s.activity));
+        s.tap("Shared file access");
+        assertFalse(SharedFiles.enabled(s.activity));
+    }
+
     @Test
     public void networkAndChecks() {
         Transcript log = new Transcript();

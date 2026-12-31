@@ -472,13 +472,13 @@ public class BridgeService extends Service {
                     String action = req.optString("action", "");
                     JSONObject params = req.optJSONObject("params");
                     if (params == null) params = new JSONObject();
-                    long cap = "read_list".equals(action) || BrowserRpc.mayTakeLong(action)
+                    long cap = "read_list".equals(action) || "shared_files".equals(action) || BrowserRpc.mayTakeLong(action)
                             ? LONG_BUDGET_MS : MAX_BUDGET_MS;
                     long budget = Math.max(1000, Math.min(req.optLong("deadline_ms", MAX_BUDGET_MS), cap));
                     String callerName = req.optString("caller_name", "");
                     // Set here on every request, so a client cannot name another one in its arguments.
                     params.put(RpcDispatcher.PARAM_CALLER_ID, req.optString("caller_id", ""));
-                    if (action.startsWith("browser_")) params.put("_auth_gen", req.getLong("auth_gen"));
+                    if (action.startsWith("browser_") || action.equals("shared_files")) params.put("_auth_gen", req.getLong("auth_gen"));
                     long leaseTtlMs = Math.max(0L, req.optLong("lease_ttl_ms", 0L));
                     // Reject an old script even before the control sync reaches Go.
                     Diagnostics.RpcTrace trace = Diagnostics.beginRpc(action, budget);

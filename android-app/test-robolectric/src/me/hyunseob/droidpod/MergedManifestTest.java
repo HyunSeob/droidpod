@@ -81,6 +81,8 @@ public class MergedManifestTest {
                 P + "TURN_SCREEN_ON",
                 P + "UPDATE_PACKAGES_WITHOUT_USER_ACTION",
                 P + "WAKE_LOCK",
+                P + "MANAGE_EXTERNAL_STORAGE",
+                P + "READ_EXTERNAL_STORAGE",
                 P + "WRITE_EXTERNAL_STORAGE",
                 "me.hyunseob.droidpod.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")), found);
     }

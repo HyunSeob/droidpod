@@ -125,8 +125,9 @@ Turning off **Let agents use the browser** closes every tab and blocks new tasks
 - **A site can read a file as soon as you select it.** Check the destination
   before sending from the [remote viewer](take-control.md#send-a-file-from-the-remote-viewer).
   Embedded frames and scripts already running in the tab may receive the file.
-  During its own turn a client can [attach files it uploaded](tools.md#upload-a-file-to-a-site)
-  to DroidPod. A script cannot give the browser an arbitrary phone path.
+  During its turn a client can [attach a task download](tools.md#upload-a-file-to-a-site),
+  an owner-confirmed Inbox item or a live handle for its own phone screenshot,
+  write or upload. Selection can create a private temporary copy on disk. With shared file access enabled, a client can also select files by path from shared storage.
   Removing DroidPod's temporary copy cannot recall data a site has received.
 
 - **Camera and microphone access requires a local decision.** Only the
@@ -137,7 +138,7 @@ Turning off **Let agents use the browser** closes every tab and blocks new tasks
 
 - The floating preview hides during phone actions, captures, takeover and
   protected windows. The full-screen browser is protected from agent phone input.
-  Cefrium can log a download URL locally before cancellation. See the
+  Cefrium can log a download URL locally before DroidPod receives the download callback. See the
   [browser contract](../android-app/BROWSER_RPC.md).
 
 ## Sensitive App Guard
@@ -201,10 +202,16 @@ A local touch at the exact start of a remote gesture can reach the app.
   Subsequent screen reads can expose ordinary fields, and page scripts,
   `page.evaluate` and `page.cdp` can observe even password fields.
 - **Files.** [Transfers](tools.md#file-transfers)
-  require pairing. Clients can read only their own handles and files the
-  owner explicitly confirms in Share Inbox (32 files, 64 MiB, 24 hours). Agents
-  cannot confirm sharing or browse storage. Transfers check content type, pause
-  and revocation. Logs omit IDs, filenames and contents.
+  require pairing. By default clients can read their own handles and items
+  the owner confirms in Share Inbox (32 files, 64 MiB, 24 hours).
+  **[Shared file access](tools.md#shared-file-access)** is off by default.
+  Turning it on and granting Android storage permission lets all paired
+  clients browse, read, change, upload and permanently delete shared files,
+  including photos and documents, without individual confirmation.
+  Sensitive App Guard does not filter files exported to shared storage.
+  Pause, revocation and owner control stop further access. Turning the switch
+  off also stops path access. Files already saved or sent remain. DroidPod
+  logs omit paths, IDs, filenames and contents.
 - **Passwords and locks.** Agents can type into masked fields but cannot read
   their contents. DroidPod never stores or enters lock credentials. Paired clients
   can [lock the phone or dismiss a lock requiring no credential](tools.md#the-lock-screen).

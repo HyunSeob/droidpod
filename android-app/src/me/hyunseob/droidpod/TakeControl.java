@@ -7,7 +7,6 @@ import android.util.Base64;
 import java.io.ByteArrayOutputStream;
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
-import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
@@ -78,10 +77,7 @@ final class TakeControl {
         boolean canPatch(Frame previous, String base) {
             if (previous == null || previous.service.get() != service.get()) return false;
             Screenshot old = previous.shot;
-            return old.id.equals(base) && shot.windowId >= 0 && old.windowId == shot.windowId
-                    && shot.fgPkg != null && shot.fgPkg.equals(old.fgPkg)
-                    && shot.screenWidth == old.screenWidth && shot.screenHeight == old.screenHeight
-                    && shot.rotation == old.rotation && shot.width == old.width && shot.height == old.height;
+            return old.id.equals(base) && shot.windowId >= 0 && shot.fgPkg != null && shot.sameGeometry(old);
         }
 
         Frame(PhoneAccessibilityService service, Screenshot shot) {
@@ -98,10 +94,7 @@ final class TakeControl {
         /** Whether this number still describes what a newer video picture shows. */
         boolean covers(PhoneAccessibilityService ax, Screenshot now, long layout, boolean shown) {
             return !tapOnly && this.layout == layout && this.shown == shown && service.get() == ax
-                    && SystemClock.elapsedRealtime() - at < VIDEO_FRAME_MS
-                    && shot.windowId == now.windowId && Objects.equals(shot.fgPkg, now.fgPkg)
-                    && shot.screenWidth == now.screenWidth && shot.screenHeight == now.screenHeight
-                    && shot.rotation == now.rotation;
+                    && SystemClock.elapsedRealtime() - at < VIDEO_FRAME_MS && shot.sameGeometry(now);
         }
     }
 

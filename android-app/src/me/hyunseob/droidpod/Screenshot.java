@@ -203,6 +203,17 @@ final class Screenshot {
         }
     }
 
+    /**
+     * Whether a point in an uncropped picture means the same in {@code o}: the
+     * same window on the same display, and a picture of the same size. A JPEG
+     * and a video picture of one screen differ in size.
+     */
+    boolean sameGeometry(Screenshot o) {
+        return windowId == o.windowId && Objects.equals(fgPkg, o.fgPkg)
+                && screenWidth == o.screenWidth && screenHeight == o.screenHeight
+                && rotation == o.rotation && width == o.width && height == o.height;
+    }
+
     int[] map(int x, int y) throws BridgeException {
         if (x < 0 || y < 0 || x >= width || y >= height) {
             throw BridgeException.notSent("out_of_bounds", "Point outside the " + width + "x" + height + " screenshot.");

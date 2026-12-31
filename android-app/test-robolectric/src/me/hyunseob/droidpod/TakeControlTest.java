@@ -953,6 +953,57 @@ public class TakeControlTest {
         gesture(tapOn(videoFrame(1), 2));
     }
 
+    // A browser with a slow decoder can show a picture of the next record and
+    // still send the number of the one before. That is only safe because the
+    // phone compares the layout again when the input arrives.
+    @Test public void anOlderNumberIsRefusedOnceTheLayoutHasChanged() throws Exception {
+        Pictures pictures = video();
+        JSONObject older = videoFrame(0);
+        SystemClock.sleep(10);
+        // The same app and window, but its contents have moved.
+        service.onAccessibilityEvent(AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED));
+        SystemClock.sleep(10);
+        pictures.draw();
+        assertNotEquals(older.getString("screenshot_id"), videoFrame(1).getString("screenshot_id"));
+        refusal(call("take_input", tapOn(older, 1)), "stale_screenshot");
+        assertEquals(0, shadowOf(service).getGesturesDispatched().size());
+        gesture(tapOn(videoFrame(2), 2));
+    }
+
+    // JPEGs and video pictures of the same screen have different sizes, and the
+    // viewer sends coordinates of the one it shows.
+    @Test @Config(qualifiers = "w1080dp-h1920dp-mdpi")
+    public void aTapIsMappedThroughTheSizeOfThePictureItWasAimedWith() throws Exception {
+        Pictures pictures = video();
+        videoFrame(0);
+        long seq = 1;
+        for (int wait : new int[] {0, 200, 390}) {
+            SystemClock.sleep(1000);
+            JSONObject still = call("take_frame", viewer());
+            assertEquals(540, still.getInt("image_width"));
+            assertEquals(960, still.getInt("image_height"));
+            SystemClock.sleep(wait);
+            pictures.draw();
+            JSONObject moving = videoFrame(pictures.cursor);
+            assertEquals(720, moving.getInt("image_width"));
+            assertEquals(1280, moving.getInt("image_height"));
+            // The center of either picture is the center of the screen.
+            gesture(tapOn(still, seq++).put("x", 270).put("y", 480));
+            assertTappedAt(540, 960);
+            gesture(tapOn(moving, seq++).put("x", 360).put("y", 640));
+            assertTappedAt(540, 960);
+        }
+    }
+
+    private void assertTappedAt(int x, int y) {
+        java.util.List<org.robolectric.shadows.ShadowAccessibilityService.GestureDispatch> all =
+                shadowOf(service).getGesturesDispatched();
+        android.graphics.RectF at = new android.graphics.RectF();
+        all.get(all.size() - 1).description().getStroke(0).getPath().computeBounds(at, true);
+        assertEquals(x, at.left, 1);
+        assertEquals(y, at.top, 1);
+    }
+
     // The display drew nothing after the change, for whatever reason. Waiting
     // proves nothing about what the viewer sees, so it must not help.
     @Test public void noAmountOfTimeMakesAnOldPictureAimAtTheNewApp() throws Exception {

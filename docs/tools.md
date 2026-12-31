@@ -616,7 +616,9 @@ return files.search("report", {path:"/sdcard/Documents", limit:20})
   can skip unreadable subdirectories. `files.stat(path)` returns one entry
   with `path`, `name`, `directory`, `size_bytes` and `modified_ms`.
 - `files.read(path, {offset:0, max_bytes:16384})` returns `data`, `next_offset`
-  and `eof`. Continue at the returned byte offset. UTF-8 is the default.
+  and `eof`. Reads default to UTF-8 and end on a complete character. Continue at
+  `next_offset`, even if the chunk was shorter than requested. If the
+  next character cannot fit, increase `max_bytes` to at least 4.
   Use `encoding:"base64"` for binary reads and writes. Chunks are at most
   128 KiB of raw data. Normal script input and output limits still apply.
 - `files.write(path, data)` creates a file. For an existing file, request

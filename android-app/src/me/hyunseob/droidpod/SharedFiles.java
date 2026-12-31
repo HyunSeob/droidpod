@@ -14,6 +14,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
@@ -283,6 +284,20 @@ final class SharedFiles {
         }
     }
 
+    // Android's decoder can consume a partial sequence even when it emits no character.
+    // Trim only an incomplete final character. Strict decoding still checks the whole prefix.
+    private static int utf8Prefix(ByteBuffer bytes) {
+        int end = bytes.limit();
+        int start = end - 1;
+        while (start >= 0 && end - start <= 3 && (bytes.get(start) & 0xc0) == 0x80) start--;
+        if (start < 0) return end;
+        int lead = bytes.get(start) & 0xff;
+        int width = lead >= 0xf0 && lead <= 0xf4 ? 4
+                : lead >= 0xe0 && lead <= 0xef ? 3
+                : lead >= 0xc2 && lead <= 0xdf ? 2 : 1;
+        return end - start < width ? start : end;
+    }
+
     private JSONObject read(JSONObject p) throws Exception {
         Entry file = resolve(string(p, "path", null));
         file.regular();
@@ -297,14 +312,16 @@ final class SharedFiles {
             String data;
             if (binary) data = Base64.getEncoder().encodeToString(java.util.Arrays.copyOf(bytes.array(), bytes.limit()));
             else {
-                // A chunk may end inside a UTF-8 character. Leave its bytes for the next read.
-                var decoder = StandardCharsets.UTF_8.newDecoder();
-                var chars = java.nio.CharBuffer.allocate(bytes.remaining());
-                var state = decoder.decode(bytes, chars, offset + bytes.limit() >= size);
-                if (state.isError() || (bytes.hasRemaining() && bytes.position() == 0))
-                    throw BrowserException.notSent("invalid_args", "Use base64 for binary data or a larger UTF-8 chunk.");
-                bytes.limit(bytes.position());
-                data = chars.flip().toString();
+                if (offset + bytes.limit() < size) {
+                    bytes.limit(utf8Prefix(bytes));
+                    if (!bytes.hasRemaining()) throw BrowserException.notSent("invalid_args",
+                            "Increase max_bytes to fit the next UTF-8 character or use base64.");
+                }
+                try {
+                    data = StandardCharsets.UTF_8.newDecoder().decode(bytes).toString();
+                } catch (CharacterCodingException malformed) {
+                    throw BrowserException.notSent("invalid_args", "Read from a UTF-8 character boundary or use base64.");
+                }
             }
             long next = offset + bytes.limit();
             return new JSONObject().put("data", data).put("next_offset", next).put("eof", next >= size);

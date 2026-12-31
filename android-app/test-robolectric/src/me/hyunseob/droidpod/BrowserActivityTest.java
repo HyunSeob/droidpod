@@ -32,6 +32,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import me.hyunseob.droidpod.browser.BrowserDialog;
 import me.hyunseob.droidpod.browser.BrowserException;
 import me.hyunseob.droidpod.browser.BrowserSessionManager.State;
 import me.hyunseob.droidpod.browser.FakeBrowserEngine;
@@ -483,6 +484,54 @@ public class BrowserActivityTest {
         assertFalse(rpc.localOwner());
     }
 
+    @Test public void sensorAccessNeedsASoloTabAndExplicitConsentEvenWithAndroidPermission() throws Exception {
+        BrowserActivity viewer = show();
+        settle();
+        submit(viewer, "example.org");
+        var tab = engine.last();
+        var ui = viewer.pagePrompts(tab.presentation);
+        assertNotNull(ui);
+        List<Boolean> answers = new java.util.ArrayList<>();
+        shadowOf(viewer.getApplication()).grantPermissions(android.Manifest.permission.CAMERA);
+        ui.capture("https://example.org", true, false, answers::add);
+        assertTrue(answers.isEmpty());
+        latest().getButton(-2).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(List.of(false), answers);
+        ui.capture("https://example.org", true, false, answers::add);
+        latest().getButton(-1).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(List.of(false, true), answers);
+        activity.pause().stop();
+        ui.capture("https://example.org", true, false, answers::add);
+        assertEquals(List.of(false, true, false), answers);
+    }
+
+    @Test public void localPickerReturnsAValidatedValueAndCancelsOnPause() throws Exception {
+        localCanvas();
+        var ui = activity.get().canvasPrompts();
+        List<String> answers = new java.util.ArrayList<>();
+        ui.picker(BrowserDialog.picker("date", 86400000, 0, 172800000, 86400000), answers::add);
+        latest().getButton(-1).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(List.of("1970-01-02"), answers);
+        ui.picker(BrowserDialog.picker("time", 60000, 0, 3600000, 60000), answers::add);
+        latest().getButton(-1).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(List.of("1970-01-02", "00:01"), answers);
+        ui.picker(new BrowserDialog("color", "", "", "#ffee55"), answers::add);
+        activity.pause().stop();
+        assertEquals(java.util.Arrays.asList("1970-01-02", "00:01", null), answers);
+    }
+
+    @Test public void offscreenTakeoverCannotGrantMediaPermissions() throws Exception {
+        localCanvas();
+        var ui = activity.get().canvasPrompts();
+        List<Boolean> answers = new java.util.ArrayList<>();
+        ui.capture("https://example.org", true, true, answers::add);
+        assertEquals(List.of(false), answers);
+    }
+
     @Test public void soloBrowsingLeavesThePhoneAvailableAndCloseAllRequiresConsent() throws Exception {
         BrowserActivity viewer = show();
         settle();
@@ -510,7 +559,8 @@ public class BrowserActivityTest {
             ReflectionHelpers.<ViewGroup>getField(viewer, "toolbar").getChildAt(2).performClick();
             ViewGroup sheet = ReflectionHelpers.getField(viewer, "sheet");
             ViewGroup panel = (ViewGroup) ((ViewGroup) sheet.getChildAt(0)).getChildAt(0);
-            TextView close = (TextView) panel.getChildAt(5);
+            assertEquals(viewer.getString(R.string.browser_print), ((TextView) panel.getChildAt(4)).getText());
+            TextView close = (TextView) panel.getChildAt(6);
             assertEquals(viewer.getString(R.string.browser_close_all), close.getText());
             close.performClick();
             assertFalse(engine.last().closed);
@@ -924,8 +974,8 @@ public class BrowserActivityTest {
         ReflectionHelpers.<ViewGroup>getField(viewer, "toolbar").getChildAt(2).performClick();
         ViewGroup menu = ReflectionHelpers.getField(viewer, "sheet");
         ViewGroup panel = (ViewGroup) ((ViewGroup) menu.getChildAt(0)).getChildAt(0);
-        assertEquals(viewer.getString(R.string.browser_reset_zoom), ((TextView) panel.getChildAt(5)).getText());
-        TextView keyboard = (TextView) panel.getChildAt(6);
+        assertEquals(viewer.getString(R.string.browser_reset_zoom), ((TextView) panel.getChildAt(6)).getText());
+        TextView keyboard = (TextView) panel.getChildAt(7);
         assertEquals(viewer.getString(R.string.browser_show_keyboard), keyboard.getText());
         keyboard.performClick();
         assertEquals(TextInput.TEXT, ReflectionHelpers.getField(canvas, "textInput"));

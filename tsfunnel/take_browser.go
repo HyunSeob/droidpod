@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -314,6 +315,17 @@ func (a *App) disconnectBrowser(session string, takeover uint64) {
 	a.browserCall(ctx, rpcCaller{}, "browser_owner_disconnect", viewerArgs(session, takeover))
 }
 
+// Only a viewer frame carries this single-use request. Never copy it into
+// browserTask, the invitation or an agent receipt.
+type filePrompt struct {
+	ID       string `json:"id"`
+	Document uint64 `json:"document"`
+	Accept   string `json:"accept"`
+	Multiple bool   `json:"multiple"`
+	MaxBytes int    `json:"max_bytes"`
+	MaxFiles int    `json:"max_files"`
+}
+
 func browserInput(m takeMessage) (map[string]any, string) {
 	p := map[string]any{"session": m.Session, "page": m.Page, "document": m.Document, "seq": m.Seq, "kind": m.Kind}
 	switch m.Kind {
@@ -325,6 +337,8 @@ func browserInput(m takeMessage) (map[string]any, string) {
 		if m.Kind == "touch" {
 			p["pointer"] = m.Pointer
 		}
+	case "context":
+		p["x"], p["y"] = m.X, m.Y
 	case "wheel":
 		p["x"], p["y"], p["dx"], p["dy"] = m.X, m.Y, m.DX, m.DY
 	case "compose", "commit":
@@ -379,6 +393,40 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 		if code != "" {
 			return nil, code
 		}
+	case "dialog":
+		action = "dialog"
+		args = viewerArgs(m.Session, bound.takeover)
+		args["page"], args["document"], args["op"] = m.Page, m.Document, m.Op
+		switch m.Op {
+		case "show", "accept", "cancel":
+			args["dialog"] = m.Dialog
+			if m.Op == "accept" {
+				args["text"] = m.Text
+			}
+		case "sound", "mute", "pdf", "exit_fullscreen":
+		default:
+			return nil, "invalid_args"
+		}
+	case "file":
+		action = "file"
+		args = viewerArgs(m.Session, bound.takeover)
+		args["page"], args["document"], args["chooser"], args["op"] = m.Page, m.Document, m.Chooser, m.Op
+		switch m.Op {
+		case "chunk":
+			if len(m.Data) > base64.RawURLEncoding.EncodedLen(512<<10) || len(m.Name) == 0 || len(m.Name) > 255 ||
+				m.Index < 0 || m.Index >= 32 || m.Offset < 0 || m.Offset > m.Size || m.Size > 512<<20 {
+				return nil, "invalid_args"
+			}
+			args["index"], args["offset"], args["name"], args["size"], args["data"] = m.Index, m.Offset, m.Name, m.Size, m.Data
+		case "select":
+			if m.Count <= 0 || m.Count > 32 {
+				return nil, "invalid_args"
+			}
+			args["count"] = m.Count
+		case "cancel":
+		default:
+			return nil, "invalid_args"
+		}
 	case "tab":
 		action = "tab"
 		args["op"] = m.Op
@@ -410,16 +458,17 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 	}
 	var result struct {
 		takeFrame
-		Tabs     *[]browserTab `json:"tabs"`
-		Offset   int           `json:"offset"`
-		OK       bool          `json:"ok"`
-		Code     string        `json:"error_code"`
-		Outcome  string        `json:"outcome"`
-		Client   string        `json:"client_id"`
-		Task     string        `json:"task_id"`
-		State    string        `json:"state"`
-		Locked   *bool         `json:"locked"`
-		Takeover uint64        `json:"takeover"`
+		Detail   json.RawMessage `json:"detail"`
+		Tabs     *[]browserTab   `json:"tabs"`
+		Offset   int             `json:"offset"`
+		OK       bool            `json:"ok"`
+		Code     string          `json:"error_code"`
+		Outcome  string          `json:"outcome"`
+		Client   string          `json:"client_id"`
+		Task     string          `json:"task_id"`
+		State    string          `json:"state"`
+		Locked   *bool           `json:"locked"`
+		Takeover uint64          `json:"takeover"`
 	}
 	if json.Unmarshal(raw, &result) != nil {
 		return nil, "unknown"
@@ -435,10 +484,16 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 	if result.Code != "" {
 		return nil, result.Code
 	}
-	if !result.OK || op == "input" && result.Outcome != outcomeSent {
+	if !result.OK || (op == "input" || op == "file" || op == "dialog") && result.Outcome != outcomeSent {
 		return nil, "unknown"
 	}
 	frame := result.takeFrame
+	if op == "dialog" && m.Op == "show" {
+		if len(result.Detail) == 0 || result.Detail[0] != '{' || len(result.Detail) > 512<<10 {
+			return nil, "bridge_bad_response"
+		}
+		frame.detail = &result.Detail
+	}
 	if frame.TabCount < 0 || frame.TabCount > maxBrowserTabs {
 		return nil, "bridge_bad_response"
 	}

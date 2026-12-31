@@ -623,7 +623,16 @@
     <string name="browser_popups_blocked">Demasiadas ventanas emergentes. Inténtalo de nuevo en unos segundos.</string>
     <string name="browser_embedded">Contenido insertado en esta página</string>
     <string name="browser_stop_dialogs">Bloquear los diálogos de esta página</string>
-    <string name="browser_memory_download">Aún no se pueden descargar archivos desde URL de tipo blob o data.</string>
+    <string name="browser_pick_date">Elige una fecha u hora</string>
+    <string name="browser_pick_color">Elige un color</string>
+    <string name="browser_pick_invalid">Comprueba el formato, el intervalo y el rango.</string>
+    <string name="browser_print">Imprimir o guardar como PDF</string>
+    <string name="browser_capture_both">¿Permitir que este sitio use la cámara y el micrófono?</string>
+    <string name="browser_capture_camera">¿Permitir que este sitio use la cámara?</string>
+    <string name="browser_capture_mic">¿Permitir que este sitio use el micrófono?</string>
+    <string name="browser_capture_window">Al salir de la pestaña, la captura se detiene y la página se recarga al volver.</string>
+    <string name="browser_capture_retry">Primero concede el permiso de Android y vuelve a intentarlo en el sitio.</string>
+    <string name="browser_memory_download">Esta página no puede abrir este enlace de archivo.</string>
     <string name="browser_invalid">Usa una dirección HTTP o HTTPS permitida.</string>
     <string name="browser_resume">Abre el navegador para seguir navegando.</string>
     <string name="browser_enabled_title">Permitir que los agentes usen el navegador</string>

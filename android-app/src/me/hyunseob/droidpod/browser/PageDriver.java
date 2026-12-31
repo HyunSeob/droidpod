@@ -184,6 +184,19 @@ final class PageDriver {
                 "awaitPromise", true), false, op);
     }
 
+    /** Off-screen Cefrium can leave the document fullscreen after its native exit call. */
+    void exitFullscreen(Op op) throws BrowserException {
+        JSONObject result = value(call("Runtime.evaluate", params("expression", """
+                (async () => {
+                    if (document.fullscreenElement) await document.exitFullscreen();
+                    return {exited: !document.fullscreenElement};
+                })()
+                """, "contextId", world(mainFrame(op), op), "awaitPromise", true, "returnByValue", true), true, op));
+        if (!result.optBoolean("exited")) {
+            throw BrowserException.unknown("browser_failed", "The page is still in fullscreen.");
+        }
+    }
+
     /** Whether the page has been laid out for a viewport of this size. */
     boolean fits(Mode mode, Op op) throws BrowserException {
         JSONObject metrics = need(call("Page.getLayoutMetrics", params(), false, op));
@@ -239,6 +252,38 @@ final class PageDriver {
                     "contextId", world(frame, op), "returnByValue", true), false, op);
             if (value(result).optBoolean("secret", true)) throw refused("sensitive_field");
         }
+    }
+
+    void upload(Node node, String css, java.io.File file, Op op) throws BrowserException {
+        try {
+            String id = node == null ? fileTarget(css, op) : target((Element) node.handle(), op);
+            JSONObject check = value(run(id, FILE_CHECK, false, op));
+            if (!check.optBoolean("ok")) throw refused(check.optString("refused"));
+            // The only path accepted here comes from BrowserUpload. The public
+            // CDP surface must keep refusing DOM.setFileInputFiles.
+            need(call("DOM.setFileInputFiles", params("objectId", id,
+                    "files", new JSONArray().put(file.getAbsolutePath())), true, op));
+        } finally {
+            release(op);
+        }
+    }
+
+    private String fileTarget(String css, Op op) throws BrowserException {
+        String match = null;
+        for (String frame : frames(op)) {
+            JSONObject answer = call("Runtime.evaluate", params(
+                    "expression", "(" + FIND + ")(" + JSONObject.quote(css) + ",2,true)",
+                    "contextId", world(frame, op), "objectGroup", GROUP), false, op);
+            if (result(answer).optString("objectId").isEmpty()) {
+                throw BrowserException.notSent("invalid_args", "The CSS selector is not valid.");
+            }
+            for (JSONObject dom : describe(answer, op)) {
+                if (match != null) throw BrowserException.notSent("ambiguous_selector", "More than one element matches.");
+                match = dom.optString("objectId");
+            }
+        }
+        if (match == null) throw BrowserException.notSent("no_match", "No element matches.");
+        return match;
     }
 
     void paste(Node node, PasteSource source, boolean guarded, Op op) throws BrowserException {
@@ -1404,6 +1449,8 @@ final class PageDriver {
             case "ambiguous_selector":
                 message = "The list has more than one option with this text.";
                 break;
+            case "not_file_input":
+                return BrowserException.notSent("invalid_args", "Choose a file input. Directory uploads are unsupported.");
             case "invalid_args":
                 message = "The field does not take this value. Dates look like 2026-12-31, times like 23:59.";
                 break;
@@ -1414,7 +1461,7 @@ final class PageDriver {
             case "use_type":
                 return BrowserException.notSent("unsupported", "Pick an option of this list with type and its text.");
             default:
-                return BrowserException.notSent("unsupported", "Files cannot be chosen in the managed browser.");
+                return BrowserException.notSent("unsupported", "Use page.upload with a file input and a file_id.");
         }
         return BrowserException.notSent(code, message);
     }
@@ -1737,6 +1784,14 @@ final class PageDriver {
               return e && !/^(iframe|frame)$/.test(e.localName) ? e : null;
             })()""";
 
+    private static final String FILE_CHECK = "function() {" + SELF + SECRET + """
+            if (!e || !e.isConnected) return {refused:'stale_ref'};
+            if (!e.matches('input[type=file]') || e.webkitdirectory) return {refused:'not_file_input'};
+            if (off(e)) return {refused:'node_disabled'};
+            for (let n = e; n; n = up(n)) if (secret(n)) return {refused:'sensitive_field'};
+            return {ok:true};
+            }""";
+
     private static final String PASTE_CHECK = "function(guarded, focused) {" + SELF + SECRET + String.format(Locale.ROOT, """
             if (!e || !e.isConnected) return {refused: 'stale_ref'};
             if (guarded) {
@@ -1846,7 +1901,7 @@ final class PageDriver {
 
     /** Visible matches in the document. Hidden ones are not there for a person either. */
     private static final String FIND = """
-            (css, limit) => {
+            (css, limit, hidden = false) => {
             let all;
             try { all = document.querySelectorAll(css); } catch (e) { return null; }
             const seen = n => n.checkVisibility({visibilityProperty: true})
@@ -1855,7 +1910,7 @@ final class PageDriver {
             const out = [];
             for (const n of all) {
               if (out.length >= limit) break;
-              if (seen(n.localName === 'option' ? n.closest('select') || n : n)) out.push(n);
+              if (hidden || seen(n.localName === 'option' ? n.closest('select') || n : n)) out.push(n);
             }
             return out;
             }""";

@@ -66,6 +66,50 @@ public class PageDriverChromiumTest {
         page.show("<p>Nothing here</p>");
     }
 
+    @Test
+    public void exitFullscreenUsesTheIsolatedDocumentAndWaitsForExit() throws Exception {
+        page.show("<video></video>");
+        page.eval("document.exitFullscreen = () => { throw Error('page override'); }; void 0");
+        for (String target : List.of("document.querySelector('video')", "document.documentElement")) {
+            page.need("Runtime.evaluate", new JSONObject().put("expression", target + ".requestFullscreen()")
+                    .put("userGesture", true).put("awaitPromise", true).toString());
+            assertEquals(true, page.eval("document.fullscreenElement === " + target));
+            driver.exitFullscreen(op);
+            assertEquals(true, page.eval("document.fullscreenElement === null"));
+        }
+        driver.exitFullscreen(op);
+    }
+
+    @Test
+    public void uploadPinsOneFileInputIncludingAHiddenOne() throws Exception {
+        page.show("<input hidden type=file id=apk accept='.apk'><input type=file id=plain>"
+                + "<input type=file id=off disabled><input type=file id=dir webkitdirectory><input id=text>");
+        page.eval("window.events=[]; apk.oninput=()=>events.push('input'); apk.onchange=()=>events.push('change')");
+        File file = File.createTempFile("browser-test-", ".apk");
+        try {
+            java.nio.file.Files.write(file.toPath(), "test payload".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            driver.upload(null, "#apk", file, op);
+            assertEquals(file.getName(), page.eval("apk.files[0].name"));
+            assertEquals("test payload", page.eval("apk.files[0].text()"));
+            assertEquals("input,change", page.eval("events.join(',')"));
+            driver.upload(one("#plain"), null, file, op);
+            assertEquals("test payload", page.eval("plain.files[0].text()"));
+            for (String[] bad : new String[][] {
+                    {"#off", "node_disabled"}, {"#dir", "invalid_args"}, {"#text", "invalid_args"},
+                    {"input[type=file]", "ambiguous_selector"}, {"#gone", "no_match"}, {"[", "invalid_args"}}) {
+                BrowserException e = org.junit.Assert.assertThrows(BrowserException.class,
+                        () -> driver.upload(null, bad[0], file, op));
+                assertEquals(bad[0], bad[1], e.code);
+                if (bad[0].equals("#text") || bad[0].equals("#dir")) {
+                    assertTrue(e.getMessage(), e.getMessage().contains("file input"));
+                }
+            }
+            assertEquals("input,change", page.eval("events.join(',')"));
+        } finally {
+            file.delete();
+        }
+    }
+
     private List<Node> css(String css) throws BrowserException {
         return driver.find(new Locator(null, null, css), 50, op);
     }

@@ -617,7 +617,16 @@
     <string name="browser_popups_blocked">팝업이 너무 많습니다. 잠시 후 다시 시도하세요.</string>
     <string name="browser_embedded">이 페이지에 삽입된 콘텐츠</string>
     <string name="browser_stop_dialogs">이 페이지의 대화상자 차단</string>
-    <string name="browser_memory_download">아직 blob 및 data URL 다운로드를 지원하지 않습니다.</string>
+    <string name="browser_pick_date">날짜 또는 시간 선택</string>
+    <string name="browser_pick_color">색상 선택</string>
+    <string name="browser_pick_invalid">형식, 범위와 간격을 확인하세요.</string>
+    <string name="browser_print">인쇄 또는 PDF로 저장</string>
+    <string name="browser_capture_both">이 사이트에서 카메라와 마이크를 사용하도록 허용할까요?</string>
+    <string name="browser_capture_camera">이 사이트에서 카메라를 사용하도록 허용할까요?</string>
+    <string name="browser_capture_mic">이 사이트에서 마이크를 사용하도록 허용할까요?</string>
+    <string name="browser_capture_window">탭을 벗어나면 촬영과 녹음이 중지되고 돌아올 때 페이지가 다시 로드됩니다.</string>
+    <string name="browser_capture_retry">먼저 Android 권한을 허용한 뒤 사이트에서 다시 시도하세요.</string>
+    <string name="browser_memory_download">이 페이지에서 이 파일 링크를 열 수 없습니다.</string>
     <string name="browser_invalid">허용된 HTTP 또는 HTTPS 주소를 입력하세요.</string>
     <string name="browser_resume">브라우저를 열어 계속 탐색하세요.</string>
     <string name="browser_enabled_title">에이전트의 브라우저 사용 허용</string>

@@ -618,7 +618,16 @@
     <string name="browser_popups_blocked">弹出窗口过多。请稍后再试。</string>
     <string name="browser_embedded">此页面中的嵌入内容</string>
     <string name="browser_stop_dialogs">阻止此页面继续显示对话框</string>
-    <string name="browser_memory_download">暂不支持从 blob 或 data 网址下载文件。</string>
+    <string name="browser_pick_date">选择日期或时间</string>
+    <string name="browser_pick_color">选择颜色</string>
+    <string name="browser_pick_invalid">请检查格式、范围和间隔。</string>
+    <string name="browser_print">打印或另存为 PDF</string>
+    <string name="browser_capture_both">允许此网站使用摄像头和麦克风吗？</string>
+    <string name="browser_capture_camera">允许此网站使用摄像头吗？</string>
+    <string name="browser_capture_mic">允许此网站使用麦克风吗？</string>
+    <string name="browser_capture_window">离开标签页会停止采集，返回时将重新加载页面。</string>
+    <string name="browser_capture_retry">请先授予 Android 权限，然后在网站上重试。</string>
+    <string name="browser_memory_download">此页面无法打开此文件链接。</string>
     <string name="browser_invalid">请输入允许的 HTTP 或 HTTPS 网址。</string>
     <string name="browser_resume">打开浏览器以继续浏览。</string>
     <string name="browser_enabled_title">允许智能体使用浏览器</string>

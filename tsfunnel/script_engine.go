@@ -1297,7 +1297,7 @@ func (s *scriptRun) preflight(name string) bool {
 func browserRequiresOutcome(action string) bool {
 	switch action {
 	case "browser_click", "browser_type", "browser_scroll", "browser_press",
-		"browser_paste", "browser_cdp", "browser_evaluate":
+		"browser_paste", "browser_upload", "browser_cdp", "browser_evaluate":
 		return true
 	}
 	return false
@@ -1316,7 +1316,7 @@ func browserRefusal(code string) bool {
 		"node_disabled", "not_editable", "not_visible", "obscured", "sensitive_field",
 		"clipboard_empty", "clipboard_protected", "clipboard_unavailable", "invalid_state",
 		"screen_off", "device_locked", "blocked_app", "accessibility_disabled",
-		"no_history", "unsupported", "update_running":
+		"no_history", "unsupported", "update_running", "file_id_not_found", "file_too_large":
 		return true
 	}
 	return false
@@ -1468,6 +1468,8 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 				// Never downgrade an explicit delivery or uncertainty.
 			case code == "navigation_failed":
 				outcome = outcomeSent
+			case action == "browser_upload" && code == "storage_error" && outcome == outcomeNotSent:
+				// Staging failed before the browser received the file. Other storage errors can follow dispatch.
 			case code != "" && browserRefusal(code):
 				outcome = outcomeNotSent
 			case code == "" && outcome == "" && m["ok"] == true && !browserRequiresOutcome(action):

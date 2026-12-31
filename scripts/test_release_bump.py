@@ -128,8 +128,8 @@ class Surface(unittest.TestCase):
     def test_manifest(self):
         add = lambda line: lambda text: text.replace("<application", line + "\n    <application", 1)
         self.assertEqual(
-            self.changes(edited(rb.MANIFEST, add('<uses-permission android:name="android.permission.CAMERA" />'))),
-            ["Android permissions changed: android.permission.CAMERA"])
+            self.changes(edited(rb.MANIFEST, add('<uses-permission android:name="org.example.permission.TEST_ONLY" />'))),
+            ["Android permissions changed: org.example.permission.TEST_ONLY"])
         self.assertEqual(
             self.changes(edited(rb.MANIFEST, lambda t: t.replace('minSdkVersion="', 'minSdkVersion="1'))),
             ["Android SDK levels changed: minSdkVersion"])

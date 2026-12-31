@@ -22,6 +22,9 @@ type takeControl struct {
 	localBrowser          bool // Held on the phone, with no remote session or heartbeat.
 	disconnect            func()
 	document              uint64
+	chooser               string
+	dialog                string
+	dialogDocument        uint64
 	version               uint64
 	bound                 takeRequest
 	request               string
@@ -138,7 +141,7 @@ func (t *takeControl) freezeLocked() {
 		go t.disconnect()
 		t.disconnect = nil
 	}
-	t.document = 0
+	t.document, t.chooser, t.dialog, t.dialogDocument = 0, "", "", 0
 	t.localBrowser = false
 	t.viewer, t.owner = "", ""
 	t.lastFrame, t.lastDigest = "", ""
@@ -271,6 +274,13 @@ func (t *takeControl) waitingForOwner(id string, now time.Time) bool {
 // Only owner tab operations can supply a URL. The session and target
 // remain bound on the server throughout a connection.
 type takeMessage struct {
+	Dialog       string      `json:"dialog,omitempty"`
+	Chooser      string      `json:"chooser,omitempty"`
+	Index        int         `json:"index,omitempty"`
+	Count        int         `json:"count,omitempty"`
+	Name         string      `json:"name,omitempty"`
+	Size         int         `json:"size,omitempty"`
+	Data         string      `json:"data,omitempty"`
 	Offset       int         `json:"offset,omitempty"`
 	Target       string      `json:"target,omitempty"`
 	Page         string      `json:"page"`
@@ -427,7 +437,18 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 		writeControlJSON(w, 403, map[string]string{"error": "forbidden"})
 		return
 	}
-	raw, err := readBody(w, r, 64<<10, a.bodyTimeout)
+	op := r.URL.Path[len("/take/api/"):]
+	limit := int64(64 << 10)
+	if op == "file" {
+		// Authenticate before accepting a larger body. takeOperation checks
+		// again after the read and before dispatch under ownerGate.
+		if a.ownerSession(r) == "" {
+			writeControlJSON(w, 401, map[string]string{"error": "unauthorized"})
+			return
+		}
+		limit = 768 << 10
+	}
+	raw, err := readBody(w, r, limit, a.bodyTimeout)
 	var msg takeMessage
 	if err != nil || json.Unmarshal(raw, &msg) != nil {
 		writeControlJSON(w, 400, map[string]string{"error": "invalid_args"})
@@ -438,7 +459,6 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 		writeControlJSON(w, 401, map[string]string{"error": "unauthorized"})
 		return
 	}
-	op := r.URL.Path[len("/take/api/"):]
 	if op == "signout" {
 		a.ownerGate.Lock()
 		defer a.ownerGate.Unlock()
@@ -523,7 +543,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		if ctx.Err() != nil {
 			return nil, "disconnected"
 		}
-	case "input", "release", "end", "tab":
+	case "input", "release", "end", "tab", "file", "dialog":
 		if m.idle != nil {
 			t.command.Lock()
 		} else if !t.command.TryLock() {
@@ -650,7 +670,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				drain = t.drained
 			}
 			m.Session = randomB64(32)
-		case "disconnect", "frame", "input", "release", "heartbeat", "tab", "tabs":
+		case "disconnect", "frame", "input", "release", "heartbeat", "tab", "tabs", "file", "dialog":
 			if m.idle != nil {
 				if browser || !t.blocked() || m.idle != t.idle {
 					code = "disconnected"
@@ -660,6 +680,20 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				t.freezeLocked()
 			} else if t.viewer == "" || m.Session != t.viewer || owner != t.owner {
 				code = "disconnected"
+				return nil
+			}
+			if op == "dialog" {
+				reply := m.Op == "show" || m.Op == "accept" || m.Op == "cancel"
+				if !browser || t.bound.takeover == 0 || m.Page != t.bound.page || m.Document == 0 ||
+					reply && (m.Dialog == "" || m.Dialog != t.dialog || m.Document != t.dialogDocument) ||
+					!reply && (m.Dialog != "" || m.Document != t.document) {
+					code = "stale_input"
+					return nil
+				}
+			}
+			if op == "file" && (!browser || t.bound.takeover == 0 || m.Chooser == "" || m.Chooser != t.chooser ||
+				m.Page != t.bound.page || m.Document == 0 || m.Document != t.document) {
+				code = "stale_input"
 				return nil
 			}
 			if op == "tabs" && (!browser || m.Offset < -1 || m.Offset >= maxBrowserTabs) {
@@ -699,7 +733,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				}
 				t.sequence = m.Seq // consume before dispatch, including unknown outcomes
 				// Android accepts keys across same-document address changes.
-				pointed := m.Kind == "touch" || m.Kind == "mouse" || m.Kind == "wheel"
+				pointed := m.Kind == "touch" || m.Kind == "mouse" || m.Kind == "context" || m.Kind == "wheel"
 				if browser && (m.Page != t.bound.page || t.document == 0 || m.Document == 0 || pointed && m.Document != t.document) {
 					code = "stale_input"
 					return nil
@@ -816,7 +850,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			// A navigation may invalidate the old picture even on error. The
 			// next frame must be a full read on the new side of this command.
 			t.version++
-			t.document = 0
+			t.document, t.chooser, t.dialog, t.dialogDocument = 0, "", "", 0
 			if t.stream != nil {
 				t.stream.kick()
 			}
@@ -833,7 +867,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				t.bound.takeover, t.bound.prepare = turn, ""
 				t.bound.page, t.bound.origin = data.Page, ""
 				t.version = 0
-				t.document = 0
+				t.document, t.chooser, t.dialog, t.dialogDocument = 0, "", "", 0
 			}
 			a.armIdleLocked()
 			answer = map[string]string{"session": m.Session, "client": t.client.displayName(), "stun": a.takeSTUN}
@@ -852,6 +886,20 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			}
 			code = a.finishTakeLocked(data)
 			answer = map[string]bool{"ok": code == ""}
+		case "dialog":
+			if m.Op == "show" {
+				answer = data.detail
+			} else {
+				if m.Dialog != "" {
+					t.dialog, t.dialogDocument = "", 0
+				}
+				answer = map[string]bool{"ok": true}
+			}
+		case "file":
+			if m.Op != "chunk" {
+				t.chooser = ""
+			}
+			answer = map[string]bool{"ok": true}
 		case "input":
 			a.armIdleLocked()
 			answer = map[string]bool{"ok": true}
@@ -864,6 +912,18 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				} else if data.TabsVersion != 0 && data.Page != t.bound.page {
 					// A site closed the visible window before its successor painted.
 					t.bound.page, t.document = data.Page, 0
+				}
+				t.dialog, t.dialogDocument = "", 0
+				if data.Page == t.bound.page && data.Dialog != "" && data.DialogDocument != 0 {
+					t.dialog, t.dialogDocument = data.Dialog, data.DialogDocument
+				} else {
+					data.Dialog, data.DialogDocument = "", 0
+				}
+				t.chooser = ""
+				if data.Chooser != nil && data.Chooser.Document == t.document && data.Page == t.bound.page {
+					t.chooser = data.Chooser.ID
+				} else {
+					data.Chooser = nil
 				}
 				answer = data
 				return nil
@@ -895,31 +955,38 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 }
 
 type takeFrame struct {
-	takeover     uint64        // Private to the bridge.
-	Version      uint64        `json:"version,omitempty"`
-	ID           uint64        `json:"id,omitempty"`
-	Page         string        `json:"page,omitempty"`
-	Document     uint64        `json:"document,omitempty"`
-	Origin       string        `json:"origin,omitempty"`
-	Tabs         *[]browserTab `json:"-"` // Private receipts and paginated inventory only.
-	Offset       int           `json:"-"`
-	TabsVersion  uint64        `json:"tabs_version,omitempty"`
-	TabCount     int           `json:"tab_count,omitempty"`
-	WakeFailed   bool          `json:"wake_failed,omitempty"`
-	Mime         string        `json:"mime_type,omitempty"`
-	Route        string        `json:"route,omitempty"`
-	Path         int           `json:"path,omitempty"`
-	PatchX       int           `json:"patch_x,omitempty"`
-	PatchWidth   int           `json:"patch_width,omitempty"`
-	PatchY       int           `json:"patch_y,omitempty"`
-	PatchHeight  int           `json:"patch_height,omitempty"`
-	Sequence     uint64        `json:"seq"`
-	RetryMS      int           `json:"retry_ms,omitempty"`
-	Image        string        `json:"base64,omitempty"`
-	Width        int           `json:"image_width"`
-	Height       int           `json:"image_height"`
-	ScreenshotID string        `json:"screenshot_id"`
-	Unchanged    bool          `json:"unchanged,omitempty"`
+	Dialog         string           `json:"dialog,omitempty"`
+	DialogDocument uint64           `json:"dialog_document,omitempty"`
+	Audio          string           `json:"audio,omitempty"`
+	Sound          bool             `json:"sound,omitempty"`
+	Download       string           `json:"download,omitempty"`
+	detail         *json.RawMessage // Owner dialog fetch only. Never add page text to streamed frames.
+	Chooser        *filePrompt      `json:"chooser,omitempty"`
+	takeover       uint64           // Private to the bridge.
+	Version        uint64           `json:"version,omitempty"`
+	ID             uint64           `json:"id,omitempty"`
+	Page           string           `json:"page,omitempty"`
+	Document       uint64           `json:"document,omitempty"`
+	Origin         string           `json:"origin,omitempty"`
+	Tabs           *[]browserTab    `json:"-"` // Private receipts and paginated inventory only.
+	Offset         int              `json:"-"`
+	TabsVersion    uint64           `json:"tabs_version,omitempty"`
+	TabCount       int              `json:"tab_count,omitempty"`
+	WakeFailed     bool             `json:"wake_failed,omitempty"`
+	Mime           string           `json:"mime_type,omitempty"`
+	Route          string           `json:"route,omitempty"`
+	Path           int              `json:"path,omitempty"`
+	PatchX         int              `json:"patch_x,omitempty"`
+	PatchWidth     int              `json:"patch_width,omitempty"`
+	PatchY         int              `json:"patch_y,omitempty"`
+	PatchHeight    int              `json:"patch_height,omitempty"`
+	Sequence       uint64           `json:"seq"`
+	RetryMS        int              `json:"retry_ms,omitempty"`
+	Image          string           `json:"base64,omitempty"`
+	Width          int              `json:"image_width"`
+	Height         int              `json:"image_height"`
+	ScreenshotID   string           `json:"screenshot_id"`
+	Unchanged      bool             `json:"unchanged,omitempty"`
 }
 
 func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame, string) {

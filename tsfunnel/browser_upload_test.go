@@ -48,6 +48,25 @@ func TestPageUploadContract(t *testing.T) {
 	if out["ok"] != true || out["mutating_calls"] != float64(1) || testJSONV1(out["result"]) != `{"popups":[]}` || b.count("browser_upload") != 1 {
 		t.Error(out)
 	}
+	for _, tc := range []struct{ code, receipt, want string }{
+		{"file_id_not_found", outcomeNotSent, outcomeNotSent},
+		{"file_too_large", outcomeNotSent, outcomeNotSent},
+		{"storage_error", outcomeNotSent, outcomeNotSent},
+		{"storage_error", "", outcomeUnknown},
+		{"file_id_not_found", outcomeUnknown, outcomeUnknown},
+	} {
+		f.hook = func(req bridgeRequest) any {
+			if req.Action == "browser_upload" {
+				return map[string]any{"error_code": tc.code, "outcome": tc.receipt}
+			}
+			return nil
+		}
+		result := run(`p.upload({css:"#file"},{file_id:"upload_x"})`)
+		if result["error_code"] != tc.code || result["outcome"] != tc.want ||
+			tc.want == outcomeNotSent && result["mutating_calls"] != float64(0) {
+			t.Errorf("upload %s with receipt %q: %v", tc.code, tc.receipt, result)
+		}
+	}
 }
 
 func TestBrowserFileStream(t *testing.T) {

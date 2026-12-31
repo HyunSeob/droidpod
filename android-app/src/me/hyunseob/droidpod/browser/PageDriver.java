@@ -184,6 +184,19 @@ final class PageDriver {
                 "awaitPromise", true), false, op);
     }
 
+    /** Off-screen Cefrium can leave the document fullscreen after its native exit call. */
+    void exitFullscreen(Op op) throws BrowserException {
+        JSONObject result = value(call("Runtime.evaluate", params("expression", """
+                (async () => {
+                    if (document.fullscreenElement) await document.exitFullscreen();
+                    return {exited: !document.fullscreenElement};
+                })()
+                """, "contextId", world(mainFrame(op), op), "awaitPromise", true, "returnByValue", true), true, op));
+        if (!result.optBoolean("exited")) {
+            throw BrowserException.unknown("browser_failed", "The page is still in fullscreen.");
+        }
+    }
+
     /** Whether the page has been laid out for a viewport of this size. */
     boolean fits(Mode mode, Op op) throws BrowserException {
         JSONObject metrics = need(call("Page.getLayoutMetrics", params(), false, op));
@@ -1436,6 +1449,8 @@ final class PageDriver {
             case "ambiguous_selector":
                 message = "The list has more than one option with this text.";
                 break;
+            case "not_file_input":
+                return BrowserException.notSent("invalid_args", "Choose a file input. Directory uploads are unsupported.");
             case "invalid_args":
                 message = "The field does not take this value. Dates look like 2026-12-31, times like 23:59.";
                 break;
@@ -1771,7 +1786,7 @@ final class PageDriver {
 
     private static final String FILE_CHECK = "function() {" + SELF + SECRET + """
             if (!e || !e.isConnected) return {refused:'stale_ref'};
-            if (!e.matches('input[type=file]') || e.webkitdirectory) return {refused:'invalid_args'};
+            if (!e.matches('input[type=file]') || e.webkitdirectory) return {refused:'not_file_input'};
             if (off(e)) return {refused:'node_disabled'};
             for (let n = e; n; n = up(n)) if (secret(n)) return {refused:'sensitive_field'};
             return {ok:true};

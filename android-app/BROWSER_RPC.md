@@ -645,3 +645,7 @@ Failures: `navigation_failed`, `navigation_timeout`, `page_changed`,
 `page_too_large`, `evaluate_failed`, `cdp_failed`, `output_too_large`,
 `wait_timeout`, `screenshot_failed`, `browser_failed`, `deadline_exceeded`,
 `request_cancelled`, `storage_error`, `internal_error`.
+
+For `browser_upload`, an explicit `not_sent` with `storage_error` means
+staging failed before the page received the file. A missing receipt for
+this error leaves delivery unknown.

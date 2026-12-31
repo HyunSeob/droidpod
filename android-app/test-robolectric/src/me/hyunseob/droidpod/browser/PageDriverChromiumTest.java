@@ -67,6 +67,20 @@ public class PageDriverChromiumTest {
     }
 
     @Test
+    public void exitFullscreenUsesTheIsolatedDocumentAndWaitsForExit() throws Exception {
+        page.show("<video></video>");
+        page.eval("document.exitFullscreen = () => { throw Error('page override'); }; void 0");
+        for (String target : List.of("document.querySelector('video')", "document.documentElement")) {
+            page.need("Runtime.evaluate", new JSONObject().put("expression", target + ".requestFullscreen()")
+                    .put("userGesture", true).put("awaitPromise", true).toString());
+            assertEquals(true, page.eval("document.fullscreenElement === " + target));
+            driver.exitFullscreen(op);
+            assertEquals(true, page.eval("document.fullscreenElement === null"));
+        }
+        driver.exitFullscreen(op);
+    }
+
+    @Test
     public void uploadPinsOneFileInputIncludingAHiddenOne() throws Exception {
         page.show("<input hidden type=file id=apk accept='.apk'><input type=file id=plain>"
                 + "<input type=file id=off disabled><input type=file id=dir webkitdirectory><input id=text>");
@@ -86,6 +100,9 @@ public class PageDriverChromiumTest {
                 BrowserException e = org.junit.Assert.assertThrows(BrowserException.class,
                         () -> driver.upload(null, bad[0], file, op));
                 assertEquals(bad[0], bad[1], e.code);
+                if (bad[0].equals("#text") || bad[0].equals("#dir")) {
+                    assertTrue(e.getMessage(), e.getMessage().contains("file input"));
+                }
             }
             assertEquals("input,change", page.eval("events.join(',')"));
         } finally {

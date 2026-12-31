@@ -742,6 +742,10 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
         }
 
         @Override public void viewerMedia(String action, ViewerAudio audio, Op op) throws BrowserException {
+            if (action.equals("exit_fullscreen")) {
+                new Visit().page.exitFullscreen(op);
+                return;
+            }
             long seen = document;
             use(op, () -> {
                 long turn = listener.remoteTurn(this);
@@ -760,7 +764,6 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
                     }
                     case "mute" -> muteViewer();
                     case "pdf" -> pdf(turn);
-                    case "exit_fullscreen" -> browser.exitFullscreen();
                     default -> throw BrowserException.notSent("invalid_args", "Invalid viewer command.");
                 }
                 return null;

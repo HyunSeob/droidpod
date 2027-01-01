@@ -341,7 +341,7 @@ func TestStatusUpdateEnrichment(t *testing.T) {
 			}
 		}
 
-		// error_code combined with blocked_by surfaces both.
+		// error_code combined with blocked_by surfaces both for owner-only blockers.
 		u := runStatus(t, map[string]any{
 			"current": "1.3.1", "available": true, "latest": "1.4.0",
 			"state": "idle", "error_code": "update_cancelled", "blocked_by": "update_agents_off",
@@ -349,6 +349,24 @@ func TestStatusUpdateEnrichment(t *testing.T) {
 		hint, _ := u["hint"].(string)
 		if !strings.Contains(hint, "cancelled") || !strings.Contains(hint, "turned off") {
 			t.Errorf("combined error_code + blocked_by hint = %q", hint)
+		}
+
+		// Declined or cancelled attempts take precedence over permission_missing recommendations.
+		for _, tc := range []struct {
+			code string
+			want string
+		}{
+			{"update_declined", "Do not retry"},
+			{"update_cancelled", "Do not start"},
+		} {
+			u := runStatus(t, map[string]any{
+				"current": "1.3.1", "available": true, "latest": "1.4.0",
+				"state": "idle", "error_code": tc.code, "blocked_by": "update_permission_missing",
+			})
+			hint, _ := u["hint"].(string)
+			if !strings.Contains(hint, tc.want) || strings.Contains(hint, "Recommend updating") {
+				t.Errorf("%s + update_permission_missing hint = %q", tc.code, hint)
+			}
 		}
 	})
 }

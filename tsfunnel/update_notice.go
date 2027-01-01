@@ -151,8 +151,11 @@ func statusUpdateHint(u map[string]any, hasURL bool) string {
 	if errCode != "" {
 		hint := statusUpdateErrorHint(errCode, hasURL)
 		if available && blocked != "" {
-			if bh := statusUpdateBlockerHint(blocked, hasURL); bh != "" {
-				return hint + " " + bh
+			// Do not append a recommendation-producing blocker hint after a declined or cancelled attempt.
+			if (errCode != "update_declined" && errCode != "update_cancelled") || blocked != "update_permission_missing" {
+				if bh := statusUpdateBlockerHint(blocked, hasURL); bh != "" {
+					return hint + " " + bh
+				}
 			}
 		}
 		return hint

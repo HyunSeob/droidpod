@@ -16,8 +16,8 @@ import java.util.Map;
 import org.json.JSONObject;
 
 /**
- * Short-lived, client-bound handles ({@code file_...}) uploaded via HTTP
- * {@code POST /files}, plus client-scoped idempotency tracking for
+ * Short-lived, client-bound handles ({@code file_...}) from {@code files write}
+ * or HTTP {@code POST /files}, plus client-scoped idempotency tracking for
  * {@code phone_files} {@code write} and {@code copy} calls.
  *
  * <p>Unlike screenshot handles in {@link ImageStore}, uploaded bytes come from
@@ -313,6 +313,10 @@ final class FileTransferStore {
             JSONObject result = saved.toJson(destination);
             result.put("operation_id", operationId);
             result.put("sha256", sha256);
+            // The write is already published. Cache its original bytes once, never on replay.
+            Entry handle = put(client, data, saved.fileName, mimeType, sha256, System.currentTimeMillis());
+            result.put("file_id", handle.id);
+            result.put("file_id_ttl_seconds", TTL_MS / 1000L);
             result.put("replayed", false);
             writeOps.finish(client, operationId, print, result.toString());
             return result;

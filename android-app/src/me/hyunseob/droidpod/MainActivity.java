@@ -117,6 +117,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_NOTIFICATIONS = 1001;
     private static final int REQ_LEGACY_SCREENSHOT = 1002;
+    private static final int REQ_STORAGE = 1003;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private int refreshTick;
@@ -238,6 +239,7 @@ public class MainActivity extends Activity {
     private TextView updateStatus;
     private Button updateStatusButton;
     private View updatePermissionRow;
+    private Button filePermission;
     /** Says why Android's "install unknown apps" screen comes next. */
     private AlertDialog updatePermissionDialog;
 
@@ -940,6 +942,7 @@ public class MainActivity extends Activity {
         container.addView(hookCard, topMargin(14));
 
         container.addView(buildBrowserCard(), topMargin(14));
+        container.addView(buildFileCard(), topMargin(14));
         container.addView(buildScriptsCard(), topMargin(14));
         container.addView(buildUpdatesCard(), topMargin(14));
 
@@ -986,6 +989,34 @@ public class MainActivity extends Activity {
         container.addView(footer, topMargin(20));
 
         return container;
+    }
+
+    private LinearLayout buildFileCard() {
+        LinearLayout card = card();
+        filePermission = button(getString(R.string.action_allow), false);
+        filePermission.setOnClickListener(v -> openFilePermission());
+        card.addView(switchRow(R.string.file_access_title, R.string.file_access_desc, Prefs.fileAccess(this), on -> {
+            Prefs.setFileAccess(this, on);
+            refreshFilePermission();
+            if (on && !SharedFiles.enabled(this)) openFilePermission();
+        }));
+        card.addView(filePermission, topMargin(10));
+        refreshFilePermission();
+        return card;
+    }
+
+    private void refreshFilePermission() {
+        filePermission.setVisibility(Prefs.fileAccess(this) && !SharedFiles.enabled(this) ? View.VISIBLE : View.GONE);
+    }
+
+    private void openFilePermission() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            open(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri()),
+                    new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+        } else {
+            requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
+        }
     }
 
     private LinearLayout buildUpdatesCard() {
@@ -1259,6 +1290,7 @@ public class MainActivity extends Activity {
         setText(updateStatus, ui.updateStatus);
         updateStatus.setTextColor(textOf(ui.updateStatusTone));
         bindButton(updateStatusButton, ui.updateStatusAction, ui.updateStatusRun);
+        refreshFilePermission();
         updatePermissionRow.setVisibility(ui.updatePermissionMissing ? View.VISIBLE : View.GONE);
 
         checksListBox.setVisibility(ui.showChecks ? View.VISIBLE : View.GONE);
@@ -1450,6 +1482,10 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_STORAGE) {
+            refreshFilePermission();
+            return;
+        }
         if (requestCode != REQ_NOTIFICATIONS || Build.VERSION.SDK_INT < 33) return;
         boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
         if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {

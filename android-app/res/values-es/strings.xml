@@ -682,4 +682,6 @@
     <string name="hardware_pause_title">Pausar con el botón de bajar volumen</string>
     <string name="hardware_pause_desc">Pulsa dos veces el botón de bajar volumen en 0,4 segundos para pausar el acceso remoto. El volumen también cambia. Se ignoran los demás botones. Es posible que el atajo no funcione con la pantalla apagada.</string>
     <string name="toast_hardware_paused">En pausa. Abre DroidPod para reanudar el acceso remoto.</string>
+    <string name="file_access_title">Acceso a archivos compartidos</string>
+    <string name="file_access_desc">Todos los clientes vinculados podrán leer, subir, modificar y eliminar permanentemente archivos del almacenamiento compartido y de las tarjetas SD. Activa esta opción solo si confías en todos los clientes. Android también requiere permiso de almacenamiento.</string>
 </resources>

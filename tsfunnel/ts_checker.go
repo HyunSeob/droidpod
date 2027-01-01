@@ -181,7 +181,7 @@ func (c *tsChecker) check(parent context.Context, req tsRequest) (script checked
 	if err := validateScriptCode(req.Code); err != nil {
 		return checkedScript{}, tsFailure("type_error", err.Error())
 	}
-	var globals string
+	globals := "declare const files: DroidPod.Files;\n"
 	switch req.Target {
 	case "phone", "browser", "both":
 		if req.Target != "browser" {

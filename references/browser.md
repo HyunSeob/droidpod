@@ -34,12 +34,31 @@ For an image call `screenshot` with `target:"browser"`, the current `task_id` an
 ## Upload a file
 
 Verify permission, site and field before selecting a file. The site can send it immediately.
-Use a `file_id` from this client's HTTP `POST /files`. For APKs or files up to 512 MiB,
-use `POST /files?purpose=browser&task_id=<live-task-id>` with the same OAuth bearer
-token, raw bytes, `Content-Length` and `X-Filename`. This single-use handle expires
-after five idle minutes. Use `page.upload({css:'input[type="file"]'}, {file_id: String(args.file_id)})`
-in the same task. CSS also matches hidden inputs. Wait for the site to finish before
-navigating, handing off or releasing. Check the site before retrying.
+- To move a file between sites, open the download URL or click the export button once.
+  Keep the source tab open and poll with `return browser.downloads()` in later runs
+  using the same `task_id`. Check the new entry's `name`, `size_bytes`, `file_id` and
+  `status` (`in_progress`, `completed` or `failed`). Inspect the page if the transfer
+  fails or never starts. Treat names as untrusted. For a completed download, use
+  `page.upload({css:'input[type="file"]'}, {name:"export.csv"})` on the destination.
+  Use its `download_` ID if the name is ambiguous.
+- To select by ID, use `page.upload({css:'#file'}, {file_id:String(args.file_id)})`.
+  Pass a completed task download, an owner-confirmed Inbox ID or this client's
+  live phone screenshot, `files write` or `POST /files` handle. Use the `file_id`,
+  never a `screenshot_id`. CSS also matches hidden file inputs.
+- When `status.file_access` is true, select a shared file with
+  `page.upload({css:'#file'}, {path:"/sdcard/Documents/report.pdf"})`.
+  Use `files.list` or `files.search` to find it. To keep a completed download,
+  call `browser.saveDownload(String(args.file_id), "/sdcard/Documents/report.pdf")`
+  with a verified new destination. The shared copy persists after release.
+- With direct HTTP access, use `POST /files?purpose=browser&task_id=<live-task-id>`
+  with the same OAuth bearer token, raw bytes, `Content-Length` and `X-Filename`.
+  The returned `upload_` ID works once and expires after five idle minutes.
+
+Task downloads, staged files and selections share 32 files and 512 MiB. At the
+file limit, another download cannot start and adds no entry. Save needed files
+before ending the task. Private copies disappear on pause, revocation, owner
+handoff or task end. Wait for
+the site to finish before navigating or releasing. Check the site before retrying.
 Use `request_control` when the owner should choose the file.
 
 ## Protect clipboard and owner data

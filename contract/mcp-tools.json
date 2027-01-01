@@ -4,7 +4,7 @@
   "result": {
     "tools": [
       {
-        "description": "Checked synchronous TypeScript body with target, or saved name (optional target must match). Use return. Continue browser work with task_id. Never repeat sent or uncertain steps.",
+        "description": "Checked synchronous TypeScript body with target, or saved name (optional target must match). Use return. All targets expose files for shared storage when enabled on the phone. Continue browser work with task_id. Never repeat sent or uncertain steps.",
         "inputSchema": {
           "additionalProperties": false,
           "if": {
@@ -99,7 +99,7 @@
         "name": "run"
       },
       {
-        "description": "List namespaces and workflow guides or inspect a topic such as phone.click, page.wait or guide:browser. No lease.",
+        "description": "List namespaces and workflow guides or inspect a topic such as phone.click, files.list, page.wait or guide:browser. No lease.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -820,7 +820,7 @@
         "name": "release"
       },
       {
-        "description": "Client-bound Android files. Inline up to 700 KiB, POST/GET /files up to 8 MiB. Reuse operation_id for retries.",
+        "description": "Android file transfers. For shared paths use run and help('files'). Write returns a client-bound file_id for page.upload. Inline up to 700 KiB, POST/GET /files up to 8 MiB. Reuse operation_id for retries.",
         "inputSchema": {
           "additionalProperties": false,
           "if": {

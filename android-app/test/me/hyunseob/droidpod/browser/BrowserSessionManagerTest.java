@@ -215,6 +215,9 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().remoteFiles();
         new BrowserSessionManagerTest().remoteControls();
         new BrowserSessionManagerTest().agentFiles();
+        new BrowserSessionManagerTest().agentDownloads();
+        new BrowserSessionManagerTest().downloadRenderer();
+        new BrowserSessionManagerTest().downloadLimits();
         new BrowserSessionManagerTest().cancelUploadWhileBusy();
         new BrowserSessionManagerTest().ownerInput();
         new BrowserSessionManagerTest().ownerPages();
@@ -1500,6 +1503,118 @@ public final class BrowserSessionManagerTest {
         }
     }
 
+    private void agentDownloads() throws Exception {
+        FakeTab tab = open();
+        world.uploadRoot = Files.createTempDirectory("test-browser-download").toFile();
+        Target input = Target.css("#file");
+        try {
+            var first = tab.listener.agentDownload(tab, "release.apk", 3, () -> {});
+            that(first.progress(2), "partial progress");
+            var pending = m.downloads(call()).get(0);
+            eq(2L, pending.bytes(), "download progress");
+            eq("in_progress", pending.status(), "partial");
+            refused("file_id_not_found", () -> m.upload(call(), "p1", input, pending.id()), "incomplete");
+            refused("task_not_found", () -> m.downloads(call("other", task)), "foreign list");
+            Files.write(first.file().toPath(), new byte[]{1, 2, 3});
+            first.finish(true, 3);
+            eq("completed", m.downloads(call()).get(0).status(), "done");
+            FakeTab destination = open();
+            m.upload(call(), "p2", input, null, pending.name());
+            eq(first.file(), destination.uploaded, "select by name in another tab");
+            destination.listener.onDocument(destination, true);
+            world.drain();
+            that(first.file().isFile(), "download survives navigation");
+            var second = tab.listener.agentDownload(tab, "release.apk", -1, () -> {});
+            that(!second.file().equals(first.file()), "same basename, separate files");
+            refused("ambiguous_selector", () -> m.upload(call(), "p2", input, null, pending.name()), "ambiguous name");
+            m.upload(call(), "p2", input, pending.id());
+            eq(first.file(), destination.uploaded, "select exact handle");
+            second.finish(true, 1);
+            eq("failed", m.downloads(call()).get(1).status(), "missing file");
+            int[] cancelled = {0};
+            var late = tab.listener.agentDownload(tab, "../escape", -1, () -> cancelled[0]++);
+            eq("download", late.file().getName(), "safe fallback");
+            Files.write(new File(late.file() + ".crdownload").toPath(), new byte[]{1});
+            m.freeze();
+            world.drain();
+            late.finish(true, 1);
+            eq(1, cancelled[0], "pause cancels active transfer");
+            eq(0, m.downloads(call()).size(), "late completion never restores a file");
+            eq(0, world.uploadRoot.list().length, "pause removes completed and partial files");
+            tab.listener.agentDownload(tab, "private.csv", 10, () -> cancelled[0]++);
+            m.invite(call(), "p1");
+            world.drain();
+            eq(2, cancelled[0], "handoff cancels");
+            that(tab.listener.agentDownload(tab, "private.csv", 10, () -> {}) == null, "no download while waiting");
+            eq(0, world.uploadRoot.list().length, "handoff cleans up");
+        } finally {
+            m.freeze();
+            world.drain();
+            Files.delete(world.uploadRoot.toPath());
+        }
+    }
+
+    private void downloadRenderer() throws Exception {
+        FakeTab opener = open();
+        world.uploadRoot = Files.createTempDirectory("test-download-renderer").toFile();
+        try {
+            FakeTab popup = opener.popup(URL + "/export", false, false);
+            var transfer = popup.listener.agentDownload(popup, "한".repeat(80) + ".csv", 1, () -> {});
+            eq("download.csv", transfer.file().getName(), "long filename retains extension");
+            eq("download.apk", BrowserUpload.downloadName("x..y.apk"), "unsafe stem discarded");
+            eq("download", BrowserUpload.downloadName("../x.bad/extension"), "unsafe extension discarded");
+            for (int i = 0; i < 4; i++) open();
+            that(!popup.closed && engine.liveCount() == 4, "allocate around a busy renderer");
+            m.trimMemory();
+            that(!popup.closed, "trim leaves pending transfer alone");
+            Files.write(transfer.file().toPath(), new byte[]{1});
+            transfer.finish(true, 1);
+            open();
+            m.trimMemory();
+            that(popup.closed, "completed download releases its renderer");
+            eq("about:blank", m.snapshot(call(), "p2").location().url(), "wake creates a frame without replaying the export");
+            eq("completed", m.downloads(call()).get(0).status(), "download survives sleep");
+        } finally {
+            m.freeze();
+            world.drain();
+            Files.delete(world.uploadRoot.toPath());
+        }
+    }
+
+    private void downloadLimits() throws Exception {
+        FakeTab tab = open();
+        world.uploadRoot = Files.createTempDirectory("test-download-limits").toFile();
+        try {
+            String staged = "upload_" + "a".repeat(32);
+            that(tab.listener.agentDownload(tab, "large", Long.MAX_VALUE, () -> {}) == null, "oversize rejected");
+            eq("failed", m.downloads(call()).get(0).status(), "oversize visible");
+            var unknown = tab.listener.agentDownload(tab, "unknown", -1, () -> {});
+            m.stage(call(), staged, new BrowserSessionManager.FileChunk(0, "x", 1, new byte[]{1}));
+            that(unknown.progress(BrowserUpload.MAX_BYTES - 1), "shared byte limit");
+            that(!unknown.progress(BrowserUpload.MAX_BYTES), "unknown size cannot exceed shared budget");
+            eq("failed", m.downloads(call()).get(1).status(), "oversize stream");
+            for (int i = 1; i < BrowserUpload.MAX_FILES; i++) {
+                that(tab.listener.agentDownload(tab, "x", 1, () -> {}) != null, "slot " + i);
+            }
+            that(tab.listener.agentDownload(tab, "x", 1, () -> {}) == null, "shared count limit");
+            m.release(call());
+            world.drain();
+            eq(0, world.uploadRoot.list().length, "release cleans up");
+            task = "";
+            FakeTab next = open();
+            that(m.downloads(call()).isEmpty(), "fresh task");
+            that(tab.listener.agentDownload(tab, "old", 1, () -> {}) == null, "stale tab");
+            next.listener.agentDownload(next, "x", 1, () -> {});
+            m.revoked("agent");
+            world.drain();
+            eq(0, world.uploadRoot.list().length, "revoke cleans up");
+        } finally {
+            m.freeze();
+            world.drain();
+            Files.delete(world.uploadRoot.toPath());
+        }
+    }
+
     private void agentFiles() throws Exception {
         FakeTab tab = open();
         String id = "upload_" + "a".repeat(32);
@@ -2471,7 +2586,7 @@ public final class BrowserSessionManagerTest {
                 "Network.emulateNetworkConditionsByRule", "Network.overrideNetworkState",
                 "Emulation.setCPUThrottlingRate", "Page.captureScreenshot", "Emulation.setDeviceMetricsOverride", "Debugger.pause",
                 "HeapProfiler.enable", "Profiler.start", "Page.crash", "Emulation.setVirtualTimePolicy",
-                "Page.setDownloadBehavior", "Page.close", "DOM.getFileInfo", "Page.setInterceptFileChooserDialog", "DOM.setFileInputFiles", "Input.dispatchDragEvent", "Target.getTargets",
+                "Page.setDownloadBehavior", "Page.close", "DOM.getFileInfo", "Page.setInterceptFileChooserDialog", "DOM.setFileInputFiles", "Page.handleFileChooser", "Input.dispatchDragEvent", "Target.getTargets",
                 "Target.attachToTarget", "Target.sendMessageToTarget", "Fetch.enable", "Fetch.continueRequest",
                 "Network.setRequestInterception", "Network.loadNetworkResource", "Security.setIgnoreCertificateErrors",
                 "Tracing.start", "Tethering.bind", "SystemInfo.getInfo", "Extensions.loadUnpacked"}) {

@@ -449,7 +449,11 @@ func (s *scriptRun) finish(val goja.Value, ab *scriptAbort) map[string]any {
 		}
 	} else {
 		out["error_code"] = ab.Code
-		if s.opts.Task != nil && (strings.HasPrefix(ab.Call, "page.") || strings.HasPrefix(ab.Call, "browser.")) {
+		if ab.Code == "storage_permission_required" {
+			out["hint"] = hintFor(ab.Code, nil)
+		} else if strings.HasPrefix(ab.Call, "files.") || ab.Call == "browser.saveDownload" {
+			out["hint"] = "Check the shared path with files.stat or files.list before retrying. Never repeat an uncertain write."
+		} else if s.opts.Task != nil && (strings.HasPrefix(ab.Call, "page.") || strings.HasPrefix(ab.Call, "browser.")) {
 			switch ab.Code {
 			case "sensitive_field", "busy":
 				out["hint"] = hintFor(ab.Code, nil)
@@ -537,8 +541,8 @@ func (s *scriptRun) failureScreen(ab *scriptAbort) string {
 	if s.opts.AcquirePhone != nil {
 		return ""
 	}
-	// No implicit physical-screen read on a managed browser failure.
-	if s.opts.Checked != nil && s.opts.Checked.target != "phone" {
+	// File and browser failures never need a physical screen read.
+	if strings.HasPrefix(ab.Call, "files.") || s.opts.Checked != nil && s.opts.Checked.target != "phone" {
 		return ""
 	}
 	// An invalid first step needs no diagnostic RPC either.
@@ -624,7 +628,7 @@ var (
 // swipe, or submitting without text).
 var strictDefinedKeys = keySet(
 	"node_id", "target", "within", "text", "editable", "clickable",
-	"ref", "role", "name", "css",
+	"ref", "role", "name", "css", "file_id", "path",
 	"desc", "hint", "text_regex", "res_id", "class", "index", "exact",
 	"package", "text_gone", "wait_package", "until_text", "direction",
 	"item_res_id", "group_selector", "stop_on_text", "stop_regex",
@@ -913,6 +917,9 @@ func (s *scriptRun) install() error {
 		s.jsonParse = parse
 	} else {
 		return errors.New("JSON.parse is missing")
+	}
+	if err := s.installFiles(); err != nil {
+		return err
 	}
 	script := s.opts.Checked
 	if script.target != "browser" {
@@ -1297,7 +1304,7 @@ func (s *scriptRun) preflight(name string) bool {
 func browserRequiresOutcome(action string) bool {
 	switch action {
 	case "browser_click", "browser_type", "browser_scroll", "browser_press",
-		"browser_paste", "browser_upload", "browser_cdp", "browser_evaluate":
+		"browser_paste", "browser_upload", "browser_save_download", "browser_cdp", "browser_evaluate":
 		return true
 	}
 	return false
@@ -1316,7 +1323,7 @@ func browserRefusal(code string) bool {
 		"node_disabled", "not_editable", "not_visible", "obscured", "sensitive_field",
 		"clipboard_empty", "clipboard_protected", "clipboard_unavailable", "invalid_state",
 		"screen_off", "device_locked", "blocked_app", "accessibility_disabled",
-		"no_history", "unsupported", "update_running", "file_id_not_found", "file_too_large":
+		"no_history", "unsupported", "update_running", "file_id_not_found", "file_too_large", "storage_permission_required":
 		return true
 	}
 	return false
@@ -1328,7 +1335,7 @@ func (a *App) needsPhoneScreen(action string) bool {
 	switch action {
 	case "reply_notification":
 		return !a.backgroundReplies
-	case "list_apps", "get_notifications":
+	case "list_apps", "get_notifications", "shared_files":
 		return false
 	}
 	return !strings.HasPrefix(action, "browser_")
@@ -1340,7 +1347,7 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 	if !s.preflight(name) {
 		return nil
 	}
-	if !strings.HasPrefix(action, "browser_") {
+	if action != "shared_files" && !strings.HasPrefix(action, "browser_") {
 		if pe := validateActionArgs(action, name, params); pe != nil {
 			outcome := ""
 			if mutating {
@@ -1444,8 +1451,8 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		return nil
 	}
 	outcome, _ := m["outcome"].(string)
-	// Never treat a lost or malformed button receipt as permission to continue.
-	if action == "notification_action" && outcome != outcomeSent && outcome != outcomeNotSent {
+	// Never treat a lost or malformed mutation receipt as permission to continue.
+	if (action == "notification_action" || action == "shared_files" && mutating) && outcome != outcomeSent && outcome != outcomeNotSent {
 		outcome = outcomeUnknown
 	}
 	if action == "scroll" && m["error_code"] == "reached_end" && outcome == "" {
@@ -1468,7 +1475,7 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 				// Never downgrade an explicit delivery or uncertainty.
 			case code == "navigation_failed":
 				outcome = outcomeSent
-			case action == "browser_upload" && code == "storage_error" && outcome == outcomeNotSent:
+			case (action == "browser_upload" || action == "browser_save_download") && code == "storage_error" && outcome == outcomeNotSent:
 				// Staging failed before the browser received the file. Other storage errors can follow dispatch.
 			case code != "" && browserRefusal(code):
 				outcome = outcomeNotSent

@@ -1,6 +1,10 @@
 package me.hyunseob.droidpod.browser;
 
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayDeque;
@@ -124,6 +128,10 @@ public final class BrowserSessionManager {
 
         String pasteText(long deadline) throws BrowserException;
 
+        default AgentFile sharedFile(String path) throws BrowserException { throw BrowserUpload.invalid(); }
+        default void saveDownload(File file, String path, ManagedBrowserEngine.Op op) throws BrowserException {
+            throw BrowserUpload.invalid();
+        }
         default AgentFile agentFile(String client, String id) { return null; }
         default File uploadRoot() { return null; }
         default String uploadUri(File file) throws BrowserException { throw BrowserUpload.storage(); }
@@ -412,6 +420,10 @@ public final class BrowserSessionManager {
         return ++authGen;
     }
 
+    public synchronized boolean clientActive(String client, long generation) {
+        return !client.isEmpty() && generation == authGen && !revokedClients.contains(client);
+    }
+
     private void active() {
         lastActivity = host.now();
         scheduleExpiry(IDLE_MS);
@@ -632,9 +644,14 @@ public final class BrowserSessionManager {
 
     private void discardFiles(Page page) {
         if (page == null || page == viewed) clearViewerControls();
-        if (staged.isEmpty() && selectedFiles.isEmpty()) return;
+        if (downloads.isEmpty() && staged.isEmpty() && selectedFiles.isEmpty()) return;
         List<BrowserUpload> expired = new ArrayList<>();
         if (page == null) {
+            for (Transfer transfer : downloads.values()) {
+                transfer.cancelEngine();
+                expired.add(transfer.upload);
+            }
+            downloads.clear();
             for (Stage item : staged.values()) expired.add(item.upload);
             staged.clear();
         }
@@ -709,6 +726,10 @@ public final class BrowserSessionManager {
 
         @Override public long remoteTurn(Tab tab) {
             synchronized (BrowserSessionManager.this) { return remote(tab) ? takeover : 0; }
+        }
+
+        @Override public ManagedBrowserEngine.Download agentDownload(Tab tab, String suggested, long total, Runnable cancel) {
+            return startDownload(tab, suggested, total, cancel);
         }
 
         @Override public void onDownload(Tab tab, long turn, boolean saved) {
@@ -1058,8 +1079,136 @@ public final class BrowserSessionManager {
         return type(call, label, target, text, false);
     }
 
-    /** Only an entry uploaded by this caller to the short-lived file store. */
-    public record AgentFile(String name, byte[] bytes) {}
+    /** A files handle with a lightweight authorization check for the instant of selection. */
+    public interface Source { InputStream open() throws IOException; }
+
+    public record AgentFile(String name, long size, Source source, BooleanSupplier current) {
+        public AgentFile(String name, byte[] bytes, BooleanSupplier current) {
+            this(name, bytes.length, () -> new ByteArrayInputStream(bytes), current);
+        }
+    }
+
+    public record DownloadInfo(String id, String name, long bytes, String status) {}
+    private final Map<String, Transfer> downloads = new LinkedHashMap<>();
+
+    // All metadata is guarded by the session monitor. Never publish agent downloads to MediaStore.
+    private final class Transfer implements ManagedBrowserEngine.Download {
+        final String id = "download_" + token();
+        final String name;
+        final BrowserUpload upload = new BrowserUpload();
+        Tab source;
+        Runnable cancel;
+        File file;
+        long bytes, reserved;
+        String status = "in_progress";
+
+        Transfer(Tab source, String name, Runnable cancel) {
+            this.source = source;
+            this.name = name;
+            this.cancel = cancel;
+        }
+
+        @Override public File file() { return file; }
+
+        @Override public boolean progress(long received) {
+            synchronized (BrowserSessionManager.this) {
+                if (downloads.get(id) != this || cancel == null) return false;
+                if (host.paused() || host.disabled() || received < 0 || received > availableBytes() + reserved) {
+                    discard();
+                    return false;
+                }
+                bytes = received;
+                reserved = Math.max(reserved, received);
+                return true;
+            }
+        }
+
+        @Override public void finish(boolean complete, long received) {
+            boolean valid = complete && upload.downloaded(received);
+            synchronized (BrowserSessionManager.this) {
+                if (downloads.get(id) != this || cancel == null) return;
+                if (valid && progress(received)) {
+                    reserved = received;
+                    status = "completed";
+                    source = null;
+                    cancel = null;
+                } else if (cancel != null) {
+                    cancel = null;
+                    discard();
+                }
+            }
+        }
+
+        void cancelEngine() {
+            source = null;
+            if (cancel != null) cancel.run(); // posts to the engine thread
+            cancel = null;
+        }
+
+        void discard() {
+            cancelEngine();
+            reserved = 0;
+            status = "failed";
+            host.background(upload::discard);
+        }
+    }
+
+    private Transfer startDownload(Tab tab, String suggested, long total, Runnable cancel) {
+        Transfer item;
+        long expected = Math.max(0, total);
+        synchronized (this) {
+            Page page = pageOf(tab);
+            if (state != State.READY || task == null || page == null || tab.closed() || tab.surface()
+                    || saved.locked() || host.paused() || host.disabled() || revokedClients.contains(taskClient)) return null;
+            // A popup attachment consumes the initial request without committing
+            // a document. Waking the blank tab must not issue the export again.
+            if (blank(tab.url())) page.requestedPopupUrl = null;
+            if (downloads.size() == BrowserUpload.MAX_FILES) {
+                for (Iterator<Transfer> it = downloads.values().iterator(); it.hasNext();) {
+                    if (it.next().status.equals("failed")) { it.remove(); break; }
+                }
+            }
+            if (fileCount() >= BrowserUpload.MAX_FILES || downloads.size() >= BrowserUpload.MAX_FILES) return null;
+            item = new Transfer(tab, BrowserUpload.downloadName(suggested), cancel);
+            downloads.put(item.id, item);
+            if (total > availableBytes()) {
+                item.status = "failed";
+                item.source = null;
+                item.cancel = null;
+                return null;
+            }
+            item.reserved = expected;
+        }
+        try {
+            item.file = item.upload.download(host.uploadRoot(), item.name, expected);
+            return item.progress(0) ? item : null;
+        } catch (BrowserException failure) {
+            item.finish(false, 0);
+            return null;
+        }
+    }
+
+    public synchronized List<DownloadInfo> downloads(Call call) throws BrowserException {
+        checkFileCaller(call);
+        List<DownloadInfo> result = new ArrayList<>();
+        for (Transfer item : downloads.values()) result.add(new DownloadInfo(item.id, item.name, item.bytes, item.status));
+        return result;
+    }
+
+    private Transfer download(String id, String name) throws BrowserException {
+        Transfer found = null;
+        if (name == null) {
+            found = downloads.get(id);
+        } else {
+            for (Transfer item : downloads.values()) {
+                if (!name.equals(item.name)) continue;
+                if (found != null) throw BrowserException.notSent("ambiguous_selector", "Several downloads match. Use file_id.");
+                found = item;
+            }
+        }
+        if (found == null || !found.status.equals("completed")) throw missingFile();
+        return found;
+    }
 
     private static final class Stage {
         final BrowserUpload upload = new BrowserUpload();
@@ -1072,11 +1221,23 @@ public final class BrowserSessionManager {
     // Only this task's client can stage files. A handoff invalidates all handles.
     private final Map<String, Stage> staged = new LinkedHashMap<>();
 
-    private void reserveFile(int size) throws BrowserException {
-        int bytes = BrowserUpload.MAX_BYTES;
+    private int fileCount() {
+        int count = staged.size();
+        for (Selected kept : selectedFiles) count += kept.count;
+        for (Transfer item : downloads.values()) if (!item.status.equals("failed")) count++;
+        return count;
+    }
+
+    private long availableBytes() {
+        long bytes = BrowserUpload.MAX_BYTES;
+        for (Transfer item : downloads.values()) bytes -= item.reserved;
         for (Selected kept : selectedFiles) bytes -= kept.upload.total;
         for (Stage item : staged.values()) bytes -= item.size;
-        if (size <= 0 || size > bytes || selectedFiles.size() + staged.size() >= BrowserUpload.MAX_FILES) {
+        return bytes;
+    }
+
+    private void reserveFile(int size) throws BrowserException {
+        if (size < 0 || size > availableBytes() || fileCount() >= BrowserUpload.MAX_FILES) {
             throw BrowserException.notSent("file_too_large", "The browser file limit would be exceeded.");
         }
     }
@@ -1099,7 +1260,7 @@ public final class BrowserSessionManager {
     }
 
     private static BrowserException missingFile() {
-        return BrowserException.notSent("file_id_not_found", "Upload the file again with this client.");
+        return BrowserException.notSent("file_id_not_found", "Choose a completed task download or a live file handle for this client.");
     }
 
     public void stage(Call call, String id, FileChunk chunk) throws BrowserException {
@@ -1120,7 +1281,7 @@ public final class BrowserSessionManager {
                 ticket.check();
                 checkFileCaller(call);
                 if (chunk.offset == 0) {
-                    if (staged.containsKey(id)) throw BrowserUpload.invalid();
+                    if (chunk.size <= 0 || staged.containsKey(id)) throw BrowserUpload.invalid();
                     reserveFile(chunk.size);
                     item = new Stage(chunk.size);
                     item.expires = host.now() + FILE_IDLE_MS;
@@ -1149,35 +1310,85 @@ public final class BrowserSessionManager {
         });
     }
 
+    public void saveDownload(Call call, String id, String path) throws BrowserException {
+        agent(call, ticket -> {
+            Transfer transfer;
+            synchronized (this) {
+                checkFileCaller(call);
+                transfer = download(id, null);
+                ticket.guard = () -> {
+                    checkFileCaller(call);
+                    if (download(id, null) != transfer) throw missingFile();
+                };
+            }
+            host.saveDownload(transfer.upload.complete(1).get(0), path, ticket);
+            return null;
+        });
+    }
+
     public Receipt upload(Call call, String label, Target target, String id) throws BrowserException {
+        return upload(call, label, target, id, null);
+    }
+
+    public Receipt upload(Call call, String label, Target target, String id, String name) throws BrowserException {
+        return upload(call, label, target, id, name, null);
+    }
+
+    public Receipt upload(Call call, String label, Target target, String id, String name, String path) throws BrowserException {
+        if ((id != null ? 1 : 0) + (name != null ? 1 : 0) + (path != null ? 1 : 0) != 1 || name != null && !BrowserUpload.downloadName(name).equals(name)
+                || id != null && (id.length() > 128 || !id.matches("(file|inbox|upload|download)_[a-zA-Z0-9_-]+"))) {
+            throw BrowserUpload.invalid();
+        }
         return input(call, label, (page, ticket) -> {
             // File inputs are commonly hidden behind a styled button. CSS targets
             // use the driver's file-specific lookup, including hidden inputs.
             Node node = target.css() == null ? resolve(page, target, ticket) : null;
             if (node == null) ticket.bind(page, document(page));
+            boolean fromFiles = id != null && (id.startsWith("file_") || id.startsWith("inbox_"));
+            synchronized (this) { checkFileCaller(call); }
+            AgentFile source = path != null ? host.sharedFile(path) : fromFiles ? host.agentFile(call.client(), id) : null;
+            String key = source == null ? id : "copy_" + token();
+            if (fromFiles && source == null) throw missingFile();
+            Transfer transfer;
             Stage item;
-            AgentFile source;
+            BrowserUpload upload;
             synchronized (this) {
                 ticket.check();
                 checkFileCaller(call);
-                source = id.startsWith("file_") ? host.agentFile(call.client(), id) : null;
-                if (source != null) {
-                    reserveFile(source.bytes.length);
-                    item = new Stage(source.bytes.length);
+                transfer = (name != null || id != null && id.startsWith("download_")) ? download(id, name) : null;
+                if (transfer != null) {
+                    item = null;
+                    upload = transfer.upload;
                 } else {
-                    item = staged.get(id);
-                    if (item == null || host.now() >= item.expires) throw missingFile();
+                    if (source != null) {
+                        reserveFile((int) Math.min(source.size, Integer.MAX_VALUE));
+                        item = new Stage((int) source.size);
+                        staged.put(key, item); // include the pending copy in the concurrent download budget
+                    } else {
+                        item = staged.get(id);
+                        if (item == null || host.now() >= item.expires) throw missingFile();
+                    }
+                    upload = item.upload;
                 }
             }
             try {
                 if (source != null) {
-                    for (int at = 0; at < item.size; at += BrowserUpload.CHUNK) {
-                        ticket.check();
-                        byte[] part = java.util.Arrays.copyOfRange(source.bytes, at, Math.min(item.size, at + BrowserUpload.CHUNK));
-                        item.upload.append(host.uploadRoot(), 0, at, source.name, item.size, part, item.size, 1);
+                    try (DataInputStream in = new DataInputStream(source.source.open())) {
+                        int at = 0;
+                        do {
+                            ticket.check();
+                            if (path != null && !source.current.getAsBoolean()) throw missingFile();
+                            byte[] part = new byte[Math.min(item.size - at, BrowserUpload.CHUNK)];
+                            in.readFully(part);
+                            upload.append(host.uploadRoot(), 0, at, source.name, item.size, part, item.size, 1);
+                            at += part.length;
+                        } while (at < item.size);
+                        if (in.read() != -1) throw BrowserUpload.storage();
+                    } catch (IOException | SecurityException failure) {
+                        throw BrowserUpload.storage();
                     }
                 }
-                File file = item.upload.complete(1).get(0);
+                File file = upload.complete(1).get(0);
                 Guard bound = ticket.guard;
                 ticket.guard = () -> {
                     bound.check();
@@ -1186,16 +1397,22 @@ public final class BrowserSessionManager {
                     String denied = refusal(url, true);
                     if (denied != null) throw BrowserUrls.refused(denied);
                     if (BrowserUrls.origin(url).isEmpty()) throw BrowserUrls.refused("blocked_scheme");
-                    if (source == null) {
-                        if (staged.get(id) != item || host.now() >= item.expires) throw missingFile();
-                        staged.remove(id);
-                    } else if (host.agentFile(call.client(), id) == null) throw missingFile();
-                    selectedFiles.add(new Selected(page, item.upload, 1));
+                    if (transfer != null) {
+                        if (download(id, name) != transfer) throw missingFile();
+                        return; // remains available to this task across document changes
+                    }
+                    if (staged.get(key) != item || (source == null ? host.now() >= item.expires
+                            : !source.current.getAsBoolean())) throw missingFile();
+                    staged.remove(key);
+                    selectedFiles.add(new Selected(page, upload, 1));
                 };
                 page.tab.upload(node, target.css(), file, ticket);
                 return true;
             } finally {
-                if (source != null && !ticket.committed) item.upload.discard();
+                if (source != null && !ticket.committed) {
+                    synchronized (this) { staged.remove(key, item); }
+                    upload.discard();
+                }
             }
         }, true);
     }
@@ -2675,6 +2892,8 @@ public final class BrowserSessionManager {
         int furthest = 0;
         for (Page candidate : live) {
             if (candidate == keep || candidate == executing || candidate == selected || candidate == displayed) continue;
+            // Detaching the renderer cancels the transfer even if the tab stays open.
+            if (downloads.values().stream().anyMatch(item -> item.source == candidate.tab)) continue;
             int distance = Math.min(Math.min(openerDistance(candidate, keep), openerDistance(candidate, executing)),
                     Math.min(openerDistance(candidate, selected), openerDistance(candidate, displayed)));
             if (distance == Integer.MAX_VALUE) {
@@ -2836,6 +3055,10 @@ public final class BrowserSessionManager {
                     if (surface == null) loadOffscreen(next, url, ticket, false);
                     else next.load(url, ticket);
                 }
+            } else if (surface == null && destination == null) {
+                // A download popup may have no document to restore. DevTools
+                // still needs a frame before the first snapshot can run.
+                next.ensureOffscreenFrame(ticket);
             }
             synchronized (this) {
                 ticket.check();

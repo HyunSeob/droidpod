@@ -130,8 +130,16 @@ final class BrowserRpc {
             }
 
             @Override public BrowserSessionManager.AgentFile agentFile(String client, String id) {
-                FileTransferStore.Entry entry = FileTransferStore.shared().find(client, id);
-                return entry == null ? null : new BrowserSessionManager.AgentFile(entry.filename, entry.bytes);
+                PhoneFiles.Resolved entry = PhoneFiles.resolveReadable(app, PhoneAccessibilityService.instance, client, id);
+                return entry == null ? null : new BrowserSessionManager.AgentFile(entry.filename, entry.bytes, entry.current);
+            }
+
+            @Override public BrowserSessionManager.AgentFile sharedFile(String path) throws BrowserException {
+                return SharedFiles.upload(app, path);
+            }
+
+            @Override public void saveDownload(File file, String path, ManagedBrowserEngine.Op op) throws BrowserException {
+                SharedFiles.save(app, file, path, op);
             }
 
             @Override public File uploadRoot() {
@@ -156,6 +164,10 @@ final class BrowserRpc {
                 return Prefs.saveBrowser(app, saved);
             }
         });
+    }
+
+    boolean clientActive(String client, long generation) {
+        return manager.clientActive(client, generation);
     }
 
     static synchronized BrowserRpc get(Context ctx) {
@@ -196,6 +208,8 @@ final class BrowserRpc {
             case "browser_goto":
             case "browser_back":
             case "browser_reload":
+            case "browser_upload":
+            case "browser_save_download":
             case "browser_wait":
                 return true;
             default:
@@ -578,6 +592,7 @@ final class BrowserRpc {
             case "browser_click":
             case "browser_type":
             case "browser_upload":
+            case "browser_save_download":
             case "browser_paste":
             case "browser_press":
             case "browser_scroll":
@@ -691,6 +706,15 @@ final class BrowserRpc {
                 Call next = new Call(call.client(), opened.task(), call.deadline(), call.stopped());
                 return ok().put("page", opened.page()).put("task", summary(manager.summary(next)));
             }
+            case "browser_downloads": {
+                a.only("task_id");
+                JSONArray downloads = new JSONArray();
+                for (var item : manager.downloads(call)) {
+                    downloads.put(new JSONObject().put("name", item.name()).put("file_id", item.id())
+                            .put("size_bytes", item.bytes()).put("status", item.status()));
+                }
+                return ok().put("downloads", downloads);
+            }
             case "browser_tabs":
                 a.only("task_id");
                 return ok().put("tabs", tabs(manager.tabs(call)));
@@ -726,9 +750,14 @@ final class BrowserRpc {
                 boolean cut = value.length() > MAX_VALUE;
                 return ok().put("value", cut ? value.substring(0, MAX_VALUE) : value).put("truncated", cut);
             }
+            case "browser_save_download":
+                a.only("task_id", "file_id", "path");
+                manager.saveDownload(call, a.string("file_id"), a.string("path"));
+                return ok();
             case "browser_upload":
-                a.only("task_id", "page", "target", "file_id");
-                return receipt(manager.upload(call, a.page(), a.target(true), a.string("file_id")));
+                a.only("task_id", "page", "target", "file_id", "name", "path");
+                return receipt(manager.upload(call, a.page(), a.target(true), a.string("file_id", null),
+                        a.string("name", null), a.string("path", null)));
             case "browser_click":
                 a.only("task_id", "page", "target");
                 return receipt(manager.click(call, a.page(), a.target(true)));

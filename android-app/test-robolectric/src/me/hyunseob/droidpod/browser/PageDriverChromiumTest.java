@@ -81,6 +81,29 @@ public class PageDriverChromiumTest {
     }
 
     @Test
+    public void directDownloadCanBeSelectedOnAnotherPage() throws Exception {
+        File root = java.nio.file.Files.createTempDirectory("browser-transfer-").toFile();
+        BrowserUpload storage = new BrowserUpload();
+        String csv = "item,count\ncoffee,2\n";
+        try (var source = new HeadlessChromium(HeadlessChromium.installed())) {
+            File dest = storage.download(root, "report.csv", csv.length());
+            String url = "https://reports.test/export";
+            source.serveAttachment(url, csv, dest.getParentFile());
+            JSONObject nav = source.need("Page.navigate", new JSONObject().put("url", url).toString());
+            assertTrue(CefriumBrowserEngine.navigationDownload(nav.toString()));
+            for (int i = 0; i < 250 && !dest.isFile(); i++) Thread.sleep(20);
+            assertTrue(storage.downloaded(csv.length()));
+            page.show("<input type=file id=report>");
+            driver.upload(null, "#report", storage.complete(1).get(0), op);
+            assertEquals("report.csv", page.eval("report.files[0].name"));
+            assertEquals(csv, page.eval("report.files[0].text()"));
+        } finally {
+            storage.discard();
+            java.nio.file.Files.delete(root.toPath());
+        }
+    }
+
+    @Test
     public void uploadPinsOneFileInputIncludingAHiddenOne() throws Exception {
         page.show("<input hidden type=file id=apk accept='.apk'><input type=file id=plain>"
                 + "<input type=file id=off disabled><input type=file id=dir webkitdirectory><input id=text>");
@@ -608,13 +631,15 @@ public class PageDriverChromiumTest {
         page.need("Page.reload", "{}");
         historyAt(2, true);
         assertEquals("#second", page.eval("location.hash"));
-        page.eval("history.back()");
+        // After reload, traversal can replace the execution context before
+        // Runtime.evaluate replies. Defer it and wait for the committed entry.
+        page.eval("void setTimeout(() => history.back(), 30)");
         historyAt(1);
         assertEquals("", page.eval("location.hash"));
-        page.eval("history.forward()");
+        page.eval("void setTimeout(() => history.forward(), 30)");
         historyAt(2);
         assertEquals("#second", page.eval("location.hash"));
-        page.eval("history.forward()");
+        page.eval("void setTimeout(() => history.forward(), 30)");
         historyAt(3);
         assertEquals("#third", page.eval("location.hash"));
     }

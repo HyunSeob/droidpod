@@ -687,4 +687,6 @@
     <string name="licenses_desc">The browser runs on Cefrium (LGPL-3.0-or-later), which includes CEF and Chromium (BSD-3-Clause).</string>
     <string name="activity_tool_help">Looked up how to use the tools</string>
     <string name="activity_tool_request_control">Asked you to take control</string>
+    <string name="file_access_title">Shared file access</string>
+    <string name="file_access_desc">All paired clients can read, upload, change and permanently delete files across shared storage and SD cards. Turn this on only if you trust every client. Android also requires storage permission.</string>
 </resources>

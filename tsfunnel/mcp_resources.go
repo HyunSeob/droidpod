@@ -45,7 +45,7 @@ func workflowGuide(topic, title, description, text string) mcpResource {
 
 var workflowGuides = []mcpResource{
 	workflowGuide("phone", "Android Phone and Notifications", "Open apps, select controls, type, capture images and act on notifications.", phoneWorkflow),
-	workflowGuide("browser", "Managed Browser", "Start and resume browser tasks, navigate tabs and act on snapshot refs.", browserWorkflow),
+	workflowGuide("browser", "Managed Browser", "Choose a Browser Space, navigate its tabs and act on snapshot refs.", browserWorkflow),
 	workflowGuide("handoff-and-scripts", "Owner Handoff and Saved Scripts", "Invite the owner, verify return and manage shared TypeScript scripts.", handoffWorkflow),
 	workflowGuide("ops", "Files, Updates and Connection Diagnostics", "Transfer Android files, update DroidPod and investigate connection failures.", opsWorkflow),
 }
@@ -55,7 +55,7 @@ var mcpResources = append([]mcpResource{
 		URI:         "droidpod://guide",
 		Name:        "guide",
 		Title:       "DroidPod Usage Guide",
-		Description: "Start with DroidPod 1.0, choose a workflow guide, run checked TypeScript and recover from uncertain outcomes.",
+		Description: "Start with DroidPod, choose a workflow guide, run checked TypeScript and recover from uncertain outcomes.",
 		MimeType:    "text/markdown",
 		Text:        guideResourceText + "\n" + migrationResourceText,
 	},

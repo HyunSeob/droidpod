@@ -582,3 +582,19 @@ func TestClickTargetAliasAndBooleanSelectorFilters(t *testing.T) {
 		t.Fatalf("%d invalid calls reached bridge", len(seen)-beforeBad)
 	}
 }
+
+func TestSpaceArguments(t *testing.T) {
+	for _, id := range []string{"", "personal", "s", "sA", "s0/1", "s" + strings.Repeat("1", 33)} {
+		if validateToolArgs("release", map[string]any{"target": "browser", "space_id": id}) == nil {
+			t.Errorf("accepted %q", id)
+		}
+	}
+	for _, name := range []string{"", "  ", "https://example.org", "data:text", "mailto:example", "A\nB", "a\u202eb", strings.Repeat("🛠", 65)} {
+		if validSpaceName(name) {
+			t.Errorf("accepted %q", name)
+		}
+	}
+	if !validSpaceName(strings.Repeat("🛠", 64)) {
+		t.Fatal("expected Unicode code point counting")
+	}
+}

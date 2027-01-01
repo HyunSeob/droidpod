@@ -94,6 +94,7 @@ final class TestApp {
             e.updatePercent = 0;
             e.updateError = "";
             e.legacyScreenshotReady = false;
+            e.takeVideoAllowed = false;
             e.legacyConsentPending = false;
             e.savedScripts = Collections.<BridgeState.SavedScript>emptyList();
             e.activityLastAt = 0L;

@@ -31,6 +31,7 @@ final class HeadlessChromium implements PageDriver.Cdp, PageDriver.Hand, AutoClo
     private final Map<Integer, CompletableFuture<JSONObject>> waiting = new ConcurrentHashMap<>();
     private int last;
     private String session;
+    private volatile String attachment;
 
     /** The browser to use, or null when this machine has none: CHROME_BIN, the PATH, then the usual places. */
     static File installed() {
@@ -89,6 +90,14 @@ final class HeadlessChromium implements PageDriver.Cdp, PageDriver.Hand, AutoClo
         need("Fetch.enable", "{\"patterns\":[{\"urlPattern\":" + JSONObject.quote(url) + "}]}");
     }
 
+    /** Test-only attachment response. No network or user download folder is involved. */
+    void serveAttachment(String url, String body, File directory) throws Exception {
+        attachment = body;
+        need("Browser.setDownloadBehavior", new JSONObject().put("behavior", "allow")
+                .put("downloadPath", directory.getAbsolutePath()).toString());
+        serveDocument(url);
+    }
+
     private void read() {
         try (InputStream in = process.getInputStream()) {
             ByteArrayOutputStream message = new ByteArrayOutputStream();
@@ -105,7 +114,11 @@ final class HeadlessChromium implements PageDriver.Cdp, PageDriver.Hand, AutoClo
                         // Do not wait for a reply on the reader thread.
                         JSONObject response = new JSONObject().put("requestId", json.getJSONObject("params").getString("requestId"))
                                 .put("responseCode", 200).put("body", Base64.getEncoder().encodeToString(
-                                        "<title>Awake</title>".getBytes(StandardCharsets.UTF_8)));
+                                        (attachment == null ? "<title>Awake</title>" : attachment).getBytes(StandardCharsets.UTF_8)));
+                        if (attachment != null) {
+                            response.put("responseHeaders", new org.json.JSONArray().put(new JSONObject()
+                                    .put("name", "Content-Disposition").put("value", "attachment; filename=report.csv")));
+                        }
                         post("Fetch.fulfillRequest", response.toString(), json.getString("sessionId"));
                         continue;
                     }

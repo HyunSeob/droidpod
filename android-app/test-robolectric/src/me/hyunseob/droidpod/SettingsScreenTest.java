@@ -34,6 +34,24 @@ public class SettingsScreenTest {
         });
     }
 
+    @Test @Config(shadows = SharedFilesTest.Storage.class)
+    public void sharedFilesRequireBothTheSwitchAndAndroidAccess() {
+        SharedFilesTest.Storage.granted = false;
+        Transcript log = new Transcript();
+        Screen s = Screen.launch(log);
+        s.tap("Settings");
+        assertFalse(Prefs.fileAccess(s.activity));
+        s.tap("Shared file access");
+        assertTrue(Prefs.fileAccess(s.activity));
+        assertFalse(SharedFiles.enabled(s.activity));
+        assertTrue(log.text(), log.text().contains(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION));
+        SharedFilesTest.Storage.granted = true;
+        s.refresh();
+        assertTrue(SharedFiles.enabled(s.activity));
+        s.tap("Shared file access");
+        assertFalse(SharedFiles.enabled(s.activity));
+    }
+
     @Test
     public void networkAndChecks() {
         Transcript log = new Transcript();
@@ -143,9 +161,9 @@ public class SettingsScreenTest {
 
         browser("agent", "browser_open", "{\"url\":\"https://shop.example/\"}", "");
         s.note("an agent opens a page").refresh().show("an agent at work");
-        s.tap("Stop");
+        s.tap("Stop all");
         s.dismissDialog().show("Stop asks first");
-        s.tap("Stop");
+        s.tap("Stop all");
         s.confirmDialog().refresh().show("stopped");
         assertTrue(engine.last().closed);
         browser("other", "browser_open", "{\"url\":\"https://shop.example/\"}", "");
@@ -154,7 +172,7 @@ public class SettingsScreenTest {
         assertEquals("[managed-1]", engine.deleted.toString());
 
         browser("agent", "browser_open", "{\"url\":\"https://shop.example/\"}", "");
-        browser("agent", "browser_invite", "{\"task_id\":\"" + task + "\",\"page\":\"p1\"}", "");
+        browser("agent", "browser_invite", "{\"space_id\":\"" + task + "\",\"page\":\"p1\"}", "");
         s.note("the agent asks for the owner").refresh().show("waiting for the owner");
         browser("", "browser_owner_begin", "{\"session\":\"viewer\"}", "");
         s.note("the owner takes over").refresh().show("the owner has control");
@@ -172,11 +190,12 @@ public class SettingsScreenTest {
     private static void browser(String client, String action, String params, String code) throws Exception {
         JSONObject p = new JSONObject(params);
         if (!client.isEmpty()) p.put("_caller_id", client);
+        else p.put("space_id", task);
         JSONObject answer = new RpcDispatcher(TestApp.service())
                 .dispatch(action, p, android.os.SystemClock.uptimeMillis() + 5_000, "", 0);
         assertEquals(answer.toString(), code, answer.optString("error_code"));
-        JSONObject about = answer.optJSONObject("task");
-        if (about != null) task = about.getString("task_id");
+        JSONObject about = answer.optJSONObject("space");
+        if (about != null) task = about.getString("space_id");
     }
 
     @Test

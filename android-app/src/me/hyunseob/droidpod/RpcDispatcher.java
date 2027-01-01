@@ -145,6 +145,7 @@ final class RpcDispatcher {
         // Keep the preview out of the way for the entire call, including any attached screenshot.
         boolean screen = (OVERLAY_ACTIONS.contains(action) || "find".equals(action)) && !InputPauseGuard.blocked(ctx);
         try {
+            if ("shared_files".equals(action)) return SharedFiles.dispatch(ctx, p, deadline);
             if (screen && !BrowserDisplay.phoneStarted()) return previewBusy();
             return dispatchAgent(action, p, deadline, callerName, leaseTtlMs);
         } finally {
@@ -577,6 +578,7 @@ final class RpcDispatcher {
                     notifListenerGranted, batteryOptIgnored, postNotifsGranted);
             if (issues.length() > 0) out.put("issues", issues);
 
+            out.put("file_access", SharedFiles.enabled(ctx));
             out.put("update", Updater.statusJson(ctx));
             out.put("last_actions", journalJson(p.optString(PARAM_CALLER_ID, "")));
             out.put("model", Build.MODEL);

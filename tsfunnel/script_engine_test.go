@@ -1386,3 +1386,36 @@ func TestReadTextInvalidBeforeLease(t *testing.T) {
 		t.Fatal(out, b.list())
 	}
 }
+
+func TestScriptSpaceBinding(t *testing.T) {
+	a, b := newScriptApp(t, func(req bridgeRequest) any {
+		space := map[string]any{"space_id": "s1", "name": "work", "state": "ready", "tabs": []any{}}
+		switch req.Action {
+		case "browser_space_list", "browser_status":
+			return map[string]any{"ok": true, "available": true, "spaces": []any{space}}
+		case "browser_space_rename":
+			space["name"] = req.Params["name"]
+			if req.Params["space_id"] != "s1" {
+				t.Error("missing binding")
+			}
+			return map[string]any{"ok": true, "space": space}
+		case "browser_touch":
+			return map[string]any{"ok": true}
+		}
+		return nil
+	})
+	run := func(code string) map[string]any { return checkedRun(t, a, webCaller, "browser", "", code) }
+	out := run(`const spaces=browser.listSpaces(); browser.useSpace(spaces[0]!.space_id); browser.useOrCreateSpace("work"); browser.renameSpace("여행"); return browser.useSpace("s1").name`)
+	if out["result"] != "여행" || out["space_id"] != "s1" || b.count("browser_space_use_or_create") != 0 || b.count("browser_touch") != 1 {
+		t.Fatal(out, b.list())
+	}
+	if out := run(`browser.useSpace("s1"); browser.useSpace("s2")`); out["error_code"] != "invalid_state" {
+		t.Fatal(out)
+	}
+	if out := run(`return browser.listSpaces().length`); out["result"] != float64(1) || out["space_id"] != nil {
+		t.Fatal(out)
+	}
+	if out := run(`browser.renameSpace("new")`); out["error_code"] != "invalid_state" {
+		t.Fatal(out)
+	}
+}

@@ -98,6 +98,13 @@ public interface ManagedBrowserEngine {
         void select(String[] uris, Op op) throws BrowserException;
     }
 
+    /** A private destination for one engine download. False on progress means cancel. */
+    interface Download {
+        java.io.File file();
+        boolean progress(long received);
+        void finish(boolean complete, long received);
+    }
+
     /** What happens to tabs on its own. Called on the engine's thread; must not block. */
     interface TabListener {
         /**
@@ -112,6 +119,7 @@ public interface ManagedBrowserEngine {
 
         default boolean onDialog(Tab tab, BrowserDialog detail, DialogAnswer answer) { return false; }
         default long remoteTurn(Tab tab) { return 0; }
+        default Download agentDownload(Tab tab, String suggested, long total, Runnable cancel) { return null; }
         default void onDownload(Tab tab, long turn, boolean saved) {}
 
         /** True transfers responsibility for answering this off-screen chooser to the manager. */
@@ -285,6 +293,9 @@ public interface ManagedBrowserEngine {
         default EditorFocus editorFocus() { return new EditorFocus(TextInput.NONE, 0); }
         /** Any thread. Unbind only this host, without destroying an off-screen renderer. */
         default void hide(SurfaceHost host, boolean destroy) {}
+
+        /** Initialize a new off-screen renderer with no address to restore. */
+        default void ensureOffscreenFrame(Op op) throws BrowserException {}
 
         /** Opens an address that was already checked. Only off-screen callers wait for the page. */
         void load(String url, Op op) throws BrowserException;

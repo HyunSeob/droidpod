@@ -252,6 +252,12 @@ public final class FakeBrowserEngine implements ManagedBrowserEngine {
         }
 
         @Override
+        public void ensureOffscreenFrame(Op op) throws BrowserException {
+            op.check();
+            if (url.isEmpty()) url = "about:blank";
+        }
+
+        @Override
         public void load(String target, Op op) throws BrowserException {
             enter(op);
             loadDeadline = op.deadline();

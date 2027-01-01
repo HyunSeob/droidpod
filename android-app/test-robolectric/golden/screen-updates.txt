@@ -58,6 +58,12 @@ ScrollView
           View bg=#FF2A3038 top=14
           LinearLayout top=14
             LinearLayout
+              Text "Smooth video in Take Control" color=#FFF1F3F5 size=14
+              Text "Sends the screen as video while you watch or control the phone from a browser, instead of about three pictures a second. Agents never receive it. Android shows a screen sharing indicator while this is on. Pausing, revoking access or restarting turns it off." color=#FF9AA4B0 size=12 top=2
+            Button "Turn on" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+          View bg=#FF2A3038 top=14
+          LinearLayout top=14
+            LinearLayout
               Text "Control indicator" color=#FFF1F3F5 size=14
               Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
             Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"
@@ -209,7 +215,7 @@ ScrollView
 +           Text "Off. Add a URL to push new notifications as they arrive." color=#FF9AA4B0 size=12 top=10
 +         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
 +           Text "Managed Browser" color=#FFF1F3F5 size=16
-+           Text "Paired clients share this browser and its signed-in sites, one task at a time. It works with the screen off. Scripts previously run in an existing tab may still observe your input. Open a fresh tab before entering passwords or sensitive codes." color=#FF9AA4B0 size=12 top=4
++           Text "Only this space pauses. Agents in other spaces can read shared cookies while you sign in, even in Personal. Existing scripts can watch your input. Use a new tab for passwords. Pause stops all agents." color=#FF9AA4B0 size=12 top=4
 +           LinearLayout top=14
   ...
               LinearLayout
@@ -224,12 +230,16 @@ ScrollView
 -               Text "Protected apps" color=#FFF1F3F5 size=14
 -               Text "No apps selected" color=#FF9AA4B0 size=12 top=2
 -             Text "Change" color=#FF6CB6FF size=13 pad=10,8,2,8 tappable
+-           View bg=#FF2A3038 top=14
 +               Text "Floating browser preview" color=#FFF1F3F5 size=14
-+               Text "Watch agent tasks in a small window. Tap to open full screen or drag to move it." color=#FF9AA4B0 size=12 top=2
++               Text "Watch the active space or a space waiting for you. Tap to open or drag to move." color=#FF9AA4B0 size=12 top=2
 +             Switch "" color=#FFFFFFFF size=14 on desc="Floating browser preview"
 +           Button "Open browser" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
-+           LinearLayout top=14
-+             LinearLayout
+  ...
+              LinearLayout
+-               Text "Smooth video in Take Control" color=#FFF1F3F5 size=14
+-               Text "Sends the screen as video while you watch or control the phone from a browser, instead of about three pictures a second. Agents never receive it. Android shows a screen sharing indicator while this is on. Pausing, revoking access or restarting turns it off." color=#FF9AA4B0 size=12 top=2
+-             Button "Turn on" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 +               Text "Status" color=#FFF1F3F5 size=14
 +               Text "Not in use" color=#FF9AA4B0 size=12 top=2
   ...
@@ -240,6 +250,12 @@ ScrollView
 +               Text "Open-source licenses" color=#FFF1F3F5 size=14
 +               Text "The browser runs on Cefrium (LGPL-3.0-or-later), which includes CEF and Chromium (BSD-3-Clause)." color=#FF9AA4B0 size=12 top=2
 +             Text "View" color=#FF56D364 size=13 pad=10,8,2,8 tappable
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
++           LinearLayout
++             LinearLayout
++               Text "Shared file access" color=#FFF1F3F5 size=14
++               Text "All paired clients can read, upload, change and permanently delete files across shared storage and SD cards. Turn this on only if you trust every client. Android also requires storage permission." color=#FF9AA4B0 size=12 top=2
++             Switch "" color=#FFFFFFFF size=14 off desc="Shared file access"
 +         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
 +           Text "Scripts" color=#FFF1F3F5 size=16
 +           Text "Paired clients can run, save and delete TypeScript scripts. DroidPod checks types before each run and save. Tap a saved script to inspect or delete it." color=#FF9AA4B0 size=12 top=4

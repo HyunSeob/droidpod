@@ -92,7 +92,12 @@ hashes. The `droidpod_owner` cookie uses HttpOnly, SameSite=Strict and Secure ov
 
 An invitation or MCP token alone cannot grant viewer access. The active phone viewer
 can see the pairing code, change settings and operate protected apps. Android
-still controls capture and the lock screen. Agents and webhooks stay blocked until
+still controls capture and the lock screen. [Smooth video](take-control.md#smooth-video) needs a
+separate consent on the phone (on Android 9–10, a separate choice after the screenshot consent) and stops at
+every phone handoff. Browser Spaces have independent viewer sessions. It goes to the active viewer or, while
+nobody is in control, to one signed-in browser that [watches](take-control.md#watch-while-an-agent-works).
+That browser sees the same screen but cannot send input, and agents and webhooks keep running.
+While you control the phone, agents and webhooks stay blocked until
 manual return or, for the phone only, [verified automatic return](take-control.md#return-control).
 After five idle minutes, even with the tab closed, automatic return requires a
 valid owner session and an unlocked Home screen. Widgets, recent tasks and
@@ -103,21 +108,22 @@ Agents cannot open the phone’s DroidPod host (`protected_ui`).
 
 ## Managed browser
 
-[Browser tasks](tools.md#browser-tasks) belong to one client at a time. All
-paired clients share the same site data. **Take control** blocks both targets
-and webhooks. Browser turns never return on a timer, even after a disconnect.
-**End** (**End task** in the remote viewer) closes tabs but keeps saved sign-ins.
+[Browser Spaces](tools.md#browser-spaces) separate tab lists and control. Personal belongs to the owner. Only the creating client can use an Agent Space. Clients can run different Spaces simultaneously. **Take control** suspends only the selected Space. Switching away or disconnecting leaves it on hold. The phone, notification webhooks and other Spaces remain available.
+
+**All Spaces share one Chromium profile.** While you sign in, even in Personal or a new tab, another paired agent can use DevTools to read shared cookies. Signing out or changing accounts can affect other Spaces. Use **Pause** on the phone to stop all agents. Previously injected page scripts may still run. **End space** closes that Space's tabs and keeps shared sign-ins.
+
+Revoking one client ends its Spaces. **Revoke All** ends all Agent Spaces and stops remote control. Restarting the Android process loses all tabs and holds. Site data survives.
 
 On the phone, **Settings → Managed Browser** controls access for all clients.
-Turning off **Let agents use the browser** closes every tab and blocks new tasks.
-**Stop** closes all tabs but allows new tasks. Both keep site data.
+Turning off **Let agents use the browser** closes every tab and blocks new Spaces.
+**Stop all** closes all tabs but allows new Spaces. Both keep site data.
 **Cookies and site data → Clear** also deletes saved sign-ins from this browser.
 
 - **A paired agent has a browser's developer tools.** `page.evaluate` runs JavaScript in a page of the
   managed browser and `page.cdp` calls Chromium's DevTools methods on it. They can read password fields, and
   the cookies of every site you have signed in to there. A script that an agent has left in a page before you
   take control stays in it: it can see what you type during Take Control and pass it on. DroidPod blocks new
-  calls while you are in control, but does not find or remove such a script. Revoke All does not end a
+  calls in that Space while you are in control, but does not find or remove such a script. Revoke All does not end a
   website session whose cookie was copied; sign out on that site for that. Pair only clients you trust with
   the sites you sign in to, and enter passwords in a **New tab** that you open during Take Control: it starts
   without the scripts of the agent's page. If you doubt a client, also clear the site data on the phone.
@@ -125,8 +131,9 @@ Turning off **Let agents use the browser** closes every tab and blocks new tasks
 - **A site can read a file as soon as you select it.** Check the destination
   before sending from the [remote viewer](take-control.md#send-a-file-from-the-remote-viewer).
   Embedded frames and scripts already running in the tab may receive the file.
-  During its own turn a client can [attach files it uploaded](tools.md#upload-a-file-to-a-site)
-  to DroidPod. A script cannot give the browser an arbitrary phone path.
+  During its turn a client can [attach a download from this Space](tools.md#upload-a-file-to-a-site),
+  an owner-confirmed Inbox item or a live handle for its own phone screenshot,
+  write or upload. Selection can create a private temporary copy on disk. With shared file access enabled, a client can also select files by path from shared storage.
   Removing DroidPod's temporary copy cannot recall data a site has received.
 
 - **Camera and microphone access requires a local decision.** Only the
@@ -135,9 +142,9 @@ Turning off **Let agents use the browser** closes every tab and blocks new tasks
   sends only the selected tab’s playback to the owner. See
   [browser controls](take-control.md#which-browser-controls-are-available).
 
-- The floating preview hides during phone actions, captures, takeover and
+- The floating preview hides during phone actions, captures, phone takeover and
   protected windows. The full-screen browser is protected from agent phone input.
-  Cefrium can log a download URL locally before cancellation. See the
+  Cefrium can log a download URL locally before DroidPod receives the download callback. See the
   [browser contract](../android-app/BROWSER_RPC.md).
 
 ## Sensitive App Guard
@@ -201,10 +208,16 @@ A local touch at the exact start of a remote gesture can reach the app.
   Subsequent screen reads can expose ordinary fields, and page scripts,
   `page.evaluate` and `page.cdp` can observe even password fields.
 - **Files.** [Transfers](tools.md#file-transfers)
-  require pairing. Clients can read only their own handles and files the
-  owner explicitly confirms in Share Inbox (32 files, 64 MiB, 24 hours). Agents
-  cannot confirm sharing or browse storage. Transfers check content type, pause
-  and revocation. Logs omit IDs, filenames and contents.
+  require pairing. By default clients can read their own handles and items
+  the owner confirms in Share Inbox (32 files, 64 MiB, 24 hours).
+  **[Shared file access](tools.md#shared-file-access)** is off by default.
+  Turning it on and granting Android storage permission lets all paired
+  clients browse, read, change, upload and permanently delete shared files,
+  including photos and documents, without individual confirmation.
+  Sensitive App Guard does not filter files exported to shared storage.
+  Pause, revocation and owner control stop further access. Turning the switch
+  off also stops path access. Files already saved or sent remain. DroidPod
+  logs omit paths, IDs, filenames and contents.
 - **Passwords and locks.** Agents can type into masked fields but cannot read
   their contents. DroidPod never stores or enters lock credentials. Paired clients
   can [lock the phone or dismiss a lock requiring no credential](tools.md#the-lock-screen).

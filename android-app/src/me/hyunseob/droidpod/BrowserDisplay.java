@@ -14,6 +14,7 @@ import me.hyunseob.droidpod.browser.ManagedBrowserEngine;
 
 /** The explicit viewer and the floating preview share one read-only display listener. */
 final class BrowserDisplay {
+    static final String SPACE = "browser_space";
     private BrowserDisplay() { }
 
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -124,12 +125,12 @@ final class BrowserDisplay {
         });
     }
 
-    static void pointer(String page, long document, int x, int y, int scroll) {
+    static void pointer(String space, String page, long document, int x, int y, int scroll) {
         BrowserActivity watching = current.get();
         BrowserPipOverlay preview = pip();
         main.post(() -> {
-            if (watching != null && current.get() == watching) watching.pointer(page, document, x, y, scroll);
-            else if (preview != null && pip() == preview) preview.pointer(page, document, x, y, scroll);
+            if (watching != null && current.get() == watching) watching.pointer(space, page, document, x, y, scroll);
+            else if (preview != null && pip() == preview) preview.pointer(space, page, document, x, y, scroll);
         });
     }
 

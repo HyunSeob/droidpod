@@ -5,23 +5,23 @@
 - [Arguments](#arguments) · [Outcomes and retries](#the-outcome-contract) · [Screen lease](#one-client-at-a-time)
 - [Screen tree](#the-screen-tree) · [Selectors](#selectors) · [Lists](#reading-a-list) · [Keyboard input](#keyboard-input)
 - [Images](#image-coordinates) · [Files](#file-transfers) · [Notification buttons](#notification-buttons)
-- [Browser tasks](#browser-tasks) · [Owner handoff](#owner-handoff) · [Scripts](scripts.md) · [Updates](#updating-droidpod) · [Safety](#safety-behaviors)
+- [Browser Spaces](#browser-spaces) · [Owner handoff](#owner-handoff) · [Scripts](scripts.md) · [Updates](#updating-droidpod) · [Safety](#safety-behaviors)
 
 <a id="droidpod-10"></a>
 
 ## Tool index
 
-Use `tools/list` for the current schemas. Methods starting with `phone.`, `browser.` or `page.` run inside `run`. Pairing enables both targets for every client. Existing tokens gain full access when upgrading to 1.0. The agent must follow the user's permissions. See `help` and `droidpod://script-api` for signatures. Use `droidpod://guide` for a quick start and [workflow guides](#workflow-guides).
+Use `tools/list` for the current schemas. Methods starting with `phone.`, `browser.`, `page.` or `files.` run inside `run`. Pairing enables both targets for every client. Existing tokens gain full access when upgrading to 1.0. The agent must follow the user's permissions. See `help` and `droidpod://script-api` for signatures. Use `droidpod://guide` for a quick start and [workflow guides](#workflow-guides).
 
 | Tool | Input and result |
 | --- | --- |
-| `run` | Inline `code` plus `target` (phone, browser or both), or saved `name`. Optional `args`, `timeout_ms` and browser `task_id`. Returns the result and execution counters. |
+| `run` | Inline `code` plus `target` (phone, browser or both), or saved `name`. Optional `args`, `timeout_ms` and browser `space_id`. Returns the result and execution counters. |
 | `help` | Omit arguments for `namespaces` and `guides`. Supply a `topic` such as `phone.read` or `page.click` for an API example, or `guide:browser` for a workflow. No lease. |
-| `screenshot` | One `target`. Browser requires `task_id` and `page`. Only phone accepts crop, zoom and grid. Returns an MCP image and metadata. |
+| `screenshot` | One `target`. Browser requires `space_id` and `page`. Only phone accepts crop, zoom and grid. Returns an MCP image and metadata. |
 | `status` | No arguments. API version, capabilities, recovery state and the caller’s own recent phone actions in `last_actions`. |
 | `scripts` | `action` is `list`, `get`, `save` or `delete`. See [Scripts](#scripts). |
-| `request_control` | `target` and, for a browser, `task_id` and `page`. Returns a short-lived invitation link. |
-| `release` | `target` and, for a browser, `task_id`. Ends the caller's work. |
+| `request_control` | `target` and, for a browser, `space_id` and `page`. Returns a short-lived invitation link. |
+| `release` | `target` and, for a browser, `space_id`. Ends the caller's work. |
 | `files` | Client-bound Android [file transfers](#file-transfers). |
 | `update` | No arguments. Requires agent updates to be enabled on the phone. |
 
@@ -87,9 +87,17 @@ or an expired deadline (`deadline_exceeded`) can prevent delivery.
 
 Use [paste](#clipboard) once per call. Never repeat a paste with an uncertain outcome.
 
-## Browser tasks
+<a id="browser-tasks"></a>
 
-Check `status.browser.available` before starting. All paired clients share the browser profile and signed-in sites. Only the client that starts a live task can continue it.
+## Browser Spaces
+
+Check `status.browser.available`. The device allows 16 live Agent Spaces plus the owner's Personal Space. `max_spaces` and `active_spaces_count` report the shared Agent Space quota. Each entry in `status.browser.spaces` has a `space_id`, optional `name`, `state`, `busy`, and a tab summary. All clients share [site data and signed-in sessions](security.md#managed-browser).
+
+Use `browser.listSpaces()` before or after binding to see your client's live Spaces. Personal and other clients' Spaces never appear. Choose one Space per run.
+
+- Supply `space_id` to `run` or call `browser.useSpace(id)` for an existing Space. An unbound `browser.open(url)` starts an unnamed Space.
+- `browser.useOrCreateSpace("research")` atomically creates or reuses a named Space. Inspect its tabs before opening more. `browser.renameSpace("receipts")` changes its name. Use 1–64 printable characters on one line without URLs or secrets. Names are unique per client. A collision returns `space_name_taken`.
+- Repeating the same binding is safe. Changing Spaces within a run fails with `invalid_state`. Start separate runs for parallel work. On `busy`, wait for that Space or a renderer to become free. On `space_limit`, release an unused Space you own.
 
 If `available: false`, check `status.browser.reason` before retrying.
 
@@ -99,7 +107,7 @@ If `available: false`, check `status.browser.reason` before retrying.
 | `engine_failed` | The browser engine could not load. Check for a [DroidPod update](#updating-droidpod) and report the device model and Android version if it persists. |
 | `disabled_by_owner` | Only the owner can enable **Settings → Managed Browser → Let agents use the browser** on the phone. |
 
-Start a task with `run` using `target:"browser"` and `return browser.open(args.url).snapshot()`. Pass a URL in `args`. The result includes an opaque `task_id`. Reuse that ID in each continuation. Reacquire the page from its label in the task summary. This example assumes the first page is `p1` and its latest snapshot contains `@21`.
+For a new tab, call `run` using `target:"browser"` and `return browser.open(args.url).snapshot()`. Pass a URL in `args`. A bound run returns `space_id` (matching `^s[a-z0-9]{1,32}$`) and `space` alongside `result`. Reacquire each page by its label within that Space. This example assumes `p1` has a current snapshot containing `@21`.
 
 ```ts
 const page = browser.page("p1")
@@ -108,14 +116,14 @@ if (popup) return browser.page(popup.label).snapshot()
 return page.snapshot()
 ```
 
-A task holds up to 10,000 tabs. The task summary includes up to 50. When
+All Spaces together hold up to 10,000 tabs. Each Space summary includes up to 50. When
 `tab_count` appears, the first label is the active page and the rest are recent
 pages. Use `browser.tabs()` for the full list. Filter it inside the script before
 returning a large result. Each opener can create three popups in five seconds.
-Beyond eight open automatic popups per opener or 32 per task, a new popup
+Beyond eight open automatic popups per opener or 32 per Space, a new popup
 requires a user gesture. Check `blockedPopups` on the input receipt.
 
-Four tabs can stay live. The least recently used inactive tabs sleep first. A call to a sleeping tab wakes it automatically.
+Four tabs across all Spaces can stay live. The least recently used inactive tabs sleep first. A call to a sleeping tab wakes it automatically.
 DroidPod tries to restore history and can reload the last URL. An explicit
 `goto` goes straight to its destination. Unsaved edits
 and in-page state may be lost. Take a new snapshot before reusing old refs.
@@ -154,7 +162,9 @@ Use `page.paste({css:"#note"})` to focus one editable element and insert the And
 
 `browser.open(url)` defaults to mobile (390 × 844). For the desktop layout (1440 × 900), use `browser.open(url, {mode:"desktop"})`. Change the preset with `page.resize("mobile")` and take a fresh snapshot. Use `page.scroll("down", {target:"@21"})` for a scrollable element or omit the options for the viewport. `page.wait` defaults to visible and 10 seconds. Set `timeout_ms` from 0 to 30000. Localhost, loopback, link-local, unspecified addresses and DroidPod's own host are blocked. Private LAN sites are allowed.
 
-If the first open has an unknown outcome, check `status` for a recovered task ID before deciding what to do. A lost task requires a new start. Never replay an uncertain input. Release a finished browser task with `target:"browser"` and `task_id`. Release preserves signed-in site data and owner-opened tabs. A new browser task waits until the owner closes those tabs. Solo browsing leaves phone tools available when the owner switches away. The full-screen browser is `protected_ui`. The optional floating preview takes no lease and disappears before phone reads, inputs and screenshots, including in mixed runs. A ready task expires after ten idle minutes. A running script keeps its browser task active even during long phone operations. Waiting for the owner or an active or disconnected owner hold suspends expiry. Site downloads require the [owner viewer](take-control.md#which-browser-controls-are-available) and go to Downloads on the phone.
+If an opening response is lost, inspect `status.browser.spaces` for a surviving Space. After `space_lost`, check your inventory before starting over. Never replay an uncertain input. Release a finished Space with `target:"browser"` and `space_id`. Release preserves signed-in site data and owner-opened tabs. The full-screen browser is `protected_ui`. The floating preview takes no lease and disappears before phone reads, inputs and screenshots, including in mixed runs.
+
+A ready Space expires after ten idle minutes. A running script keeps its bound Space active even during long phone operations. Invitations and active or disconnected owner holds suspend expiry. Agent downloads stay private to the Space unless explicitly copied with `browser.saveDownload`. [Owner downloads](take-control.md#which-browser-controls-are-available) go to Downloads on the phone.
 
 Two functions cover what the others cannot do. Prefer `snapshot`, `find` and `click` where they are enough.
 
@@ -179,43 +189,90 @@ To let the owner choose, use `request_control` and ask them to activate the
 site's upload button in the [remote viewer](take-control.md#send-a-file-from-the-remote-viewer)
 or on the phone.
 
-For a direct upload, start a browser task and use the same OAuth client for both steps.
+#### Download and upload in one browser Space
 
-1. Send the file to DroidPod. An ordinary [HTTP upload](#file-transfers) works
-   for supported types up to 8 MiB. For APKs, AABs or other binary files, use
-   `POST /files?purpose=browser&task_id=<live-task-id>` with the OAuth bearer
-   token, raw bytes, `Content-Length` and `X-Filename` (a safe basename).
-   Optionally include `X-Sha256` as 64 lowercase hex digits. Allow up to 30
-   seconds per 512 KiB of input. Send one browser upload at a time. A
-   concurrent transfer returns `busy`. Success returns HTTP 201 with `file_id`,
-   `filename`, `size_bytes` and `sha256`. The browser-only handle expires
-   after five idle minutes and works once in that task. It cannot be used
-   to save, install or download files on the phone.
-2. Continue the same task with `run`. Pass the returned ID in `args.file_id`.
-   Use a unique CSS selector for a hidden input. A visible input also
-   accepts a snapshot reference. Each call selects one file.
+Open a download URL or click the site's export button once. For example, use
+`run` with `target:"browser"` and the following code to start a new Space.
+A direct attachment can leave the tab on its original page or a blank page.
 
 ```ts
-const page = browser.page("p1")
+browser.open("https://reports.example/export.csv")
+return browser.downloads()
+```
+
+Keep the returned `space_id`. In later runs with that ID, poll with
+`return browser.downloads()` while the expected item is missing or
+`in_progress`. Closing the source tab cancels pending downloads. Check the page
+if nothing starts or a download fails. Avoid repeating a request that may have
+generated an export.
+Each entry has a safe `name`, `file_id`, `size_bytes` received so far and
+`status` (`in_progress`, `completed` or `failed`), in start order.
+
+Once the file is `completed`, open and verify the destination in the same
+Space. For example, if the destination is `p2`, select the file using its
+exact, unique name.
+
+```ts
+const page = browser.page("p2")
+return page.upload({css:'input[type="file"]'}, {name:"export.csv"})
+```
+
+Use the returned `download_` ID instead if names repeat (`ambiguous_selector`).
+Names are untrusted site data. Check the source and size, especially if the site
+started other downloads. A name can only match a download from this Space and must be a
+basename without separators or `..` (up to 128 code points and 240 UTF-8 bytes).
+A completed download remains available across navigations in this Space.
+Downloads are private by default. To keep a copy after Space end, enable
+[shared file access](#shared-file-access) and choose a new destination.
+Verify the name yourself. Never use a website's suggested path directly.
+
+```ts
+return browser.saveDownload(String(args.file_id), "/sdcard/Documents/report.csv")
+```
+
+#### Select by file ID or path
+
+Pass exactly one of `file_id`, `name` and `path`. A unique CSS selector can match a hidden
+file input. A visible input also accepts a snapshot reference.
+
+```ts
+const page = browser.page("p2")
 return page.upload({css:'input[type="file"]'}, {file_id: String(args.file_id)})
 ```
 
-Check the site's progress or submit its form if needed. A receipt confirms
-selection only. Keep the task and document open until the site finishes.
-After an uncertain result, inspect the page before retrying. A missing,
-consumed or expired handle gives `file_id_not_found`. Staged files and
-selections share a limit of 32 files and 512 MiB, subject to phone storage.
-Pause, revocation, owner handoff and task end remove browser copies. Phone
-paths, inbox entries and screenshot handles are ineligible.
+- For a download from this Space, pass its `file_id` in `args.file_id`.
+- For an [Android file](#file-transfers), use an owner-confirmed `inbox_` ID or
+  this client's live `file_` ID from a phone screenshot, `files write` or
+  ordinary HTTP upload. Screenshot access is checked again at selection.
+  A `screenshot_id` or URI cannot select a file.
+- With shared file access enabled, use
+  `page.upload({css:"#file"}, {path:"/sdcard/Documents/report.csv"})`.
+  DroidPod copies the selected file into the Space before handing it to the site.
+- Clients with direct HTTP access can also send APKs, AABs or other bytes via
+  `POST /files?purpose=browser&space_id=<live-space-id>` with the same OAuth bearer
+  token, raw bytes, `Content-Length` and `X-Filename` (a safe basename).
+  Optionally include `X-Sha256` as 64 lowercase hex digits. Allow up to 30
+  seconds per 512 KiB of input. A concurrent transfer in the same Space returns `busy`.
+  HTTP 201 returns `file_id`, `filename`, `size_bytes` and `sha256`. This
+  `upload_` handle expires after five idle minutes and works once in that Space.
+
+A receipt confirms selection only. Check the site's progress or submit its form
+if needed. Keep the Space and document open until the site finishes. After an
+uncertain result, inspect the page before retrying. A missing, incomplete,
+consumed or expired handle gives `file_id_not_found`. Downloads, staged files
+and selections in one Space share a limit of 32 files and 512 MiB, subject to phone storage.
+When all slots are occupied, a new download is refused without a new entry.
+Save any needed files before ending the Space to free the slots.
+Pause, revocation, owner handoff and Space end remove browser copies.
 
 ## Owner handoff
 
 `request_control` with `target:"phone"` or `target:"browser"` returns a pending invitation for ten minutes. The link
-does not claim the phone. The requester sees `take_control: "pending"` in
+does not claim the phone. For phone invitations the requester sees `take_control: "pending"` in
 `status` until the request expires or the owner takes over. Stop working
-while waiting. A timeout is not confirmation that the owner completed the task.
+while waiting. A timeout is not confirmation that the owner completed the Space.
 
-During direct control, all clients receive only a minimal `owner_control: true`
+During direct phone control, all clients receive only a minimal `owner_control: true`
 status. Other tool calls return `owner_control`, including scripts and notification
 reads. Files and notification webhooks stop too. If a call was interrupted, its
 outcome can be unknown. Never replay it automatically. Check `status` until neither
@@ -224,13 +281,13 @@ fresh screen. A phone handoff may return automatically after five minutes
 without input, even if the owner closes the tab. Android must first confirm
 an unlocked, unobscured Home screen. A browser handoff has no idle return.
 See [Take Control](take-control.md#return-control). Return restores the requesting client's short phone lease for a phone handoff.
-A browser invitation suspends that task while leaving the phone available. After
+A browser invitation suspends only that Space. Its entry in `status.browser.spaces` shows `waiting_for_owner`, `owner_active` or `owner_disconnected` until the owner returns or ends it. The phone, webhooks and other Spaces remain available. After
 return, check `status` for the surviving page and take a fresh snapshot before input.
 If the returned tab is asleep and fails to wake, use `page.goto(url)` to replace it
 or `page.close()` to discard it. Owner-opened tabs still belong to the owner.
 Snapshot the new document or a remaining tab before acting.
-Declining a browser invitation or letting it expire ends that browser task.
-Before the owner claims an invitation, the requesting client can cancel it with `release` for that target. Include `task_id` for the browser. Only the owner can return or end a claimed browser task. **End** (**End task** in the remote viewer) closes all tabs and allows a fresh task with the same signed-in sites.
+Declining a browser invitation or letting it expire ends that Space.
+Before the owner claims an invitation, cancel it with `release` for that target. Include `space_id` for the browser. Only the owner can return or end a claimed Space. **End space** closes its tabs and keeps saved sign-ins.
 
 On the phone, watching is read-only until the owner taps **Take control**. A live off-screen tab keeps its document, scripts, form state and history through takeover and return. For passwords or Android Autofill, direct the owner to **New tab**. New local tabs and solo browsing use a native Android surface. Returning reopens native tabs at their final URLs and can lose unsent edits. All tabs share site data. Take a fresh snapshot even when the returned page looks unchanged. Backgrounding the viewer never returns control.
 
@@ -279,8 +336,10 @@ strings. A reply `message` rejects `""` but accepts `" "`.
 
 ### Fix rejected calls
 
+Browser calls now use `space_id` in place of `task_id`. Discard old IDs. Read `status.browser.spaces` or start a new Space. For example, call `run` with `{"target":"browser","code":"return browser.useOrCreateSpace('research')"}`. Use the returned `space_id` and the `space` summary in continuations. Handle `space_lost` in place of `task_lost`. For `legacy_script`, retrieve the source with `scripts` action `get`, check the current API and save the reviewed script again with its target and argument schema.
+
 A `legacy_tool` failure means the old call did no work. Refresh `tools/list` and call `help`.
-Replace any locally installed 0.x `droidpod/SKILL.md` with the [current 1.0 skill](../SKILL.md).
+Replace any locally installed 0.x `droidpod/SKILL.md` with the [current skill](../SKILL.md).
 Updating the phone leaves the agent’s copy unchanged.
 
 Use `run` with `target:"phone"` and `return phone.click("OK")` in place of `phone_click`. Use `return phone.read()` for `phone_get_tree`. A `phone_run_script` call becomes `run` with a saved `name` after explicitly migrating the source. See `droidpod://guide` for more examples.
@@ -530,7 +589,7 @@ changed, while `screenshot_id` remains the coordinate mapping and is replaced by
 
 - `file_id` is a random capability token bound to the calling client, with `file_id_ttl_seconds` (300).
   Expiry counts from capture on the phone's monotonic clock.
-- The JPEG bytes are kept in the app's memory only, never on disk. The store is bounded: at most 8 files
+- The handle store keeps JPEG bytes in memory. Selecting a screenshot with `page.upload` creates a temporary private browser copy on disk. The store is bounded: at most 8 files
   and 8 MB per client, and 32 MB across all clients; the least recently used entry is evicted first.
 - Issuing is best effort: if the handle cannot be kept, the screenshot still succeeds and simply has no
   `file_id`. Captures that fail the geometry, pixel or context checks never get one.
@@ -543,14 +602,61 @@ changed, while `screenshot_id` remains the coordinate mapping and is replaced by
 
 ## File transfers
 
-`files` (no screen lease) transfers validated files in both directions without exposing arbitrary filesystem paths:
+### Shared file access
 
-- **`copy`** saves a short-lived, client-bound `file_id` (from `screenshot` or `POST /files`) to `gallery` (`Pictures/DroidPod`, JPEG/PNG/WebP only) or `downloads` (`Download/DroidPod`, images plus PDF, TXT, CSV). Optional `filename` overrides the default name; optional `operation_id` adds client-scoped retry idempotency in addition to per-handle deduplication.
+On the phone, turn on **Settings → Shared file access** in DroidPod and
+grant Android storage permission. Android 11 and later call this **All files
+access**. The switch defaults to off. It lets **every paired client** read,
+upload, modify and permanently delete shared files without per-file approval.
+Check `status.file_access` before use. A missing grant gives
+`storage_permission_required`. Turn off the switch to stop access.
+
+Use `help` with `{"topic":"files"}` for signatures. The `files` scripting API
+works in every `run` target without a screen lease. For example, run this
+with `target:"phone"` to find a report.
+
+```ts
+return files.search("report", {path:"/sdcard/Documents", limit:20})
+```
+
+- `files.roots()` lists `/sdcard` (primary storage) and mounted shared volumes
+  on Android 11 and later. Android 9 and 10 support primary storage only.
+  Use absolute paths under a listed root. App-private data, `Android/data`,
+  `Android/obb`, symbolic links and relative components are excluded.
+- `files.list(path)` lists a directory. `files.search(query)` recursively matches
+  part of a name, ignoring case, across all volumes unless you supply `path`.
+  Both return `entries`, `next_offset` and `incomplete`. Pass `next_offset` as
+  `offset` until null. The default `limit` is 50 (1–100). Narrow the directory
+  when `incomplete` is true. Scans can return partial results near the time
+  limit, at 100,000 entries or 48 levels, or after skipping unreadable
+  subdirectories. `files.stat(path)` returns one entry with `path`, `name`, `directory`, `size_bytes` and `modified_ms`.
+- `files.read(path, {offset:0, max_bytes:16384})` returns `data`, `next_offset`
+  and `eof`. Reads default to UTF-8 and end on a complete character. Continue at
+  `next_offset`, even if the chunk was shorter than requested. If the
+  next character cannot fit, increase `max_bytes` to at least 4.
+  Use `encoding:"base64"` for binary reads and writes. Chunks are at most
+  128 KiB of raw data. Normal script input and output limits still apply.
+- `files.write(path, data)` creates a file. For an existing file, request
+  `{mode:"append"}` or `{mode:"replace"}` explicitly as a third argument.
+  `files.mkdir(path)` creates one directory. `files.copy(path, to)` copies a
+  file. `files.move(path, to)` moves a file or directory within one volume.
+  Both need a new destination. `files.delete(path)` permanently removes
+  one file or empty directory. Verify authorization and the exact path.
+  Mutations return `{outcome:"sent"}`. After an uncertain result, inspect
+  the destination before retrying.
+
+### Handle-based transfers
+
+`files` (no screen lease) transfers validated files in both directions without exposing arbitrary filesystem paths.
+Inline writes and ordinary HTTP uploads share a cache of 8 files and 16 MiB per client,
+32 MiB across clients. Older handles can be evicted before the five-minute expiry.
+
+- **`copy`** saves a short-lived, client-bound `file_id` (from `screenshot`, `files write` or `POST /files`) to `gallery` (`Pictures/DroidPod`, JPEG/PNG/WebP only) or `downloads` (`Download/DroidPod`, images plus PDF, TXT, CSV). Optional `filename` overrides the default name; optional `operation_id` adds client-scoped retry idempotency in addition to per-handle deduplication.
   ```json
   {"action": "copy", "source": "<file_id>", "destination": "gallery", "filename": "cover.png"}
   ```
 - File names and file `operation_id` values allow up to 128 Unicode code points. Use the exact MIME type listed in the schema, for example `image/jpeg`.
-- **`write`** saves a small file (<= 700 KiB raw) inline as Base64 in one MCP call, with required `operation_id` for idempotent retries and optional lowercase hex `sha256` verification. Never overwrites existing files.
+- **`write`** saves a small file (<= 700 KiB raw) inline as Base64 in one MCP call, with required `operation_id` for idempotent retries and optional lowercase hex `sha256` verification. Never overwrites existing files. Returns a five-minute client-bound `file_id` for the original bytes. Replaying a write returns the same ID without extending its lifetime.
   ```json
   {"action": "write", "filename": "openchat-cover.png", "mime_type": "image/png", "destination": "gallery", "operation_id": "cover-001", "data_base64": "<base64>"}
   ```
@@ -578,7 +684,7 @@ When MediaStore renames a file because the name is already taken, `file_name` an
 | Android 9 and older without the storage permission | `storage_permission_required` | Owner grants the permission once, then retry |
 | MediaStore or the phone refused the write | `gallery_failed` / `save_failed` | Retry; check free storage if it keeps failing |
 
-On Android 10 and newer the app owns the MediaStore entry it writes and needs no extra storage permission. On Android 9 and older writing to `gallery` or `downloads` requires the storage permission granted in Settings → Apps → DroidPod → Permissions. Reading files from the phone never uses broad storage permissions: only files the phone owner explicitly confirms on DroidPod's Share Inbox screen (or handles already issued to the calling client) are accessible.
+On Android 10 and newer the app owns the MediaStore entry it writes and needs no extra storage permission. On Android 9 and older writing to `gallery` or `downloads` requires the storage permission granted in Settings → Apps → DroidPod → Permissions. Handle-based transfers work with **Shared file access** turned off.
 
 ## Editors missing from the tree
 

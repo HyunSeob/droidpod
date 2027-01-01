@@ -103,7 +103,7 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 	if failure := a.checkAccess(ctx, id, c); failure != nil {
 		return failure
 	}
-	name, taskID := optString(args, "name"), optString(args, "task_id")
+	name, spaceID := optString(args, "name"), optString(args, "space_id")
 	code, _ := args["code"].(string)
 	d := scriptDefinition{APIVersion: scriptAPIVersion, Target: optString(args, "target")}
 	var saved *SavedScript
@@ -115,7 +115,7 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 		}
 		noteFrom(ctx).script = saved.Name
 		if saved.APIVersion != scriptAPIVersion {
-			hint := "Retrieve the 0.x JavaScript with scripts get. Rewrite it using help and namespaced TypeScript, then save with target and args_schema."
+			hint := "Retrieve the previous script with scripts get. Check the current API with help, migrate browser work to Spaces, then save with target and args_schema."
 			failure := tsFailure("legacy_script", hint)
 			failure["hint"] = hint
 			return scriptToolResult(id, failure)
@@ -125,8 +125,8 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 		}
 		d, code = saved.scriptDefinition, saved.Code
 	}
-	if taskID != "" && d.Target == "phone" {
-		return scriptArgError(id, "Phone scripts do not accept task_id.")
+	if spaceID != "" && d.Target == "phone" {
+		return scriptArgError(id, "Phone scripts do not accept space_id.")
 	}
 	values, ok := scriptArgs(args)
 	if !ok {
@@ -155,14 +155,11 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 		}
 		if d.Target != "phone" {
 			a.expireInvitations()
-			if taskID == "" {
-				a.reconcileBrowser(ctx, c)
-			}
 		}
 		var task *browserRun
 		var issue *phoneError
 		if d.Target != "phone" {
-			task, issue = a.reserveBrowser(c, taskID)
+			task, issue = a.reserveBrowser(c, spaceID)
 		}
 		var releasePhone func()
 		var blocked *leaseConflict
@@ -216,21 +213,16 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 			a.scripts.recordRun(name)
 		}
 		if task != nil && task.valid() {
-			// A lost first receipt may hide a new task. A renderer deadline
-			// may have closed a tab. Refresh without replaying the input.
-			lostOpen := task.opening && !task.started && result["outcome"] == outcomeUnknown
+			// An unacknowledged first open cannot be attributed to a particular
+			// run in a parallel profile. Discover it via listSpaces, never guess.
 			timedOut := result["error_code"] == "deadline_exceeded" &&
 				(result["failed_call"] == "page.evaluate" || result["failed_call"] == "page.cdp")
-			if (lostOpen || timedOut) && a.checkAccess(ctx, id, c) == nil {
+			if timedOut && task.started && a.checkAccess(ctx, id, c) == nil {
 				probe, cancel := context.WithTimeout(ctx, 2*time.Second)
-				st, pe := a.browserCall(probe, c, "browser_status", nil)
-				cancel()
-				if pe != nil || browserIssue(st) != nil || !task.valid() || !task.observe(st["task"]) {
-					// If the status read also failed, do not advertise stale tabs.
-					if timedOut {
-						task.forget()
-					}
+				if a.browserReady(probe, c, task) != nil {
+					task.forget()
 				}
+				cancel()
 			}
 			task.addSummary(result)
 		}
@@ -238,7 +230,7 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 			result["name"] = name
 		}
 		if !unchanged() || task != nil && !task.valid() || a.callerRevoked(c) || ctx.Err() != nil || a.isPaused() {
-			for _, k := range []string{"result", "logs", "outputs", "screen_summary", "task", "task_id", "error", "failed_call", "hint"} {
+			for _, k := range []string{"result", "logs", "outputs", "screen_summary", "space", "space_id", "error", "failed_call", "hint"} {
 				delete(result, k)
 			}
 			result["ok"] = false
@@ -251,7 +243,7 @@ func (a *App) runTool(ctx context.Context, id any, args map[string]any, c rpcCal
 			} else if a.callerRevoked(c) {
 				result["error_code"] = "revoked"
 			} else if task != nil && !task.valid() {
-				result["error_code"] = "task_lost"
+				result["error_code"] = "space_lost"
 			} else {
 				result["error_code"] = "script_changed"
 			}

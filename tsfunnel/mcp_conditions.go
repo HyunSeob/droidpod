@@ -136,9 +136,9 @@ func argumentRules(action string, props map[string]any) []argumentRule {
 		add(alternatives("oneOf", requires("code"), requires("name")), "Supply exactly one of code or name.")
 		add(when(requires("code"), requires("target")), "Inline code requires target.")
 
-		add(when(fieldIs("target", "phone"), without("task_id")), "task_id is for browser work.")
+		add(when(fieldIs("target", "phone"), without("space_id")), "space_id is for browser work.")
 	case "release", "request_control", "screenshot":
-		keys := []string{"task_id"}
+		keys := []string{"space_id"}
 		if action != "release" {
 			keys = append(keys, "page")
 		}

@@ -221,3 +221,25 @@ func TestControlScriptEndpoints(t *testing.T) {
 		t.Errorf("second delete: %d", s)
 	}
 }
+
+func TestOnlyOwnerCanListAllSpaces(t *testing.T) {
+	a := takeTestApp(t, func(req bridgeRequest) any {
+		if req.Action != "browser_owner_status" {
+			return nil
+		}
+		if req.CallerID != "" {
+			t.Error("owner status sent a client id")
+		}
+		return map[string]any{"ok": true, "available": true, "spaces": []any{
+			map[string]any{"space_id": "personal", "kind": "personal", "state": "idle"},
+			map[string]any{"space_id": "s1", "kind": "agent", "client_id": "agent", "name": "Invoices", "state": "ready", "active_origin": "https://example.org", "prepare_token": "private"},
+		}}
+	})
+	if _, code := a.takeOperation(t.Context(), "spaces", "wrong", takeMessage{}); code != "unauthorized" {
+		t.Fatal(code)
+	}
+	rows := takeDo(t, a, "spaces", takeMessage{}, "").(map[string]any)["spaces"].([]map[string]any)
+	if len(rows) != 2 || rows[0]["space_id"] != "personal" || rows[1]["client"] != "Pickle" || rows[1]["prepare_token"] != nil || rows[1]["name"] != "Invoices" {
+		t.Fatal(rows)
+	}
+}

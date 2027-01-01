@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const labels = JSON.parse(document.body.dataset.labels);
 const setupOnly = location.hash === '#setup';
 let consent, decision;
-let request = setupOnly ? '' : location.hash.slice(1);
+let request = setupOnly ? '' : new URLSearchParams(location.search).get('req') || location.hash.slice(1);
 let live = null;
 let visibilityEpoch = 0;
 
@@ -44,34 +44,42 @@ function gateError(err) {
     case 'unauthorized': return gate('login', '');
     case 'server_paused': return gate('retry', labels.err_paused, true);
     case 'request_expired': return gate('direct', labels.take_expired, true);
-    case 'browser_unavailable': case 'task_not_found': case 'page_closed': case 'page_not_found':
+    case 'browser_unavailable': case 'space_lost': case 'page_closed': case 'page_not_found':
       return gate('retry', labels.take_browser_missing, true);
     case 'confirm_origin': return status();
     case 'stale_input': return gate('retry', labels.take_browser_stale_input, true);
     case 'page_changed': return gate('retry', labels.take_browser_stale, true);
     case 'busy': return gate('retry', labels.take_busy, true);
+    case 'owner_control': return gate('retry', labels.take_watch_ended, true);
     default: return gate('retry', labels.take_offline, true);
   }
 }
 
-async function status() {
+async function status(problem = '') {
   gate('', labels.take_connecting);
   try {
-    const info = await post('api/status', {request});
+    const info = await post('api/status', {request, ...(playsVideo && {video:true})});
     if (info.paused) throw new Error('server_paused');
     if (info.state === 'active') throw new Error('busy');
     const reconnect = info.state === 'disconnected';
     const browser = info.target === 'browser';
     consent = info;
     const target = browser ? 'DroidPod Browser' + (info.page ? ' · ' + info.page : '') : labels.take_screen;
+    $('spaceName').hidden = !browser;
+    $('spaceName').textContent = $('spaceBadge').textContent = spaceName(info);
+    $('spaces').hidden = true;
     $('site').hidden = !browser;
     $('site').textContent = info.origin || labels.take_browser_no_origin;
     $('chooseBrowser').hidden = info.state !== 'idle' || browser;
+    // The phone screen opens for watching, and control is one tap away there.
+    const watchable = playsVideo && info.video && !reconnect;
+    $('watch').hidden = !watchable;
     $('recover').hidden = !browser || !reconnect;
     $('decline').hidden = !browser || reconnect;
-    $('claim').hidden = browser && !!info.lost;
+    $('claim').hidden = watchable || browser && !!info.lost;
     $('back').hidden = $('send').hidden = browser;
-    $('privacy').textContent = browser ? labels.take_browser_privacy.replace('%s', () => target) + (info.client ? ' ' + labels.take_browser_confirm : '') : labels.take_privacy;
+    $('privacy').textContent = browser ? labels.take_browser_privacy.replace('%s', () => target) + (info.client ? ' ' + labels.take_browser_confirm : '') : (watchable ? labels.take_watch_privacy + ' ' : '') + labels.take_privacy;
+    if (!setupOnly) $('heading').textContent = watchable ? labels.take_screen : labels.take_claim;
     $('home').hidden = $('recents').hidden = browser;
     $('screen').setAttribute('aria-label', target);
     $('textPrompt').textContent = browser ? labels.take_browser_text : labels.take_text;
@@ -80,7 +88,13 @@ async function status() {
     $('client').textContent = info.client || '';
     $('claim').textContent = reconnect ? labels.take_reconnect : labels.take_claim;
     $('setup').open = setupOnly;
-    gate('ready', info.retry ? labels.take_offline : info.lost ? labels.take_browser_missing : reconnect ? reconnectNotice(browser) : '');
+    gate('ready', info.retry ? labels.take_offline : info.lost ? labels.take_browser_missing : reconnect ? reconnectNotice({browser}) : problem, !!problem);
+    if (!request && !setupOnly && !browser) {
+      // A browser-only failure must leave the phone option usable.
+      try { await showSpaces(); } catch (err) {
+        if (err.message === 'unauthorized') throw err;
+      }
+    }
     if (setupOnly) {
       $('direct').hidden = false;
       $('start').hidden = true;
@@ -174,6 +188,7 @@ function setEditor(open) {
 // Invalidate queued patches and decodes on a guard error or path change.
 // The first frame on a new path must be a complete JPEG.
 function resetFrames(v) {
+  closeVideo(v);
   clearTimeout(v.transition);
   v.transition = null;
   if (v.render?.url) URL.revokeObjectURL(v.render.url);
@@ -219,33 +234,168 @@ function stop(v) {
   setEditor(false);
 }
 
-function reconnectNotice(browser) {
-  return browser ? labels.take_browser_check : labels.take_check;
+// The phone sends H.264 when its owner allowed screen capture. Every other
+// phone, screen or browser uses JPEGs, so losing the decoder is never fatal.
+// A decoder that failed once is not tried again until the page is reloaded.
+let playsVideo = typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function';
+
+function closeVideo(v) {
+  const video = v.video;
+  v.video = null;
+  if (!video) return;
+  video.finish?.();
+  video.image?.close();
+  try { video.decoder.close(); } catch { /* It closes itself on an error. */ }
+}
+
+// Go back to JPEGs for this session. Records already on their way still
+// build on the video, so skip everything up to the first complete image.
+function stillsOnly(v, broken) {
+  if (live !== v || v.ending || v.stills) return;
+  if (broken) playsVideo = false;
+  if (v.watch) {
+    // Only video can be watched. Offer control, which works with pictures.
+    stop(v);
+    return status(labels.take_watch_failed);
+  }
+  v.stills = 'waiting';
+  v.frame = null;
+  clearScreen(v);
+  controls();
+  $('status').textContent = labels.take_connecting;
+  post('api/still', {session:v.session}).catch(() => {
+    if (!v.ending) disconnect(v, reconnectNotice(v));
+  });
+}
+
+// NAL units of an Annex B access unit, without start codes or padding.
+function nalUnits(data) {
+  const units = [];
+  let start = -1;
+  for (let i = 0; i <= data.length; i++) {
+    const end = i === data.length;
+    if (!end && (data[i] !== 1 || i < 2 || data[i - 1] || data[i - 2])) continue;
+    let stop = end ? i : i - 2;
+    while (stop > start && !data[stop - 1]) stop--;
+    if (start >= 0 && stop > start) units.push(data.subarray(start, stop));
+    start = i + 1;
+  }
+  return units;
+}
+
+// Safari decodes the length-prefixed form of MP4 files most reliably. Its
+// parameter sets travel once, in the configuration (ISO/IEC 14496-15).
+function avcConfig(sps, pps) {
+  const size = data => [data.length >> 8, data.length & 255];
+  const hex = n => n.toString(16).padStart(2, '0');
+  return {
+    codec: 'avc1.' + hex(sps[1]) + hex(sps[2]) + hex(sps[3]), optimizeForLatency: true,
+    description: new Uint8Array([1, sps[1], sps[2], sps[3], 255, 225, ...size(sps), ...sps, 1, ...size(pps), ...pps]),
+  };
+}
+
+function openVideo(v, sps, pps) {
+  closeVideo(v);
+  const video = v.video = {time:0, shown:0, records:[]};
+  video.decoder = new VideoDecoder({
+    output(image) {
+      if (v.video !== video) return image.close();
+      video.image?.close();
+      video.image = image;
+      video.shown = image.timestamp;
+      if (video.shown >= video.time) video.finish?.();
+    },
+    error() { if (v.video === video) stillsOnly(v, true); },
+  });
+  video.decoder.configure(avcConfig(sps, pps));
+}
+
+// Decode every picture of a record, and wait for the last one to come out.
+async function decodeVideo(v, frame) {
+  let offset = 0;
+  for (const size of frame.units) {
+    const parts = nalUnits(frame.jpeg.subarray(offset, offset += size));
+    const find = type => parts.find(n => (n[0] & 31) === type);
+    const picture = parts.filter(n => (n[0] & 31) >= 1 && (n[0] & 31) <= 5);
+    const key = picture.some(n => (n[0] & 31) === 5);
+    if (key && find(7) && find(8)) openVideo(v, find(7), find(8));
+    if (!v.video) throw new Error('unsupported');
+    const data = new Uint8Array(picture.reduce((n, unit) => n + unit.length + 4, 0));
+    let at = 0;
+    for (const unit of picture) {
+      new DataView(data.buffer).setUint32(at, unit.length);
+      data.set(unit, at + 4);
+      at += unit.length + 4;
+    }
+    v.video.decoder.decode(new EncodedVideoChunk({type:key ? 'key' : 'delta', timestamp:++v.video.time, data}));
+  }
+  const video = v.video;
+  // A picture and its repeats look the same. This record describes them all.
+  const repeats = frame.repeats || 0;
+  const from = repeats < frame.units.length ? video.time - repeats :
+    video.records.at(-1)?.from ?? video.time - repeats + 1;
+  video.records.push({from, frame});
+  // Some decoders release a picture only when the next one goes in. Notice
+  // that once, then draw what is there instead of waiting for every picture.
+  if (video.shown < video.time && !video.late) {
+    let timer;
+    await new Promise(resolve => {
+      video.finish = resolve;
+      timer = setTimeout(() => { video.late = true; resolve(); }, 500);
+    });
+    clearTimeout(timer);
+    video.finish = null;
+  }
+  // Seconds of video without a new picture: this browser cannot show it.
+  if (v.video === video && video.time - video.shown > 60) throw new Error('unsupported');
+}
+
+// A decoder can be behind the records. An input must name the picture that the
+// owner sees, so find the newest record that is not about a later one. The
+// phone refuses an older number once the screen has changed since.
+function shownRecord(video) {
+  const {records, drawn} = video;
+  while (records.length > 1 && records[1].from <= drawn) records.shift();
+  return records.length && records[0].from <= drawn ? records[0].frame : null;
+}
+
+function reconnectNotice({browser, watch}) {
+  return watch ? labels.take_offline : browser ? labels.take_browser_check : labels.take_check;
 }
 
 function disconnect(v, message) {
   if (live !== v) return;
   stop(v);
   gate('retry', message, true);
+  if (v.watch) return;
   // Losing this request is safe: the server freezes on heartbeat timeout.
   post('api/disconnect', {session: v.session}, true).catch(() => {});
+}
+
+// Between watching and control the page stays where it is, without a picture.
+function switching(v) {
+  if (v.watch) stop(v);
+  $('takeOver').disabled = $('release').disabled = true;
+  $('status').textContent = labels.take_connecting;
 }
 
 async function claim() {
   if (consent?.retry) return status();
   const epoch = visibilityEpoch;
-  gate('', labels.take_connecting);
+  if (live?.watch) switching(live);
+  else gate('', labels.take_connecting);
   try {
     const {session, client, stun, target, page} = await post('api/claim', {request, target:consent?.target, origin:consent?.origin});
     const browser = target === 'browser' || consent?.target === 'browser';
     live = {session, stun, browser, page: page || consent?.page, queue: [], version:0, seq: 0, controller: new AbortController(), sending: 0, frame: null, path: 0};
     resetFrames(live);
-    if (document.hidden || epoch !== visibilityEpoch) return disconnect(live, reconnectNotice(live.browser));
+    if (document.hidden || epoch !== visibilityEpoch) return disconnect(live, reconnectNotice(live));
     $('gate').hidden = true;
     $('viewer').hidden = false;
     $('warning').hidden = true;
     $('release').disabled = false;
     $('browserBar').hidden = !browser;
+    $('nav').classList.remove('watching');
     $('release').hidden = browser;
     $('giveBack').hidden = !client;
     $('openTab').hidden = true;
@@ -253,7 +403,7 @@ async function claim() {
     $('connection').textContent = labels.take_connecting;
     const action = client ? labels.take_return.replace('%s', () => client) : labels.take_end;
     $('giveBack').textContent = action;
-    $('releaseLabel').textContent = client ? labels.take_return_short : labels.take_end_short;
+    $('releaseLabel').textContent = labels.take_return_short;
     $('release').setAttribute('aria-label', action);
     $('release').title = $('return').textContent = action;
     $('status').textContent = labels.take_connecting;
@@ -262,6 +412,31 @@ async function claim() {
   } catch (err) {
     gateError(err);
   }
+}
+
+// See the phone while agents keep it. The page has nothing to end or return:
+// closing the stream is all there is to it.
+function watch() {
+  live = {watch: true, queue: [], version:0, seq: 0, controller: new AbortController(), sending: 0, frame: null, path: 0};
+  resetFrames(live);
+  $('gate').hidden = true;
+  $('viewer').hidden = false;
+  $('warning').hidden = true;
+  $('browserBar').hidden = true;
+  $('release').hidden = false;
+  $('nav').classList.add('watching');
+  $('takeOver').disabled = false;
+  $('releaseLabel').textContent = labels.take_end_short;
+  $('release').setAttribute('aria-label', labels.take_watch_stop);
+  $('release').title = labels.take_watch_stop;
+  $('status').textContent = labels.take_connecting;
+  controls();
+  stream(live);
+}
+
+function stopWatching() {
+  stop(live);
+  return status();
 }
 
 async function release() {
@@ -291,7 +466,9 @@ async function release() {
   $('mediaBar').hidden = true;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if ($('confirm').open) $('confirm').close();
-  gate('', labels.take_connecting);
+  const watching = consent?.video && playsVideo && !v.browser;
+  if (watching) switching(v);
+  else gate('', labels.take_connecting);
   try {
     await post(decision === 'end' ? 'api/end' : 'api/release',
       {session: v.session, page: decision === 'end' ? undefined : v.page});
@@ -299,6 +476,7 @@ async function release() {
     stop(v);
     history.replaceState(null, '', '/take');
     request = '';
+    if (watching) return watch();
     gate('direct', decision === 'end' ? labels.take_browser_ended : labels.take_ended);
   } catch {
     if (live !== v) return;
@@ -351,13 +529,17 @@ function failure(v, err, input, checkingLock = false) {
     warn('');
     return;
   }
+  if (v.watch && ['owner_control', 'busy', 'unauthorized'].includes(err.message)) {
+    stop(v);
+    return gateError(err);
+  }
   switch (err.message) {
     case 'server_paused': case 'paused':
       return disconnect(v, labels.err_paused);
     case 'disconnected': case 'owner_control': case 'unauthorized':
-      return disconnect(v, reconnectNotice(v.browser));
+      return disconnect(v, reconnectNotice(v));
     case 'no_focused_field': case 'node_disabled': case 'not_editable': case 'set_text_failed':
-    case 'busy': case 'blocked_notification': case 'blocked_app': case 'protected_ui': case 'screenshot_consent': case 'screen_off': case 'device_locked':
+    case 'busy': case 'blocked_notification': case 'blocked_app': case 'protected_ui': case 'screenshot_consent': case 'screen_off': case 'device_locked': case 'black_screen':
     case 'accessibility_disabled': case 'screenshot_failed': case 'stale_screenshot': case 'invalid_args':
       v.frame = null;
       clearScreen();
@@ -367,7 +549,8 @@ function failure(v, err, input, checkingLock = false) {
         blocked_app: labels.take_guarded,
         blocked_notification: labels.take_notification,
         protected_ui: labels.take_capture_consent,
-        screenshot_consent: labels.take_capture_consent,
+        screenshot_consent: v.watch ? labels.take_watch_off : labels.take_capture_consent,
+        black_screen: labels.take_watch_black,
         screen_off: labels.take_screen_off,
         device_locked: labels.take_locked,
         accessibility_disabled: labels.take_accessibility,
@@ -404,7 +587,7 @@ function relay(v, p) {
   }
   // A lost network may prevent the close notification reaching the phone.
   if (p.open) post('api/relay', {session:v.session}).catch(() => {
-    if (!v.ending) disconnect(v, reconnectNotice(v.browser));
+    if (!v.ending) disconnect(v, reconnectNotice(v));
   });
 }
 
@@ -558,11 +741,15 @@ function receive(v, frame, queued = false) {
     resetFrames(v);
   }
   watchdog(v);
-  if (performance.now() - v.heartbeat >= 4000 && !v.beating) {
+  if (v.stills === 'waiting' && !frame.error) {
+    if (frame.units || frame.unchanged || frame.patch_height) return;
+    v.stills = 'on';
+  }
+  if (!v.watch && performance.now() - v.heartbeat >= 4000 && !v.beating) {
     v.heartbeat = performance.now();
     v.beating = true;
     post('api/heartbeat', {session:v.session}).catch(() => {
-      if (!v.ending) disconnect(v, reconnectNotice(v.browser));
+      if (!v.ending) disconnect(v, reconnectNotice(v));
     }).finally(() => { v.beating = false; });
   }
   if (frame.error) {
@@ -605,7 +792,7 @@ function receive(v, frame, queued = false) {
     if (v.render.pending) { v.render.next = frame; return; }
   }
   const render = v.render;
-  if (++render.pending > 8) throw new Error('invalid_frame');
+  if (++render.pending > (frame.units ? 60 : 8)) throw new Error('invalid_frame');
   render.tail = render.tail.then(async () => {
     if (render !== v.render || live !== v || v.ending) return;
     await showFrame(v, frame, render);
@@ -618,12 +805,12 @@ function receive(v, frame, queued = false) {
     }
     if (path === 1) {
       v.peer.ready = true;
-    } else if (!path && !v.attempted) {
+    } else if (!path && !v.attempted && !v.watch) {
       v.attempted = true;
       connectPeer(v);
     }
   }).catch(() => {
-    if (render === v.render && !v.ending) disconnect(v, v.sending ? labels.take_unknown : reconnectNotice(v.browser));
+    if (render === v.render && !v.ending) disconnect(v, v.sending ? labels.take_unknown : reconnectNotice(v));
   });
 }
 
@@ -632,12 +819,15 @@ async function stream(v) {
   v.heartbeat = performance.now();
   try {
     watchdog(v);
-    const res = await fetch('/take/api/stream', {
+    const res = await fetch('/take/api/' + (v.watch ? 'watch' : 'stream'), {
       method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
-      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session:v.session, binary:true}),
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session:v.session, binary:true, ...(playsVideo && {video:true})}),
       signal, redirect: 'error',
     });
-    if (!res.ok) throw new Error((await res.json()).error);
+    if (!res.ok) {
+      const err = new Error((await res.json()).error);
+      return v.watch && live === v ? failure(v, err) : Promise.reject(err);
+    }
     const reader = res.body.getReader();
     v.binary = res.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() === 'application/octet-stream';
     const decoder = v.binary ? null : new TextDecoder();
@@ -652,8 +842,18 @@ async function stream(v) {
       parse(v.binary ? value : decoder.decode(value, {stream:true}));
     }
   } catch (err) {
-    if (live === v && !v.ending) disconnect(v, v.sending ? labels.take_unknown : reconnectNotice(v.browser));
+    if (live === v && !v.ending) disconnect(v, v.sending ? labels.take_unknown : reconnectNotice(v));
   }
+}
+
+function drawBuffer(v, w, h, image, ...area) {
+  if (!v.buffer) v.buffer = document.createElement('canvas');
+  if (v.buffer.width !== w || v.buffer.height !== h) {
+    v.buffer.width = w;
+    v.buffer.height = h;
+  }
+  v.buffer.getContext('2d').drawImage(image, ...area);
+  v.dirty = true;
 }
 
 async function showFrame(v, frame, render) {
@@ -666,6 +866,8 @@ async function showFrame(v, frame, render) {
       x < 0 || y < 0 || rows < 0 || cols <= 0 || x + cols > w || y + rows > h ||
       (!rows && (y || 'patch_width' in frame || 'patch_x' in frame)) ||
       (rows && frame.unchanged)) throw new Error('invalid_frame');
+  if (frame.video_cursor) return showVideo(v, frame, render);
+  closeVideo(v);
   if ((rows || frame.unchanged) && (!v.buffer || v.buffer.width !== w || v.buffer.height !== h)) {
     throw new Error('invalid_frame');
   }
@@ -685,14 +887,41 @@ async function showFrame(v, frame, render) {
     if (image.naturalWidth !== cols || image.naturalHeight !== (rows || h)) {
       throw new Error('invalid_frame');
     }
-    if (!v.buffer) v.buffer = document.createElement('canvas');
-    if (v.buffer.width !== w || v.buffer.height !== h) {
-      v.buffer.width = w;
-      v.buffer.height = h;
-    }
-    v.buffer.getContext('2d').drawImage(image, x, y);
-    v.dirty = true;
+    drawBuffer(v, w, h, image, x, y);
   }
+  present(v, frame);
+}
+
+async function showVideo(v, frame, render) {
+  if (frame.unchanged) {
+    const last = v.video?.records.at(-1);
+    if (!last) return stillsOnly(v);
+    last.frame = frame; // A new number for the same picture.
+  } else {
+    try {
+      await decodeVideo(v, frame);
+    } catch {
+      return stillsOnly(v, !!v.video); // Without a decoder, only its first picture was missing.
+    }
+    if (live !== v || v.ending || render !== v.render) return;
+  }
+  const video = v.video;
+  if (!video) return;
+  const image = video.image;
+  video.image = null;
+  if (image) video.drawn = image.timestamp;
+  const shown = shownRecord(video);
+  if (image) {
+    const {image_width: w, image_height: h} = shown || frame;
+    drawBuffer(v, w, h, image, 0, 0, w, h);
+    image.close();
+  }
+  if (shown) present(v, shown);
+}
+
+// Put the buffer on the screen, and let inputs name what it shows.
+function present(v, frame) {
+  const {image_width: w, image_height: h} = frame;
   if (frame.seq < v.seq && !v.browser) return;
   if (v.browser) {
     // A history update can change the document counter while the field
@@ -734,10 +963,11 @@ async function showFrame(v, frame, render) {
     $('latency').hidden = false;
     v.sentAt = null;
   }
-  v.frame = frame.screenshot_id;
+  // Without a picture number no gesture or button can send anything.
+  v.frame = v.watch ? null : frame.screenshot_id;
   v.displayed = frame.seq;
   v.tapOnly = false;
-  $('status').textContent = labels.take_live;
+  $('status').textContent = v.watch ? labels.take_watching : labels.take_live;
   warn(v.tabWarning || '');
   controls();
 }
@@ -769,7 +999,7 @@ async function input(action, screenshot_id = live?.frame) {
   } catch (err) {
     if (live !== v) return;
     if (seq === v.seq) v.sentAt = null;
-    if (err.message === 'busy' || err.message === 'stale_input') disconnect(v, reconnectNotice(v.browser));
+    if (err.message === 'busy' || err.message === 'stale_input') disconnect(v, reconnectNotice(v));
     else if (['stale_screenshot', 'no_focused_field', 'node_disabled', 'not_editable',
               'set_text_failed', 'invalid_args'].includes(err.message)) {
       // A newer frame can arrive before this rejection. Keep the patch
@@ -908,6 +1138,8 @@ $('register').onclick = () => authenticate('register');
 $('pair').onsubmit = e => { e.preventDefault(); authenticate('pair'); };
 $('retry').onclick = status;
 $('claim').onclick = claim;
+$('watch').onclick = watch;
+$('takeOver').onclick = claim;
 $('signout').onclick = async () => {
   $('signout').disabled = true;
   try {
@@ -920,18 +1152,65 @@ $('signout').onclick = async () => {
     $('signout').disabled = false;
   }
 };
-$('release').onclick = $('giveBack').onclick = () => confirmDecision('release');
+$('release').onclick = $('giveBack').onclick = () => live?.watch ? stopWatching() : confirmDecision('release');
 $('endTask').onclick = () => confirmDecision('end');
 $('recover').onclick = () => confirmDecision('recover');
 $('decline').onclick = () => confirmDecision('decline');
-$('chooseBrowser').onclick = async () => {
+function spaceName(space) {
+  return space.space_id === 'personal' ? labels.take_personal : space.name || space.space_id || '';
+}
+
+async function showSpaces() {
+  const menu = $('spaces');
+  const {spaces = [], available = true} = await post('api/spaces', {});
+  if (live || request) return;
+  const states = {idle:labels.take_space_ready, ready:labels.take_space_ready,
+    waiting_for_owner:labels.take_space_waiting, owner_active:labels.take_space_held,
+    owner_disconnected:labels.take_space_held, owner_tabs:labels.take_space_retained};
+  menu.replaceChildren(...spaces.map(space => {
+    const row = document.createElement('button');
+    const title = document.createElement('bdi');
+    title.textContent = [space.client, spaceName(space)].filter(Boolean).join(' · ');
+    const detail = document.createElement('small');
+    detail.textContent = [states[space.state], space.tab_count, space.origin].filter(v => v || v === 0).join(' · ');
+    row.replaceChildren(title, detail);
+    row.disabled = !available || space.local || space.state === 'owner_active';
+    row.onclick = () => chooseSpace(space.space_id);
+    return row;
+  }));
+  menu.hidden = !spaces.length;
+}
+
+async function chooseSpace(space_id) {
   gate('', labels.take_connecting);
   try {
-    const pending = await post('api/browser', {});
+    const pending = await post('api/browser', {space_id});
     request = pending.request;
-    history.replaceState(null, '', '/take#' + request);
+    history.replaceState(null, '', '/take?req=' + encodeURIComponent(request));
     await status();
   } catch (err) { gateError(err); }
+}
+
+$('chooseBrowser').onclick = () => showSpaces().catch(gateError);
+$('switchSpace').onclick = async () => {
+  const v = live;
+  if (!v?.browser || v.sending || v.changing || v.ending) return;
+  v.ending = true;
+  gate('', labels.take_connecting);
+  try {
+    try {
+      await post('api/disconnect', {session:v.session});
+    } catch (err) {
+      if (err?.code !== 'disconnected') throw err;
+    }
+    stop(v);
+    request = '';
+    history.replaceState(null, '', '/take');
+    await status();
+  } catch (err) {
+    stop(v);
+    gateError(err);
+  }
 };
 $('return').onclick = release;
 $('cancel').onclick = () => $('confirm').close();
@@ -1575,7 +1854,7 @@ document.querySelectorAll('[data-action]').forEach(button => {
 function freeze() {
   visibilityEpoch++;
   $('code').value = '';
-  if (live) disconnect(live, live.sending ? labels.take_unknown : reconnectNotice(live.browser));
+  if (live) disconnect(live, live.sending ? labels.take_unknown : reconnectNotice(live));
 }
 window.addEventListener('pagehide', freeze);
 window.addEventListener('offline', freeze);

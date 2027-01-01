@@ -11,6 +11,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -408,7 +409,8 @@ final class PhoneFiles {
         }
     }
 
-    private static final class Resolved {
+    static final class Resolved {
+        final BooleanSupplier current;
         final String fileId;
         final String filename;
         final String mimeType;
@@ -419,7 +421,8 @@ final class PhoneFiles {
         final String downloadPath;
 
         Resolved(String fileId, String filename, String mimeType, byte[] bytes, String sha256,
-                long createdAt, long expiresAt) {
+                long createdAt, long expiresAt, BooleanSupplier current) {
+            this.current = current;
             this.fileId = fileId;
             this.filename = filename;
             this.mimeType = mimeType;
@@ -431,25 +434,28 @@ final class PhoneFiles {
         }
     }
 
-    private static Resolved resolveReadable(Context ctx, PhoneAccessibilityService ax,
+    static Resolved resolveReadable(Context ctx, PhoneAccessibilityService ax,
             String caller, String fileId) {
         if (fileId.startsWith(InboxStore.PREFIX)) {
             InboxStore.Loaded loaded = InboxStore.get(ctx, fileId);
             if (loaded == null) return null;
             return new Resolved(loaded.entry.id, loaded.entry.filename, loaded.entry.mimeType,
-                    loaded.bytes, loaded.entry.sha256, loaded.entry.createdAt, loaded.entry.expiresAt);
+                    loaded.bytes, loaded.entry.sha256, loaded.entry.createdAt, loaded.entry.expiresAt,
+                    () -> InboxStore.current(ctx, loaded.entry));
         }
         FileTransferStore.Entry uploaded = FileTransferStore.shared().find(caller, fileId);
         if (uploaded != null) {
             return new Resolved(uploaded.id, uploaded.filename, uploaded.mimeType,
-                    uploaded.bytes, uploaded.sha256, uploaded.createdAt, 0L);
+                    uploaded.bytes, uploaded.sha256, uploaded.createdAt, 0L,
+                    () -> FileTransferStore.shared().find(caller, fileId) == uploaded);
         }
         if (ax != null && ax.sensitiveOnScreen() == null) {
             ImageStore.Lookup shot = ax.images.find(caller, fileId);
             if (shot.entry != null) {
                 return new Resolved(shot.entry.id, GallerySave.fileName(shot.entry.capturedAt),
                         FileRules.MIME_JPEG, shot.entry.jpeg, FileRules.sha256Hex(shot.entry.jpeg),
-                        shot.entry.capturedAt, 0L);
+                        shot.entry.capturedAt, 0L, () -> PhoneAccessibilityService.instance == ax
+                                && ax.sensitiveOnScreen() == null && ax.images.find(caller, fileId).entry == shot.entry);
             }
         }
         return null;

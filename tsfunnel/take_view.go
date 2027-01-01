@@ -53,12 +53,14 @@ func (a *App) handleTakeView(w http.ResponseWriter, r *http.Request) {
 		for _, k := range []string{
 			"take_web_embedded", "take_web_select", "take_web_value", "take_web_download", "take_web_saved", "take_web_failed", "take_web_pdf", "take_web_sound", "take_web_full", "take_web_exit", "take_web_link", "take_web_copy", "take_web_image", "take_web_ok", "take_web_invalid", "take_web_site",
 			"take_file_limit", "take_file_failed",
+			"take_personal", "take_space_ready", "take_space_waiting", "take_space_held", "take_space_retained",
 			"take_browser_end", "take_browser_finish", "take_browser_ended", "take_browser_missing", "take_browser_stale", "take_browser_stale_input", "take_browser_decline", "take_browser_declined", "take_browser_no_origin",
 			"take_browser_open", "take_browser_limit", "take_browser_no_history", "take_browser_blocked", "take_browser_navigation_failed", "take_browser_privacy", "take_browser_text", "take_browser_confirm", "take_privacy", "take_text", "take_screen",
 			"take_return_short", "take_end_short", "take_ts_direct", "take_ts_relay", "take_claim", "take_reconnect", "take_offline", "take_busy", "take_unknown", "take_input_failed",
 			"take_expired", "take_guarded", "take_unavailable", "take_code_locked", "take_auth_failed",
 			"take_switching", "take_notification", "take_capture_consent", "take_screen_off", "take_locked", "take_accessibility",
 			"take_unsupported", "take_limit", "take_connecting", "take_live", "take_sending", "take_end",
+			"take_watching", "take_watch_privacy", "take_watch_stop", "take_watch_off", "take_watch_black", "take_watch_ended", "take_watch_failed",
 			"take_return", "take_browser_check", "take_check", "take_again", "take_confirm", "take_success", "take_ended",
 			"err_pairing_mismatch", "err_pairing_unavailable", "err_paused",
 		} {

@@ -29,10 +29,13 @@
   <div id="ready" hidden>
     <div id="start">
       <div id="request" hidden><span>{{.T "label_client"}}</span> <bdi id="client"></bdi></div>
+      <bdi id="spaceName" hidden></bdi>
       <bdi id="site" dir="ltr" hidden></bdi>
       <p id="privacy">{{.T "take_privacy"}}</p>
+      <button id="watch" class="primary" hidden>{{.T "take_watch"}}</button>
       <button id="claim" class="primary">{{.T "take_claim"}}</button>
       <button id="chooseBrowser" hidden>{{.T "take_browser_choose"}}</button>
+      <div id="spaces" hidden></div>
       <button id="decline" hidden>{{.T "take_browser_decline"}}</button>
       <button id="recover" hidden>{{.T "take_browser_end"}}</button>
     </div>
@@ -47,7 +50,7 @@
 </main>
 <main id="viewer" hidden>
   <div id="browserBar" hidden>
-    <div class="identity"><bdi id="origin" dir="ltr"></bdi><span id="connection" role="status"></span>
+    <div class="identity"><button id="switchSpace" title="{{.T "take_spaces_switch"}}" aria-label="{{.T "take_spaces_switch"}}"><bdi id="spaceBadge"></bdi> ▾</button><bdi id="origin" dir="ltr"></bdi><span id="connection" role="status"></span>
       <button id="webMore" aria-label="{{.T "take_web_media"}}" aria-expanded="false" aria-controls="mediaBar">⋯</button>
       <select id="tabRange" aria-label="{{.T "take_browser_tabs"}}" hidden></select>
     </div>
@@ -92,6 +95,7 @@
           <span id="releaseLabel"></span>
         </button>
         <div id="nav">
+          <button id="takeOver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6 2-3 6Z"/></svg><span>{{.T "take_claim"}}</span></button>
           <button id="back" data-action="back" aria-label="{{.T "take_back"}}" title="{{.T "take_back"}}"><svg viewBox="0 0 24 24"><path d="M18 4 5 12l13 8Z"/></svg></button>
           <button id="home" data-action="home" aria-label="{{.T "take_home"}}" title="{{.T "take_home"}}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg></button>
           <button id="recents" data-action="recents" aria-label="{{.T "take_recents"}}" title="{{.T "take_recents"}}"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>

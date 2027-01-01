@@ -73,7 +73,10 @@ type takePeer struct {
 }
 
 func (p *takePeer) close() {
-	t := &p.app.take
+	t := p.stream.control
+	if t == nil {
+		t = &p.app.take
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	p.cancel()
@@ -95,7 +98,7 @@ func (s *takeStream) kick() {
 }
 
 func (a *App) takeSignal(ctx context.Context, op, owner string, m takeMessage) (any, string) {
-	t := &a.take
+	t := a.viewerFor(m)
 	var p *takePeer
 	valid := false
 	err := a.asOwner(owner, func() error {
@@ -228,7 +231,10 @@ func (p *takePeer) answer(ctx context.Context, offer, endpoint string) string {
 		dc.OnError(func(error) { p.close() })
 		dc.OnMessage(p.receive)
 		dc.OnOpen(func() {
-			t := &p.app.take
+			t := p.stream.control
+			if t == nil {
+				t = &p.app.take
+			}
 			t.mu.Lock()
 			defer t.mu.Unlock()
 			if t.stream != p.stream || p.stream.peer != p || p.ctx.Err() != nil {
@@ -274,6 +280,10 @@ func (p *takePeer) answer(ctx context.Context, offer, endpoint string) string {
 
 // Keep records intact across Safari-sized chunks. Bound the backlog to
 // avoid stale frames on a slow direct path.
+func (p *takePeer) congested() bool {
+	return p != nil && p.channel != nil && p.channel.BufferedAmount() > 96<<10
+}
+
 func (p *takePeer) send(v any) bool {
 	raw, err := p.stream.record(v)
 	if err != nil {
@@ -308,7 +318,10 @@ func (p *takePeer) receive(msg webrtc.DataChannelMessage) {
 		p.close()
 		return
 	}
-	t := &p.app.take
+	t := p.stream.control
+	if t == nil {
+		t = &p.app.take
+	}
 	t.mu.Lock()
 	active := t.stream == p.stream && p.stream.peer == p && p.stream.path == 1
 	t.mu.Unlock()

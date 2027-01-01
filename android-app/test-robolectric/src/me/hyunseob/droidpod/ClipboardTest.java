@@ -99,7 +99,7 @@ public class ClipboardTest {
             assertNull(shadowOf(TestApp.app()).getNextStartedActivity());
             assertTrue(ax.service.browserPip.showing());
             assertFalse(BrowserDisplay.privateScreen());
-            String task = BrowserRpc.taskId(TestApp.app());
+            String task = BrowserRpc.get(TestApp.app()).localView().status().task();
             JSONObject result = bridge.dispatch("clipboard", WRITE);
             assertEquals("sent", result.optString("outcome"));
             assertEquals("x", cm.getPrimaryClip().getItemAt(0).getText().toString());
@@ -107,7 +107,7 @@ public class ClipboardTest {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
             TestApp.settlePreview();
             assertTrue(ax.service.browserPip.showing());
-            assertEquals(task, BrowserRpc.taskId(TestApp.app()));
+            assertEquals(task, BrowserRpc.get(TestApp.app()).localView().status().task());
         } finally {
             ax.service.onDestroy();
         }
@@ -223,6 +223,22 @@ public class ClipboardTest {
             } catch (BridgeException e) {
                 assertEquals("clipboard_protected", e.code);
             }
+        }
+    }
+
+    @Test public void pagePasteRefusesWhilePrivateBrowserIsForeground() throws Exception {
+        cm.setPrimaryClip(ClipData.newPlainText("", "ordinary private note"));
+        ActivityController<BrowserActivity> browser = Robolectric.buildActivity(BrowserActivity.class).setup();
+        try {
+            assertTrue(BrowserDisplay.privateScreen());
+            try {
+                ClipboardActivity.pagePaste(TestApp.app(), SystemClock.uptimeMillis() + 5000);
+                fail("expected protected_ui while BrowserActivity is foreground");
+            } catch (BridgeException e) {
+                assertEquals("protected_ui", e.code);
+            }
+        } finally {
+            browser.pause().stop().destroy();
         }
     }
 }

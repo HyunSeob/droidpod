@@ -80,6 +80,9 @@ public class BidirectionalFilesTest {
         JSONObject res = rpc(req);
         assertEquals("sent", res.getString("outcome"));
         assertEquals("gallery", res.getString("destination"));
+        String handle = res.getString("file_id");
+        assertArrayEquals(PNG, FileTransferStore.shared().find("c1", handle).bytes);
+        assertNull(FileTransferStore.shared().find("c2", handle));
         assertEquals("openchat-cover.png", res.getString("file_name"));
         assertEquals("Pictures/DroidPod/openchat-cover.png", res.getString("path"));
         assertEquals("image/png", res.getString("mime_type"));
@@ -94,6 +97,7 @@ public class BidirectionalFilesTest {
         JSONObject replay = rpc(req);
         assertEquals("sent", replay.getString("outcome"));
         assertTrue(replay.getBoolean("replayed"));
+        assertEquals(handle, replay.getString("file_id"));
         assertEquals(1, gallery.inserts.size());
 
         // Same client + same operation_id + different filename -> operation_id_conflict.

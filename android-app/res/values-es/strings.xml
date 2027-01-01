@@ -567,22 +567,22 @@
 
     <!-- Managed Browser -->
     <string name="settings_browser_title">Navegador gestionado</string>
-    <string name="settings_browser_desc">Los clientes vinculados comparten este navegador y sus sesiones abiertas, una tarea a la vez. Funciona con la pantalla apagada. Los scripts ejecutados antes en una pestaña pueden seguir viendo lo que escribes. Abre una pestaña nueva antes de introducir contraseñas o códigos confidenciales.</string>
+    <string name="settings_browser_desc">Solo se pausa este espacio. Los agentes de otros espacios pueden leer las cookies compartidas mientras inicias sesión, incluso en Personal. Los scripts existentes pueden ver lo que escribes. Usa una pestaña nueva para contraseñas. Pausar detiene a todos los agentes.</string>
     <string name="browser_show">Vista previa flotante del navegador</string>
-    <string name="browser_show_desc">Sigue al agente en una ventana pequeña. Tócala para abrirla a pantalla completa o arrástrala para moverla.</string>
+    <string name="browser_show_desc">Mira el espacio activo o uno que te espera. Toca para abrir o arrastra para mover.</string>
     <string name="browser_pip_expand">Abrir la vista previa del navegador a pantalla completa</string>
-    <string name="browser_pip_hide">Ocultar la vista previa de esta tarea</string>
+    <string name="browser_pip_hide">Ocultar vista previa de este espacio</string>
     <string name="browser_app_name">Navegador DroidPod</string>
     <string name="browser_disabled">Activa el navegador en los ajustes de DroidPod.</string>
     <string name="browser_open">Abrir navegador</string>
     <string name="browser_wait">Esperando tu intervención</string>
     <string name="browser_owner">Tu turno</string>
-    <string name="browser_agents_held">Agentes en espera</string>
+    <string name="browser_agents_held">Personal</string>
     <string name="browser_remote">Control remoto activo</string>
     <string name="browser_disconnected">Control desconectado</string>
     <string name="browser_take">Tomar el control</string>
     <string name="browser_return">Devolver al agente</string>
-    <string name="browser_end">Finalizar tarea</string>
+    <string name="browser_end">Cerrar espacio</string>
     <string name="browser_close_view">Cerrar visor</string>
     <string name="browser_reset_zoom">Restablecer zoom</string>
     <string name="browser_show_keyboard">Mostrar teclado</string>
@@ -646,14 +646,14 @@
     <string name="browser_status_locked">La sesión anterior sigue en espera.</string>
     <string name="browser_status_agent">Un agente lo está usando</string>
     <string name="browser_status_waiting">Un agente espera a que tomes el control</string>
-    <string name="browser_status_owner">Tienes el control. Mientras tanto, los agentes tampoco pueden usar el teléfono.</string>
-    <string name="browser_status_disconnected">Tu visor se desconectó. Los agentes no pueden usar el teléfono hasta que vuelvas o detengas el navegador.</string>
+    <string name="browser_status_owner">Controlas este espacio. Los demás espacios y el teléfono siguen disponibles.</string>
+    <string name="browser_status_disconnected">Este espacio queda en espera hasta que lo devuelvas o lo cierres.</string>
     <string name="browser_status_owner_tabs">El agente terminó. Las pestañas que abriste siguen abiertas.</string>
-    <string name="action_stop_browser">Detener</string>
+    <string name="action_stop_browser">Detener todo</string>
     <string name="browser_data_title">Cookies y datos de sitios</string>
     <string name="browser_data_desc">Lo que guardaron los sitios, incluidos los inicios de sesión. Al borrarlo, primero se detiene el navegador.</string>
     <string name="dialog_browser_stop_title">¿Detener el navegador?</string>
-    <string name="dialog_browser_stop_message">Se cerrarán todas las pestañas, incluidas las tuyas. Los clientes vinculados podrán iniciar otra tarea. Se conservan los datos de los sitios.</string>
+    <string name="dialog_browser_stop_message">¿Cerrar todos los espacios y pestañas, incluido Personal? Se conservan las sesiones iniciadas.</string>
     <string name="dialog_browser_clear_title">¿Borrar los datos del navegador?</string>
     <string name="dialog_browser_clear_message">Se cierran todas sus pestañas y se eliminan sus cookies y datos de sitios. Después, los agentes tendrán que volver a iniciar sesión en los sitios.</string>
     <string name="toast_browser_stopped">El navegador se detuvo.</string>
@@ -664,7 +664,7 @@
     <string name="activity_tool_help">Consultó cómo usar las herramientas</string>
     <string name="activity_tool_request_control">Te pidió que tomaras el control</string>
     <string name="legacy_screenshot_title">Capturas de pantalla (Android 10 y anteriores)</string>
-    <string name="legacy_screenshot_desc">Esta versión de Android requiere tu permiso para que DroidPod haga capturas de pantalla para un agente vinculado. Solo se captura la pantalla cuando se solicita. Al pausar el servicio o revocar el acceso, esta función se desactiva.</string>
+    <string name="legacy_screenshot_desc">Esta versión de Android requiere tu permiso para que DroidPod haga capturas de pantalla para un agente vinculado o para ti en Take Control. Solo se captura la pantalla cuando se solicita. Al pausar el servicio o revocar el acceso, esta función se desactiva. No activa el vídeo continuo, que se elige por separado más abajo.</string>
     <string name="legacy_screenshot_enable">Permitir capturas</string>
     <string name="legacy_screenshot_enabled">Capturas activadas</string>
     <string name="legacy_screenshot_waiting">Esperando permiso…</string>
@@ -673,7 +673,18 @@
     <string name="legacy_capture_text">Tu agente vinculado puede solicitar capturas de pantalla</string>
     <string name="toast_legacy_screenshot_on">Se activaron las capturas de pantalla.</string>
     <string name="toast_legacy_screenshot_off">No se activaron las capturas de pantalla.</string>
+    <string name="take_video_title">Vídeo fluido en Take Control</string>
+    <string name="take_video_desc">Envía la pantalla como vídeo mientras ves o controlas el teléfono desde un navegador, en lugar de unas tres imágenes por segundo. Los agentes nunca lo reciben. Android muestra un indicador de pantalla compartida mientras está activado. Se desactiva al pausar, revocar el acceso o reiniciar.</string>
+    <string name="take_video_legacy_desc">Envía la pantalla como vídeo continuo a tu propio navegador con la sesión iniciada mientras ves o controlas el teléfono con Take Control, en lugar de imágenes sueltas. Usa el permiso de capturas de arriba, así que actívalo primero. Permanece desactivado hasta que lo actives aquí. Los agentes nunca reciben el vídeo. Se desactiva al pausar, revocar el acceso o reiniciar.</string>
+    <string name="take_video_on">Activar</string>
+    <string name="take_video_off">Desactivar</string>
+    <string name="take_video_notification">Take Control puede enviar vídeo fluido</string>
     <string name="hardware_pause_title">Pausar con el botón de bajar volumen</string>
     <string name="hardware_pause_desc">Pulsa dos veces el botón de bajar volumen en 0,4 segundos para pausar el acceso remoto. El volumen también cambia. Se ignoran los demás botones. Es posible que el atajo no funcione con la pantalla apagada.</string>
     <string name="toast_hardware_paused">En pausa. Abre DroidPod para reanudar el acceso remoto.</string>
+    <string name="file_access_title">Acceso a archivos compartidos</string>
+    <string name="file_access_desc">Todos los clientes vinculados podrán leer, subir, modificar y eliminar permanentemente archivos del almacenamiento compartido y de las tarjetas SD. Activa esta opción solo si confías en todos los clientes. Android también requiere permiso de almacenamiento.</string>
+    <string name="browser_spaces">Espacios del navegador</string>
+    <string name="browser_personal">Personal</string>
+    <string name="browser_space_count">Espacios de agentes · %1$d</string>
 </resources>

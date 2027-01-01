@@ -36,8 +36,7 @@ const items = phone.readList({item_res_id:"row", max_scrolls:5}).items
 return {total, count:items.length}
 ```
 
-For [browser tasks](tools.md#browser-tasks), pass the returned `task_id` on
-each continuation. Use a current page snapshot before interacting.
+For [Browser Spaces](tools.md#browser-spaces), supply the returned `space_id` on each continuation. A saved script can instead call `browser.useOrCreateSpace("research")`, inspect `browser.tabs()` and reuse a tab. Use a current snapshot before interacting. Each run binds one Space. Parallel runs need distinct Spaces and share signed-in site data.
 
 ## Timeouts and recovery
 
@@ -45,7 +44,7 @@ each continuation. Use a current page snapshot before interacting.
 Omit it for no script deadline. There is no input quota. `mutating_calls`
 excludes `not_sent` inputs. Individual phone calls still time out. Keep the
 request open. The first step that needs the phone screen acquires the [screen lease](tools.md#one-client-at-a-time). A browser-only
-run uses its task instead.
+run uses its own Space reservation.
 
 Stop loops on completion or stalled progress. Catch optional errors like
 `no_match`. Guard failures, `unknown`, cancellation, deadline expiry (`script_timeout`)
@@ -71,4 +70,4 @@ Use `scripts` with `action:"list"` to find names and `action:"get"` with `name` 
 
 Each field has a `type` of `string`, `number`, `boolean`, `null`, `array` or `object`. Set `optional:true` for an optional field, use `items` for the array element definition and `properties` for nested object fields. An omitted schema means an empty argument object. Call `run` with `{"name":"find_label","args":{"label":"Search"}}`. A named run uses its saved target. If supplied, `target` must match. Delete through `scripts` with `action:"delete"` and `name`.
 
-Existing 0.x JavaScript remains readable. A named run stops with `legacy_script` until the agent rewrites the body with namespaced operations and explicitly saves the TypeScript version. No implicit conversion or execution occurs.
+Scripts from previous API versions remain readable. A named run stops with `legacy_script` until you retrieve the code with `scripts` action `get`, review it against the current API and explicitly save it again. This includes phone-only scripts. See [current tool arguments](tools.md#fix-rejected-calls).

@@ -23,6 +23,7 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -42,6 +43,15 @@ public class TakeControlTest {
         int captures;
         int pixel;
         Runnable afterAction = () -> {};
+        /** Runs once, while a request looks at the screen. */
+        Runnable onScreen;
+
+        @Override Screenshot.ScreenContext screenContext() {
+            Runnable r = onScreen;
+            onScreen = null;
+            if (r != null) r.run();
+            return super.screenContext();
+        }
 
         int homePresses;
         long homeReadyAt;
@@ -170,22 +180,9 @@ public class TakeControlTest {
         }
     }
 
-    @Test public void idleReturnNeverEndsABrowserHold() throws Exception {
-        installHome();
-        begin();
-        long until = SystemClock.uptimeMillis() + 15000;
-        TakeControl.BrowserHold hold = TakeControl.holdForBrowser(service, until);
-        try {
-            refusal(call("take_idle_end", idleViewer()), "owner_control");
-            assertEquals(0, service.homePresses);
-            assertTrue(call("take_end", viewer()).getBoolean("ok"));
-            assertTrue(TakeControl.browserHeld(service));
-            assertTrue(TakeControl.hideNotification(service, System.currentTimeMillis() + 60000));
-        } finally {
-            TakeControl.undoBrowserHold(service, hold, until);
-        }
+    @Test public void legacyBrowserHoldDoesNotBlockThePhone() {
+        service.getSharedPreferences(Prefs.PREFS, 0).edit().putBoolean("take_browser_blocked", true).apply();
         assertFalse(TakeControl.blocked(service));
-        assertFalse(TakeControl.hideNotification(service, System.currentTimeMillis() + 60000));
     }
 
     private boolean homeWith(int type, String pkg, Rect bounds) {
@@ -687,6 +684,371 @@ public class TakeControlTest {
     private JSONObject tap(long seq) throws Exception {
         return viewer().put("action", "tap").put("x", 30).put("y", 50)
                 .put("seq", seq).put("screenshot_id", frameID());
+    }
+
+    /** Video pictures that the display drew at given times. */
+    private static class Pictures implements OwnerVideo.Source {
+        long cursor, at, change;
+        boolean fresh = true;
+        int stops, polls;
+
+        void draw() {
+            at = SystemClock.uptimeMillis();
+            fresh = true;
+        }
+
+        @Override public OwnerVideo.Batch poll(Screenshot shot, long after, long change) {
+            polls++;
+            this.change = change;
+            if (after != cursor) return null;
+            java.util.List<VideoQueue.Unit> units = fresh
+                    ? java.util.List.of(new VideoQueue.Unit(new byte[] {1, 2, 3}, cursor == 0, at, at, false, false)) : java.util.List.of();
+            if (fresh) cursor++;
+            fresh = false;
+            return new OwnerVideo.Batch(units, cursor, at);
+        }
+
+        @Override public void stop() {
+            stops++;
+            cursor = 0;
+            fresh = true;
+        }
+    }
+
+    private Pictures video() throws Exception {
+        Pictures pictures = new Pictures();
+        OwnerVideo.setSourceForTest(pictures);
+        begin();
+        SystemClock.sleep(1000);
+        pictures.draw();
+        return pictures;
+    }
+
+    @After public void noVideo() {
+        OwnerVideo.setSourceForTest(null);
+    }
+
+    private JSONObject videoFrame(long after) throws Exception {
+        return call("take_frame", viewer().put("base_id", "").put("video", true).put("video_after", after));
+    }
+
+    private JSONObject tapOn(JSONObject picture, long seq) throws Exception {
+        return viewer().put("screenshot_id", picture.getString("screenshot_id"))
+                .put("seq", seq).put("action", "tap").put("x", 10).put("y", 10);
+    }
+
+    @Test public void videoReachesOnlyTheViewerAndEndsWithEveryHandoff() throws Exception {
+        Pictures pictures = video();
+        refusal(call("take_frame", viewer().put("session", "old").put("video", true)), "owner_control");
+        JSONObject first = videoFrame(0);
+        assertTrue(first.toString(), first.getBoolean("key"));
+        assertEquals("[3]", first.getJSONArray("units").toString());
+        assertEquals("AQID", first.getString("base64"));
+        assertEquals(1, first.getLong("video_cursor"));
+        // No accessibility screenshot is taken along the way.
+        assertEquals(0, service.captures);
+        assertTrue(videoFrame(1).getBoolean("unchanged"));
+        assertEquals(30, videoFrame(7).getInt("retry_ms"));
+
+        int stops = pictures.stops;
+        TakeControl.freeze();
+        assertEquals(stops + 1, pictures.stops);
+        refusal(videoFrame(0), "owner_control");
+        begin();
+        stops = pictures.stops;
+        assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        assertEquals(stops + 1, pictures.stops);
+        refusal(videoFrame(0), "owner_control");
+    }
+
+    private JSONObject watch(long after) throws Exception {
+        return call("take_watch", new JSONObject().put("after", after));
+    }
+
+    @Test public void watchingLeavesThePhoneToTheAgent() throws Exception {
+        Pictures pictures = new Pictures();
+        OwnerVideo.setSourceForTest(pictures);
+        // An agent call is still running, and another one starts meanwhile.
+        assertTrue(TakeControl.enterAgent(service));
+        try {
+            JSONObject first = watch(0);
+            assertTrue(first.toString(), first.getBoolean("key"));
+            assertEquals("AQID", first.getString("base64"));
+            assertTrue(watch(1).getBoolean("unchanged"));
+            assertEquals(30, watch(7).getInt("retry_ms"));
+            assertTrue(TakeControl.enterAgent(service));
+            TakeControl.exitAgent();
+        } finally {
+            TakeControl.exitAgent();
+        }
+        assertFalse(TakeControl.blocked(service));
+        assertEquals(0, service.captures);
+    }
+
+    @Test public void aWatchedPictureCannotAimAnInput() throws Exception {
+        Pictures pictures = new Pictures();
+        OwnerVideo.setSourceForTest(pictures);
+        JSONObject seen = watch(0);
+        refusal(call("take_input", tapOn(seen, 1)), "owner_control");
+        begin();
+        refusal(call("take_input", tapOn(seen, 1)), "stale_screenshot");
+    }
+
+    @Test public void watchingEndsWhenSomeoneTakesControl() throws Exception {
+        Pictures pictures = new Pictures();
+        OwnerVideo.setSourceForTest(pictures);
+        watch(0);
+        int stops = pictures.stops;
+        begin();
+        assertTrue(pictures.stops > stops);
+        refusal(watch(0), "owner_control");
+        // A lost viewer keeps the phone private until the owner returns it.
+        TakeControl.freeze();
+        refusal(watch(0), "owner_control");
+        begin();
+        assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        assertTrue(watch(0).toString(), watch(0).has("video_cursor") || watch(0).has("retry_ms"));
+    }
+
+    @Test public void askingForVideoDoesNotStartIt() throws Exception {
+        JSONObject probe = new JSONObject().put("probe", true);
+        assertFalse(call("take_watch", probe).getBoolean("ok"));
+        Pictures pictures = new Pictures();
+        OwnerVideo.setSourceForTest(pictures);
+        assertTrue(call("take_watch", probe).getBoolean("ok"));
+        assertEquals(0, pictures.cursor);
+        refusal(call("take_watch", probe.put(RpcDispatcher.PARAM_CALLER_ID, "agent")), "owner_control");
+    }
+
+    @Test public void watchingNeverFallsBackToScreenshots() throws Exception {
+        refusal(watch(0), "screenshot_consent");
+        assertEquals(0, service.captures);
+    }
+
+    @Test public void agentsCannotWatch() throws Exception {
+        OwnerVideo.setSourceForTest(new Pictures());
+        refusal(call("take_watch", new JSONObject().put(RpcDispatcher.PARAM_CALLER_ID, "agent")), "owner_control");
+    }
+
+    /** A watch request that is past its first checks when {@code change} happens. */
+    private Pictures watchDuring(Runnable change) throws Exception {
+        Pictures pictures = new Pictures();
+        OwnerVideo.setSourceForTest(pictures);
+        watch(0);
+        pictures.draw();
+        int polls = pictures.polls;
+        int stops = pictures.stops;
+        service.onScreen = change;
+        refusal(watch(1), "owner_control");
+        assertTrue("queued pictures are dropped", pictures.stops > stops);
+        assertEquals("nothing starts again", polls, pictures.polls);
+        assertEquals(0, pictures.cursor);
+        return pictures;
+    }
+
+    @Test public void pausingWhileAPictureIsTakenLeavesNoVideoBehind() throws Exception {
+        watchDuring(TakeControl::freeze);
+    }
+
+    private void holdPhone() {
+        try {
+            begin();
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private void returnPhone() {
+        try {
+            assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test public void takingThePhoneStopsTheVideoAndDropsWhatIsQueued() throws Exception {
+        Pictures pictures = new Pictures();
+        OwnerVideo.setSourceForTest(pictures);
+        watch(0);
+        pictures.draw();
+        int stops = pictures.stops;
+        holdPhone();
+        assertTrue(pictures.stops > stops);
+        assertEquals(0, pictures.cursor);
+        int polls = pictures.polls;
+        refusal(watch(1), "owner_control");
+        assertEquals(polls, pictures.polls);
+
+        stops = pictures.stops;
+        returnPhone();
+        assertTrue(pictures.stops > stops);
+        // Whoever watches next starts over with a key picture.
+        assertTrue(watch(0).getBoolean("key"));
+    }
+
+    @Test public void aRequestFromBeforeAPhoneTurnCannotStartTheVideoAgain() throws Exception {
+        watchDuring(this::holdPhone);
+    }
+
+    @Test public void aRequestThatOutlivesAWholePhoneTurnCannotEither() throws Exception {
+        watchDuring(() -> {
+            holdPhone();
+            returnPhone();
+        });
+        assertFalse(TakeControl.blocked(service));
+    }
+
+    @Test public void aStillViewerNeverGetsVideo() throws Exception {
+        video();
+        JSONObject still = call("take_frame", viewer().put("base_id", ""));
+        assertTrue(still.toString(), still.has("base64"));
+        assertFalse(still.has("units") || still.has("video_cursor"));
+        assertEquals(1, service.captures);
+    }
+
+    @Test public void videoKeepsItsNumberUntilThePictureIsOldOrTheScreenChanges() throws Exception {
+        Pictures pictures = video();
+        String id = videoFrame(0).getString("screenshot_id");
+        for (int i = 1; i <= 5; i++) {
+            SystemClock.sleep(33);
+            pictures.draw();
+            assertEquals(id, videoFrame(i).getString("screenshot_id"));
+        }
+        SystemClock.sleep(400);
+        String later = videoFrame(6).getString("screenshot_id");
+        assertNotEquals(id, later);
+        show("test.other");
+        assertNotEquals(later, videoFrame(6).getString("screenshot_id"));
+    }
+
+    @Test public void aVideoPictureFromBeforeAChangeCannotAimAtTheNewScreen() throws Exception {
+        Pictures pictures = video();
+        JSONObject before = videoFrame(0);
+        SystemClock.sleep(10);
+        AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED);
+        service.onAccessibilityEvent(event);
+        // The display has not drawn the new screen yet.
+        JSONObject between = videoFrame(1);
+        refusal(call("take_input", tapOn(between, 1)), "stale_screenshot");
+        assertNotEquals(before.getString("screenshot_id"), between.getString("screenshot_id"));
+        SystemClock.sleep(10);
+        pictures.draw();
+        gesture(tapOn(videoFrame(1), 2));
+    }
+
+    // A browser with a slow decoder can show a picture of the next record and
+    // still send the number of the one before. That is only safe because the
+    // phone compares the layout again when the input arrives.
+    @Test public void anOlderNumberIsRefusedOnceTheLayoutHasChanged() throws Exception {
+        Pictures pictures = video();
+        JSONObject older = videoFrame(0);
+        SystemClock.sleep(10);
+        // The same app and window, but its contents have moved.
+        service.onAccessibilityEvent(AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED));
+        SystemClock.sleep(10);
+        pictures.draw();
+        assertNotEquals(older.getString("screenshot_id"), videoFrame(1).getString("screenshot_id"));
+        refusal(call("take_input", tapOn(older, 1)), "stale_screenshot");
+        assertEquals(0, shadowOf(service).getGesturesDispatched().size());
+        gesture(tapOn(videoFrame(2), 2));
+    }
+
+    // JPEGs and video pictures of the same screen have different sizes, and the
+    // viewer sends coordinates of the one it shows.
+    @Test @Config(qualifiers = "w1080dp-h1920dp-mdpi")
+    public void aTapIsMappedThroughTheSizeOfThePictureItWasAimedWith() throws Exception {
+        Pictures pictures = video();
+        videoFrame(0);
+        long seq = 1;
+        for (int wait : new int[] {0, 200, 390}) {
+            SystemClock.sleep(1000);
+            JSONObject still = call("take_frame", viewer());
+            assertEquals(540, still.getInt("image_width"));
+            assertEquals(960, still.getInt("image_height"));
+            SystemClock.sleep(wait);
+            pictures.draw();
+            JSONObject moving = videoFrame(pictures.cursor);
+            assertEquals(720, moving.getInt("image_width"));
+            assertEquals(1280, moving.getInt("image_height"));
+            // The center of either picture is the center of the screen.
+            gesture(tapOn(still, seq++).put("x", 270).put("y", 480));
+            assertTappedAt(540, 960);
+            gesture(tapOn(moving, seq++).put("x", 360).put("y", 640));
+            assertTappedAt(540, 960);
+        }
+    }
+
+    private void assertTappedAt(int x, int y) {
+        java.util.List<org.robolectric.shadows.ShadowAccessibilityService.GestureDispatch> all =
+                shadowOf(service).getGesturesDispatched();
+        android.graphics.RectF at = new android.graphics.RectF();
+        all.get(all.size() - 1).description().getStroke(0).getPath().computeBounds(at, true);
+        assertEquals(x, at.left, 1);
+        assertEquals(y, at.top, 1);
+    }
+
+    // The display drew nothing after the change, for whatever reason. Waiting
+    // proves nothing about what the viewer sees, so it must not help.
+    @Test public void noAmountOfTimeMakesAnOldPictureAimAtTheNewApp() throws Exception {
+        Pictures pictures = video();
+        JSONObject old = videoFrame(0);
+        SystemClock.sleep(10);
+        long before = SystemClock.uptimeMillis();
+        SystemClock.sleep(10);
+        show("test.other");
+        service.onAccessibilityEvent(AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED));
+        refusal(call("take_input", tapOn(old, 1)), "stale_screenshot");
+        long seq = 2;
+        for (int wait : new int[] {100, 100, 800, 5000}) {
+            SystemClock.sleep(wait);
+            JSONObject same = videoFrame(1);
+            assertTrue(same.toString(), same.getBoolean("unchanged"));
+            refusal(call("take_input", tapOn(same, seq++)), "stale_screenshot");
+            // Nor may a button act on an app that the owner does not see.
+            same = videoFrame(1);
+            refusal(call("take_input", viewer().put("screenshot_id", same.getString("screenshot_id"))
+                    .put("seq", seq++).put("action", "back")), "stale_screenshot");
+        }
+        assertEquals(0, shadowOf(service).getGesturesDispatched().size());
+        assertTrue("the encoder is asked for a newer picture", pictures.change > before);
+
+        // A picture that only arrives late does not count either.
+        pictures.fresh = true;
+        refusal(call("take_input", tapOn(videoFrame(1), seq++)), "stale_screenshot");
+        SystemClock.sleep(10);
+        pictures.draw();
+        gesture(tapOn(videoFrame(2), seq));
+        assertEquals(1, shadowOf(service).getGesturesDispatched().size());
+    }
+
+    @Test public void anotherAppNeedsANewPictureEvenBeforeItsEventArrives() throws Exception {
+        Pictures pictures = video();
+        videoFrame(0);
+        SystemClock.sleep(10);
+        show("test.other");
+        refusal(call("take_input", tapOn(videoFrame(1), 1)), "stale_screenshot");
+        SystemClock.sleep(500);
+        refusal(call("take_input", tapOn(videoFrame(1), 2)), "stale_screenshot");
+        // Found when the first of these requests looked. Drawn after that, so it shows it.
+        videoFrame(1);
+        SystemClock.sleep(10);
+        pictures.draw();
+        gesture(tapOn(videoFrame(1), 3));
+    }
+
+    @Test public void videoSaysWhetherItShowsTheLastInput() throws Exception {
+        Pictures pictures = video();
+        JSONObject first = videoFrame(0);
+        SystemClock.sleep(5);
+        gesture(tapOn(first, 1));
+        SystemClock.sleep(5);
+        assertTrue(videoFrame(1).optBoolean("before_input"));
+        pictures.draw();
+        assertFalse(videoFrame(1).optBoolean("before_input"));
+        gesture(tapOn(videoFrame(2), 2));
+        // Nothing on the screen reacted to this one.
+        SystemClock.sleep(200);
+        assertFalse(videoFrame(2).optBoolean("before_input"));
     }
 
     @Test public void burstNeedsFreshSequencesAndStableGeometry() throws Exception {

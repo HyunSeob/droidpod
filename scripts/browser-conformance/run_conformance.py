@@ -49,8 +49,8 @@ class Phone:
         return out.stdout.replace("\r", "")
 
     def focus(self):
-        line = next((s for s in self.shell("dumpsys", "window").splitlines()
-                     if "mCurrentFocus=" in s), "")
+        lines = [s for s in self.shell("dumpsys", "window").splitlines() if "mCurrentFocus=" in s]
+        line = next((s for s in lines if "mCurrentFocus=null" not in s), lines[0] if lines else "")
         return line.replace(PACKAGE + "/" + PACKAGE + ".", PACKAGE + "/.")
 
     def launch(self):

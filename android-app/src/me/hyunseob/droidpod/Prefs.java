@@ -145,17 +145,16 @@ final class Prefs {
     static BrowserSessionManager.Saved browser(Context ctx) {
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         return new BrowserSessionManager.Saved(
-                Math.max(1, sp.getInt(KEY_BROWSER_PROFILE, 1)), sp.getBoolean(KEY_BROWSER_USED, false),
-                sp.getBoolean(KEY_BROWSER_LOCKED, TakeControl.browserHeld(ctx)));
+                Math.max(1, sp.getInt(KEY_BROWSER_PROFILE, 1)), sp.getBoolean(KEY_BROWSER_USED, false));
     }
 
-    /** Written before it counts: a lock must not get lost with the process. */
+    /** Only the profile survives a process restart. */
     static boolean saveBrowser(Context ctx, BrowserSessionManager.Saved saved) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .remove("browser_client").remove("browser_locked")
                 .putInt(KEY_BROWSER_PROFILE, saved.generation())
                 .putBoolean(KEY_BROWSER_USED, saved.used())
-                .putBoolean(KEY_BROWSER_LOCKED, saved.locked())
+                .remove(KEY_BROWSER_LOCKED).remove("take_browser_blocked")
                 .commit();
     }
 
@@ -166,6 +165,20 @@ final class Prefs {
     static void setBrowserShowOnPhone(Context ctx, boolean show) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_BROWSER_SHOW_ON_PHONE, show).apply();
         BrowserDisplay.refresh();
+    }
+
+    // Odd generations grant access. Switching off invalidates a running transfer even after re-enabling.
+    static long fileAccessGeneration(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("file_access_generation", 0);
+    }
+
+    static boolean fileAccess(Context ctx) {
+        return (fileAccessGeneration(ctx) & 1) != 0;
+    }
+
+    static void setFileAccess(Context ctx, boolean on) {
+        if (fileAccess(ctx) != on) ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putLong("file_access_generation", fileAccessGeneration(ctx) + 1).commit();
     }
 
     static boolean browserEnabled(Context ctx) {

@@ -2,7 +2,7 @@
 name: droidpod
 description: Use DroidPod MCP to run checked TypeScript on an authorized Android phone and its managed browser, handle notifications and files, hand control to the owner and diagnose connection issues.
 metadata:
-  version: "1.3.1"
+  version: "1.4.0"
 ---
 
 # Operate DroidPod with checked TypeScript

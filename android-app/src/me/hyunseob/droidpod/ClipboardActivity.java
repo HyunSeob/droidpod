@@ -72,6 +72,9 @@ public final class ClipboardActivity extends Activity {
     static String pagePaste(Context ctx, long deadline) throws Exception {
         PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
         if (ax == null) throw AccessibilityMonitor.disconnected(ctx);
+        if (BrowserDisplay.privateScreen()) {
+            throw BridgeException.guarded("protected_ui", "The on-device browser is private.");
+        }
         ax.guardScreen(false, deadline);
         ax.guardInput(false);
         return inspect(ctx, deadline, Purpose.PAGE_PASTE);
@@ -120,6 +123,9 @@ public final class ClipboardActivity extends Activity {
     }
 
     private static String inspectFocused(Context ctx, Purpose purpose) throws BridgeException {
+        if (purpose == Purpose.PAGE_PASTE && BrowserDisplay.privateScreen()) {
+            throw BridgeException.guarded("protected_ui", "The on-device browser is private.");
+        }
         ClipData clip = ctx.getSystemService(ClipboardManager.class).getPrimaryClip();
         boolean page = purpose == Purpose.PAGE_PASTE;
         boolean paste = purpose != Purpose.READ;

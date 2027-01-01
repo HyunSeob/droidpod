@@ -29,11 +29,13 @@
   <div id="ready" hidden>
     <div id="start">
       <div id="request" hidden><span>{{.T "label_client"}}</span> <bdi id="client"></bdi></div>
+      <bdi id="spaceName" hidden></bdi>
       <bdi id="site" dir="ltr" hidden></bdi>
       <p id="privacy">{{.T "take_privacy"}}</p>
       <button id="watch" class="primary" hidden>{{.T "take_watch"}}</button>
       <button id="claim" class="primary">{{.T "take_claim"}}</button>
       <button id="chooseBrowser" hidden>{{.T "take_browser_choose"}}</button>
+      <div id="spaces" hidden></div>
       <button id="decline" hidden>{{.T "take_browser_decline"}}</button>
       <button id="recover" hidden>{{.T "take_browser_end"}}</button>
     </div>
@@ -48,7 +50,7 @@
 </main>
 <main id="viewer" hidden>
   <div id="browserBar" hidden>
-    <div class="identity"><bdi id="origin" dir="ltr"></bdi><span id="connection" role="status"></span>
+    <div class="identity"><button id="switchSpace" title="{{.T "take_spaces_switch"}}" aria-label="{{.T "take_spaces_switch"}}"><bdi id="spaceBadge"></bdi> ▾</button><bdi id="origin" dir="ltr"></bdi><span id="connection" role="status"></span>
       <button id="webMore" aria-label="{{.T "take_web_media"}}" aria-expanded="false" aria-controls="mediaBar">⋯</button>
       <select id="tabRange" aria-label="{{.T "take_browser_tabs"}}" hidden></select>
     </div>

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/dop251/goja"
 )
@@ -23,7 +24,7 @@ var cdpMethod = regexp.MustCompile(`^[A-Z][A-Za-z]{0,49}\.[a-z][A-Za-z]{0,79}$`)
 const maxPageScriptBytes = 64 << 10
 
 // Match BrowserSessionManager. Only an explicit inventory or owner view
-// carries all labels. Repeated task receipts stay small.
+// carries all labels. Repeated Space receipts stay small.
 const maxBrowserTabs = 10_000
 const maxSummaryTabs = 50
 
@@ -34,25 +35,27 @@ type browserTab struct {
 	Opener   string `json:"opener,omitempty"`
 }
 
-// Android binds each live task to its client. The Go reservation
-// serializes runs without holding a mutex over compilation, JS or RPC.
+// Android owns live spaces. Reservations never hold mu during JS or RPC.
+type clientSpaceKey struct{ client, name string }
 type browserCoordinator struct {
-	mu        sync.Mutex
-	cleanupMu sync.Mutex
-	uploadMu  sync.Mutex // One streaming HTTP body at a time, independent of viewer claims.
-	cleanup   bool
-	revision  uint64
-	active    *browserRun
-	task      browserTask
+	mu       sync.Mutex
+	revision uint64
+	spaces   map[string]browserTask
+	runs     map[string]*browserRun
+	unbound  map[*browserRun]string
+	byName   map[clientSpaceKey]string
+	naming   map[clientSpaceKey]*browserRun
+	viewers  map[string]*takeControl
+	cleanup  map[string]bool
+	uploads  map[string]bool // One streaming HTTP body per space.
 }
 type browserTask struct {
-	client, id, page string
-	tabs             []browserTab
-	recent           []browserTab // bounded Android summary, even after browser.tabs()
-	tabCount         int          // nonzero when Android truncated the summary
-	pending          time.Time
-	fresh            bool
-	started          bool
+	client, id, page, name, state string
+	tabs                          []browserTab
+	recent                        []browserTab
+	tabCount                      int
+	pending                       time.Time
+	fresh, started                bool
 }
 type browserRun struct {
 	browserTask
@@ -60,54 +63,178 @@ type browserRun struct {
 	newPages []string
 	blocked  float64
 	opening  bool
+	// The reservation key is read under b.mu even while the VM updates its private summary.
+	key string
 }
 
+func (b *browserCoordinator) initLocked() {
+	if b.spaces != nil {
+		return
+	}
+	b.spaces = make(map[string]browserTask)
+	b.runs = make(map[string]*browserRun)
+	b.unbound = make(map[*browserRun]string)
+	b.byName = make(map[clientSpaceKey]string)
+	b.naming = make(map[clientSpaceKey]*browserRun)
+	b.viewers = make(map[string]*takeControl)
+	b.cleanup = make(map[string]bool)
+}
+func (b *browserCoordinator) removeLocked(id string) {
+	t := b.spaces[id]
+	if k := (clientSpaceKey{t.client, t.name}); b.byName[k] == id {
+		delete(b.byName, k)
+	}
+	delete(b.spaces, id)
+	delete(b.runs, id)
+	b.revision++
+}
+func (b *browserCoordinator) storeLocked(t browserTask) {
+	b.initLocked()
+	old := b.spaces[t.id]
+	if k := (clientSpaceKey{old.client, old.name}); b.byName[k] == t.id {
+		delete(b.byName, k)
+	}
+	if t.name != "" {
+		b.byName[clientSpaceKey{t.client, t.name}] = t.id
+	}
+	t.tabs = slices.Clone(t.tabs)
+	b.spaces[t.id] = t
+	b.revision++
+}
 func (b *browserCoordinator) interrupt(client string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	for r, c := range b.unbound {
+		if client == "" || client == c {
+			delete(b.unbound, r)
+		}
+	}
+	for id, r := range b.runs {
+		if client == "" || client == r.client {
+			delete(b.runs, id)
+		}
+	}
+	for id, t := range b.spaces {
+		if client == "" || client == t.client {
+			b.removeLocked(id)
+		}
+	}
+	for k := range b.naming {
+		if client == "" || client == k.client {
+			delete(b.naming, k)
+		}
+	}
 	b.revision++
-	if client == "" || b.active != nil && b.active.client == client {
-		b.active = nil
-	}
-	if client == "" || b.task.client == client {
-		b.task = browserTask{}
-	}
 }
 func (a *App) reserveBrowser(c rpcCaller, id string) (*browserRun, *phoneError) {
+	if c.ClientID == "" {
+		return nil, browserError("space_lost")
+	}
 	b := &a.browser
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.active != nil || b.cleanup {
-		return nil, &phoneError{outcomeNotSent, "busy", "Browser task in use."}
-	}
-	if !b.task.pending.IsZero() || b.task.id != "" && (b.task.client != c.ClientID || id == "") {
-		return nil, &phoneError{outcomeNotSent, "busy", "Browser task in use or waiting for the owner. Check status."}
-	}
-	if c.ClientID == "" || id != b.task.id {
-		return nil, &phoneError{outcomeNotSent, "task_lost", "Check status. No such live browser task."}
-	}
-	r := &browserRun{b: b, browserTask: b.task}
-	r.tabs = slices.Clone(r.tabs)
+	b.initLocked()
+	r := &browserRun{b: b, browserTask: browserTask{client: c.ClientID}}
 	if id == "" {
-		r.client = c.ClientID
+		b.unbound[r] = c.ClientID
+		return r, nil
 	}
-	b.revision++
-	b.active = r
+	if err := r.bindLocked(id); err != nil {
+		return nil, err
+	}
 	return r, nil
 }
-func (r *browserRun) valid() bool { r.b.mu.Lock(); defer r.b.mu.Unlock(); return r.b.active == r }
+func (r *browserRun) bindLocked(id string) *phoneError {
+	b := r.b
+	t, known := b.spaces[id]
+	if !browserID.MatchString(id) || known && t.client != r.client {
+		return browserError("space_lost")
+	}
+	if other := b.runs[id]; other != nil && other != r {
+		if other.client != r.client {
+			return browserError("space_lost")
+		}
+		return browserError("busy")
+	}
+	if !t.pending.IsZero() || t.state != "" && t.state != "ready" {
+		return browserError("owner_control")
+	}
+	if known {
+		r.browserTask = t
+		r.tabs = slices.Clone(t.tabs)
+	} else {
+		r.id = id
+	}
+	r.key = id
+	delete(b.unbound, r)
+	b.runs[id] = r
+	b.revision++
+	return nil
+}
+func (r *browserRun) validLocked() bool {
+	if r.key != "" {
+		return r.b.runs[r.key] == r
+	}
+	_, ok := r.b.unbound[r]
+	return ok
+}
+func (r *browserRun) valid() bool { r.b.mu.Lock(); defer r.b.mu.Unlock(); return r.validLocked() }
 func (r *browserRun) finish() {
-	r.b.mu.Lock()
-	defer r.b.mu.Unlock()
-	if r.b.active != r {
+	b := r.b
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !r.validLocked() {
 		return
 	}
-	r.b.active = nil
-	if r.started {
-		r.b.task = r.browserTask
-	} else {
-		r.b.task = browserTask{}
+	delete(b.unbound, r)
+	if r.key != "" {
+		if r.started {
+			b.storeLocked(r.browserTask)
+			delete(b.runs, r.key)
+		} else {
+			b.removeLocked(r.key)
+		}
 	}
+}
+
+var schemeInName = regexp.MustCompile(`(?i)[a-z][a-z0-9+.\-]*://|(?:data|javascript|file|mailto|tel|about):`)
+
+func validSpaceName(name string) bool {
+	if strings.TrimSpace(name) == "" || utf8.RuneCountInString(name) > 64 || schemeInName.MatchString(name) {
+		return false
+	}
+	for _, c := range name {
+		if !unicode.IsPrint(c) {
+			return false
+		}
+	}
+	return true
+}
+func (r *browserRun) reserveName(name string) (func(), *phoneError) {
+	b := r.b
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	k := clientSpaceKey{r.client, name}
+	if !r.validLocked() {
+		return nil, browserError("space_lost")
+	}
+	if b.naming[k] != nil {
+		return nil, browserError("busy")
+	}
+	if id := b.byName[k]; id != "" && b.runs[id] != nil && b.runs[id] != r {
+		if r.key != "" {
+			return nil, browserError("space_name_taken")
+		}
+		return nil, browserError("busy")
+	}
+	b.naming[k] = r
+	return func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.naming[k] == r {
+			delete(b.naming, k)
+		}
+	}, nil
 }
 func (t browserTask) tab(label string) (browserTab, bool) {
 	for _, v := range t.tabs {
@@ -118,9 +245,12 @@ func (t browserTask) tab(label string) (browserTab, bool) {
 	return browserTab{}, false
 }
 func (t browserTask) summary() map[string]any {
-	state := "ready"
+	state := t.state
+	if state == "" {
+		state = "ready"
+	}
 	if !t.pending.IsZero() {
-		state = "pending"
+		state = "waiting_for_owner"
 	}
 	// Owner receipts include titles, even for a pending direct takeover.
 	rows := t.tabs
@@ -143,7 +273,13 @@ func (t browserTask) summary() map[string]any {
 	for i := range tabs {
 		tabs[i].Title = ""
 	}
-	m := map[string]any{"task_id": t.id, "state": state, "tabs": tabs}
+	if tabs == nil {
+		tabs = []browserTab{}
+	}
+	m := map[string]any{"space_id": t.id, "busy": false, "state": state, "tabs": tabs}
+	if t.name != "" {
+		m["name"] = t.name
+	}
 	if count > len(tabs) {
 		m["tab_count"] = count
 	}
@@ -168,13 +304,13 @@ func (r *browserRun) addSummary(out map[string]any) {
 	if r.blocked > 0 {
 		m["blockedPopups"] = r.blocked
 	}
-	out["task"] = m
-	out["task_id"] = r.id
+	out["space"] = m
+	out["space_id"] = r.id
 }
 func (t browserTask) params(page string) map[string]any {
 	p := map[string]any{}
 	if t.id != "" {
-		p["task_id"] = t.id
+		p["space_id"] = t.id
 	}
 	if page != "" {
 		p["page"] = page
@@ -183,7 +319,7 @@ func (t browserTask) params(page string) map[string]any {
 }
 
 // While phone work or local JS runs, Android sees no browser operations.
-// Bind the timer to this run and this immutable task id. Passive status
+// Bind the timer to this run and this immutable space_id. Passive status
 // queries must neither extend idle expiry nor consume popup receipts here.
 func (s *scriptRun) keepBrowserAlive(id string) {
 	go func() {
@@ -197,7 +333,7 @@ func (s *scriptRun) keepBrowserAlive(id string) {
 				if !s.preflight("browser") {
 					return
 				}
-				_, pe := s.a.browserCall(s.ctx, s.opts.Caller, "browser_touch", map[string]any{"task_id": id})
+				_, pe := s.a.browserCall(s.ctx, s.opts.Caller, "browser_touch", map[string]any{"space_id": id})
 				if pe != nil && lostTask(pe.Code) {
 					s.stop(pe.Code, pe.Msg, "browser")
 					return
@@ -373,8 +509,12 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 			fail(pe.Code, pe.Msg)
 		}
 	}
+	switch o.name {
+	case "listSpaces", "useSpace", "useOrCreateSpace", "renameSpace":
+		return s.spaceCall(o, p)
+	}
 	if !r.started && o.name != "open" {
-		fail("task_lost", "Supply task_id or start a new task with browser.open.")
+		fail("space_lost", "Supply space_id or start a new space with browser.open.")
 	}
 	// Only Android knows whether the returned tab is asleep. Let it check
 	// whether the client can replace or discard it without a snapshot.
@@ -412,8 +552,8 @@ func (s *scriptRun) webCall(o operation, label string, c goja.FunctionCall) goja
 	if m["ok"] != true {
 		return bad()
 	}
-	if m["task"] != nil {
-		if !r.observe(m["task"]) {
+	if m["space"] != nil {
+		if !r.observe(m["space"]) {
 			return bad()
 		}
 	} else if m["outcome"] != outcomeSent || o.name == "open" {
@@ -672,22 +812,27 @@ func (r *browserRun) updateTabs(raw any, replace bool) bool {
 
 func (a *App) browserTool(ctx context.Context, id any, name string, args map[string]any, c rpcCaller) map[string]any {
 	a.expireInvitations()
-	if name == "release" && a.cancelInvitation(c.ClientID, optString(args, "task_id")) {
+	if name == "release" && a.cancelInvitation(c.ClientID, optString(args, "space_id")) {
 		a.flushInviteEnd()
 		a.browser.mu.Lock()
-		pending := a.browser.cleanup
+		_, pending := a.browser.cleanup[optString(args, "space_id")]
 		a.browser.mu.Unlock()
 		if pending {
 			return refused(id, "busy", "The invitation was cancelled. Check status while the browser closes.")
 		}
 		return scriptToolResult(id, map[string]any{"released": true, "invitation_cancelled": true})
 	}
-	r, pe := a.reserveBrowser(c, optString(args, "task_id"))
+	r, pe := a.reserveBrowser(c, optString(args, "space_id"))
 	if pe != nil {
 		return errorResult(id, true, pe)
 	}
 	defer r.finish()
 	page := optString(args, "page")
+	if !r.started {
+		if pe := a.browserReady(ctx, c, r); pe != nil {
+			return errorResult(id, true, pe)
+		}
+	}
 	if name != "release" {
 		if _, ok := r.tab(page); !ok && r.tabCount == 0 && !(r.fresh && page == r.page) {
 			return refused(id, "page_closed", "Choose a live page from browser.tabs().")
@@ -719,16 +864,24 @@ func (a *App) browserTool(ctx context.Context, id any, name string, args map[str
 	}
 	if pe != nil {
 		if lostTask(pe.Code) {
+			spaceID := r.id
 			r.forget()
+			r.finish()
+			a.retireViewer(spaceID)
 		}
 		return errorResult(id, true, pe)
 	}
 	if name == "release" {
+		spaceID := r.id
 		r.forget()
+		r.finish()
+		if n, _ := wholeNumber(result["owner_tabs"]); n == 0 {
+			a.retireViewer(spaceID)
+		}
 		return scriptToolResult(id, map[string]any{"released": true, "owner_tabs": result["owner_tabs"]})
 	}
-	if !r.observe(result["task"]) {
-		return refused(id, "bridge_bad_response", "Invalid browser task.")
+	if !r.observe(result["space"]) {
+		return refused(id, "bridge_bad_response", "Invalid browser space.")
 	}
 	raw, _ := json.Marshal(result)
 	image, meta := screenshotContent(raw)
@@ -738,7 +891,7 @@ func (a *App) browserTool(ctx context.Context, id any, name string, args map[str
 		return refused(id, "screenshot_failed", "No browser image available.")
 	}
 	maps.DeleteFunc(meta, func(k string, v any) bool { return k != "image_width" && k != "image_height" })
-	meta["task_id"], meta["page"], meta["target"] = r.id, page, "browser"
+	meta["space_id"], meta["page"], meta["target"] = r.id, page, "browser"
 	// A viewport reference is display-only. Never export a phone screenshot_id
 	// or a transferable file handle for the browser profile.
 	ref := optString(result, "screenshot_id")
@@ -749,4 +902,129 @@ func (a *App) browserTool(ctx context.Context, id any, name string, args map[str
 	meta["expires_in"] = 60
 	meta["note"] = `Browser viewport only. Use a page.snapshot() ref like "@5" or {ref:"@5"} for input.`
 	return imageResult(id, image, marshalResult(meta))
+}
+
+func (s *scriptRun) spaceCall(o operation, p map[string]any) goja.Value {
+	r := s.opts.Task
+	method := "browser." + o.name
+	fail := func(code, msg string) goja.Value {
+		if scriptFatalCodes[code] {
+			s.stop(code, msg, method)
+			return goja.Undefined()
+		}
+		s.throw(method, code, outcomeNotSent, msg, nil)
+		return goja.Undefined()
+	}
+	id, name := optString(p, "space_id"), optString(p, "name")
+	if o.key == "name" && !validSpaceName(name) {
+		return fail("invalid_args", "Choose 1–64 printable characters without a URL.")
+	}
+	if o.name == "useSpace" && !browserID.MatchString(id) {
+		return fail("invalid_args", "Use a space_id from listSpaces().")
+	}
+	if r.started && (o.name == "useSpace" || o.name == "useOrCreateSpace") {
+		if o.name == "useSpace" && id != r.id || o.name == "useOrCreateSpace" && name != r.name {
+			return fail("invalid_state", "Run is already bound to another space.")
+		}
+		return s.spaceValue(r.summary())
+	}
+	if o.name == "renameSpace" && !r.started {
+		return fail("invalid_state", "Bind a space first.")
+	}
+	if o.key == "name" {
+		release, err := r.reserveName(name)
+		if err != nil {
+			return fail(err.Code, err.Msg)
+		}
+		defer release()
+	} else {
+		p = map[string]any{}
+	}
+	out := s.call(method, o.action, o.control, p)
+	if out == nil {
+		return goja.Undefined()
+	}
+	if o.action == "browser_space_list" {
+		rows, err := s.a.spaceRows(out, r.client)
+		if err != nil {
+			return fail(err.Code, err.Msg)
+		}
+		if o.name == "listSpaces" {
+			return s.spaceValue(rows)
+		}
+		for _, row := range rows {
+			if row["space_id"] != id {
+				continue
+			}
+			if row["state"] != "ready" {
+				return fail("owner_control", "Wait for the owner to return this space.")
+			}
+			if row["busy"] == true {
+				return fail("busy", "Space in use.")
+			}
+			r.b.mu.Lock()
+			if !r.validLocked() {
+				r.b.mu.Unlock()
+				return fail("space_lost", "Space unavailable.")
+			}
+			issue := r.bindLocked(id)
+			r.b.mu.Unlock()
+			if issue != nil {
+				return fail(issue.Code, issue.Msg)
+			}
+			for _, raw := range out["spaces"].([]any) {
+				item := raw.(map[string]any)
+				if item["space_id"] == id {
+					out["space"] = item
+					break
+				}
+			}
+			break
+		}
+		if out["space"] == nil {
+			return fail("space_lost", "No such space.")
+		}
+	}
+	if !r.started && o.name == "useOrCreateSpace" {
+		raw, _ := out["space"].(map[string]any)
+		id = optString(raw, "space_id")
+		r.b.mu.Lock()
+		if !r.validLocked() {
+			r.b.mu.Unlock()
+			return fail("space_lost", "Space unavailable.")
+		}
+		issue := r.bindLocked(id)
+		r.b.mu.Unlock()
+		if issue != nil {
+			return fail(issue.Code, issue.Msg)
+		}
+	}
+	if !r.observe(out["space"]) || o.key == "name" && r.name != name {
+		return fail("bridge_bad_response", "Invalid space receipt.")
+	}
+	// Publish the name before releasing its reservation. A competing run can
+	// then fail locally while this one is doing work away from the browser.
+	r.b.mu.Lock()
+	if r.validLocked() {
+		r.b.storeLocked(r.browserTask)
+	}
+	r.b.mu.Unlock()
+	if o.name == "renameSpace" {
+		return goja.Undefined()
+	}
+	if o.name == "useSpace" {
+		s.call(method, "browser_touch", false, r.params(""))
+	}
+	s.keepBrowserAlive(r.id)
+	return s.spaceValue(r.summary())
+}
+
+// Return plain JS data, never a Go slice or a handle into the coordinator.
+func (s *scriptRun) spaceValue(v any) goja.Value {
+	raw, _ := json.Marshal(v)
+	value, err := s.jsonParse(goja.Undefined(), s.vm.ToValue(string(raw)))
+	if err != nil {
+		panic(err)
+	}
+	return value
 }

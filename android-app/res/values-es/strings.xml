@@ -567,22 +567,22 @@
 
     <!-- Managed Browser -->
     <string name="settings_browser_title">Navegador gestionado</string>
-    <string name="settings_browser_desc">Los clientes vinculados comparten este navegador y sus sesiones abiertas, una tarea a la vez. Funciona con la pantalla apagada. Los scripts ejecutados antes en una pestaña pueden seguir viendo lo que escribes. Abre una pestaña nueva antes de introducir contraseñas o códigos confidenciales.</string>
+    <string name="settings_browser_desc">Solo se pausa este espacio. Los agentes de otros espacios pueden leer las cookies compartidas mientras inicias sesión, incluso en Personal. Los scripts existentes pueden ver lo que escribes. Usa una pestaña nueva para contraseñas. Pausar detiene a todos los agentes.</string>
     <string name="browser_show">Vista previa flotante del navegador</string>
-    <string name="browser_show_desc">Sigue al agente en una ventana pequeña. Tócala para abrirla a pantalla completa o arrástrala para moverla.</string>
+    <string name="browser_show_desc">Mira el espacio activo o uno que te espera. Toca para abrir o arrastra para mover.</string>
     <string name="browser_pip_expand">Abrir la vista previa del navegador a pantalla completa</string>
-    <string name="browser_pip_hide">Ocultar la vista previa de esta tarea</string>
+    <string name="browser_pip_hide">Ocultar vista previa de este espacio</string>
     <string name="browser_app_name">Navegador DroidPod</string>
     <string name="browser_disabled">Activa el navegador en los ajustes de DroidPod.</string>
     <string name="browser_open">Abrir navegador</string>
     <string name="browser_wait">Esperando tu intervención</string>
     <string name="browser_owner">Tu turno</string>
-    <string name="browser_agents_held">Agentes en espera</string>
+    <string name="browser_agents_held">Personal</string>
     <string name="browser_remote">Control remoto activo</string>
     <string name="browser_disconnected">Control desconectado</string>
     <string name="browser_take">Tomar el control</string>
     <string name="browser_return">Devolver al agente</string>
-    <string name="browser_end">Finalizar tarea</string>
+    <string name="browser_end">Cerrar espacio</string>
     <string name="browser_close_view">Cerrar visor</string>
     <string name="browser_reset_zoom">Restablecer zoom</string>
     <string name="browser_show_keyboard">Mostrar teclado</string>
@@ -646,14 +646,14 @@
     <string name="browser_status_locked">La sesión anterior sigue en espera.</string>
     <string name="browser_status_agent">Un agente lo está usando</string>
     <string name="browser_status_waiting">Un agente espera a que tomes el control</string>
-    <string name="browser_status_owner">Tienes el control. Mientras tanto, los agentes tampoco pueden usar el teléfono.</string>
-    <string name="browser_status_disconnected">Tu visor se desconectó. Los agentes no pueden usar el teléfono hasta que vuelvas o detengas el navegador.</string>
+    <string name="browser_status_owner">Controlas este espacio. Los demás espacios y el teléfono siguen disponibles.</string>
+    <string name="browser_status_disconnected">Este espacio queda en espera hasta que lo devuelvas o lo cierres.</string>
     <string name="browser_status_owner_tabs">El agente terminó. Las pestañas que abriste siguen abiertas.</string>
-    <string name="action_stop_browser">Detener</string>
+    <string name="action_stop_browser">Detener todo</string>
     <string name="browser_data_title">Cookies y datos de sitios</string>
     <string name="browser_data_desc">Lo que guardaron los sitios, incluidos los inicios de sesión. Al borrarlo, primero se detiene el navegador.</string>
     <string name="dialog_browser_stop_title">¿Detener el navegador?</string>
-    <string name="dialog_browser_stop_message">Se cerrarán todas las pestañas, incluidas las tuyas. Los clientes vinculados podrán iniciar otra tarea. Se conservan los datos de los sitios.</string>
+    <string name="dialog_browser_stop_message">¿Cerrar todos los espacios y pestañas, incluido Personal? Se conservan las sesiones iniciadas.</string>
     <string name="dialog_browser_clear_title">¿Borrar los datos del navegador?</string>
     <string name="dialog_browser_clear_message">Se cierran todas sus pestañas y se eliminan sus cookies y datos de sitios. Después, los agentes tendrán que volver a iniciar sesión en los sitios.</string>
     <string name="toast_browser_stopped">El navegador se detuvo.</string>
@@ -684,4 +684,7 @@
     <string name="toast_hardware_paused">En pausa. Abre DroidPod para reanudar el acceso remoto.</string>
     <string name="file_access_title">Acceso a archivos compartidos</string>
     <string name="file_access_desc">Todos los clientes vinculados podrán leer, subir, modificar y eliminar permanentemente archivos del almacenamiento compartido y de las tarjetas SD. Activa esta opción solo si confías en todos los clientes. Android también requiere permiso de almacenamiento.</string>
+    <string name="browser_spaces">Espacios del navegador</string>
+    <string name="browser_personal">Personal</string>
+    <string name="browser_space_count">Espacios de agentes · %1$d</string>
 </resources>

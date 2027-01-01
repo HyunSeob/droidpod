@@ -87,9 +87,17 @@ func (a *App) syncPause(paused bool, epoch *int64) bool {
 	if interrupted {
 		a.cancelRunsLocked("", errScriptPaused)
 		a.take.mu.Lock()
-		dirty := a.dropInvitationsLocked("", false)
+		dirty := a.dropInvitationsLocked(&a.take, "", false)
 		a.take.mu.Unlock()
 		a.take.interrupt()
+		for _, v := range a.browser.viewerList() {
+			v.mu.Lock()
+			if a.dropInvitationsLocked(v, "", false) {
+				dirty = true
+			}
+			v.mu.Unlock()
+			v.interrupt()
+		}
 		a.browser.interrupt("")
 		if dirty {
 			go a.flushInviteEnd()
@@ -176,6 +184,9 @@ var errTakeEnd = errors.New("could not end owner turn")
 func (a *App) revokeAll() (clients, tokens int, err error) {
 	a.ownerGate.Lock()
 	a.take.interrupt()
+	for _, v := range a.browser.viewerList() {
+		v.interrupt()
+	}
 	defer a.ownerGate.Unlock()
 	a.mu.Lock()
 	a.authGen.Add(1)
@@ -255,6 +266,16 @@ func (a *App) revokeClient(clientID string) (found bool, tokens int, err error) 
 	}
 	if found {
 		a.take.interruptClient(clientID)
+		for _, v := range a.browser.viewerList() {
+			v.mu.Lock()
+			if v.client.ClientID == clientID {
+				v.freezeLocked()
+				v.epoch.Store(0)
+				v.browser = false
+			}
+			v.mu.Unlock()
+			v.interruptClient(clientID)
+		}
 		a.revokeBrowser(clientID)
 		a.recordEvent(activityClientRevoked, clientID, client.ClientName, "", "")
 	}

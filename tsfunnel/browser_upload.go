@@ -16,10 +16,10 @@ const (
 	maxBrowserUpload = 512 << 20
 )
 
-// A task-bound upload never enters the general file store. Only Android can
+// A Space-bound upload never enters the general file store. Only Android can
 // turn the handle into a selection, in a separate page.upload operation.
 func (a *App) stageBrowserFile(ctx context.Context, w http.ResponseWriter, r *http.Request, caller rpcCaller, epoch uint64, started int64, name, expected string) {
-	task := r.URL.Query().Get("task_id")
+	task := r.URL.Query().Get("space_id")
 	fail := func(status int, code string) {
 		a.recordFileHTTP(caller, "upload", started, false, code)
 		writeJSON(w, status, map[string]any{"error": code, "error_code": code})
@@ -36,20 +36,66 @@ func (a *App) stageBrowserFile(ctx context.Context, w http.ResponseWriter, r *ht
 	}
 
 	// Reject unrelated clients before allocating a buffer or reading the body.
-	// Android authorizes each chunk again, including on a change of task.
+	// Android authorizes each chunk again, including on a change of Space.
 	b := &a.browser
 	b.mu.Lock()
-	mine := b.task.client == caller.ClientID && b.task.id == task && b.task.pending.IsZero()
+	space, known := b.spaces[task]
 	b.mu.Unlock()
-	if !mine {
-		fail(http.StatusConflict, "task_lost")
+	if !known {
+		st, pe := a.browserInventory(r.Context(), caller)
+		if pe != nil {
+			fail(http.StatusConflict, pe.Code)
+			return
+		}
+		if pe = browserIssue(st); pe != nil {
+			fail(http.StatusConflict, pe.Code)
+			return
+		}
+		rows, _ := st["spaces"].([]any)
+		var found map[string]any
+		for _, raw := range rows {
+			item, _ := raw.(map[string]any)
+			if item["space_id"] == task {
+				found = item
+				break
+			}
+		}
+		if found == nil {
+			fail(http.StatusConflict, "space_lost")
+			return
+		}
+		if found["state"] != "ready" {
+			fail(http.StatusConflict, "owner_control")
+			return
+		}
+		space = browserTask{id: task, client: caller.ClientID, state: "ready", started: true}
+		known = true
+	}
+	b.mu.Lock()
+	if cached, ok := b.spaces[task]; ok {
+		space, known = cached, true
+	}
+	if !known || space.client != caller.ClientID {
+		b.mu.Unlock()
+		fail(http.StatusConflict, "space_lost")
 		return
 	}
-	if !b.uploadMu.TryLock() {
+	if !space.pending.IsZero() || space.state != "" && space.state != "ready" {
+		b.mu.Unlock()
+		fail(http.StatusConflict, "owner_control")
+		return
+	}
+	if b.uploads[task] {
+		b.mu.Unlock()
 		fail(http.StatusConflict, "busy")
 		return
 	}
-	defer b.uploadMu.Unlock()
+	if b.uploads == nil {
+		b.uploads = make(map[string]bool)
+	}
+	b.uploads[task] = true
+	b.mu.Unlock()
+	defer func() { b.mu.Lock(); delete(b.uploads, task); b.mu.Unlock() }()
 
 	id := "upload_" + randomB64(24)
 	// Never hold up an owner claim while waiting on network input. A claim
@@ -65,7 +111,7 @@ func (a *App) stageBrowserFile(ctx context.Context, w http.ResponseWriter, r *ht
 		if a.isPaused() {
 			return browserError("server_paused")
 		}
-		p["task_id"], p["file_id"] = task, id
+		p["space_id"], p["file_id"] = task, id
 		_, pe := a.browserCall(ctx, caller, "browser_stage", p)
 		return pe
 	}

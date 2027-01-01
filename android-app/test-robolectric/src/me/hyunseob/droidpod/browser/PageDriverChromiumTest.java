@@ -866,7 +866,7 @@ public class PageDriverChromiumTest {
             public String pasteText(long deadline) { throw new AssertionError(); }
             public BrowserSessionManager.Saved load() { return BrowserSessionManager.Saved.NEW; }
             public boolean save(BrowserSessionManager.Saved saved) { return true; }
-        });
+        }).new BrowserSpace();
         var call = new BrowserSessionManager.Call("agent", "", Long.MAX_VALUE, () -> false);
         var first = manager.open(call, "https://sleep.test/old", Mode.DESKTOP);
         call = new BrowserSessionManager.Call("agent", first.task(), Long.MAX_VALUE, () -> false);

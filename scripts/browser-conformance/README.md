@@ -64,6 +64,6 @@ slash, as `args.base`. Call `run` with `target:"browser"` and the contents of
 Expect `ok:true` and `result:true`. The script opens five tabs, checks that
 the first renderer was discarded, compares Chromium history before and after
 wake, goes back and checks forward history after a second wake. On success
-or failure, call `release` with `target:"browser"` and the returned `task_id`.
-If the response was lost, check `status` for the task before continuing.
+or failure, call `release` with `target:"browser"` and the returned `space_id`.
+If the response was lost, check `status` for the Space before continuing.
 Stop the fixture server when done.

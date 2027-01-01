@@ -207,7 +207,7 @@ func TestInitializeCarriesInstructions(t *testing.T) {
 	if n := len(strings.Fields(instructions)); n > 150 {
 		t.Errorf("instructions are %d words, want at most 150", n)
 	}
-	for _, want := range []string{"`sent`", "`not_sent`", "`unknown`", "phone.wait", "stale_node", "task_id", "help"} {
+	for _, want := range []string{"`sent`", "`not_sent`", "`unknown`", "phone.wait", "stale_node", "space_id", "help"} {
 		if !strings.Contains(instructions, want) {
 			t.Errorf("instructions do not mention %s", want)
 		}

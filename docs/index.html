@@ -2134,9 +2134,9 @@ return { eta }</pre><i class="bar"></i></div><div class="fl-run" lang="en"><div 
         </article>
         <article class="hand-opt on" data-hand="browser">
           <h3><button type="button" aria-pressed="true"><svg aria-hidden="true"><use href="#m-public"/></svg><span data-i18n="hd_b_t">Take over just the browser</span></button></h3>
-          <p data-i18n="hd_b_p">Continue your agent’s browser task yourself while the phone’s display stays off.</p>
+          <p data-i18n="hd_b_p">Switch between Personal and Agent Spaces while the phone’s display stays off.</p>
           <ul>
-            <li><svg aria-hidden="true"><use href="#m-lock"/></svg><span data-i18n="hd_b_1">Close the viewer and the task stays private until you return control or end it</span></li>
+            <li><svg aria-hidden="true"><use href="#m-lock"/></svg><span data-i18n="hd_b_1">This Space stays on hold until you return or end it. Other Spaces can still read shared cookies during sign-in</span></li>
             <li><svg aria-hidden="true"><use href="#m-add"/></svg><span data-i18n="hd_b_2">Open a new tab for passwords and codes. Scripts left in an existing tab can see what you type</span></li>
           </ul>
         </article>
@@ -2336,7 +2336,7 @@ return { eta }</pre><i class="bar"></i></div><div class="fl-run" lang="en"><div 
       </article>
       <article class="card sec-card w3 s-own">
         <div class="sec-ui ui" aria-hidden="true"><div class="own"><i><svg><use href="#m-key"/></svg></i><div class="take-foot"><span data-i18n="hd_owner">Owner in control</span><b data-i18n="hd_return">Return</b></div></div></div>
-        <div class="sec-text"><h3 data-i18n="sc_2_t">Owner takeover</h3><p data-i18n="sc_2_p">Open /take with a passkey and agent input pauses while you’re in control. Use a new tab for passwords and codes.</p></div>
+        <div class="sec-text"><h3 data-i18n="sc_2_t">Owner takeover</h3><p data-i18n="sc_2_p">Use a passkey on /take. A browser handoff pauses only the chosen Space. Use Pause to stop all agents.</p></div>
       </article>
       <article class="card sec-card">
         <div class="sec-ui ui" aria-hidden="true">
@@ -2554,7 +2554,7 @@ return { eta }</pre><i class="bar"></i></div><div class="fl-run" lang="en"><div 
     t_shot:"Capture the screen, or zoom into one part of it for small text.",
     t_snapshot:"Read the page’s elements and their refs, such as @12.",
     t_status:"Check the screen, lock and services in one call.",
-    t_tabs:"List every tab in the task. Sleeping ones wake when used.",
+    t_tabs:"List every tab in this Space. Sleeping tabs wake when used.",
     t_type:"Type any Unicode text into a field.",
     t_update:"Bring in a newer official release, when the owner allows it.",
     t_url:"Open a link in the app that handles it.",
@@ -2929,14 +2929,14 @@ return { eta }</pre><i class="bar"></i></div><div class="fl-run" lang="en"><div 
       code:function(){return '// 1 · run · target: "phone"\n// args: {"app": '+q(t("book"))+', "place": '+q(t("venue"))+', "hint": '+q(t("wb_search"))+'}\nphone.openApp(args.app)\nphone.type(args.place, { target: { hint: args.hint } })\nphone.click({ text: args.place, editable: false })\nphone.wait({ text_regex: "\\\\d:\\\\d\\\\d" })\nreturn phone.read().nodes\n  .map(n => n.text ?? "")\n  .filter(text => /\\d:\\d\\d/.test(text))\n\n// 2 · screenshot\n{"target": "phone"}\n\n// 3 · files\n{"action": "copy", "source": "file_1",\n "destination": "gallery", "filename": "times.jpg"}';},
       out:function(){return '{"ok": true, "outcome": "sent",\n "result": ['+q(t("wb_t1"))+", "+q(t("wb_t2"))+", "+q(t("wb_t3"))+'], …}\n{"outcome": "sent", "path": "Pictures/DroidPod/times.jpg", …}';}},
     take:{calls:["run","request_control","run"],time:9200,o:"sent",steps:[[0,"pip0","wc_r2_1",0,2],[1700,"pip1","wc_r2_2",4,5],[3600,"owner","wc_r2_3",5,5],[6100,"pip2","wc_r2_4",7,10],[7900,"pip3","wc_r2_5",11,12]],
-      code:function(){return '// 1 · run · target: "browser"\nconst page = browser.open("https://pine.example/")\nreturn page.snapshot()\n\n// 2 · request_control\n{"target": "browser", "task_id": "demo_1", "page": "p1"}\n\n// 3 · run · target: "browser" · task_id: "demo_1"\nconst page = browser.page("p1")\npage.goto("https://pine.example/")\npage.click({ role: "button", name: '+q(t("br_orders"))+' })\npage.wait({ css: "#eta" })\nreturn page.readField({ css: "#eta" })';},
-      out:function(){return '{"ok": true, "task_id": "demo_1", "outcome": "sent",\n "result": '+q(t("br_arrives"))+"}";}},
+      code:function(){return '// 1 · run · target: "browser"\nconst page = browser.open("https://pine.example/")\nreturn page.snapshot()\n\n// 2 · request_control\n{"target": "browser", "space_id": "sdemo1", "page": "p1"}\n\n// 3 · run · target: "browser" · space_id: "sdemo1"\nconst page = browser.page("p1")\npage.goto("https://pine.example/")\npage.click({ role: "button", name: '+q(t("br_orders"))+' })\npage.wait({ css: "#eta" })\nreturn page.readField({ css: "#eta" })';},
+      out:function(){return '{"ok": true, "space_id": "sdemo1", "outcome": "sent",\n "result": '+q(t("br_arrives"))+"}";}},
     save:{calls:["scripts","run"],time:5800,o:"sent",steps:[[0,"first","wc_r3_1",0,8],[1900,"off1","wc_r3_2",10,12],[3500,"off2","wc_r3_2",10,12],[4400,"note","wc_r3_3",10,12]],
       code:function(){return '// 1 · scripts · action: "save" · name: "parcel_check" · target: "both"\n// args_schema: {"url": {"type": "string"}}\n'+routine()+'\n\n// 2 · run\n{"name": "parcel_check",\n "args": {"url": "https://pine.example/orders"}}';},
       out:function(){return '{"ok": true, "name": "parcel_check", "outcome": "sent",\n "result": {"eta": '+q(t("br_arrives"))+"}}";}}
   };
   function phoneRun(args,code){return function(){return '// run · target: "phone"'+(args?"\n// args: "+args():"")+"\n"+code;};}
-  function webRun(code){return function(){return '// run · target: "browser" · task_id: "demo_1"\nconst page = browser.page("p1")\n'+code;};}
+  function webRun(code){return function(){return '// run · target: "browser" · space_id: "sdemo1"\nconst page = browser.page("p1")\n'+code;};}
   function tail(result,o){return function(){return '{"ok": true, "result": '+(typeof result==="function"?result():result)+(o?', "outcome": "'+o+'"':"")+"}";};}
   var ops={
     read:{view:"ids",o:"not_sent",code:phoneRun(null,"return phone.read()"),out:function(){return '{"ok": true, "outcome": "not_sent", "result": {\n  "package": "com.android.settings", "is_locked": false,\n  "nodes": [\n    {"node_id": 7001, "text": '+q(t("sv_search"))+', "clickable": true, …},\n    {"node_id": 7004, "text": '+q(t("sv_net"))+', "clickable": true, …}, …]}}';}},
@@ -2955,14 +2955,14 @@ return { eta }</pre><i class="bar"></i></div><div class="fl-run" lang="en"><div 
     notif:{view:"lock1",o:"not_sent",code:phoneRun(null,"return phone.notifications({ limit: 10 }).notifications"),out:tail(function(){return '[\n  {"title": '+q(t("wb_from"))+', "text": '+q(t("wb_ask"))+',\n   "replyable": true, …},\n  {"title": '+q(t("lk_n2"))+', "text": '+q(t("lk_t2"))+", …}]";},"not_sent")},
     reply:{from:"lock0",view:"lock2",o:"sent",code:phoneRun(function(){return '{"key": "…", "text": '+q(t("wb_ans"))+', "id": "lunch-1"}';},"return phone.replyNotification({\n  reply_key: args.key,\n  message: args.text,\n  operation_id: args.id\n}).outcome"),out:tail('"sent"',"sent")},
     action:{from:"shade",view:"shade1",o:"sent",code:phoneRun(function(){return '{"key": "…"}';},"return phone.notificationAction({ action_key: args.key }).outcome"),out:tail('"sent"',"sent")},
-    browser_open:{from:"home",view:"pip0",o:"sent",code:function(){return '// run · target: "browser"\nreturn browser.open("https://pine.example/").label';},out:function(){return '{"ok": true, "task_id": "demo_1", "result": "p1", "outcome": "sent"}';}},
-    tabs:{view:"tabs",o:"not_sent",code:function(){return '// run · target: "browser" · task_id: "demo_1"\nreturn browser.tabs()';},out:tail('[\n  {"label": "p1", "openedBy": "agent"},\n  {"label": "p2", "openedBy": "agent"},\n  {"label": "p3", "openedBy": "site", "opener": "p1"}]',"not_sent")},
+    browser_open:{from:"home",view:"pip0",o:"sent",code:function(){return '// run · target: "browser"\nreturn browser.open("https://pine.example/").label';},out:function(){return '{"ok": true, "space_id": "sdemo1", "result": "p1", "outcome": "sent"}';}},
+    tabs:{view:"tabs",o:"not_sent",code:function(){return '// run · target: "browser" · space_id: "sdemo1"\nreturn browser.tabs()';},out:tail('[\n  {"label": "p1", "openedBy": "agent"},\n  {"label": "p2", "openedBy": "agent"},\n  {"label": "p3", "openedBy": "site", "opener": "p1"}]',"not_sent")},
     snapshot:{view:"refs",o:"not_sent",code:webRun("return page.snapshot()"),out:tail(function(){return '{\n  "page": "p1", "url": "https://pine.example/",\n  "nodes": [\n    {"ref": "@12", "role": "button", "name": '+q(t("br_orders"))+'},\n    {"ref": "@15", "role": "button", "name": '+q(t("wb_help"))+"}, …]}";},"not_sent")},
     page_click:{from:"refs",view:"popup",o:"sent",code:webRun('return page.click("@12").popups'),out:tail('[\n  {"label": "p2", "openedBy": "site", "opener": "p1"}]',"sent")},
     cdp:{view:"refs",o:"sent",code:webRun('return page.cdp("Page.getLayoutMetrics")'),out:tail('{\n  "cssLayoutViewport": {"clientWidth": 390, "clientHeight": 844, …}, …}',"sent")},
     run:{from:"off1",view:"note",o:"sent",code:function(){return '// run\n{"name": "parcel_check",\n "args": {"url": "https://pine.example/orders"}}';},out:function(){return recipes.save.out();}},
     scripts:{view:"saved",code:function(){return '// scripts\n{"action": "list"}';},out:function(){return '{"scripts": [\n  {"name": "parcel_check", "target": "both",\n   "created_by": "Claude", "run_count": 12, …}]}';}},
-    request_control:{view:"invite",o:"sent",code:function(){return '// request_control\n{"target": "browser", "task_id": "demo_1", "page": "p1"}';},out:function(){return '{"outcome": "sent", "state": "pending", "expires_in": 600,\n "url": "https://phone.example/take#demo"}';}},
+    request_control:{view:"invite",o:"sent",code:function(){return '// request_control\n{"target": "browser", "space_id": "sdemo1", "page": "p1"}';},out:function(){return '{"outcome": "sent", "state": "pending", "expires_in": 600,\n "url": "https://phone.example/take?req=demo"}';}},
     release:{view:"home",code:function(){return '// release\n{"target": "phone"}';},out:function(){return '{"released": true}';}},
     update:{view:"home",o:"not_sent",code:function(){return "// update\n{}";},out:function(){return '{"outcome": "not_sent", "up_to_date": true, …}';}},
     help:{view:"home",code:function(){return '// help\n{"topic": "phone.read"}';},out:function(){return '### phone.read(options?: ReadOptions): Screen\nJSON by default, up to 120 interactive nodes. …\nExample: return phone.read()';}}

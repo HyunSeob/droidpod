@@ -179,8 +179,8 @@ On Android 9 and 10 it is a separate choice there too, and off after every new c
 
 - The managed browser needs Android 10+. Check `status.browser.available` and
   **Settings → Managed Browser**. A sleeping tab may reload without unsaved
-  edits. [End a disconnected browser task](take-control.md#take-over-the-managed-browser)
-  before starting a new one.
+  edits. [Reconnect to a disconnected Space](take-control.md#take-over-the-managed-browser)
+  to return or end it. Other Spaces remain available.
 
 - A field whose input type is `VISIBLE_PASSWORD` is masked too, which also hides a few non-secret fields
   that use it to disable autocorrect.

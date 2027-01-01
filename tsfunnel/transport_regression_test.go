@@ -46,6 +46,9 @@ func TestFunnelCancelOneStreamDuringRPC(t *testing.T) {
 	started, resume := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(resume) })
 	app := newBridgeApp(t, func(req bridgeRequest) any {
+		if req.Action == "browser_status" {
+			return map[string]any{"ok": true, "available": true, "spaces": []any{}}
+		}
 		close(started)
 		<-resume
 		return map[string]any{"ok": true, "marker": "rpc-finished"}

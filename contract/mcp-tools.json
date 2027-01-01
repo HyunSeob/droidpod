@@ -4,7 +4,7 @@
   "result": {
     "tools": [
       {
-        "description": "Checked synchronous TypeScript body with target, or saved name (optional target must match). Use return. All targets expose files for shared storage when enabled on the phone. Continue browser work with task_id. Never repeat sent or uncertain steps.",
+        "description": "Checked synchronous TypeScript body with target, or saved name (optional target must match). Use return. All targets expose files for shared storage when enabled on the phone. Bind one space per run with space_id, browser.useSpace or browser.useOrCreateSpace. browser.open creates an unnamed space when unbound. Never repeat sent or uncertain steps.",
         "inputSchema": {
           "additionalProperties": false,
           "if": {
@@ -28,16 +28,16 @@
               "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
               "type": "string"
             },
+            "space_id": {
+              "pattern": "^s[a-z0-9]{1,32}$",
+              "type": "string"
+            },
             "target": {
               "enum": [
                 "phone",
                 "browser",
                 "both"
               ],
-              "type": "string"
-            },
-            "task_id": {
-              "pattern": "^[A-Za-z0-9_-]{1,128}$",
               "type": "string"
             },
             "timeout_ms": {
@@ -88,7 +88,7 @@
                 },
                 "then": {
                   "properties": {
-                    "task_id": false
+                    "space_id": false
                   }
                 }
               }
@@ -114,7 +114,7 @@
         "name": "help"
       },
       {
-        "description": "One image. For browser supply task_id and page. Grid, zoom, crop and image coordinates are phone only.",
+        "description": "One image. For browser supply space_id and page. Grid, zoom, crop and image coordinates are phone only.",
         "inputSchema": {
           "additionalProperties": false,
           "if": {
@@ -240,15 +240,15 @@
               "pattern": "[^\\x00-\\x20\\x85   -‍\u2028\u2029  ⁠　﻿]",
               "type": "string"
             },
+            "space_id": {
+              "pattern": "^s[a-z0-9]{1,32}$",
+              "type": "string"
+            },
             "target": {
               "enum": [
                 "phone",
                 "browser"
               ],
-              "type": "string"
-            },
-            "task_id": {
-              "pattern": "^[A-Za-z0-9_-]{1,128}$",
               "type": "string"
             },
             "zoom": {
@@ -292,7 +292,7 @@
                 },
                 "then": {
                   "required": [
-                    "task_id",
+                    "space_id",
                     "page"
                   ]
                 }
@@ -311,7 +311,7 @@
                 "then": {
                   "properties": {
                     "page": false,
-                    "task_id": false
+                    "space_id": false
                   }
                 }
               },
@@ -415,7 +415,7 @@
         "name": "screenshot"
       },
       {
-        "description": "Check API version, device availability and owner return before resuming.",
+        "description": "Check API version, device availability and owner return. browser.spaces lists your live spaces, their IDs, state and tabs.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {},
@@ -684,7 +684,7 @@
         "name": "scripts"
       },
       {
-        "description": "Invite the owner for a manual step. Share the URL with the owner and stop operating. Only phone control can return automatically after five idle minutes and a confirmed Home screen. Check status and wait while owner_control is true or take_control is pending. Then verify the manual step on a fresh screen. Not for showing the screen: to watch the phone while you work, the owner opens /take on this server’s host and chooses View phone screen.",
+        "description": "Invite the owner for a manual step. Share the link privately. Supply space_id and page for the browser. Only that space pauses. Wait for ready in status.browser.spaces and take a fresh snapshot after return. Only phone control can return automatically. Not for showing the screen: to watch the phone while you work, the owner opens /take on this server’s host and chooses View phone screen.",
         "inputSchema": {
           "additionalProperties": false,
           "if": {
@@ -695,15 +695,15 @@
               "pattern": "^p[1-9][0-9]{0,9}$",
               "type": "string"
             },
+            "space_id": {
+              "pattern": "^s[a-z0-9]{1,32}$",
+              "type": "string"
+            },
             "target": {
               "enum": [
                 "phone",
                 "browser"
               ],
-              "type": "string"
-            },
-            "task_id": {
-              "pattern": "^[A-Za-z0-9_-]{1,128}$",
               "type": "string"
             }
           },
@@ -725,7 +725,7 @@
                 },
                 "then": {
                   "required": [
-                    "task_id",
+                    "space_id",
                     "page"
                   ]
                 }
@@ -744,7 +744,7 @@
                 "then": {
                   "properties": {
                     "page": false,
-                    "task_id": false
+                    "space_id": false
                   }
                 }
               }
@@ -755,22 +755,22 @@
         "name": "request_control"
       },
       {
-        "description": "Give up your phone lease or finish a browser task by task_id. Cancels your unclaimed invitation. Cannot end owner control.",
+        "description": "Give up your phone lease or finish a browser space by space_id. Cancels your unclaimed invitation. Cannot end owner control.",
         "inputSchema": {
           "additionalProperties": false,
           "if": {
             "type": "object"
           },
           "properties": {
+            "space_id": {
+              "pattern": "^s[a-z0-9]{1,32}$",
+              "type": "string"
+            },
             "target": {
               "enum": [
                 "phone",
                 "browser"
               ],
-              "type": "string"
-            },
-            "task_id": {
-              "pattern": "^[A-Za-z0-9_-]{1,128}$",
               "type": "string"
             }
           },
@@ -792,7 +792,7 @@
                 },
                 "then": {
                   "required": [
-                    "task_id"
+                    "space_id"
                   ]
                 }
               },
@@ -809,7 +809,7 @@
                 },
                 "then": {
                   "properties": {
-                    "task_id": false
+                    "space_id": false
                   }
                 }
               }

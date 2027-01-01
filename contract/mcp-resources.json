@@ -4,7 +4,7 @@
   "result": {
     "resources": [
       {
-        "description": "Start with DroidPod 1.0, choose a workflow guide, run checked TypeScript and recover from uncertain outcomes.",
+        "description": "Start with DroidPod, choose a workflow guide, run checked TypeScript and recover from uncertain outcomes.",
         "mimeType": "text/markdown",
         "name": "guide",
         "title": "DroidPod Usage Guide",
@@ -25,7 +25,7 @@
         "uri": "droidpod://guide/phone"
       },
       {
-        "description": "Start and resume browser tasks, navigate tabs and act on snapshot refs.",
+        "description": "Choose a Browser Space, navigate its tabs and act on snapshot refs.",
         "mimeType": "text/markdown",
         "name": "guide:browser",
         "title": "Managed Browser",

@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const labels = JSON.parse(document.body.dataset.labels);
 const setupOnly = location.hash === '#setup';
 let consent, decision;
-let request = setupOnly ? '' : location.hash.slice(1);
+let request = setupOnly ? '' : new URLSearchParams(location.search).get('req') || location.hash.slice(1);
 let live = null;
 let visibilityEpoch = 0;
 
@@ -44,7 +44,7 @@ function gateError(err) {
     case 'unauthorized': return gate('login', '');
     case 'server_paused': return gate('retry', labels.err_paused, true);
     case 'request_expired': return gate('direct', labels.take_expired, true);
-    case 'browser_unavailable': case 'task_not_found': case 'page_closed': case 'page_not_found':
+    case 'browser_unavailable': case 'space_lost': case 'page_closed': case 'page_not_found':
       return gate('retry', labels.take_browser_missing, true);
     case 'confirm_origin': return status();
     case 'stale_input': return gate('retry', labels.take_browser_stale_input, true);
@@ -65,6 +65,9 @@ async function status(problem = '') {
     const browser = info.target === 'browser';
     consent = info;
     const target = browser ? 'DroidPod Browser' + (info.page ? ' · ' + info.page : '') : labels.take_screen;
+    $('spaceName').hidden = !browser;
+    $('spaceName').textContent = $('spaceBadge').textContent = spaceName(info);
+    $('spaces').hidden = true;
     $('site').hidden = !browser;
     $('site').textContent = info.origin || labels.take_browser_no_origin;
     $('chooseBrowser').hidden = info.state !== 'idle' || browser;
@@ -86,6 +89,12 @@ async function status(problem = '') {
     $('claim').textContent = reconnect ? labels.take_reconnect : labels.take_claim;
     $('setup').open = setupOnly;
     gate('ready', info.retry ? labels.take_offline : info.lost ? labels.take_browser_missing : reconnect ? reconnectNotice({browser}) : problem, !!problem);
+    if (!request && !setupOnly && !browser) {
+      // A browser-only failure must leave the phone option usable.
+      try { await showSpaces(); } catch (err) {
+        if (err.message === 'unauthorized') throw err;
+      }
+    }
     if (setupOnly) {
       $('direct').hidden = false;
       $('start').hidden = true;
@@ -1147,14 +1156,61 @@ $('release').onclick = $('giveBack').onclick = () => live?.watch ? stopWatching(
 $('endTask').onclick = () => confirmDecision('end');
 $('recover').onclick = () => confirmDecision('recover');
 $('decline').onclick = () => confirmDecision('decline');
-$('chooseBrowser').onclick = async () => {
+function spaceName(space) {
+  return space.space_id === 'personal' ? labels.take_personal : space.name || space.space_id || '';
+}
+
+async function showSpaces() {
+  const menu = $('spaces');
+  const {spaces = [], available = true} = await post('api/spaces', {});
+  if (live || request) return;
+  const states = {idle:labels.take_space_ready, ready:labels.take_space_ready,
+    waiting_for_owner:labels.take_space_waiting, owner_active:labels.take_space_held,
+    owner_disconnected:labels.take_space_held, owner_tabs:labels.take_space_retained};
+  menu.replaceChildren(...spaces.map(space => {
+    const row = document.createElement('button');
+    const title = document.createElement('bdi');
+    title.textContent = [space.client, spaceName(space)].filter(Boolean).join(' · ');
+    const detail = document.createElement('small');
+    detail.textContent = [states[space.state], space.tab_count, space.origin].filter(v => v || v === 0).join(' · ');
+    row.replaceChildren(title, detail);
+    row.disabled = !available || space.local || space.state === 'owner_active';
+    row.onclick = () => chooseSpace(space.space_id);
+    return row;
+  }));
+  menu.hidden = !spaces.length;
+}
+
+async function chooseSpace(space_id) {
   gate('', labels.take_connecting);
   try {
-    const pending = await post('api/browser', {});
+    const pending = await post('api/browser', {space_id});
     request = pending.request;
-    history.replaceState(null, '', '/take#' + request);
+    history.replaceState(null, '', '/take?req=' + encodeURIComponent(request));
     await status();
   } catch (err) { gateError(err); }
+}
+
+$('chooseBrowser').onclick = () => showSpaces().catch(gateError);
+$('switchSpace').onclick = async () => {
+  const v = live;
+  if (!v?.browser || v.sending || v.changing || v.ending) return;
+  v.ending = true;
+  gate('', labels.take_connecting);
+  try {
+    try {
+      await post('api/disconnect', {session:v.session});
+    } catch (err) {
+      if (err?.code !== 'disconnected') throw err;
+    }
+    stop(v);
+    request = '';
+    history.replaceState(null, '', '/take');
+    await status();
+  } catch (err) {
+    stop(v);
+    gateError(err);
+  }
 };
 $('return').onclick = release;
 $('cancel').onclick = () => $('confirm').close();

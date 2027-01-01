@@ -12,7 +12,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
-import me.hyunseob.droidpod.browser.BrowserException;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -23,8 +22,6 @@ import org.json.JSONObject;
  */
 final class TakeControl {
     private static final String BLOCKED = "take_blocked";
-    // The same block while the owner has the managed browser. The two end separately.
-    private static final String BROWSER = "take_browser_blocked";
     private static final String PRIVATE_SINCE = "take_private_since";
     private static final String PRIVATE_INTERVALS = "take_private_intervals";
     private static final int INTERVAL_LIMIT = 32;
@@ -47,25 +44,6 @@ final class TakeControl {
     private static Screenshot.ScreenContext screen;
     private static long screenAt;
     private static final ArrayDeque<Frame> frames = new ArrayDeque<>();
-    // Changed by the writer only. Numbers are never used twice while the app
-    // runs; after a restart nobody has the browser, and its block is number 0's.
-    private static final java.util.concurrent.atomic.AtomicLong lastBrowserTurn = new java.util.concurrent.atomic.AtomicLong();
-
-    static long nextBrowserTurn() { return lastBrowserTurn.incrementAndGet(); }
-    private static volatile long browserTurn;
-
-    /**
-     * The phone, kept for one of the owner's turns with the managed browser.
-     * {@code before} is the turn that had it, and {@code fresh} is true when
-     * nobody did.
-     */
-    record BrowserHold(long turn, long before, boolean fresh) {
-    }
-
-    interface BrowserStep<T> {
-        T run() throws BrowserException;
-    }
-
     private static final class Frame {
         final WeakReference<PhoneAccessibilityService> service;
         final Screenshot shot;
@@ -109,105 +87,7 @@ final class TakeControl {
     }
 
     private static boolean blocked(SharedPreferences sp) {
-        return sp.getBoolean(BLOCKED, false) || sp.getBoolean(BROWSER, false);
-    }
-
-    static boolean browserHeld(Context ctx) {
-        return prefs(ctx).getBoolean(BROWSER, false);
-    }
-
-    /** The turn that the browser's block belongs to now. Stable only for {@link BrowserRpc}'s transitions. */
-    static long browserTurn() {
-        return browserTurn;
-    }
-
-    /**
-     * Keeps every agent out while the owner has the managed browser. Unlike a
-     * handoff of the phone it leaves the display alone, asleep or locked.
-     *
-     * <p>Every call is a turn of its own, also when the phone was kept already.
-     * From here on, only this turn can let agents back in.
-     */
-    static BrowserHold holdForBrowser(Context ctx, long deadline) throws BridgeException {
-        return holdForBrowser(ctx, deadline, false);
-    }
-
-    static BrowserHold holdForBrowser(Context ctx, long deadline, boolean local) throws BridgeException {
-        long start = interruption.get();
-        lock(deadline, true);
-        try {
-            check(ctx, start);
-            SharedPreferences sp = prefs(ctx);
-            if (local && sp.getBoolean(BLOCKED, false)) throw denied();
-            // Do not let an intervening browser turn close a private phone interval
-            // before the sealed status check confirms the idle return.
-            if (!blocked(sp) && sp.contains(PRIVATE_SINCE)) throw busy();
-            boolean fresh = !sp.getBoolean(BROWSER, false);
-            if (fresh) {
-                clearAgentView();
-                SharedPreferences.Editor edit = sp.edit().putBoolean(BROWSER, true);
-                if (!sp.contains(PRIVATE_SINCE)) edit.putLong(PRIVATE_SINCE, System.currentTimeMillis());
-                handoff = new Object();
-                if (!edit.commit()) {
-                    // It holds in memory all the same, for a turn that nobody has.
-                    sp.edit().putBoolean(BROWSER, false).apply();
-                    throw notSaved();
-                }
-            }
-            long before = browserTurn;
-            browserTurn = nextBrowserTurn();
-            // After the block is saved, so that a watching browser cannot start it again.
-            OwnerVideo.stop();
-            return new BrowserHold(browserTurn, before, fresh);
-        } finally {
-            gate.writeLock().unlock();
-        }
-    }
-
-    /**
-     * Takes back a hold whose turn never began: agents return, or the turn that
-     * it interrupted has the phone again. Does nothing once a newer turn has it.
-     */
-    static void undoBrowserHold(Context ctx, BrowserHold hold, long deadline) throws BridgeException {
-        lock(deadline, false);
-        try {
-            if (hold.turn() != browserTurn) return;
-            if (hold.fresh()) liftBrowserBlock(ctx);
-            else browserTurn = hold.before();
-        } finally {
-            gate.writeLock().unlock();
-        }
-    }
-
-    /**
-     * Ends a turn: the browser's own step first, then the phone's block, with no
-     * agent and no other turn in between. A turn that is no longer the current
-     * one fails with {@code owner_control} before either.
-     */
-    static <T> T endBrowserTurn(Context ctx, long turn, long deadline, BrowserStep<T> step)
-            throws BridgeException, BrowserException {
-        lock(deadline, false);
-        try {
-            if (turn != browserTurn) throw denied();
-            T done = step.run();
-            liftBrowserBlock(ctx);
-            return done;
-        } finally {
-            gate.writeLock().unlock();
-        }
-    }
-
-    private static void liftBrowserBlock(Context ctx) throws BridgeException {
-        SharedPreferences sp = prefs(ctx);
-        if (!sp.getBoolean(BROWSER, false)) return;
-        OwnerVideo.stop();
-        SharedPreferences.Editor edit = sp.edit().putBoolean(BROWSER, false);
-        try {
-            if (!sp.getBoolean(BLOCKED, false)) recordInterval(sp, edit);
-        } catch (JSONException e) {
-            throw notSaved();
-        }
-        if (!edit.commit()) throw notSaved();
+        return sp.getBoolean(BLOCKED, false);
     }
 
     private static BridgeException notSaved() {
@@ -374,9 +254,6 @@ final class TakeControl {
             }
             String session = p.optString("session", "");
             if (!end && session.isEmpty()) throw denied();
-            // No viewer is named only when the owner ends it all on the phone. The
-            // browser's turn ends first, and takes the gate itself.
-            if (end && session.isEmpty()) BrowserRpc.endHold(ctx, deadline);
             // A page that is still loading would hold up the owner for as long as it likes.
             if (begin) BrowserRpc.interruptAgent();
             // Only transitions wait for outstanding calls. Never queue an input.
@@ -389,7 +266,6 @@ final class TakeControl {
                 }
                 check(ctx, start);
                 if (SystemClock.uptimeMillis() >= deadline) throw busy();
-                if (begin && browserHeld(ctx)) throw denied();
                 if (begin) return transition(ctx, session, start, false);
                 if (!blocked(ctx) || !viewer.equals(session) || generation != start) throw denied();
                 PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
@@ -397,7 +273,6 @@ final class TakeControl {
                     throw BridgeException.guarded("accessibility_disabled", "Accessibility is disabled.");
                 }
                 if (idleEnd) {
-                    if (browserHeld(ctx)) throw denied();
                     if (!inputLock.tryLock()) throw busy();
                     try {
                         if (Updater.installing()) throw busy();
@@ -670,7 +545,7 @@ final class TakeControl {
         SharedPreferences sp = prefs(ctx);
         SharedPreferences.Editor edit = sp.edit().putBoolean(BLOCKED, active);
         if (active && !sp.contains(PRIVATE_SINCE)) edit.putLong(PRIVATE_SINCE, System.currentTimeMillis());
-        if (!active && !idle && !sp.getBoolean(BROWSER, false) && sp.contains(PRIVATE_SINCE)) {
+        if (!active && !idle && sp.contains(PRIVATE_SINCE)) {
             recordInterval(sp, edit);
         }
         boolean saved = edit.commit();

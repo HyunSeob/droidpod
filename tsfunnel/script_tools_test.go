@@ -164,7 +164,7 @@ func TestHelpWorkflowGuides(t *testing.T) {
 			t.Errorf("help for %s = %v", topic, out)
 		}
 	}
-	if len(bridge.list()) != 0 || app.browser.active != nil {
+	if len(bridge.list()) != 0 || len(app.browser.runs) != 0 {
 		t.Fatal("help accessed a target", bridge.list())
 	}
 }

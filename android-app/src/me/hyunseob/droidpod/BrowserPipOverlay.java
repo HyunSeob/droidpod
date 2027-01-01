@@ -149,7 +149,7 @@ final class BrowserPipOverlay {
             expand = false;
             if (!card.task.equals(id) || card.rpc.preview(id, null) == null) return;
             try {
-                service.startActivity(BrowserDisplay.intent(service));
+                service.startActivity(BrowserDisplay.intent(service).putExtra(BrowserDisplay.SPACE, id));
             } catch (RuntimeException unavailable) {
                 // The owner can still open the viewer from Home.
             }
@@ -226,10 +226,10 @@ final class BrowserPipOverlay {
         return true;
     }
 
-    void pointer(String page, long document, int x, int y, int scroll) {
+    void pointer(String space, String page, long document, int x, int y, int scroll) {
         if (card == null) return;
         refresh();
-        if (card != null && card.preview.page().equals(page) && card.preview.document() == document) {
+        if (card != null && card.task.equals(space) && card.preview.page().equals(page) && card.preview.document() == document) {
             card.point(x, y, scroll);
         }
     }
@@ -479,7 +479,9 @@ final class BrowserPipOverlay {
             canvas.drawCircle(dp(13), bar / 2, dp(5) + dp(2) * pulse, paint);
             paint.setColor(0xff60a5ff);
             canvas.drawCircle(dp(13), bar / 2, dp(3), paint);
-            String text = TextUtils.ellipsize(host, label, Math.max(0, w - dp(54)), TextUtils.TruncateAt.START).toString();
+            String badge = "● " + task.substring(0, Math.min(5, task.length())) + " ";
+            String text = badge + TextUtils.ellipsize(host, label, Math.max(0, w - dp(54) - label.measureText(badge)),
+                    TextUtils.TruncateAt.START);
             canvas.drawText(text, dp(23), (bar - label.ascent() - label.descent()) / 2, label);
             float cx = w - dp(16), cy = bar / 2, d = dp(4);
             paint.setColor(0xffe7efff);

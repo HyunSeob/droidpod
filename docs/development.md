@@ -24,7 +24,7 @@ Android phone ── one APK (me.hyunseob.droidpod)
         ├─ PhoneAccessibilityService   screen tree, click / type / scroll / wait, screenshot
         │     └─ BrowserPipOverlay     floating preview of the active browser tab
         ├─ NotificationBridgeService   notifications, single-use actions, RemoteInput replies, webhook push
-        └─ BrowserRpc                  managed browser tasks and owner handoff (Cefrium)
+        └─ BrowserRpc                  managed Browser Spaces and owner handoff (Cefrium)
 ```
 
 ## MCP API design

@@ -43,7 +43,7 @@ func TestPageUploadContract(t *testing.T) {
 		if req.Action != "browser_upload" {
 			return nil
 		}
-		if req.Params["page"] != "p1" || req.Params["task_id"] != task || req.Params["file_id"] != "upload_x" ||
+		if req.Params["page"] != "p1" || req.Params["space_id"] != task || req.Params["file_id"] != "upload_x" ||
 			testJSONV1(req.Params["target"]) != `{"css":"#file"}` {
 			t.Error("wrong target or handle")
 		}
@@ -80,7 +80,7 @@ func TestBrowserFileStream(t *testing.T) {
 	task := startWeb(t, a, webCaller)
 	data := bytes.Repeat([]byte("PK\x03\x04"), (8<<20)/4+1)
 	send := func(name, sha string, size int64) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPost, "/files?purpose=browser&task_id="+task, bytes.NewReader(data))
+		r := httptest.NewRequest(http.MethodPost, "/files?purpose=browser&space_id="+task, bytes.NewReader(data))
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("X-Filename", name)
 		r.Header.Set("X-Sha256", sha)
@@ -111,7 +111,7 @@ func TestBrowserFileStream(t *testing.T) {
 		if req.Action != "browser_stage" {
 			return nil
 		}
-		if req.CallerID != webCaller.ClientID || req.Params["task_id"] != task {
+		if req.CallerID != webCaller.ClientID || req.Params["space_id"] != task {
 			t.Error("wrong caller or task")
 		}
 		return map[string]bool{"ok": true}
@@ -193,7 +193,7 @@ func TestBrowserDownloads(t *testing.T) {
 	}
 	f.hook = func(req bridgeRequest) any {
 		if req.Action == "browser_downloads" {
-			return map[string]any{"ok": true, "task": map[string]any{"task_id": task, "state": "ready", "tabs": f.tabs}, "downloads": []any{map[string]any{"name": "../x", "file_id": "download_x", "size_bytes": 0, "status": "completed"}}}
+			return map[string]any{"ok": true, "space": map[string]any{"space_id": task, "state": "ready", "tabs": f.tabs}, "downloads": []any{map[string]any{"name": "../x", "file_id": "download_x", "size_bytes": 0, "status": "completed"}}}
 		}
 		return nil
 	}

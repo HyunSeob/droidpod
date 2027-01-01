@@ -549,3 +549,78 @@ func TestTakeIdleCannotReopenAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestSpaceViewerRouting(t *testing.T) {
+	a := takeTestApp(t, nil)
+	first, second := a.browser.viewer("s1", true), a.browser.viewer("s2", true)
+	first.pending = map[string]takeRequest{"a": {browser: true, task: "s1", expiry: a.now().Add(time.Minute)}}
+	second.pending = map[string]takeRequest{"b": {browser: true, task: "s2", expiry: a.now().Add(time.Minute)}}
+	if a.viewerFor(takeMessage{Request: "a"}) != first || a.viewerFor(takeMessage{Request: "b"}) != second {
+		t.Fatal("crossed invitations")
+	}
+	first.viewer = "viewer1"
+	second.viewer = "viewer2"
+	first.epoch.Store(1)
+	second.epoch.Store(1)
+	if a.viewerFor(takeMessage{Session: "viewer2"}) != second || a.take.blocked() {
+		t.Fatal("phone and browser turns coupled")
+	}
+	first.interrupt()
+	if !second.blocked() || a.viewerFor(takeMessage{Session: "viewer2"}) != second {
+		t.Fatal("sibling disconnected")
+	}
+	second.interrupt()
+}
+
+func TestPersonalAndAgentViewersCoexist(t *testing.T) {
+	a := takeTestApp(t, func(req bridgeRequest) any {
+		id := optString(req.Params, "space_id")
+		if id != "personal" && id != "sagent" {
+			t.Errorf("missing or wrong space on %s", req.Action)
+		}
+		m := map[string]any{"ok": true, "available": true, "space_id": id, "state": "idle", "client_id": "", "locked": false, "tabs": []any{}}
+		if id == "sagent" {
+			m["client_id"], m["state"], m["page"], m["origin"] = "agent", "ready", "p1", testOrigin
+			m["tabs"] = []browserTab{{Label: "p1", OpenedBy: "agent"}}
+		}
+		switch req.Action {
+		case "browser_owner_status":
+		case "browser_owner_invite":
+			m["state"] = "waiting_for_owner"
+		case "browser_owner_begin":
+			m["state"], m["locked"], m["takeover"] = "owner_active", true, 1
+		case "browser_owner_end":
+			if id != "personal" {
+				t.Error("ended sibling")
+			}
+		case "browser_owner_return":
+			if id != "sagent" {
+				t.Error("returned Personal")
+			}
+		default:
+			t.Errorf("unexpected %s", req.Action)
+		}
+		return m
+	})
+	selectSpace := func(id string) string {
+		return takeDo(t, a, "browser", takeMessage{SpaceID: id}, "").(map[string]string)["request"]
+	}
+	key := selectSpace("personal")
+	agent := browserClaim(t, a, selectSpace("sagent"))
+	info := takeDo(t, a, "status", takeMessage{Request: key}, "").(map[string]any)
+	if info["space_id"] != "personal" || info["lost"] == true {
+		t.Fatal(info)
+	}
+	personal := takeDo(t, a, "claim", takeMessage{Request: key, Target: "browser"}, "").(map[string]string)
+	if personal["space_id"] != "personal" || a.take.blocked() {
+		t.Fatal(personal)
+	}
+	takeDo(t, a, "end", takeMessage{Session: personal["session"]}, "")
+	if !a.viewerFor(agent).blocked() {
+		t.Fatal("ending Personal released agent")
+	}
+	takeDo(t, a, "release", agent, "")
+	if !onlySpace(a).fresh {
+		t.Fatal("return did not require a snapshot")
+	}
+}

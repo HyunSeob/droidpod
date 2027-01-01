@@ -562,22 +562,22 @@
 
     <!-- Managed Browser -->
     <string name="settings_browser_title">托管浏览器</string>
-    <string name="settings_browser_desc">已配对的客户端共享此浏览器及其中已登录的网站，每次只能执行一个任务。屏幕关闭时也能使用。现有标签页中先前运行的脚本仍可能监视你的输入。输入密码或敏感验证码前，请先打开新标签页。</string>
+    <string name="settings_browser_desc">只有当前空间会暂停。即使在个人空间登录，其他空间中的智能体也能读取共享 Cookie。已有脚本可能监视输入。请在新标签页输入密码。点按暂停可停止所有智能体。</string>
     <string name="browser_show">浏览器悬浮预览</string>
-    <string name="browser_show_desc">在小窗中查看智能体的操作。点按可全屏打开，拖动可移动小窗。</string>
+    <string name="browser_show_desc">查看活跃或等待你的空间。点按打开，拖动移动。</string>
     <string name="browser_pip_expand">全屏打开浏览器预览</string>
-    <string name="browser_pip_hide">隐藏此任务的预览</string>
+    <string name="browser_pip_hide">隐藏此空间的预览</string>
     <string name="browser_app_name">DroidPod 浏览器</string>
     <string name="browser_disabled">请在 DroidPod 设置中启用浏览器。</string>
     <string name="browser_open">打开浏览器</string>
     <string name="browser_wait">等待你接管</string>
     <string name="browser_owner">你在操作</string>
-    <string name="browser_agents_held">智能体正在等待</string>
+    <string name="browser_agents_held">个人空间</string>
     <string name="browser_remote">正在远程控制</string>
     <string name="browser_disconnected">控制已断开</string>
     <string name="browser_take">接管</string>
     <string name="browser_return">交还给智能体</string>
-    <string name="browser_end">结束任务</string>
+    <string name="browser_end">结束空间</string>
     <string name="browser_close_view">关闭查看器</string>
     <string name="browser_reset_zoom">重置缩放</string>
     <string name="browser_show_keyboard">显示键盘</string>
@@ -641,14 +641,14 @@
     <string name="browser_status_locked">上次会话仍处于暂停状态。</string>
     <string name="browser_status_agent">智能体正在使用</string>
     <string name="browser_status_waiting">智能体正在等待你接管</string>
-    <string name="browser_status_owner">由你控制中。在此期间，智能体也无法使用手机。</string>
-    <string name="browser_status_disconnected">你的查看器已断开连接。在你重新连接或停止浏览器之前，智能体无法使用手机。</string>
+    <string name="browser_status_owner">你正在控制此空间。其他空间和手机仍可使用。</string>
+    <string name="browser_status_disconnected">此空间会保持暂停，直到你交还控制权或结束空间。</string>
     <string name="browser_status_owner_tabs">智能体已完成任务。你打开的标签页仍然开着。</string>
-    <string name="action_stop_browser">停止</string>
+    <string name="action_stop_browser">全部停止</string>
     <string name="browser_data_title">Cookie 和网站数据</string>
     <string name="browser_data_desc">网站存储的内容，包括登录状态。清除时会先停止浏览器。</string>
     <string name="dialog_browser_stop_title">停止浏览器？</string>
-    <string name="dialog_browser_stop_message">任务将结束，所有标签页（包括你打开的）都将关闭。网站数据会保留，已配对的客户端可以开始新任务。</string>
+    <string name="dialog_browser_stop_message">关闭所有空间和标签页，包括个人空间？登录状态将保留。</string>
     <string name="dialog_browser_clear_title">清除浏览器数据？</string>
     <string name="dialog_browser_clear_message">所有标签页都会关闭，其 Cookie 和网站数据将被删除。之后智能体需要重新登录各网站。</string>
     <string name="toast_browser_stopped">浏览器已停止。</string>
@@ -676,4 +676,7 @@
     <string name="take_video_on">开启</string>
     <string name="take_video_off">关闭</string>
     <string name="take_video_notification">Take Control 可发送流畅视频</string>
+    <string name="browser_spaces">浏览器空间</string>
+    <string name="browser_personal">个人空间</string>
+    <string name="browser_space_count">智能体空间 · %1$d</string>
 </resources>

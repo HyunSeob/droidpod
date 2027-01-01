@@ -380,7 +380,7 @@ func TestControlStatusCountsOwnerSessions(t *testing.T) {
 
 func TestBusyLeaseDoesNotCountRun(t *testing.T) {
 	app, _ := newScriptApp(t, nil)
-	app.scripts.saveIfHash("job", "", "return (phone.read() as any).screen_on;", "x", false, "", scriptDefinition{"1.0", "phone", tsContract{}})
+	app.scripts.saveIfHash("job", "", "return (phone.read() as any).screen_on;", "x", false, "", scriptDefinition{scriptAPIVersion, "phone", tsContract{}})
 	other := rpcCaller{ClientID: "client_other", ClientName: "Other"}
 	release, _, conflict := app.lease.acquire(other, "phone_click", screenControl)
 	if conflict != nil {

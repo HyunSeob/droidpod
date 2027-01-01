@@ -19,7 +19,7 @@ final class OsrInputQueue {
     private final BrowserRpc rpc;
     private final ArrayDeque<Pending> queue = new ArrayDeque<>();
     private boolean running;
-    private long turn, sequence;
+    private long sequence;
 
     OsrInputQueue(BrowserRpc rpc) { this.rpc = rpc; }
 
@@ -71,11 +71,6 @@ final class OsrInputQueue {
                 }
             }
             if (!next.active.getAsBoolean()) continue;
-            long current = next.view.status().takeover();
-            if (turn != current) {
-                turn = current;
-                sequence = 0;
-            }
             try {
                 rpc.localInput(next.view, ++sequence, next.input, next.active);
             } catch (BrowserException | BridgeException | RuntimeException ignored) {

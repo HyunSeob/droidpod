@@ -280,10 +280,10 @@ final class ControlClient {
         return res.optInt("revoked_clients", 0);
     }
 
-    /** Stop and Clear also work offline. The server reconciles stale task IDs on the next run. */
-    static void browserEnded(String task) {
+    /** Stop and Clear also work offline. The server reconciles stale Space IDs on the next run. */
+    static void browserEnded(String spaceId) {
         try {
-            control("POST", "/control/browser-ended", new JSONObject().put("task_id", task));
+            control("POST", "/control/browser-ended", new JSONObject().put("space_id", spaceId));
         } catch (Exception ignored) {
             // An interrupted owner hold still needs explicit local recovery.
         }

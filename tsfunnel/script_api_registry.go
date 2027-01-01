@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const scriptAPIVersion = "1.0"
+const scriptAPIVersion = "2.0"
 
 // Registry order is also the order used for help and declarations. Each
 // Android action references its closed RPC schema for options and validation.
@@ -30,7 +30,7 @@ var operations = []operation{
 	{"files", "copy", "shared_files", true, "path", "(path: string, to: string): FileReceipt", "Copy a file to a new path without overwriting.", `return files.copy("/sdcard/Download/a.pdf","/sdcard/Documents/a.pdf")`},
 	{"files", "move", "shared_files", true, "path", "(path: string, to: string): FileReceipt", "Rename or move a file or folder within one volume without overwriting.", `return files.move("/sdcard/Download/a.pdf","/sdcard/Download/b.pdf")`},
 	{"files", "delete", "shared_files", true, "path", "(path: string): FileReceipt", "Permanently delete one file or empty directory. Verify the path and authorization first.", `return files.delete("/sdcard/Download/old.txt")`},
-	{"browser", "saveDownload", "browser_save_download", true, "file_id", "(file_id: string, path: string): FileReceipt", "Copy a completed task download to a new shared storage path. Requires file access. The copy persists after release.", `return browser.saveDownload("download_x","/sdcard/Documents/report.pdf")`},
+	{"browser", "saveDownload", "browser_save_download", true, "file_id", "(file_id: string, path: string): FileReceipt", "Copy a completed Space download to a new shared storage path. Requires file access. The copy persists after release.", `return browser.saveDownload("download_x","/sdcard/Documents/report.pdf")`},
 	{"phone", "read", "get_tree", false, "", "(options?: $): Screen", "JSON by default, up to 120 interactive nodes. Compact format returns a text tree. New trees invalidate node_id.", "return phone.read()"},
 	{"phone", "wait", "wait", false, "text", "(condition: string | $, options?: $): { matched: true, screen?: CompactScreen }", "Wait 5000 ms by default, 0 checks once. Throws wait_timeout. No tree by default.", `phone.wait({hint:"Note"})`},
 	{"phone", "readList", "read_list", true, "", "(options?: $): Action & {items: readonly ListRow[], count: number, scrolls: number, reached_end: boolean, truncated: boolean, stopped_by?: string}", "Scroll down up to 10 times by default. Check stopped_by and truncated.", "return phone.readList({max_scrolls:2})"},
@@ -55,10 +55,14 @@ var operations = []operation{
 	{"phone", "sleep", "", false, "", "(ms: number): void", "0–5000 ms. Prefer wait.", "phone.sleep(100)"},
 	{"phone", "log", "", false, "", "(...values: unknown[]): void", "Up to 200 lines or 16 KiB in the result.", `phone.log("step")`},
 	{"phone", "output", "", false, "", "(key: string, value: unknown): void", "Up to 100 named outputs. Values survive ordinary failures.", `phone.output("count",1)`},
-	{"browser", "open", "browser_open", true, "url", "(url: string, options?: {mode?: 'desktop' | 'mobile'}): Page", "First operation for a new task. Mobile 390×844 by default or desktop 1440×900 with mode: \"desktop\". Up to 10,000 tabs. Inactive tabs may sleep and reload on use. Take a fresh snapshot after a reload. Own host refused.", `return browser.open("https://example.org").snapshot()`},
-	{"browser", "downloads", "browser_downloads", false, "", "(): readonly BrowserDownload[]", "List this task's private site downloads in start order (file_id, name, size_bytes, status). Poll in later runs with the same task_id while in_progress until completed or failed. Use a completed file_id with page.upload before handoff, pause or release.", "return browser.downloads()"},
-	{"browser", "tabs", "browser_tabs", false, "", "(): readonly Tab[]", "List all task labels and popup openers, including sleeping tabs. Summaries show up to 50.", "return browser.tabs()"},
-	{"browser", "page", "browser_tabs", false, "page", "(label: PageLabel): Page", "Resolve a live task label. Never opens a tab.", `return browser.page("p1").snapshot()`},
+	{"browser", "listSpaces", "browser_space_list", false, "", "(): readonly SpaceSummary[]", "List this client's spaces without binding or renewing them.", "return browser.listSpaces()"},
+	{"browser", "useOrCreateSpace", "browser_space_use_or_create", true, "name", "(name: string): SpaceSummary", "Bind one space by client-scoped name (1–64 printable characters, no URLs). Concurrent use returns busy.", `return browser.useOrCreateSpace("orders")`},
+	{"browser", "useSpace", "browser_space_list", false, "space_id", "(spaceId: SpaceId): SpaceSummary", "Bind an existing space by ID. A run cannot switch spaces.", `return browser.useSpace("s1")`},
+	{"browser", "renameSpace", "browser_space_rename", true, "name", "(name: string): void", "Rename the bound space. Choose a unique, printable name of 1–64 characters without URLs.", `browser.renameSpace("orders")`},
+	{"browser", "open", "browser_open", true, "url", "(url: string, options?: {mode?: 'desktop' | 'mobile'}): Page", "Creates an unnamed space if unbound. Mobile 390×844 by default or desktop 1440×900 with mode: \"desktop\". Up to 10,000 tabs. Inactive tabs may sleep and reload on use. Take a fresh snapshot after a reload. Own host refused.", `return browser.open("https://example.org").snapshot()`},
+	{"browser", "downloads", "browser_downloads", false, "", "(): readonly BrowserDownload[]", "List this Space's private site downloads in start order (file_id, name, size_bytes, status). Poll in later runs with the same space_id while in_progress until completed or failed. Use a completed file_id with page.upload before handoff, pause or release.", "return browser.downloads()"},
+	{"browser", "tabs", "browser_tabs", false, "", "(): readonly Tab[]", "List all space labels and popup openers, including sleeping tabs. Summaries show up to 50.", "return browser.tabs()"},
+	{"browser", "page", "browser_tabs", false, "page", "(label: PageLabel): Page", "Resolve a live space label. Never opens a tab.", `return browser.page("p1").snapshot()`},
 	{"page", "goto", "browser_goto", true, "url", "(url: string): {url:string, title:string}", "Return the final URL and title after redirects. Catch navigation_failed. HTTP(S), own host refused.", `try { return page.goto("https://example.org") } catch (e: any) { if (e?.code === "navigation_failed") return e.message; throw e }`},
 	{"page", "back", "browser_back", true, "", "(): void", "Navigate this tab back once.", "page.back()"},
 	{"page", "reload", "browser_reload", true, "", "(): void", "Reload this tab. Snapshot again.", "page.reload()"},
@@ -68,7 +72,7 @@ var operations = []operation{
 	{"page", "find", "browser_find", false, "target", "(target: WebTarget): Snapshot['nodes']", "All matches on this page.", `return page.find({css:"button"})`},
 	{"page", "readField", "browser_read_field", false, "target", "(target: WebTarget): string", "Read one unique field.", `return page.readField({css:"#total"})`},
 	{"page", "click", "browser_click", true, "target", "(target: WebTarget): ActionReceipt", "Click once. Receipt.popups lists new tabs. The original handle stays bound.", `return page.click("@21")`},
-	{"page", "upload", "browser_upload", true, "target", "(target: WebTarget, options: {file_id: string, name?: never, path?: never} | {name: string, file_id?: never, path?: never} | {path: string, file_id?: never, name?: never}): BrowserReceipt", "Select a completed browser download by exact unique basename or file_id, a live files handle (inbox, phone screenshot, write or POST /files), a task upload_ handle or a shared storage path with file access enabled. CSS also matches hidden file inputs. Verify permission and destination first. A site may send the file immediately. Check before retrying.", `return page.upload({css:'input[type="file"]'}, {name: "export.csv"})`},
+	{"page", "upload", "browser_upload", true, "target", "(target: WebTarget, options: {file_id: string, name?: never, path?: never} | {name: string, file_id?: never, path?: never} | {path: string, file_id?: never, name?: never}): BrowserReceipt", "Select a completed browser download by exact unique basename or file_id, a live files handle (inbox, phone screenshot, write or POST /files), an upload_ handle from this Space or a shared storage path with file access enabled. CSS also matches hidden file inputs. Verify permission and destination first. A site may send the file immediately. Check before retrying.", `return page.upload({css:'input[type="file"]'}, {name: "export.csv"})`},
 	{"page", "paste", "browser_paste", true, "target", "(target?: WebTarget): BrowserReceipt", "Insert one Android text clip (up to 64 KiB) at the selection. Focus the target first or omit it for the focused editor. May briefly take phone focus. Sensitive App Guard refuses marked clips and sensitive fields. Returns popup metadata only. On clipboard_empty or invalid_state copy one text item. Never retry an uncertain paste blindly.", `return page.paste({css:"#note"})`},
 	{"page", "press", "browser_press", true, "key", "(key: WebKey): ActionReceipt", "Press a key in the focused page. WebKey: Enter, Tab, Escape, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, Space.", `page.press("Enter")`},
 	{"page", "type", "browser_type", true, "text", "(text: string, options: {target: WebTarget, submit?: boolean}): ActionReceipt", "Type into one field. submit defaults to false. Set true to press Enter afterwards. Sensitive fields reject submit before typing. Check popups in the receipt.", `return page.type("Hello",{target:{css:"#note"}})`},
@@ -102,7 +106,19 @@ interface Screen {
 interface CompactScreen extends Omit<Screen,"nodes"> { format:"compact"; tree:string }
 interface Action { outcome:"sent"|"not_sent"|"unknown"; screen?: CompactScreen; window_changed?:boolean; app_changed?:boolean; [key:string]:unknown }
 `
-const browserTypes = `  type PageLabel = ` + "`" + `p${number}` + "`" + `
+const browserTypes = `  type SpaceId = string
+  interface SpaceSummary {
+    readonly space_id: SpaceId
+    readonly name?: string
+    readonly state: "ready" | "waiting_for_owner" | "owner_active" | "owner_disconnected"
+    readonly busy: boolean
+    readonly tabs: readonly Tab[]
+    readonly tab_count?: number
+    readonly page?: PageLabel
+    readonly returnedPage?: PageLabel
+    readonly snapshot_required?: boolean
+  }
+  type PageLabel = ` + "`" + `p${number}` + "`" + `
   type WebRef = ` + "`" + `@${number}` + "`" + `
   type WebKey = "Enter" | "Tab" | "Escape" | "Backspace" | "Delete" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End" | "PageUp" | "PageDown" | "Space"
   type WebTarget =
@@ -226,12 +242,12 @@ func apiDeclarations(target string) string {
 
 const phoneGuide = "Phone selectors match all supplied keys. Use text, desc, hint, text_regex, res_id, class, editable, clickable, within or index where supported. Inputs normally return a settled tree. On stale_node or ambiguous_selector read again and choose one match. Stop on protected_ui or blocked_app."
 const webTargetGuide = `WebTarget accepts a current snapshot ref as "@5" or {ref:"@5"}, an exact {role,name} or a {css} selector. Use one form at a time.`
-const pageGuide = "Use task_id on continuation. Resolve a Page with browser.page(label). Its readonly label stays bound across navigation and popups. " + webTargetGuide + " On stale_ref or ambiguous_selector take a fresh snapshot and choose one match. After unknown inspect tabs and snapshot before deciding what remains. Prefer snapshot, find and click. Use evaluate or cdp for what they cannot do."
+const pageGuide = "Use space_id on continuation. Resolve a Page with browser.page(label). Its readonly label stays bound across navigation and popups. " + webTargetGuide + " On stale_ref or ambiguous_selector take a fresh snapshot and choose one match. After unknown inspect tabs and snapshot before deciding what remains. Prefer snapshot, find and click. Use evaluate or cdp for what they cannot do."
 
 func scriptGuide(topic string) string {
 	var b strings.Builder
 	if topic == "page.label" || topic == "page" || topic == "browser" || topic == "" {
-		b.WriteString("\n### page.label\nreadonly label: PageLabel\nTask-local tab identity. A closed label gives page_closed.\nExample: return browser.page(\"p1\").label\n")
+		b.WriteString("\n### page.label\nreadonly label: PageLabel\nSpace-local tab identity. A closed label gives page_closed.\nExample: return browser.page(\"p1\").label\n")
 	}
 	for _, o := range operations {
 		key := o.receiver + "." + o.name

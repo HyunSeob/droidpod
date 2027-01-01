@@ -3,24 +3,27 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"time"
 )
 
-var browserID = regexp.MustCompile(fileIDPattern)
+var browserID = regexp.MustCompile(spaceIDPattern)
 
 func browserError(code string) *phoneError {
 	if code == "unknown_action" {
 		code = "browser_unavailable"
 	}
 	msg := map[string]string{
-		"busy":                "Another browser task is active. Wait for it to finish.",
+		"busy":                "This space or all renderers are in use.",
 		"browser_unavailable": "Managed browser unavailable on this phone.",
 		"sensitive_field":     "Call request_control and let the owner enter sensitive information.",
 		"snapshot_required":   "Take a new snapshot of the returned page before input.",
-		"task_not_found":      "This browser task is gone. Inspect status before starting another.",
-		"task_lost":           "No such live browser task. Inspect status before starting another.",
+		"space_lost":          "No such live browser space. Check status.",
+		"space_limit":         "End an unused space first.",
+		"space_name_taken":    "Choose another space name.",
+		"owner_control":       "Wait for the owner to return this space.",
 		"waiting_for_owner":   "Wait for the owner's decision.",
 	}[code]
 	if msg == "" {
@@ -63,21 +66,13 @@ func (a *App) browserCall(ctx context.Context, c rpcCaller, action string, p map
 	return m, nil
 }
 
-func lostTask(code string) bool { return code == "task_lost" || code == "task_not_found" }
-
-func (r *browserRun) forget() {
-	r.started = false
-	r.b.mu.Lock()
-	if r.b.active == r {
-		r.b.task = browserTask{}
-	}
-	r.b.mu.Unlock()
-}
+func lostTask(code string) bool { return code == "space_lost" }
+func (r *browserRun) forget()   { r.started = false }
 
 // Android assigns ids, tab labels and refs. Never fabricate a continuation.
 func (r *browserRun) observe(raw any) bool {
 	task, ok := raw.(map[string]any)
-	id := optString(task, "task_id")
+	id := optString(task, "space_id")
 	if !ok || !browserID.MatchString(id) || r.id != "" && r.id != id || task["state"] != "ready" {
 		return false
 	}
@@ -103,7 +98,33 @@ func (r *browserRun) observe(raw any) bool {
 			r.page = r.tabs[0].Label
 		}
 	}
+	if r.b != nil && r.key == "" {
+		r.b.mu.Lock()
+		defer r.b.mu.Unlock()
+		if !r.validLocked() || r.b.runs[id] != nil {
+			return false
+		}
+		if _, known := r.b.spaces[id]; known {
+			return false
+		}
+		delete(r.b.unbound, r)
+		r.key = id
+		r.b.runs[id] = r
+		r.b.revision++
+	}
 	r.id, r.started = id, true
+	r.name = optString(task, "name")
+	if r.name != "" && !validSpaceName(r.name) {
+		return false
+	}
+	if page := optString(task, "page"); page != "" && !r.fresh {
+		if !pageLabel.MatchString(page) {
+			return false
+		}
+		if _, ok := r.tab(page); ok {
+			r.page = page
+		}
+	}
 	if page := optString(task, "returnedPage"); page != "" {
 		if !pageLabel.MatchString(page) {
 			return false
@@ -148,39 +169,88 @@ func browserIssue(st map[string]any) *phoneError {
 	return nil
 }
 
-// A local Stop or Clear works even while the control link is unavailable.
-// Reconcile an old cached id before rejecting a new task. Do no network I/O
-// under the phone lease lock and never disturb a concurrent run or takeover.
-func (a *App) reconcileBrowser(ctx context.Context, c rpcCaller) {
+func (a *App) spaceRows(st map[string]any, client string) ([]map[string]any, *phoneError) {
+	raw, ok := st["spaces"].([]any)
+	if !ok || len(raw) > 16 {
+		return nil, browserError("bridge_bad_response")
+	}
+	rows := make([]map[string]any, 0, len(raw))
+	seen := map[string]bool{}
+	for _, v := range raw {
+		item, _ := v.(map[string]any)
+		state := optString(item, "state")
+		switch state {
+		case "ready", "waiting_for_owner", "owner_active", "owner_disconnected":
+		default:
+			return nil, browserError("bridge_bad_response")
+		}
+		r := browserRun{browserTask: browserTask{client: client}}
+		copy := maps.Clone(item)
+		copy["state"] = "ready"
+		if !r.observe(copy) || seen[r.id] {
+			return nil, browserError("bridge_bad_response")
+		}
+		seen[r.id] = true
+		r.state = state
+		row := r.summary()
+		b := &a.browser
+		b.mu.Lock()
+		known := b.spaces[r.id]
+		run := b.runs[r.id]
+		b.mu.Unlock()
+		if known.client != "" && known.client != client || run != nil && run.client != client {
+			continue
+		}
+		row["busy"] = run != nil || item["busy"] == true
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+// Android retires idle Spaces independently. Discard expired cache entries
+// only if no reservation or completion raced this inventory read.
+func (a *App) browserInventory(ctx context.Context, c rpcCaller) (map[string]any, *phoneError) {
 	b := &a.browser
 	b.mu.Lock()
-	stale := b.task.started && b.task.pending.IsZero() && b.active == nil && !b.cleanup
-	revision := b.revision
+	before := b.revision
 	b.mu.Unlock()
-	if !stale || a.take.blocked() {
-		return
-	}
 	st, pe := a.browserCall(ctx, c, "browser_status", nil)
-	if pe != nil || (st["state"] != "idle" && st["state"] != "owner_tabs") || st["task"] != nil || st["take_blocked"] == true {
-		return
+	rows, ok := st["spaces"].([]any)
+	if pe != nil || !ok || st["available"] != true || len(rows) > 16 {
+		return st, pe
 	}
+	live := make(map[string]bool, len(rows))
+	for _, v := range rows {
+		row, _ := v.(map[string]any)
+		id := optString(row, "space_id")
+		if !browserID.MatchString(id) {
+			return st, browserError("bridge_bad_response")
+		}
+		live[id] = true
+	}
+	var expired []string
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.revision == revision && b.active == nil && !a.take.blocked() {
-		b.task = browserTask{}
-		b.revision++
+	if before == b.revision {
+		for id, t := range b.spaces {
+			if t.client == c.ClientID && !live[id] && b.runs[id] == nil && t.pending.IsZero() && (t.state == "" || t.state == "ready") {
+				b.removeLocked(id)
+				expired = append(expired, id)
+			}
+		}
 	}
+	b.mu.Unlock()
+	for _, id := range expired {
+		a.retireViewer(id)
+	}
+	return st, nil
 }
 
 func (a *App) browserReady(ctx context.Context, c rpcCaller, r *browserRun) *phoneError {
-	st, pe := a.browserCall(ctx, c, "browser_status", nil)
+	st, pe := a.browserInventory(ctx, c)
 	if !r.valid() {
-		return browserError("owner_control")
+		return browserError("space_lost")
 	}
 	if pe != nil {
-		if lostTask(pe.Code) {
-			r.forget()
-		}
 		if pe.Code == "bridge_bad_response" {
 			return browserError("browser_unavailable")
 		}
@@ -189,77 +259,53 @@ func (a *App) browserReady(ctx context.Context, c rpcCaller, r *browserRun) *pho
 	if pe = browserIssue(st); pe != nil {
 		return pe
 	}
-	if st["task"] != nil {
-		existing := r.started
-		if !r.observe(st["task"]) {
-			r.forget()
-			return browserError("task_lost")
+	if r.id == "" {
+		return nil
+	}
+	rows, _ := st["spaces"].([]any)
+	for _, raw := range rows {
+		item, _ := raw.(map[string]any)
+		if item["space_id"] != r.id {
+			continue
 		}
-		if !existing {
+		if item["state"] != "ready" {
+			return browserError("owner_control")
+		}
+		if item["busy"] == true {
 			return browserError("busy")
 		}
-	} else if r.started {
-		r.forget()
-		return browserError("task_not_found")
+		if !r.observe(item) {
+			return browserError("bridge_bad_response")
+		}
+		return nil
 	}
-	return nil
+	r.forget()
+	return browserError("space_lost")
 }
 
 func (a *App) browserStatus(ctx context.Context, c rpcCaller) map[string]any {
 	a.expireInvitations()
-	b := &a.browser
-	b.mu.Lock()
-	before := b.task
-	idle := b.active == nil
-	revision := b.revision
-	b.mu.Unlock()
-	st, pe := a.browserCall(ctx, c, "browser_status", nil)
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	update := idle && revision == b.revision && b.active == nil && (before.client == "" || before.client == c.ClientID) && !a.take.blocked()
+	st, pe := a.browserInventory(ctx, c)
+	result := map[string]any{"available": false, "spaces": []any{}, "max_spaces": 16, "active_spaces_count": 0}
 	if pe != nil {
-		if update && lostTask(pe.Code) {
-			b.task = browserTask{}
-			b.revision++
-		}
-		return map[string]any{"available": false, "error_code": pe.Code}
+		result["error_code"] = pe.Code
+		return result
 	}
-	result := map[string]any{"available": st["available"] == true, "state": st["state"]}
 	if reason := optString(st, "reason"); reason == "android_version" || reason == "engine_failed" || reason == "disabled_by_owner" {
 		result["reason"] = reason
 	}
 	if issue := browserIssue(st); issue != nil {
 		result["error_code"], result["hint"] = issue.Code, issue.Msg
-		if issue.Code == "waiting_for_owner" && before.client == c.ClientID && !before.pending.IsZero() {
-			result["task"] = before.summary()
-		}
 		return result
 	}
-	if st["task"] != nil {
-		if before.client != "" && before.client != c.ClientID {
-			result["error_code"] = "busy"
-			return result
-		}
-		r := browserRun{browserTask: browserTask{client: c.ClientID}}
-		if before.client == c.ClientID {
-			r.browserTask = before
-		}
-		if !r.observe(st["task"]) {
-			if update {
-				b.task = browserTask{}
-				b.revision++
-			}
-			result["error_code"] = "task_lost"
-			return result
-		}
-		r.addSummary(result)
-		if update {
-			b.task = r.browserTask
-			b.revision++
-		}
-	} else if update && before.started && before.pending.IsZero() {
-		b.task = browserTask{}
-		b.revision++
+	rows, err := a.spaceRows(st, c.ClientID)
+	if err != nil {
+		result["error_code"] = err.Code
+		return result
+	}
+	result["spaces"], result["available"] = rows, true
+	if n, ok := wholeNumber(st["active_spaces_count"]); ok && n >= 0 && n <= 16 {
+		result["active_spaces_count"] = n
 	}
 	return result
 }

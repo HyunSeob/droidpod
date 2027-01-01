@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"log"
@@ -22,7 +23,7 @@ func TestBrowserLargeInventoryAndSummary(t *testing.T) {
 	for i := range rows {
 		rows[i] = map[string]any{"label": "p" + strconv.Itoa(i+1), "openedBy": "agent", "title": "private"}
 	}
-	task := map[string]any{"task_id": "task1234567890", "state": "ready", "tabs": rows[:maxSummaryTabs], "tab_count": float64(len(rows))}
+	task := map[string]any{"space_id": "s1234567890", "state": "ready", "tabs": rows[:maxSummaryTabs], "tab_count": float64(len(rows))}
 	var run browserRun
 	if !run.observe(task) || !run.updateTabs(rows, true) {
 		t.Fatal("large inventory rejected")
@@ -69,15 +70,15 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 	action := strings.TrimPrefix(req.Action, "browser_")
 	p := req.Params
 	allowed, ok := map[string]string{
-		"status": "", "touch": "task_id", "open": "url mode task_id", "tabs": "task_id", "save_download": "task_id file_id path", "downloads": "task_id", "goto": "task_id page url",
-		"back": "task_id page", "reload": "task_id page", "close": "task_id page", "resize": "task_id page mode",
-		"snapshot": "task_id page", "find": "task_id page target", "read_field": "task_id page target",
-		"click": "task_id page target", "paste": "task_id page target", "upload": "task_id page target file_id name path", "press": "task_id page key", "type": "task_id page target text submit", "scroll": "task_id page direction target",
-		"wait": "task_id page target state timeout_ms", "screenshot": "task_id page format", "release": "task_id",
-		"evaluate": "task_id page script arg", "cdp": "task_id page method params",
-		"invite": "task_id page", "owner_status": "", "owner_invite": "page", "invite_end": "", "owner_begin": "session page task_id prepare_token",
+		"status": "", "touch": "space_id", "open": "url mode space_id", "tabs": "space_id", "save_download": "space_id file_id path", "downloads": "space_id", "goto": "space_id page url",
+		"back": "space_id page", "reload": "space_id page", "close": "space_id page", "resize": "space_id page mode",
+		"snapshot": "space_id page", "find": "space_id page target", "read_field": "space_id page target",
+		"click": "space_id page target", "paste": "space_id page target", "upload": "space_id page target file_id name path", "press": "space_id page key", "type": "space_id page target text submit", "scroll": "space_id page direction target",
+		"wait": "space_id page target state timeout_ms", "screenshot": "space_id page format", "release": "space_id",
+		"evaluate": "space_id page script arg", "cdp": "space_id page method params",
+		"invite": "space_id page", "owner_status": "", "owner_invite": "page", "invite_end": "", "owner_begin": "session page space_id prepare_token",
 		"owner_frame": "session after wait_ms", "owner_tabs": "session offset", "owner_input": "session page document seq kind phase pointer x y dx dy key text",
-		"stage":        "task_id file_id name size offset data cancel",
+		"stage":        "space_id file_id name size offset data cancel",
 		"owner_dialog": "session takeover page document dialog op text",
 		"owner_file":   "session takeover page document chooser op index offset size name data count",
 		"owner_tab":    "session page op mode url", "owner_disconnect": "session takeover", "owner_return": "session page takeover",
@@ -106,6 +107,9 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 			allowed += " mode"
 		}
 	}
+	if strings.HasPrefix(action, "owner_") || action == "invite_end" {
+		allowed += " space_id"
+	}
 	for k := range p {
 		if !slices.Contains(strings.Fields(allowed), k) {
 			t.Errorf("%s sent unexpected %s", action, k)
@@ -123,7 +127,7 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 	if code := f.fail[action]; code != "" {
 		return map[string]any{"error_code": code}
 	}
-	if !owner && action != "status" && (f.id == "" && (action != "open" || p["task_id"] != nil) || f.id != "" && p["task_id"] != f.id) {
+	if !owner && action != "status" && (f.id == "" && (action != "open" || p["space_id"] != nil) || f.id != "" && p["space_id"] != f.id) {
 		t.Errorf("wrong task on %s", action)
 	}
 	m := map[string]any{"ok": true}
@@ -137,16 +141,19 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 		f.taskClient = req.CallerID
 		f.state, f.page = "ready", "p1"
 		if f.id == "" {
-			f.id = "t" + randomB64(9)
+			f.id = "s" + strconv.FormatUint(uint64(time.Now().UnixNano()), 36)
 		}
 		f.tabs = []browserTab{p1}
 		m["page"] = "p1"
 	case "status":
-		m["available"], m["state"] = true, f.state
-		if f.id != "" && f.taskClient != req.CallerID {
-			m["busy"] = true
-			return m
+		m["available"], m["spaces"], m["max_spaces"], m["active_spaces_count"] = true, []any{}, 16, 0
+		if f.id != "" {
+			m["active_spaces_count"] = 1
+			if f.taskClient == req.CallerID {
+				m["spaces"] = []any{map[string]any{"space_id": f.id, "state": f.state, "tabs": f.tabs, "returnedPage": f.returned, "page": f.page}}
+			}
 		}
+		return m
 	case "downloads":
 		m["downloads"] = []any{map[string]any{"name": "export.csv", "file_id": "download_x", "status": "completed", "size_bytes": 512, "path": "private"}}
 	case "tabs":
@@ -230,14 +237,14 @@ func (f *browserFixture) reply(t *testing.T, req bridgeRequest) any {
 			m["page"], m["origin"] = f.page, testOrigin
 		}
 		if f.id != "" {
-			m["task_id"] = f.id
+			m["space_id"] = f.id
 		}
 	} else if f.id != "" && f.state == "ready" {
-		task := map[string]any{"task_id": f.id, "state": "ready", "tabs": f.tabs}
+		task := map[string]any{"space_id": f.id, "state": "ready", "tabs": f.tabs}
 		if f.returned != "" {
 			task["returnedPage"] = f.returned
 		}
-		m["task"] = task
+		m["space"] = task
 	}
 	return m
 }
@@ -274,11 +281,11 @@ func browserClaim(t *testing.T, a *App, key string) takeMessage {
 
 func browserLink(t *testing.T, a *App, task string) string {
 	t.Helper()
-	out, failed := callScriptTool(t, a, webCaller, "request_control", map[string]any{"target": "browser", "task_id": task, "page": "p1"})
+	out, failed := callScriptTool(t, a, webCaller, "request_control", map[string]any{"target": "browser", "space_id": task, "page": "p1"})
 	if failed {
 		t.Fatal(out)
 	}
-	return strings.TrimPrefix(out["url"].(string), a.publicBase+"/take#")
+	return strings.TrimPrefix(out["url"].(string), a.publicBase+"/take?req=")
 }
 
 func TestBrowserRecoverReturnedSleeper(t *testing.T) {
@@ -299,7 +306,7 @@ func TestBrowserRecoverReturnedSleeper(t *testing.T) {
 				t.Fatal(out)
 			}
 			src := map[string]string{"goto": `p.goto("https://example.org/new")`, "close": "p.close()"}[op]
-			if out := run(src); out["ok"] != true || b.count("browser_"+op) != 1 || a.browser.task.fresh != (op == "goto") {
+			if out := run(src); out["ok"] != true || b.count("browser_"+op) != 1 || onlySpace(a).fresh != (op == "goto") {
 				t.Fatal(out, b.list())
 			}
 		})
@@ -318,7 +325,7 @@ func TestRemoteDialogBoundToViewerFrameAndTurn(t *testing.T) {
 					"dialog": "one", "dialog_document": 42, "sound": true, "audio": "AAAA"}
 			}
 		case "browser_owner_dialog":
-			if req.Params["takeover"] != float64(17) || req.Params["page"] != "p1" || req.Params["document"] != float64(42) {
+			if req.Params["space_id"] != f.id || req.Params["takeover"] != float64(17) || req.Params["page"] != "p1" || req.Params["document"] != float64(42) {
 				t.Error("missing turn or document")
 			}
 			if req.Params["op"] == "accept" && req.Params["text"] != "answer" {
@@ -359,7 +366,7 @@ func TestRemoteDialogBoundToViewerFrameAndTurn(t *testing.T) {
 	post("dialog", msg, 200)
 	post("disconnect", view, 200)
 	post("dialog", msg, 409)
-	if b.count("browser_owner_dialog") != 3 || !a.take.blocked() {
+	if b.count("browser_owner_dialog") != 3 || !onlyViewer(a).blocked() || a.take.blocked() {
 		t.Fatal("stale or replayed response delivered, or owner hold lifted")
 	}
 }
@@ -377,7 +384,7 @@ func TestRemoteFileBoundToViewerFrameAndTurn(t *testing.T) {
 					"chooser": filePrompt{ID: "one", Document: 42, Accept: ".apk", MaxFiles: 1, MaxBytes: 512 << 20}}
 			}
 		case "browser_owner_file":
-			if req.Params["takeover"] != float64(17) || req.Params["chooser"] != "one" || req.Params["document"] != float64(42) {
+			if req.Params["space_id"] != f.id || req.Params["takeover"] != float64(17) || req.Params["chooser"] != "one" || req.Params["document"] != float64(42) {
 				t.Error("missing chooser binding")
 			}
 			if req.Params["op"] == "chunk" && (len(optString(req.Params, "data")) != encoded || req.Params["name"] != "app.apk") {
@@ -414,7 +421,7 @@ func TestRemoteFileBoundToViewerFrameAndTurn(t *testing.T) {
 	post("file", msg, 409)
 	post("disconnect", view, 200)
 	post("file", msg, 409)
-	if b.count("browser_owner_file") != 2 || !a.take.blocked() {
+	if b.count("browser_owner_file") != 2 || !onlyViewer(a).blocked() || a.take.blocked() {
 		t.Fatal("stale or replayed selection delivered, or owner hold lifted")
 	}
 	req := httptest.NewRequest(http.MethodPost, a.publicBase+"/take/api/file", strings.NewReader("{}"))
@@ -431,8 +438,16 @@ func TestBrowserStreamAndExplicitReturn(t *testing.T) {
 	a, b, f := browserApp(t)
 	task := startWeb(t, a, webCaller)
 	key := browserLink(t, a, task)
+	watch := &takeWatch{done: make(chan struct{})}
+	a.take.watch = watch
 	view, post := takeBrowserWithClaim(t, a, takeMessage{Request: key, Origin: testOrigin})
-	if a.take.idle != nil {
+	select {
+	case <-watch.done:
+		t.Fatal("taking control of a Space ended the phone watch")
+	default:
+	}
+	view.SpaceID = task
+	if onlyViewer(a).idle != nil {
 		t.Fatal("browser claim armed the phone idle timer")
 	}
 	stream := post("stream", view, 200)
@@ -455,12 +470,12 @@ func TestBrowserStreamAndExplicitReturn(t *testing.T) {
 	post("input", msg, 409)
 	msg.Document++
 	post("input", msg, 409)
-	if a.take.idle != nil || b.count("browser_owner_input") != 8 {
+	if onlyViewer(a).idle != nil || b.count("browser_owner_input") != 8 {
 		t.Fatal(b.list())
 	}
 	post("disconnect", view, 200)
 	stream.Body.Close()
-	if !a.take.blocked() || b.count("browser_owner_disconnect") != 1 || b.count("browser_owner_return") != 0 {
+	if !onlyViewer(a).blocked() || b.count("browser_owner_disconnect") != 1 || b.count("browser_owner_return") != 0 {
 		t.Fatal(b.list())
 	}
 	post("input", msg, 409)
@@ -473,8 +488,8 @@ func TestBrowserStreamAndExplicitReturn(t *testing.T) {
 	view2.Page = "p2"
 	takeDo(t, a, "release", view2, "")
 	status := a.browserStatus(t.Context(), webCaller)
-	summary := status["task"].(map[string]any)
-	if a.take.blocked() || summary["task_id"] != task || summary["returnedPage"] != "p2" || summary["snapshot_required"] != true {
+	summary := status["spaces"].([]map[string]any)[0]
+	if onlyViewer(a).blocked() || summary["space_id"] != task || summary["returnedPage"] != "p2" || summary["snapshot_required"] != true {
 		t.Fatal(status)
 	}
 	// A popup may close before the owner can ask the agent to continue.
@@ -483,13 +498,13 @@ func TestBrowserStreamAndExplicitReturn(t *testing.T) {
 	f.tabs = []browserTab{{Label: "p1", OpenedBy: "agent"}}
 	f.hook = func(req bridgeRequest) any {
 		if req.Action == "browser_tabs" {
-			return map[string]any{"ok": true, "tabs": f.tabs, "task": map[string]any{"task_id": f.id, "state": "ready", "tabs": f.tabs}}
+			return map[string]any{"ok": true, "tabs": f.tabs, "space": map[string]any{"space_id": f.id, "state": "ready", "tabs": f.tabs}}
 		}
 		return nil
 	}
 	f.mu.Unlock()
 	out := checkedRun(t, a, webCaller, "browser", task, `const p=browser.page("p1"); p.snapshot();p.resize("mobile");p.scroll("down",{target:"@1"}); p.wait("@1",{timeout_ms:30000})`)
-	if out["ok"] != true || a.browser.task.fresh || b.count("browser_resize") != 1 {
+	if out["ok"] != true || onlySpace(a).fresh || b.count("browser_resize") != 1 {
 		t.Fatal(out, b.list())
 	}
 	if strings.Contains(testJSONV1(a.activity.list()), "한") {
@@ -500,7 +515,7 @@ func TestBrowserStreamAndExplicitReturn(t *testing.T) {
 func TestBrowserDirectEndAllowsNewTaskAfterRestart(t *testing.T) {
 	a, b, _ := browserApp(t)
 	startWeb(t, a, webCaller)
-	data := takeDo(t, a, "browser", takeMessage{}, "").(map[string]string)
+	data := takeDo(t, a, "browser", takeMessage{SpaceID: onlySpace(a).id}, "").(map[string]string)
 	if b.count("browser_owner_invite") != 1 || b.count("browser_owner_frame") != 0 {
 		t.Fatal(b.list())
 	}
@@ -508,7 +523,7 @@ func TestBrowserDirectEndAllowsNewTaskAfterRestart(t *testing.T) {
 	takeDo(t, a, "tab", takeMessage{Session: view.Session, Op: "open", URL: testOrigin}, "")
 	takeDo(t, a, "tab", takeMessage{Session: view.Session, Op: "select", Page: "p1"}, "")
 	takeDo(t, a, "end", view, "")
-	if a.take.blocked() || a.browser.task.started || b.count("browser_owner_end") != 1 || b.count("browser_owner_return") != 0 {
+	if onlyViewer(a).blocked() || onlySpace(a).started || b.count("browser_owner_end") != 1 || b.count("browser_owner_return") != 0 {
 		t.Fatal(b.list())
 	}
 	next := newApp(filepath.Dir(a.statePath), a.localRPCURL, "secret")
@@ -516,39 +531,22 @@ func TestBrowserDirectEndAllowsNewTaskAfterRestart(t *testing.T) {
 }
 
 func TestBrowserHoldRecovery(t *testing.T) {
-	for _, mode := range []string{"restart", "pause"} {
-		t.Run(mode, func(t *testing.T) {
-			a, b, f := browserApp(t)
-			key := browserLink(t, a, startWeb(t, a, webCaller))
-			browserClaim(t, a, key)
-			if mode == "pause" {
-				a.setPaused(true)
-				a.setPaused(false)
-			} else {
-				a = newApp(filepath.Dir(a.statePath), a.localRPCURL, "secret")
-			}
-			f.mu.Lock()
-			f.id, f.page, f.tabs, f.state = "", "", []browserTab{}, "idle"
-			f.mu.Unlock()
-			info := takeDo(t, a, "status", takeMessage{}, "").(map[string]any)
-			if info["state"] != "disconnected" || info["target"] != "browser" || !a.take.blocked() {
-				t.Fatal(info)
-			}
-			if _, code := a.takeOperation(t.Context(), "end", "unknown", takeMessage{}); code != "unauthorized" {
-				t.Fatal(code)
-			}
-			takeDo(t, a, "end", takeMessage{}, "")
-			if a.take.blocked() || b.count("browser_owner_begin") != 1 || b.count("browser_owner_end") != 1 || b.count("take_end") != 0 {
-				t.Fatal(b.list())
-			}
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			for i, action := range b.actions {
-				if action == "browser_owner_end" && (b.params[i]["session"] != nil || b.params[i]["takeover"] != nil) {
-					t.Fatal("unexpected viewer")
-				}
-			}
-		})
+	a, _, f := browserApp(t)
+	id := startWeb(t, a, webCaller)
+	view := browserClaim(t, a, browserLink(t, a, id))
+	takeDo(t, a, "disconnect", view, "")
+	a.setPaused(true)
+	a.setPaused(false)
+	if a.take.blocked() {
+		t.Fatal("browser hold blocked phone")
+	}
+	key := takeDo(t, a, "browser", takeMessage{SpaceID: id}, "").(map[string]string)["request"]
+	if info := takeDo(t, a, "status", takeMessage{Request: key}, "").(map[string]any); info["state"] != "disconnected" {
+		t.Fatal(info)
+	}
+	takeDo(t, a, "end", takeMessage{Request: key}, "")
+	if f.state != "idle" {
+		t.Fatal(f.state)
 	}
 }
 
@@ -563,7 +561,7 @@ func TestBrowserInvitationCleanup(t *testing.T) {
 				a.now = func() time.Time { return later }
 				f.fail["invite_end"] = "bridge_unreachable"
 				a.expireInvitations()
-				if !a.browser.cleanup || b.count("browser_invite_end") != 1 {
+				if len(a.browser.cleanup) == 0 || b.count("browser_invite_end") != 1 {
 					t.Fatal("cleanup not queued")
 				}
 				delete(f.fail, "invite_end")
@@ -580,7 +578,13 @@ func TestBrowserInvitationCleanup(t *testing.T) {
 				view := takeClaim(t, a, "")
 				takeDo(t, a, "release", view, "")
 			}
-			if b.count("browser_invite_end") == 0 || a.browser.cleanup || !a.browser.task.pending.IsZero() || a.browser.task.started {
+			if mode == "phone" || mode == "local" {
+				if b.count("browser_invite_end") != 0 {
+					t.Fatal("phone ended a browser invitation")
+				}
+				takeDo(t, a, "decline", takeMessage{Request: key}, "")
+			}
+			if b.count("browser_invite_end") == 0 || len(a.browser.cleanup) > 0 || !onlySpace(a).pending.IsZero() || onlySpace(a).started {
 				t.Fatal(b.list())
 			}
 			startWeb(t, a, webCaller)
@@ -592,28 +596,28 @@ func TestBrowserUnknownOpenAndLostTask(t *testing.T) {
 	a, b, f := browserApp(t)
 	f.hook = func(req bridgeRequest) any {
 		if req.Action == "browser_open" {
-			f.state, f.taskClient, f.id = "ready", webCaller.ClientID, "tRecovered"
+			f.state, f.taskClient, f.id = "ready", webCaller.ClientID, "srecovered"
 			f.tabs = []browserTab{{Label: "p1", OpenedBy: "agent"}}
 			return map[string]any{"outcome": "unknown", "error_code": "bridge_interrupted"}
 		}
 		return nil
 	}
 	out := checkedRun(t, a, webCaller, "browser", "", `browser.open("https://example.org")`)
-	if out["outcome"] != "unknown" || out["task_id"] != "tRecovered" {
+	if out["outcome"] != "unknown" || out["space_id"] != nil {
 		t.Fatal(out)
 	}
 	status, _ := callScriptTool(t, a, webCaller, "status", map[string]any{})
-	if status["task_id"] != "tRecovered" || b.count("browser_open") != 1 {
+	if !strings.Contains(testJSONV1(status["browser"]), "srecovered") || b.count("browser_open") != 1 {
 		t.Fatal(status)
 	}
 	for _, action := range []string{"tabs", "screenshot", "release", "status", "invite"} {
-		for _, code := range []string{"task_not_found", "task_lost"} {
+		for _, code := range []string{"space_lost"} {
 			f.fail[action] = code
 			switch action {
 			case "tabs":
-				out = checkedRun(t, a, webCaller, "browser", "tRecovered", "return browser.tabs()")
+				out = checkedRun(t, a, webCaller, "browser", "srecovered", "return browser.tabs()")
 			case "screenshot", "release", "invite":
-				args := map[string]any{"target": "browser", "task_id": "tRecovered"}
+				args := map[string]any{"target": "browser", "space_id": "srecovered"}
 				if action != "release" {
 					args["page"] = "p1"
 				}
@@ -625,7 +629,7 @@ func TestBrowserUnknownOpenAndLostTask(t *testing.T) {
 			case "status":
 				out = a.browserStatus(t.Context(), webCaller)
 			}
-			if out["error_code"] != code || a.browser.task.started {
+			if out["error_code"] != code || onlySpace(a).started {
 				t.Fatal(action, code, out)
 			}
 			delete(f.fail, action)
@@ -746,7 +750,7 @@ func TestBrowserFirstOpenLostTransport(t *testing.T) {
 		state := map[string]any{"ok": true, "authorized": true, "available": true, "state": "idle"}
 		if opens > 0 {
 			state["state"] = "ready"
-			state["task"] = map[string]any{"task_id": "tFromAndroid", "state": "ready", "tabs": []browserTab{{Label: "p1", OpenedBy: "agent"}}}
+			state["space"] = map[string]any{"space_id": "sfromandroid", "state": "ready", "tabs": []browserTab{{Label: "p1", OpenedBy: "agent"}}}
 		}
 		json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": state})
 	})
@@ -755,7 +759,7 @@ func TestBrowserFirstOpenLostTransport(t *testing.T) {
 	out := checkedRun(t, a, webCaller, "browser", "", `browser.open("https://example.org")`)
 	mu.Lock()
 	defer mu.Unlock()
-	if out["outcome"] != "unknown" || out["task_id"] != "tFromAndroid" || opens != 1 {
+	if out["outcome"] != "unknown" || out["space_id"] != nil || opens != 1 {
 		t.Fatal(out, opens)
 	}
 }
@@ -765,7 +769,7 @@ func TestBrowserOriginAndTargetAreBound(t *testing.T) {
 	key := browserLink(t, a, startWeb(t, a, webCaller))
 	takeDo(t, a, "claim", takeMessage{Request: key, Target: "phone"}, "request_expired")
 	takeDo(t, a, "claim", takeMessage{Request: key, Target: "browser", Origin: "https://other.example.org"}, "confirm_origin")
-	if b.count("browser_owner_frame") != 0 || !a.take.blocked() || b.count("browser_owner_end") != 0 || b.count("browser_owner_disconnect") != 1 {
+	if b.count("browser_owner_frame") != 0 || !onlyViewer(a).blocked() || b.count("browser_owner_end") != 0 || b.count("browser_owner_disconnect") != 1 {
 		t.Fatal(b.list())
 	}
 	view := browserClaim(t, a, key)
@@ -778,7 +782,7 @@ func TestBrowserOriginAndTargetAreBound(t *testing.T) {
 }
 
 func TestBrowserActivityCodes(t *testing.T) {
-	for _, code := range strings.Fields(`invalid_args invalid_url blocked_scheme blocked_address protected_ui paused browser_unavailable busy tab_limit task_not_found task_lost page_not_found owner_tab stale_ref ambiguous_selector no_match snapshot_required
+	for _, code := range strings.Fields(`invalid_args invalid_url blocked_scheme blocked_address protected_ui paused browser_unavailable busy tab_limit space_lost space_lost page_not_found owner_tab stale_ref ambiguous_selector no_match snapshot_required
  page_crashed page_closed waiting_for_owner owner_control stale_input no_agent node_disabled not_editable not_visible obscured sensitive_field no_history
  clipboard_empty clipboard_protected clipboard_unavailable invalid_state accessibility_disabled screen_off device_locked blocked_app
  unsupported update_running navigation_failed navigation_timeout page_changed page_too_large evaluate_failed cdp_failed output_too_large wait_timeout screenshot_failed browser_failed deadline_exceeded
@@ -885,13 +889,13 @@ func TestOwnerTabsConfirmSelectedOrigin(t *testing.T) {
 	for _, source := range []string{"invite", "tab"} {
 		t.Run(source, func(t *testing.T) {
 			a, b, f := browserApp(t)
-			f.state, f.taskClient, f.page = "owner_tabs", webCaller.ClientID, "p2"
+			f.state, f.id, f.taskClient, f.page = "owner_tabs", "sretained", "", "p2"
 			f.tabs = []browserTab{{Label: "p2", OpenedBy: "owner"}, {Label: "p3", OpenedBy: "owner"}}
 			f.hook = func(req bridgeRequest) any {
 				switch req.Action {
 				case "browser_owner_status":
 					if source == "tab" && f.state == "owner_tabs" {
-						return map[string]any{"ok": true, "state": f.state, "available": true, "client_id": f.taskClient, "page": f.page,
+						return map[string]any{"ok": true, "space_id": f.id, "state": f.state, "available": true, "client_id": f.taskClient, "page": f.page,
 							"tabs": []map[string]string{{"label": "p2", "openedBy": "owner", "origin": testOrigin}, {"label": "p3", "openedBy": "owner", "origin": "https://different.example.org"}}}
 					}
 				case "browser_owner_invite":
@@ -906,12 +910,12 @@ func TestOwnerTabsConfirmSelectedOrigin(t *testing.T) {
 				}
 				return nil
 			}
-			key := takeDo(t, a, "browser", takeMessage{}, "").(map[string]string)["request"]
-			if b.count("browser_owner_begin") != 0 || a.take.blocked() {
+			key := takeDo(t, a, "browser", takeMessage{SpaceID: f.id}, "").(map[string]string)["request"]
+			if b.count("browser_owner_begin") != 0 || onlyViewer(a).blocked() {
 				t.Fatal("took control before consent")
 			}
 			view := browserClaim(t, a, key)
-			if view.Page != "p2" || view.Session == "" || b.count("browser_owner_frame") != 0 || a.take.client.ClientID != "" {
+			if view.Page != "p2" || view.Session == "" || b.count("browser_owner_frame") != 0 || onlyViewer(a).client.ClientID != "" {
 				t.Fatal(view, b.list())
 			}
 			takeDo(t, a, "end", view, "")
@@ -924,10 +928,10 @@ func TestBrowserDisconnectedStatusOnlyLosesMissingTask(t *testing.T) {
 	key := browserLink(t, a, startWeb(t, a, webCaller))
 	view := browserClaim(t, a, key)
 	takeDo(t, a, "disconnect", view, "")
-	for _, code := range []string{"bridge_timeout", "internal_error", "browser_failed", "task_not_found", ""} {
+	for _, code := range []string{"bridge_timeout", "internal_error", "browser_failed", "space_lost", ""} {
 		f.fail["owner_status"] = code
 		info := takeDo(t, a, "status", takeMessage{Request: key}, "").(map[string]any)
-		if info["state"] != "disconnected" || info["lost"] != (code == "task_not_found") || (info["retry"] == true) != (code != "" && code != "task_not_found") {
+		if info["state"] != "disconnected" || info["lost"] != (code == "space_lost") || (info["retry"] == true) != (code != "" && code != "space_lost") {
 			t.Fatal(code, info)
 		}
 	}
@@ -952,7 +956,7 @@ func TestPageEvaluate(t *testing.T) {
 			t.Errorf("budget %d", req.DeadlineMs)
 		}
 		sent = req.Params
-		m := map[string]any{"ok": true, "outcome": "sent", "task": map[string]any{"task_id": f.id, "state": "ready", "tabs": f.tabs}}
+		m := map[string]any{"ok": true, "outcome": "sent", "space": map[string]any{"space_id": f.id, "state": "ready", "tabs": f.tabs}}
 		if answer != nil {
 			m["json"] = answer
 		}
@@ -991,10 +995,10 @@ func TestPageEvaluate(t *testing.T) {
 		if out["ok"] != true || testJSONV1(out["result"]) != testJSONV1(tc.want) || out["outcome"] != "sent" || out["mutating_calls"] != float64(1) {
 			t.Errorf("%s: %v", tc.src, out)
 		}
-		if sent["task_id"] != task || sent["page"] != "p1" {
+		if sent["space_id"] != task || sent["page"] != "p1" {
 			t.Error("wrong page", sent)
 		}
-		delete(sent, "task_id")
+		delete(sent, "space_id")
 		delete(sent, "page")
 		var want map[string]any
 		if json.Unmarshal([]byte(tc.sent), &want) != nil || !reflect.DeepEqual(sent, want) {
@@ -1265,7 +1269,7 @@ func TestBrowserTabNavigationFailureKeepsViewer(t *testing.T) {
 			code = "navigation_timeout"
 		}
 		takeDo(t, a, "tab", m, code)
-		if a.take.version != uint64(i+1) || a.take.viewer != view.Session || !a.take.blocked() {
+		if onlyViewer(a).version != uint64(i+1) || onlyViewer(a).viewer != view.Session || !onlyViewer(a).blocked() {
 			t.Fatal("lost viewer or stale version")
 		}
 	}
@@ -1301,10 +1305,10 @@ func TestBrowserConfirmationAndTurn(t *testing.T) {
 			f.hook = func(req bridgeRequest) any {
 				switch req.Action {
 				case "browser_owner_status", "browser_owner_invite", "browser_owner_begin":
-					out := map[string]any{"ok": true, "available": true, "client_id": f.taskClient, "task_id": task,
+					out := map[string]any{"ok": true, "available": true, "client_id": f.taskClient, "space_id": task,
 						"state": f.state, "page": f.page, "origin": testOrigin, "tabs": f.tabs, "prepare_token": token}
 					if req.Action == "browser_owner_begin" {
-						if req.Params["task_id"] != task || req.Params["prepare_token"] != token {
+						if req.Params["space_id"] != task || req.Params["prepare_token"] != token {
 							t.Error("begin did not name the confirmed task and token")
 						}
 						out["state"], out["locked"], out["takeover"] = "owner_active", true, turn
@@ -1319,7 +1323,7 @@ func TestBrowserConfirmationAndTurn(t *testing.T) {
 			}
 			var key string
 			if source == "owner" {
-				key = takeDo(t, a, "browser", takeMessage{}, "").(map[string]string)["request"]
+				key = takeDo(t, a, "browser", takeMessage{SpaceID: onlySpace(a).id}, "").(map[string]string)["request"]
 			} else {
 				key = browserLink(t, a, task)
 				info := takeDo(t, a, "status", takeMessage{Request: key}, "").(map[string]any)
@@ -1328,7 +1332,7 @@ func TestBrowserConfirmationAndTurn(t *testing.T) {
 				}
 			}
 			claim := takeDo(t, a, "claim", takeMessage{Request: key, Origin: testOrigin}, "").(map[string]string)
-			if a.take.bound.takeover != turn || claim["takeover"] != "" {
+			if onlyViewer(a).bound.takeover != turn || claim["takeover"] != "" {
 				t.Fatal("turn was rounded or exposed")
 			}
 			takeDo(t, a, "disconnect", takeMessage{Session: claim["session"]}, "")
@@ -1339,7 +1343,7 @@ func TestBrowserConfirmationAndTurn(t *testing.T) {
 			} else {
 				takeDo(t, a, "release", view, "")
 			}
-			if b.count("browser_owner_begin") != 2 || b.count("browser_owner_disconnect") != 1 || a.take.blocked() {
+			if b.count("browser_owner_begin") != 2 || b.count("browser_owner_disconnect") != 1 || onlyViewer(a).blocked() {
 				t.Fatal(b.list())
 			}
 		})
@@ -1359,7 +1363,8 @@ func TestBrowserReconnectFailureDisconnectsNewViewer(t *testing.T) {
 			takeDo(t, a, "disconnect", browserClaim(t, a, key), "")
 			if tc.restart {
 				a = newApp(filepath.Dir(a.statePath), a.localRPCURL, "secret")
-				key = ""
+				a.state.OwnerSessions["owner"] = OwnerSessionRecord{ExpiresAt: a.now().Add(time.Hour).UnixMilli()}
+				key = takeDo(t, a, "browser", takeMessage{SpaceID: f.id}, "").(map[string]string)["request"]
 			}
 			var session string
 			f.hook = func(req bridgeRequest) any {
@@ -1386,7 +1391,7 @@ func TestBrowserReconnectFailureDisconnectsNewViewer(t *testing.T) {
 				return nil
 			}
 			takeDo(t, a, "claim", takeMessage{Request: key, Origin: "https://old.example.org"}, tc.code)
-			if !a.take.blocked() || b.count("browser_owner_disconnect") != 2 || b.count("browser_owner_end") != 0 {
+			if !onlyViewer(a).blocked() || b.count("browser_owner_disconnect") != 2 || b.count("browser_owner_end") != 0 {
 				t.Fatal(b.list())
 			}
 			takeDo(t, a, "end", browserClaim(t, a, key), "")
@@ -1405,16 +1410,16 @@ func TestBrowserClaimFinishesDuringAbort(t *testing.T) {
 			return map[string]any{"outcome": "unknown"}
 		case "browser_invite_end":
 			f.state, f.locked = "owner_active", true
-			return map[string]any{"error_code": "task_not_found"}
+			return map[string]any{"error_code": "space_lost"}
 		case "browser_owner_end":
-			if req.Params["session"] != session || !a.take.blocked() {
+			if req.Params["session"] != session || !onlyViewer(a).blocked() {
 				t.Error("must end this session before releasing the hold")
 			}
 		}
 		return nil
 	}
 	takeDo(t, a, "claim", takeMessage{Request: key, Origin: testOrigin}, "unknown")
-	if b.count("browser_owner_status") != 2 || b.count("browser_owner_end") != 1 || a.take.blocked() {
+	if b.count("browser_owner_status") != 2 || b.count("browser_owner_end") != 1 || onlyViewer(a).blocked() {
 		t.Fatal(b.list())
 	}
 }
@@ -1439,14 +1444,14 @@ func TestMixedRunKeepsBrowserTaskAlive(t *testing.T) {
 		touches := 0
 		a.httpClient = &http.Client{Transport: browserTestTransport{newLocalLink("secret").handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var req bridgeRequest
-			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Action != "browser_touch" || req.Params["task_id"] != "live" || req.CallerID != bothCaller.ClientID || req.LeaseTTLMs != 0 {
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Action != "browser_touch" || req.Params["space_id"] != "slive" || req.CallerID != bothCaller.ClientID || req.LeaseTTLMs != 0 {
 				t.Errorf("unexpected request %+v", req)
 			}
 			touches++
 			w.Write([]byte(`{"ok":true,"result":{"ok":true}}`))
 		}))}}
-		a.browser.task = browserTask{id: "live", client: bothCaller.ClientID, started: true}
-		run, pe := a.reserveBrowser(bothCaller, "live")
+		a.browser.storeLocked(browserTask{id: "slive", client: bothCaller.ClientID, started: true})
+		run, pe := a.reserveBrowser(bothCaller, "slive")
 		if pe != nil {
 			t.Fatal(pe)
 		}
@@ -1476,10 +1481,10 @@ func TestBrowserTimeoutShowsOnlySurvivingTabs(t *testing.T) {
 			return nil
 		}
 		out := checkedRun(t, a, webCaller, "browser", task, `browser.page("p1").`+method)
-		if out["error_code"] != "deadline_exceeded" || out["outcome"] != "unknown" || out["task_id"] != task {
+		if out["error_code"] != "deadline_exceeded" || out["outcome"] != "unknown" || out["space_id"] != task {
 			t.Fatal(out)
 		}
-		summary := out["task"].(map[string]any)
+		summary := out["space"].(map[string]any)
 		if tabs := testJSONV1(summary["tabs"]); strings.Contains(tabs, `"label":"p1"`) || !strings.Contains(tabs, `"label":"p2"`) || summary["page"] == "p1" {
 			t.Fatal(summary, b.list())
 		}
@@ -1499,7 +1504,7 @@ func TestAgentStatusOmitsOwnerTabTitles(t *testing.T) {
 		}
 	}
 	check()
-	key := takeDo(t, a, "browser", takeMessage{}, "").(map[string]string)["request"]
+	key := takeDo(t, a, "browser", takeMessage{SpaceID: onlySpace(a).id}, "").(map[string]string)["request"]
 	check()
 	view := browserClaim(t, a, key)
 	frame := takeDo(t, a, "frame", view, "").(*takeFrame)
@@ -1514,7 +1519,7 @@ func TestAgentStatusOmitsOwnerTabTitles(t *testing.T) {
 }
 
 func TestBrowserStaleConfirmation(t *testing.T) {
-	for _, code := range []string{"task_not_found", "stale_input"} {
+	for _, code := range []string{"space_lost", "stale_input"} {
 		for _, reconnect := range []bool{false, true} {
 			a, b, f := browserApp(t)
 			key := browserLink(t, a, startWeb(t, a, webCaller))
@@ -1523,7 +1528,7 @@ func TestBrowserStaleConfirmation(t *testing.T) {
 			}
 			f.fail["owner_begin"] = code
 			takeDo(t, a, "claim", takeMessage{Request: key, Origin: testOrigin}, code)
-			if a.take.blocked() != reconnect || a.take.viewer != "" || b.count("browser_owner_end") != 0 || (b.count("browser_invite_end") == 1) == reconnect {
+			if onlyViewer(a).blocked() != reconnect || onlyViewer(a).viewer != "" || b.count("browser_owner_end") != 0 || (b.count("browser_invite_end") == 1) == reconnect {
 				t.Fatal(code, reconnect, b.list())
 			}
 		}
@@ -1548,7 +1553,7 @@ func TestBrowserDisabledByOwner(t *testing.T) {
 	}
 }
 
-func TestBrowserRecoveryConfirmsTaskWithoutRestoringClient(t *testing.T) {
+func TestBrowserRecoveryConfirmsSpaceAfterGoRestart(t *testing.T) {
 	a, b, f := browserApp(t)
 	task := startWeb(t, a, webCaller)
 	key := browserLink(t, a, task)
@@ -1558,19 +1563,20 @@ func TestBrowserRecoveryConfirmsTaskWithoutRestoringClient(t *testing.T) {
 	f.hook = func(req bridgeRequest) any {
 		switch req.Action {
 		case "browser_owner_status":
-			return map[string]any{"ok": true, "client_id": f.taskClient, "task_id": task, "state": f.state,
+			return map[string]any{"ok": true, "available": true, "client_id": f.taskClient, "space_id": task, "state": f.state,
 				"page": f.page, "origin": testOrigin, "prepare_token": "recovery"}
 		case "browser_owner_begin":
-			if req.Params["task_id"] != task || req.Params["prepare_token"] != "recovery" {
+			if req.Params["space_id"] != task || req.Params["prepare_token"] != "recovery" {
 				t.Error("recovery lost the displayed task or confirmation")
 			}
 		}
 		return nil
 	}
-	view := browserClaim(t, a, "")
-	takeDo(t, a, "release", view, "no_agent")
+	a.state.OwnerSessions["owner"] = OwnerSessionRecord{ExpiresAt: a.now().Add(time.Hour).UnixMilli()}
+	key = takeDo(t, a, "browser", takeMessage{SpaceID: task}, "").(map[string]string)["request"]
+	view := browserClaim(t, a, key)
 	takeDo(t, a, "end", view, "")
-	if b.count("browser_owner_return") != 0 || a.take.blocked() {
+	if b.count("browser_owner_return") != 0 || onlyViewer(a).blocked() {
 		t.Fatal(b.list())
 	}
 }
@@ -1582,22 +1588,22 @@ func TestBrowserLocalEnd(t *testing.T) {
 			ctl := newControlServer(t, a)
 			task := startWeb(t, a, webCaller)
 			ended := func() int {
-				status, _ := control(t, ctl, "secret", "POST", "/control/browser-ended", testJSONV1(map[string]string{"task_id": task}))
+				status, _ := control(t, ctl, "secret", "POST", "/control/browser-ended", testJSONV1(map[string]string{"space_id": task}))
 				return status
 			}
 			held := tc == "clear during takeover"
 			if held {
 				browserClaim(t, a, browserLink(t, a, task))
 			}
-			if status := ended(); status != 409 || a.take.blocked() != held {
-				t.Fatalf("stale end notification: status %d, hold %v", status, a.take.blocked())
+			if status := ended(); status != 409 || onlyViewer(a).blocked() != held {
+				t.Fatalf("stale end notification: status %d, hold %v", status, onlyViewer(a).blocked())
 			}
 			f.mu.Lock()
 			f.id, f.state, f.page, f.taskClient, f.tabs, f.locked = "", "idle", "", "", []browserTab{}, false
 			f.mu.Unlock()
 			if tc != "missed notification" {
-				if status := ended(); status != 200 || a.take.blocked() {
-					t.Fatalf("local stop: status %d, hold %v", status, a.take.blocked())
+				if status := ended(); status != 200 || onlyViewer(a).blocked() {
+					t.Fatalf("local stop: status %d, hold %v", status, onlyViewer(a).blocked())
 				}
 			}
 			if next := startWeb(t, a, bothCaller); next == task {
@@ -1622,7 +1628,7 @@ func TestBrowserPhoneViewer(t *testing.T) {
 			f.hook = func(req bridgeRequest) any {
 				if req.Action == "browser_owner_status" {
 					return map[string]any{"ok": true, "state": f.state, "locked": f.locked, "local": f.locked,
-						"client_id": f.taskClient, "task_id": f.id, "prepare_token": "proof-" + f.state,
+						"client_id": f.taskClient, "space_id": f.id, "prepare_token": "proof-" + f.state,
 						"tabs": f.tabs}
 				}
 				return nil
@@ -1630,17 +1636,17 @@ func TestBrowserPhoneViewer(t *testing.T) {
 			f.mu.Unlock()
 			change := func(op, token string, want int) {
 				t.Helper()
-				body := map[string]string{"op": op, "task_id": task, "prepare_token": token, "page": "p1"}
+				body := map[string]string{"op": op, "space_id": task, "prepare_token": token, "page": "p1"}
 				if status, _ := control(t, ctl, "secret", "POST", "/control/browser-local", testJSONV1(body)); status != want {
 					t.Fatalf("%s: status %d, want %d", op, status, want)
 				}
 			}
 			change("claim", "old", 409)
 			change("claim", "proof-owner_active", 200)
-			if !a.take.blocked() || !a.take.localBrowser || len(a.take.pending) > 0 || a.browser.active != nil {
+			if !onlyViewer(a).blocked() || !onlyViewer(a).localBrowser || len(onlyViewer(a).pending) > 0 || len(a.browser.runs) != 0 {
 				t.Fatal("local hold was not exclusive")
 			}
-			m := takeMessage{Request: request}
+			m := takeMessage{Request: request, SpaceID: task}
 			if info := takeDo(t, a, "status", m, "").(map[string]any); info["state"] != "active" || info["target"] != "browser" {
 				t.Fatal(info)
 			}
@@ -1654,7 +1660,7 @@ func TestBrowserPhoneViewer(t *testing.T) {
 				f.mu.Lock()
 				f.id, f.taskClient, f.state, f.locked, f.tabs = "", "", "idle", false, []browserTab{}
 				f.mu.Unlock()
-				if status, _ := control(t, ctl, "secret", "POST", "/control/browser-ended", testJSONV1(map[string]string{"task_id": task})); status != 200 || a.take.blocked() || a.browser.task.id != "" {
+				if status, _ := control(t, ctl, "secret", "POST", "/control/browser-ended", testJSONV1(map[string]string{"space_id": task})); status != 200 || onlyViewer(a).blocked() || onlySpace(a).id != "" {
 					t.Fatal("owner end did not release the hold")
 				}
 				return
@@ -1665,9 +1671,9 @@ func TestBrowserPhoneViewer(t *testing.T) {
 			f.mu.Unlock()
 			change("return", "proof-ready", 200)
 			change("claim", "proof-owner_active", 409)
-			if a.take.blocked() || !a.browser.task.fresh || a.browser.task.id != task || a.browser.task.page != "p1" ||
-				a.browser.task.tabs[0].Title != "" || !a.browser.task.pending.IsZero() {
-				t.Fatal(a.browser.task)
+			if onlyViewer(a).blocked() || !onlySpace(a).fresh || onlySpace(a).id != task || onlySpace(a).page != "p1" ||
+				onlySpace(a).tabs[0].Title != "" || !onlySpace(a).pending.IsZero() {
+				t.Fatal(onlySpace(a))
 			}
 			r, pe := a.reserveBrowser(webCaller, task)
 			if pe != nil {
@@ -1775,7 +1781,7 @@ func TestPagePasteContract(t *testing.T) {
 			if req.Action != "browser_paste" {
 				return nil
 			}
-			want := map[string]any{"task_id": task, "page": "p1"}
+			want := map[string]any{"space_id": task, "page": "p1"}
 			if tc.target != nil {
 				want["target"] = tc.target
 			}
@@ -1832,7 +1838,7 @@ func TestBrowserClaimKeepsSleepingTabs(t *testing.T) {
 			want := "p1"
 			if direct {
 				want = "p6"
-				key = takeDo(t, a, "browser", takeMessage{}, "").(map[string]string)["request"]
+				key = takeDo(t, a, "browser", takeMessage{SpaceID: onlySpace(a).id}, "").(map[string]string)["request"]
 			} else {
 				key = browserLink(t, a, task)
 			}
@@ -1847,11 +1853,11 @@ func TestBrowserClaimKeepsSleepingTabs(t *testing.T) {
 			}
 			view := browserClaim(t, a, key)
 			frame := takeDo(t, a, "frame", view, "").(*takeFrame)
-			if view.Page != want || !frame.Unchanged || frame.WakeFailed == direct || !a.take.blocked() {
+			if view.Page != want || !frame.Unchanged || frame.WakeFailed == direct || !onlyViewer(a).blocked() {
 				t.Fatal("lost claim before first paint")
 			}
 			takeDo(t, a, "release", view, "")
-			if len(a.browser.task.tabs) != 6 || b.count("browser_invite_end")+b.count("browser_owner_end") != 0 {
+			if len(onlySpace(a).tabs) != 6 || b.count("browser_invite_end")+b.count("browser_owner_end") != 0 {
 				t.Fatal("aborted a valid claim")
 			}
 		})
@@ -1870,7 +1876,7 @@ func TestBrowserReturnSummaryStartsWithActiveTab(t *testing.T) {
 		view.Page, view.Op = page, "select"
 		takeDo(t, a, "tab", view, "")
 		takeDo(t, a, "release", view, "")
-		rows := a.browser.task.summary()["tabs"].([]browserTab)
+		rows := onlySpace(a).summary()["tabs"].([]browserTab)
 		if len(rows) != 50 || rows[0].Label != page {
 			t.Fatal("active tab must lead summary")
 		}
@@ -1882,4 +1888,226 @@ func TestBrowserReturnSummaryStartsWithActiveTab(t *testing.T) {
 			seen[row.Label] = true
 		}
 	}
+}
+
+func onlySpace(a *App) browserTask {
+	a.browser.mu.Lock()
+	defer a.browser.mu.Unlock()
+	for _, v := range a.browser.spaces {
+		return v
+	}
+	return browserTask{}
+}
+func onlyViewer(a *App) *takeControl {
+	for _, v := range a.browser.viewerList() {
+		if v.blocked() {
+			return v
+		}
+	}
+	for _, v := range a.browser.viewerList() {
+		return v
+	}
+	return &takeControl{}
+}
+
+func TestConcurrentSpaceRuns(t *testing.T) {
+	entered := make(chan string, 2)
+	release := make(chan struct{})
+	a, _ := newScriptApp(t, func(req bridgeRequest) any {
+		switch req.Action {
+		case "browser_status":
+			return map[string]any{"ok": true, "available": true, "spaces": []any{}}
+		case "browser_space_use_or_create":
+			name := optString(req.Params, "name")
+			entered <- name
+			select {
+			case <-release:
+			case <-time.After(10 * time.Second):
+				t.Error("parallel binding timed out")
+			}
+			return map[string]any{"ok": true, "created": true, "space": map[string]any{"space_id": "s" + name, "name": name, "state": "ready", "tabs": []any{}}}
+		}
+		return nil
+	})
+	var wg sync.WaitGroup
+	results := make(chan map[string]any, 2)
+	for _, name := range []string{"alpha", "beta"} {
+		wg.Go(func() {
+			results <- checkedRun(t, a, webCaller, "browser", "", `return browser.useOrCreateSpace("`+name+`").space_id`)
+		})
+	}
+	defer wg.Wait()
+	defer close(release)
+	for range 2 {
+		select {
+		case <-entered:
+		case out := <-results:
+			t.Fatal(out)
+		case <-time.After(5 * time.Second):
+			t.Fatal("different spaces blocked each other")
+		}
+	}
+	if out := checkedRun(t, a, webCaller, "browser", "", `return browser.useOrCreateSpace("alpha")`); out["error_code"] != "busy" {
+		t.Fatal(out)
+	}
+	release <- struct{}{}
+	release <- struct{}{}
+	for range 2 {
+		out := <-results
+		if out["ok"] != true || out["space_id"] != out["result"] {
+			t.Fatal(out)
+		}
+	}
+	r, e := a.reserveBrowser(webCaller, "salpha")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.finish()
+	if _, e := a.reserveBrowser(webCaller, "salpha"); e == nil || e.Code != "busy" {
+		t.Fatal(e)
+	}
+	if _, e := a.reserveBrowser(bothCaller, "salpha"); e == nil || e.Code != "space_lost" {
+		t.Fatal(e)
+	}
+	other, e := a.reserveBrowser(webCaller, "sbeta")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer other.finish()
+	a.browser.interrupt(bothCaller.ClientID)
+	if !r.valid() || !other.valid() {
+		t.Fatal("unrelated revoke")
+	}
+	a.browser.interrupt(webCaller.ClientID)
+	if r.valid() || other.valid() {
+		t.Fatal("revoked reservations survived")
+	}
+}
+
+func TestBrowserReviewRegressions(t *testing.T) {
+	// H2: browserReady refuses a Space Android marks busy.
+	t.Run("busy_space_rejected_on_ready", func(t *testing.T) {
+		a, _ := newScriptApp(t, func(req bridgeRequest) any {
+			if req.Action == "browser_status" {
+				return map[string]any{
+					"ok": true, "available": true,
+					"spaces": []any{map[string]any{
+						"space_id": "sbusy", "state": "ready", "busy": true,
+						"tabs": []any{map[string]any{"label": "p1", "openedBy": "agent"}},
+					}},
+				}
+			}
+			return nil
+		})
+		r, pe := a.reserveBrowser(webCaller, "sbusy")
+		if pe != nil {
+			t.Fatal(pe)
+		}
+		defer r.finish()
+		if pe := a.browserReady(context.Background(), webCaller, r); pe == nil || pe.Code != "busy" {
+			t.Fatalf("expected busy, got %#v", pe)
+		}
+	})
+
+	// M4: fatal useSpace errors (owner_control / space_lost) cannot be swallowed by try/catch.
+	t.Run("use_space_fatal_errors_stop_script", func(t *testing.T) {
+		phoneCalled := false
+		a, _ := newScriptApp(t, func(req bridgeRequest) any {
+			switch req.Action {
+			case "browser_space_list", "browser_status":
+				return map[string]any{
+					"ok": true, "available": true,
+					"spaces": []any{map[string]any{
+						"space_id": "sheld", "state": "owner_active",
+						"tabs": []any{map[string]any{"label": "p1", "openedBy": "agent"}},
+					}},
+				}
+			case "get_tree":
+				phoneCalled = true
+				return map[string]any{"ok": true, "nodes": []any{}}
+			}
+			return nil
+		})
+		for _, code := range []struct {
+			id, want string
+		}{{"sheld", "owner_control"}, {"smissing", "space_lost"}} {
+			phoneCalled = false
+			out := checkedRun(t, a, bothCaller, "both", "", `try { browser.useSpace("`+code.id+`") } catch (e) {} phone.read(); return "survived"`)
+			if out["error_code"] != code.want {
+				t.Fatalf("id=%s: expected %s, got %#v", code.id, code.want, out)
+			}
+			if phoneCalled {
+				t.Fatalf("id=%s: subsequent host call executed after fatal error", code.id)
+			}
+		}
+	})
+
+	// M3: staged browser upload recovers after Pause/Resume clears Go's Space cache.
+	t.Run("upload_recovers_after_cache_clear", func(t *testing.T) {
+		staged := 0
+		a, _ := newScriptApp(t, func(req bridgeRequest) any {
+			switch req.Action {
+			case "browser_status":
+				return map[string]any{
+					"ok": true, "available": true,
+					"spaces": []any{map[string]any{
+						"space_id": "sready", "state": "ready",
+						"tabs": []any{map[string]any{"label": "p1", "openedBy": "agent"}},
+					}},
+				}
+			case "browser_stage":
+				staged++
+				return map[string]any{"ok": true}
+			}
+			return nil
+		})
+		// Simulate Pause clearing Go's cache while Android keeps the ready Space.
+		a.browser.interrupt("")
+		req := httptest.NewRequest(http.MethodPost, "/files?purpose=browser&space_id=sready&filename=hello.txt", strings.NewReader("hello"))
+		req.Header.Set("Content-Type", "text/plain")
+		rec := httptest.NewRecorder()
+		a.stageBrowserFile(context.Background(), rec, req, webCaller, a.take.epoch.Load(), time.Now().UnixMilli(), "hello.txt", "")
+		if rec.Code != http.StatusCreated || staged == 0 {
+			t.Fatalf("expected 201 after cache clear, got %d (%s), staged=%d", rec.Code, rec.Body.String(), staged)
+		}
+	})
+
+	// M5: viewer registry does not grow across repeated create/invite/release cycles.
+	t.Run("viewer_registry_retired_on_release", func(t *testing.T) {
+		liveSpaces := map[string]bool{}
+		a, _ := newScriptApp(t, func(req bridgeRequest) any {
+			switch req.Action {
+			case "browser_status":
+				rows := []any{}
+				for id := range liveSpaces {
+					rows = append(rows, map[string]any{"space_id": id, "state": "ready", "tabs": []any{map[string]any{"label": "p1", "openedBy": "agent"}}})
+				}
+				return map[string]any{"ok": true, "available": true, "spaces": rows}
+			case "browser_invite", "browser_invite_end":
+				return map[string]any{"ok": true}
+			case "browser_release":
+				delete(liveSpaces, optString(req.Params, "space_id"))
+				return map[string]any{"ok": true, "owner_tabs": 0}
+			}
+			return nil
+		})
+		for i := range 20 {
+			sid := "scyc" + strconv.Itoa(i)
+			liveSpaces[sid] = true
+			a.browser.mu.Lock()
+			a.browser.storeLocked(browserTask{id: sid, client: webCaller.ClientID, state: "ready", started: true, tabs: []browserTab{{Label: "p1", OpenedBy: "agent"}}})
+			a.browser.mu.Unlock()
+			a.browser.viewer(sid, true)
+			out := a.browserTool(context.Background(), 1, "release", map[string]any{"space_id": sid}, webCaller)
+			if out["isError"] == true {
+				t.Fatalf("release %s failed: %#v", sid, out)
+			}
+		}
+		a.browser.mu.Lock()
+		n := len(a.browser.viewers)
+		a.browser.mu.Unlock()
+		if n != 0 {
+			t.Fatalf("expected 0 leaked viewers, got %d", n)
+		}
+	})
 }

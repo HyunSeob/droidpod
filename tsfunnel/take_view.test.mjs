@@ -37,6 +37,7 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
   }
   const addEventListener = (name, fn) => { events[name] = fn; };
   const canvas = () => ({
+    replaceChildren(...children) { this.children = children; },
     set width(w) { this.w = w; delete this.src; }, get width() { return this.w; },
     getContext() { return {drawImage: (image, x, y) => { this.src = image.src; draws.push([x,y]); }}; },
   });
@@ -73,7 +74,7 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
   runInNewContext(source, {
     window: {addEventListener, PublicKeyCredential: publicKey, RTCPeerConnection:rtc?.Connection,
       visualViewport:replies.viewport, requestAnimationFrame:fn => fn()}, navigator, PublicKeyCredential: publicKey,
-    document, fetch, history: {replaceState() {}}, location: {hash, host: 'phone.invalid'},
+    document, fetch, URLSearchParams, history: {replaceState() {}}, location: {hash, host: 'phone.invalid'},
     VideoDecoder:replies.decoder, EncodedVideoChunk:replies.decoder && class { constructor(init) { Object.assign(this, init); } },
     AudioContext:replies.AudioContext, Blob, ArrayBuffer, URL: {
       createObjectURL(blob) { return 'blob:' + blobs.push(blob); },
@@ -525,7 +526,7 @@ test('tailnet only keeps all traffic on the existing HTTPS connection', async ()
   const {calls, rtc, tap} = await peerViewer({claim:{session:'first', stun:''}});
   assert.equal(rtc.config, undefined);
   tap();
-  assert.deepEqual(calls.map(c => c.op), ['status', 'claim', 'stream', 'input']);
+  assert.deepEqual(calls.map(c => c.op), ['status', 'spaces', 'claim', 'stream', 'input']);
 });
 
 test('a window switch pauses gestures until a fresh frame without a security alert', async () => {
@@ -826,7 +827,7 @@ test('a managed tab has its own consent, controls and return warning', async () 
   assert.equal(el.home.hidden, true);
   assert.equal(el.recents.hidden, true);
   await claim();
-  assert.match(el.check.textContent, /signed-in sites/);
+  assert.match(el.check.textContent, /returning this space/);
   assert.deepEqual(calls.find(c => c.op === 'claim'), {op: 'claim', request: 'invitation', target:'browser'});
 });
 
@@ -1027,7 +1028,7 @@ test('cancel while staging, oversize rejection and document changes cannot submi
 test('browser consent, changing origin, tabs and explicit return of the selected page', async () => {
   const {claim, el, calls, push, api} = await browserViewer();
   assert.equal(el.site.textContent, webFrame.origin);
-  assert.match(el.privacy.textContent, /signed-in sites/);
+  assert.match(el.privacy.textContent, /shared cookies/);
   assert.equal(el.client.textContent, 'Pickle');
   assert.deepEqual(calls.map(c => c.op), ['status']);
   await claim();
@@ -1118,24 +1119,27 @@ test('browser disconnect discards queued input, reconnect is explicit and end ne
   assert.equal(calls.at(-1).op, 'disconnect');
   api.status.state = 'disconnected';
   await el.retry.onclick();
-  assert.match(el.notice.textContent, /won’t regain access automatically/);
+  assert.match(el.notice.textContent, /space stays on hold/);
   assert.equal(el.claim.textContent, 'Reconnect');
   assert.equal(el.recover.hidden, false);
   assert.equal(calls.filter(c => c.op === 'claim').length, 1);
   api.claim.session = 'next';
   await claim();
   el.endTask.onclick();
-  assert.match(el.check.textContent,/close all tabs.*start new tasks/);
+  assert.match(el.check.textContent,/close all its tabs.*Other spaces/);
   await el.return.onclick();
   assert.deepEqual(calls.at(-1), {op:'end',session:'next'});
   assert.ok(!calls.some(c => c.op === 'release'));
 });
 
 test('owner starts from the direct page and can end a lost hold without claiming', async () => {
-  const {el, calls, api} = await viewer('', {status:{state:'idle'}, browser:{request:'new'}});
+  const {el, calls, api} = await viewer('', {status:{state:'idle'}, browser:{request:'new'}, spaces:{spaces:[{space_id:'s1',name:'orders',state:'ready'}]}});
   assert.equal(el.chooseBrowser.hidden,false);
   api.status = {state:'pending',target:'browser',page:'p1',origin:webFrame.origin,client:'Pickle'};
   await el.chooseBrowser.onclick();
+  assert.equal(el.spaces.children[0].children[0].textContent, 'orders');
+  await el.spaces.children[0].onclick();
+  assert.deepEqual(calls.at(-2), {op:'browser',space_id:'s1'});
   assert.deepEqual(calls.at(-1), {op:'status',request:'new'});
   assert.equal(el.site.textContent,webFrame.origin);
   api.status = {state:'disconnected',target:'browser',lost:true};
@@ -1798,13 +1802,13 @@ test('watching shows the phone but sends nothing to it', async () => {
   el.draft.value = 'text';
   el.send.onclick();
   await tick(2000);
-  assert.deepEqual(calls.map(c => c.op), ['status', 'watch']);
+  assert.deepEqual(calls.map(c => c.op), ['status', 'spaces', 'watch']);
   el.release.onclick();
   await flush();
   assert.equal(el.confirm.open, undefined);
   assert.equal(el.viewer.hidden, true);
   assert.equal(el.watch.hidden, false);
-  assert.deepEqual(calls.map(c => c.op), ['status', 'watch', 'status']);
+  assert.deepEqual(calls.map(c => c.op), ['status', 'spaces', 'watch', 'status', 'spaces']);
 });
 
 test('taking over from watching asks the phone like any other claim', async () => {
@@ -1814,7 +1818,7 @@ test('taking over from watching asks the phone like any other claim', async () =
   await flush();
   await el.takeOver.onclick();
   await flush();
-  assert.deepEqual(calls.map(c => c.op), ['status', 'watch', 'claim', 'stream']);
+  assert.deepEqual(calls.map(c => c.op), ['status', 'spaces', 'watch', 'claim', 'stream']);
   assert.equal(calls.at(-1).session, 'mine');
   assert.equal(el.nav.classes.has('watching'), false);
   assert.equal(el.viewer.hidden, false);
@@ -1869,7 +1873,7 @@ for (const [error, message] of [
     for (const {el, calls} of [running, refused]) {
       assert.equal(el.viewer.hidden, true);
       assert.match(el.notice.textContent, message);
-      assert.deepEqual(calls.map(c => c.op), ['status', 'watch']);
+      assert.deepEqual(calls.map(c => c.op), ['status', 'spaces', 'watch']);
     }
   });
 }
@@ -1905,8 +1909,8 @@ test('a browser that fails to decode the video leads straight to control with pi
     assert.equal(el.claim.hidden, false);
     assert.equal(el.watch.hidden, true);
     await claim();
-    assert.deepEqual(calls.map(c => c.op), ['status', 'watch', 'status', 'claim', 'stream']);
-    assert.ok(calls.slice(2).every(c => !('video' in c)));
+    assert.deepEqual(calls.map(c => c.op), ['status', 'spaces', 'watch', 'status', 'spaces', 'claim', 'stream']);
+    assert.ok(calls.slice(3).every(c => !('video' in c)));
     push({...frame, seq: 0, screenshot_id: 'jpeg'});
     await flush();
     tap();
@@ -2071,4 +2075,34 @@ test('the phone can go on with pictures by itself', async () => {
   bytes(numbered(1, [keyUnit], {key: true, seq: 1}));
   await flush();
   assert.equal(el.screen.src, 'picture 1');
+});
+
+test('switching spaces disconnects the first viewer without returning it', async () => {
+  const {el, api, calls, claim} = await browserViewer({
+    status: {state:'pending', target:'browser', client:'Pickle', space_id:'s1', name:'work', page:'p1'},
+    claim: {session:'first', target:'browser', client:'Pickle', page:'p1'},
+  });
+  await claim();
+  assert.equal(el.spaceBadge.textContent, 'work');
+  api.status = {state:'idle'};
+  api.spaces = {spaces:[{space_id:'personal',state:'idle'},{space_id:'s1',state:'owner_disconnected',name:'work'}]};
+  await el.switchSpace.onclick();
+  assert.equal(el.spaces.children[0].children[0].textContent, JSON.parse(strings).take_personal);
+  assert.deepEqual(calls.slice(-3).map(c=>c.op), ['disconnect','status','spaces']);
+  assert.equal(calls.find(c => c.op === 'disconnect').session, 'first');
+  assert.ok(!calls.some(c => c.op === 'release' || c.op === 'end'));
+});
+
+test('switching spaces tolerates an already-disconnected viewer session', async () => {
+  const {el, api, calls, claim} = await browserViewer({
+    status: {state:'pending', target:'browser', client:'Pickle', space_id:'s1', name:'work', page:'p1'},
+    claim: {session:'first', target:'browser', client:'Pickle', page:'p1'},
+  });
+  await claim();
+  api.disconnect = {status: 409, body: {error_code: 'disconnected', error: 'Viewer already closed.'}};
+  api.status = {state:'idle'};
+  api.spaces = {spaces:[{space_id:'personal',state:'idle'},{space_id:'s1',state:'owner_disconnected',name:'work'}]};
+  await el.switchSpace.onclick();
+  assert.equal(el.spaces.children[0].children[0].textContent, JSON.parse(strings).take_personal);
+  assert.deepEqual(calls.slice(-3).map(c=>c.op), ['disconnect','status','spaces']);
 });

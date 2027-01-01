@@ -63,7 +63,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     private ActionMode selection;
     private boolean fullscreen, firstStart = true;
     private ProgressBar loading;
-    private TextView stop, recover;
+    private TextView stop, spaceChip;
     private BrowserRpc rpc;
     private LocalView view;
     private BrowserCanvasView canvas;
@@ -104,7 +104,15 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
         }
+        String space = getIntent().getStringExtra(BrowserDisplay.SPACE);
+        if (space != null) rpc.select(space);
         build();
+    }
+
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        String space = intent.getStringExtra(BrowserDisplay.SPACE);
+        if (space != null) switchSpace(space);
     }
 
     @Override protected void onResume() {
@@ -257,6 +265,10 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         root.addView(column, new FrameLayout.LayoutParams(-1, -1));
         toolbar = row();
         toolbar.setPadding(dp(10), 0, dp(2), 0);
+        spaceChip = button(toolbar, "", R.string.browser_spaces, () -> showSheet(false, true));
+        spaceChip.setTextSize(12);
+        spaceChip.setMaxWidth(dp(104));
+        spaceChip.setEllipsize(android.text.TextUtils.TruncateAt.END);
         column.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(52)));
         LinearLayout box = row();
         box.setBackground(round(0xff232932, 20, 0, 0));
@@ -340,16 +352,6 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         empty.setText(R.string.browser_empty);
         empty.setOnClickListener(v -> editAddress());
         content.addView(empty, new FrameLayout.LayoutParams(-1, -1));
-        recover = label(15, BLUE);
-        recover.setText(R.string.browser_recover);
-        recover.setPadding(dp(16), dp(16), dp(16), dp(16));
-        recover.setOnClickListener(v -> {
-            LocalView seen = view;
-            command(until -> rpc.recover(seen, until));
-        });
-        FrameLayout.LayoutParams recovery = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER);
-        recovery.topMargin = dp(56);
-        content.addView(recover, recovery);
         retry = label(15, BLUE);
         retry.setText(R.string.action_retry);
         retry.setPadding(dp(16), dp(16), dp(16), dp(16));
@@ -438,7 +440,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         visible(tip, notice && !keyboardVisible && !fullscreen);
         visible(warning, notice && !keyboardVisible && !fullscreen);
         boolean held = view.status().state() == State.DISCONNECTED && view.status().locked();
-        boolean showPill = (!view.status().task().isEmpty() || held) && !fullscreen && !keyboardVisible && sheet == null;
+        boolean showPill = (!view.status().client().isEmpty() || held) && !fullscreen && !keyboardVisible && sheet == null;
         visible(pill, showPill);
         // Keep fixed bottom controls reachable behind the floating owner actions.
         FrameLayout.LayoutParams layout = (FrameLayout.LayoutParams) canvas.getLayoutParams();
@@ -465,9 +467,10 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         boolean owner = next.controlling();
         boolean tab = !next.page().isEmpty();
         boolean remote = !owner && s.state() == State.OWNER;
-        // The phone block and browser record are persisted separately. A crash can leave just one.
-        boolean stuck = s.state() == State.IDLE && (s.locked() || TakeControl.browserHeld(this));
-        boolean changed = view == null || owner != view.controlling() || stuck != (recover.getVisibility() == View.VISIBLE)
+        var selectedSpace = rpc.currentSpace();
+        spaceChip.setText("● " + spaceTitle(selectedSpace) + " · " + s.tabs().size());
+        spaceChip.setTextColor(spaceColor(s.state()));
+        boolean changed = view == null || owner != view.controlling()
                 || s.locked() != view.status().locked() || !next.page().equals(view.page()) || s.takeover() != view.status().takeover()
                 || s.state() != view.status().state() || !s.task().equals(view.status().task());
         boolean sameFrame = view != null && tab && next.live() && view.live()
@@ -511,8 +514,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
             visible(separator, owner && tab && !manual);
             visible(end, owner && !manual);
             address.setEnabled(owner || idle());
-            visible(recover, stuck);
-            empty.setText(stuck ? R.string.browser_status_locked : R.string.browser_empty);
+            empty.setText(R.string.browser_empty);
             if (firstStart && idle()) {
                 editAddress();
                 address.post(() -> {
@@ -614,9 +616,9 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         if (rpc.localView().status().state() != State.READY) hideOverlay();
     }
 
-    void pointer(String page, long document, int x, int y, int scroll) {
+    void pointer(String space, String page, long document, int x, int y, int scroll) {
         if (!active() || overlay == null || view == null || busy || sheet != null || !Prefs.showOverlayEnabled(this)
-                || !view.page().equals(page) || view.document() != document || rpc.localView().status().state() != State.READY) return;
+                || !view.status().task().equals(space) || !view.page().equals(page) || view.document() != document || rpc.localView().status().state() != State.READY) return;
         int[] point = canvas.screen(x, y);
         if (point != null) overlay.browserPoint(point[0], point[1], scroll);
     }
@@ -632,7 +634,14 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         else {
             hideOverlay();
             LocalView seen = view;
-            command(until -> rpc.localTake(seen, until));
+            prompts.show(new AlertDialog.Builder(this).setTitle(R.string.browser_take)
+                    .setMessage(R.string.settings_browser_desc)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setNeutralButton(R.string.action_pause, (d, w) -> BridgeService.setPaused(this, true))
+                    .setPositiveButton(R.string.browser_take, (d, w) -> {
+                        if (active() && view != null && seen.status().prepare().equals(view.status().prepare()))
+                            command(until -> rpc.localTake(seen, until));
+                    }));
         }
     }
 
@@ -640,7 +649,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         LocalView seen = view;
         prompts.show(new AlertDialog.Builder(this)
                 .setTitle(R.string.browser_close_all)
-                .setMessage(seen.status().task().isEmpty() ? R.string.browser_confirm_close : R.string.dialog_browser_stop_message)
+                .setMessage(R.string.browser_confirm_close)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.browser_close_all, (dialog, which) -> {
                     if (!active() || !seen.status().prepare().equals(rpc.localView().status().prepare())) return;
@@ -665,7 +674,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     }
 
     private boolean idle() {
-        return view.status().state() == State.IDLE && !view.status().locked() && !TakeControl.browserHeld(this);
+        return view.status().state() == State.IDLE && !view.status().locked();
     }
 
     private void newTab() { openTab(null); }
@@ -759,7 +768,82 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
     }
 
     // A sheet in the same secure window. No second activity, dialog or accessibility tree.
-    private void showSheet(boolean tabs) {
+    private String spaceTitle(BrowserSessionManager.BrowserSpace space) {
+        String id = space.id();
+        if (id == null || id.equals(BrowserSessionManager.PERSONAL)) return getString(R.string.browser_personal);
+        String name = space.name();
+        return agentName(space.ownerStatus().client()) + " · " + (name.isEmpty() ? id.substring(0, Math.min(7, id.length())) : name);
+    }
+
+    private int spaceColor(State state) {
+        return switch (state) {
+            case WAITING -> 0xfffde68a;
+            case OWNER, DISCONNECTED -> BLUE;
+            case READY -> GREEN;
+            default -> DIM;
+        };
+    }
+
+    private void switchSpace(String id) {
+        if (busy || returning || id == null) return;
+        AutofillManager autofill = getSystemService(AutofillManager.class);
+        if (autofill != null) autofill.cancel();
+        dismissSheet();
+        stopEditing();
+        prompts.destroy();
+        hideOverlay();
+        canvas.clearControl();
+        rpc.detach(canvas);
+        rpc.hideSurface(this, false);
+        showSurface(null);
+        canvas.clearFrame();
+        view = null;
+        rpc.select(id);
+        refresh();
+    }
+
+    private void spaceList(LinearLayout panel) {
+        for (var space : rpc.spaces()) {
+            var seen = space.ownerStatus();
+            String id = space.id();
+            if (id == null) continue;
+            LinearLayout line = row();
+            panel.addView(line);
+            LinearLayout info = column();
+            line.addView(info, flex());
+            info.setPadding(dp(10), dp(10), dp(6), dp(10));
+            info.setOnClickListener(v -> switchSpace(id));
+            info.setFocusable(true);
+            if (space == rpc.currentSpace()) info.setBackground(round(0xff20344c, 12, BLUE, 1));
+            TextView title = label(15, TEXT);
+            title.setText(spaceTitle(space));
+            info.addView(title);
+            TextView detail = label(12, spaceColor(seen.state()));
+            int status = switch (seen.state()) {
+                case READY -> R.string.browser_status_agent;
+                case WAITING -> R.string.browser_wait;
+                case OWNER -> space.localOwner() ? R.string.browser_owner : R.string.browser_remote;
+                case DISCONNECTED -> R.string.browser_disconnected;
+                case OWNER_TABS -> R.string.browser_status_owner_tabs;
+                default -> R.string.browser_status_idle;
+            };
+            detail.setText("● " + getString(R.string.browser_tabs, seen.tabs().size()) + " · " + getString(status));
+            info.addView(detail);
+            if (!seen.task().isEmpty()) button(line, getString(R.string.browser_end_short), R.string.browser_end, () -> {
+                dismissSheet();
+                prompts.show(new AlertDialog.Builder(this).setTitle(R.string.browser_end)
+                        .setMessage(R.string.browser_confirm_close).setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(R.string.browser_end, (d, w) -> {
+                            if (active()) command(until -> rpc.endSpace(space, seen, until));
+                        }));
+            });
+        }
+        button(panel, getString(R.string.action_pause), 0, () -> BridgeService.setPaused(this, true));
+    }
+
+    private void showSheet(boolean tabs) { showSheet(tabs, false); }
+
+    private void showSheet(boolean tabs, boolean spaces) {
         if (view == null || sheet != null || returning) return;
         stopEditing();
         sheet = new FrameLayout(this);
@@ -779,7 +863,7 @@ public final class BrowserActivity extends Activity implements SurfaceHost {
         View content = panel;
         if (tabs) tabList(panel);
         else {
-            menu(panel);
+            if (spaces) spaceList(panel); else menu(panel);
             ScrollView scroll = new ScrollView(this);
             scroll.addView(panel);
             content = scroll;

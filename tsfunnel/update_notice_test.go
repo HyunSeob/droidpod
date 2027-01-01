@@ -106,6 +106,7 @@ func TestUpdateNoticeSaysWhatTheClientCanDo(t *testing.T) {
 	driver, _ := callTool(t, app, clientContext("driver"), "screenshot", phoneTarget())
 	for _, want := range []string{
 		"https://github.com/HyunSeob/droidpod/releases/tag/v0.8.0",
+		"Check status.update first",
 		"recommend updating",
 		"once they approve",
 		"Do not call update without user approval",
@@ -120,6 +121,7 @@ func TestUpdateNoticeSaysWhatTheClientCanDo(t *testing.T) {
 	waiting, _ := callTool(t, app, clientContext("waiting"), "screenshot", phoneTarget())
 	for _, want := range []string{
 		"https://github.com/HyunSeob/droidpod/releases/tag/v0.8.0",
+		"Check status.update first",
 		"recommend updating",
 		errorHints[blocked],
 		"Wait for the user's approval",
@@ -486,6 +488,7 @@ func TestUpdateRecommendationOverHTTPMCP(t *testing.T) {
 	noticeText, _ := c1[2].(map[string]any)["text"].(string)
 	for _, want := range []string{
 		"https://github.com/HyunSeob/droidpod/releases/tag/v1.4.0",
+		"Check status.update first",
 		"recommend updating",
 		"Do not call update without user approval",
 	} {

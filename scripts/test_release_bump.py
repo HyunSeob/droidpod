@@ -254,17 +254,24 @@ class BumpVersion(unittest.TestCase):
             # Restore for remaining negative cases.
             self._copy_versioned_tree(root)
 
-            # Duplicate direct version keys must fail.
-            dup_key = f'metadata:\n  version: "{old_ver}"\n  version: "{old_ver}"\n'
-            skill_path.write_text(original.replace(f'metadata:\n  version: "{old_ver}"\n', dup_key, 1), encoding="utf-8")
-            with self.assertRaises(SystemExit):
-                bv.read_versions(root)
+            # Duplicate direct version keys (including quoted keys) must fail.
+            for dup_key in (
+                f'metadata:\n  version: "{old_ver}"\n  version: "{old_ver}"\n',
+                f'metadata:\n  version: "{old_ver}"\n  "version": "0.0.1"\n',
+                f"metadata:\n  version: \"{old_ver}\"\n  'version': \"0.0.1\"\n",
+            ):
+                skill_path.write_text(original.replace(f'metadata:\n  version: "{old_ver}"\n', dup_key, 1), encoding="utf-8")
+                with self.assertRaises(SystemExit, msg=dup_key):
+                    bv.read_versions(root)
 
-            # Duplicate metadata blocks must fail.
-            dup_block = f'metadata:\n  version: "{old_ver}"\nmetadata:\n  version: "{old_ver}"\n'
-            skill_path.write_text(original.replace(f'metadata:\n  version: "{old_ver}"\n', dup_block, 1), encoding="utf-8")
-            with self.assertRaises(SystemExit):
-                bv.read_versions(root)
+            # Duplicate metadata blocks (including quoted keys) must fail.
+            for dup_block in (
+                f'metadata:\n  version: "{old_ver}"\nmetadata:\n  version: "{old_ver}"\n',
+                f'metadata:\n  version: "{old_ver}"\n"metadata":\n  version: "0.0.1"\n',
+            ):
+                skill_path.write_text(original.replace(f'metadata:\n  version: "{old_ver}"\n', dup_block, 1), encoding="utf-8")
+                with self.assertRaises(SystemExit, msg=dup_block):
+                    bv.read_versions(root)
 
             # Unmatched quotes must fail.
             for bad in (f'"{old_ver}', f'{old_ver}"', f"'{old_ver}\"", f'"{old_ver}\''):

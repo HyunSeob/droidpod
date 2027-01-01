@@ -724,8 +724,8 @@ func skillFrontmatterVersion(raw []byte) (string, error) {
 	}
 	lines := strings.Split(s[4:4+end], "\n")
 	metaBlocks := []int{}
-	metaHeader := regexp.MustCompile(`^metadata\s*:\s*(?:#.*)?$`)
-	metaPrefix := regexp.MustCompile(`^metadata\s*:`)
+	metaHeader := regexp.MustCompile(`^(?:"metadata"|'metadata'|metadata)\s*:\s*(?:#.*)?$`)
+	metaPrefix := regexp.MustCompile(`^(?:"metadata"|'metadata'|metadata)\s*:`)
 	for i, line := range lines {
 		if line == "" || line[0] == ' ' || line[0] == '\t' || strings.HasPrefix(line, "#") {
 			continue
@@ -741,7 +741,7 @@ func skillFrontmatterVersion(raw []byte) (string, error) {
 	}
 	childIndent := -1
 	var versions []string
-	keyRe := regexp.MustCompile(`^[ ]+version\s*:\s*(.*)$`)
+	keyRe := regexp.MustCompile(`^[ ]+(?:"version"|'version'|version)\s*:\s*(.*)$`)
 	dqRe := regexp.MustCompile(`^"([^"\\]*)"(?:\s*(?:#.*)?)?$`)
 	sqRe := regexp.MustCompile(`^'([^']*)'(?:\s*(?:#.*)?)?$`)
 	plainRe := regexp.MustCompile(`^([^\s#"'\\]+)(?:\s*(?:#.*)?)?$`)
@@ -796,6 +796,25 @@ func skillFrontmatterVersion(raw []byte) (string, error) {
 		return "", os.ErrInvalid
 	}
 	return versions[0], nil
+}
+
+func TestSkillFrontmatterVersionParser(t *testing.T) {
+	if got, err := skillFrontmatterVersion([]byte("---\nname: droidpod\nmetadata:\n  other:\n    version: \"0.0.1\"\n  version: \"1.3.1\"\n---\nbody\n")); err != nil || got != "1.3.1" {
+		t.Fatalf("nested + direct = (%q, %v), want (1.3.1, nil)", got, err)
+	}
+	for _, bad := range []string{
+		"---\nmetadata:\n  other:\n    version: \"1.3.1\"\n---\n",
+		"---\nmetadata:\n  version: \"1.3.1\"\n  version: \"0.0.1\"\n---\n",
+		"---\nmetadata:\n  version: \"1.3.1\"\n  \"version\": \"0.0.1\"\n---\n",
+		"---\nmetadata:\n  version: \"1.3.1\"\n  'version': \"0.0.1\"\n---\n",
+		"---\nmetadata:\n  version: \"1.3.1\"\n\"metadata\":\n  version: \"0.0.1\"\n---\n",
+		"---\nmetadata:\n  version: \"1.3.1\n---\n",
+		"---\nmetadata:\n  version: 1.3.1\"\n---\n",
+	} {
+		if got, err := skillFrontmatterVersion([]byte(bad)); err == nil {
+			t.Errorf("expected error for %q, got %q", bad, got)
+		}
+	}
 }
 
 // A JSON-RPC notification (no "id", or any "notifications/..." method) gets

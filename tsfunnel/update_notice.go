@@ -243,7 +243,7 @@ func (a *App) addUpdateNotice(ctx context.Context, tool string, answer map[strin
 	}
 	switch {
 	case n.BlockedBy == "update_permission_missing":
-		text += "At the end of your reply, briefly recommend updating to the user and explain what is needed first. " + errorHints[n.BlockedBy] + " Wait for the user's approval before calling update."
+		text += "Check status.update first (confirming available is true, state is idle, and no declined/cancelled failure applies); if eligible, briefly recommend updating at the end of your reply and explain what is needed first. " + errorHints[n.BlockedBy] + " Wait for the user's approval before calling update."
 	case n.BlockedBy != "":
 		text += "At the end of your reply, briefly let the user know about the update. "
 		if hint := errorHints[n.BlockedBy]; hint != "" {
@@ -251,7 +251,7 @@ func (a *App) addUpdateNotice(ctx context.Context, tool string, answer map[strin
 		}
 		text += "Do not call update."
 	default:
-		text += "At the end of your reply, briefly recommend updating to the user and offer to run update once they approve. Do not call update without user approval; when approved, finish and release current work first, expect ~1 minute offline during restart, then verify status.update.current and refresh guides."
+		text += "Check status.update first (confirming available is true, state is idle, and no blocker or declined/cancelled failure applies); if eligible, briefly recommend updating at the end of your reply and offer to run update once they approve. Do not call update without user approval; when approved, finish and release current work first, expect ~1 minute offline during restart, then verify status.update.current and refresh guides."
 	}
 	result["content"] = append(content, map[string]any{"type": "text", "text": text})
 }

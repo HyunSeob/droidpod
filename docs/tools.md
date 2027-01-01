@@ -730,12 +730,13 @@ to the user and to call `update` only after user approval. `status` and `update`
 | `hint` | Actionable next step for an available update, blocker, active state or `error_code` |
 | `checked_at` | When GitHub was last asked, in Unix milliseconds; `auto_check: false` while the daily check is off |
 
-Recommended flow: when `status.update.available` is true or an update notice appears, inspect `state`,
-`blocked_by`, `error_code` and `hint` before offering `update`. Wait for active updates (`downloading`,
-`installing`, `waiting_for_confirmation`), defer `update_agents_off` and `update_not_official` to the owner,
-and respect `update_declined` or `update_cancelled` without retrying unasked. When the update can be offered,
-briefly recommend it to the user (sharing `release_url` when present) and offer to run `update` only after
-they approve. When approved, finish and `release` active phone or browser work first.
+Recommended flow: even when an update notice appears on another tool result, inspect fresh `status.update`
+(`available`, `state`, `blocked_by`, `error_code` and `hint`) before recommending or offering `update`. Wait
+for active updates (`downloading`, `installing`, `waiting_for_confirmation`), defer `update_agents_off` and
+`update_not_official` to the owner, and respect `update_declined` or `update_cancelled` without retrying
+unasked. Only when `available` is true, `state` is `idle`, and no such blocker or declined/cancelled failure
+applies, briefly recommend updating to the user (sharing `release_url` when present) and offer to run `update`
+only after they approve. When approved, finish and `release` active phone or browser work first.
 
 `update` asks GitHub again, then starts the download and answers at once: `sent` with `from` and `to`,
 or `not_sent` with `up_to_date: true`. It answers `busy` while another client is

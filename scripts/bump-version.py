@@ -21,9 +21,9 @@ def parse_skill_version(skill_text: str) -> tuple[str, int, str, str]:
     for i, line in enumerate(lines):
         if not line or line[0] in (" ", "\t") or line.startswith("#"):
             continue
-        if re.match(r"^metadata\s*:\s*(?:#.*)?$", line):
+        if re.match(r"""^(?:"metadata"|'metadata'|metadata)\s*:\s*(?:#.*)?$""", line):
             metadata_blocks.append(i)
-        elif re.match(r"^metadata\s*:", line):
+        elif re.match(r"""^(?:"metadata"|'metadata'|metadata)\s*:""", line):
             raise SystemExit("metadata in SKILL.md frontmatter must be a mapping block")
     if len(metadata_blocks) != 1:
         raise SystemExit(f"Expected 1 top-level metadata block in SKILL.md frontmatter, got {len(metadata_blocks)}")
@@ -49,7 +49,7 @@ def parse_skill_version(skill_text: str) -> tuple[str, int, str, str]:
         elif indent > child_indent:
             continue
 
-        m_key = re.match(r"^([ ]+version\s*:\s*)(.*)$", line)
+        m_key = re.match(r"""^([ ]+(?:"version"|'version'|version)\s*:\s*)(.*)$""", line)
         if not m_key:
             continue
         prefix, raw = m_key.group(1), m_key.group(2).rstrip()

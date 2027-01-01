@@ -631,13 +631,15 @@ public class PageDriverChromiumTest {
         page.need("Page.reload", "{}");
         historyAt(2, true);
         assertEquals("#second", page.eval("location.hash"));
-        page.eval("history.back()");
+        // After reload, traversal can replace the execution context before
+        // Runtime.evaluate replies. Defer it and wait for the committed entry.
+        page.eval("void setTimeout(() => history.back(), 30)");
         historyAt(1);
         assertEquals("", page.eval("location.hash"));
-        page.eval("history.forward()");
+        page.eval("void setTimeout(() => history.forward(), 30)");
         historyAt(2);
         assertEquals("#second", page.eval("location.hash"));
-        page.eval("history.forward()");
+        page.eval("void setTimeout(() => history.forward(), 30)");
         historyAt(3);
         assertEquals("#third", page.eval("location.hash"));
     }

@@ -4,12 +4,18 @@
 import importlib.util
 import json
 import pathlib
+import shutil
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("release_bump", ROOT / "scripts/release-bump.py")
 rb = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rb)
+
+bv_spec = importlib.util.spec_from_file_location("bump_version", ROOT / "scripts/bump-version.py")
+bv = importlib.util.module_from_spec(bv_spec)
+bv_spec.loader.exec_module(bv)
 
 SRC = ["android-app/src/me/hyunseob/droidpod/ScreenTree.java"]
 
@@ -162,6 +168,67 @@ class Next(unittest.TestCase):
         self.assertEqual(rb.next_version("0.8.0", "minor", "0.8.1"), "0.9.0")
         self.assertEqual(rb.next_version("0.8.0", "minor", "0.9.0"), "0.9.0")
         self.assertEqual(rb.next_version("0.8.0", "patch", "0.9.0"), "0.9.0")
+
+
+class BumpVersion(unittest.TestCase):
+    VERSIONED_FILES = (
+        "android-app/AndroidManifest.xml",
+        "tsfunnel/mcp.go",
+        "server.json",
+        "contract/mcp-initialize.json",
+        "SKILL.md",
+    )
+
+    def _copy_versioned_tree(self, tmpdir: pathlib.Path) -> None:
+        for rel in self.VERSIONED_FILES:
+            dst = tmpdir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, dst)
+
+    def test_repo_versions_including_skill_are_consistent(self):
+        ver, code = bv.read_versions(ROOT)
+        self.assertRegex(ver, r"^\d+\.\d+\.\d+$")
+        self.assertGreaterEqual(code, 1)
+
+    def test_bump_updates_skill_metadata_and_keeps_body_intact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self._copy_versioned_tree(root)
+            old_ver, old_code = bv.read_versions(root)
+            # Ensure occurrences of the version string in the SKILL.md body are untouched.
+            skill_path = root / "SKILL.md"
+            original_text = skill_path.read_text(encoding="utf-8")
+            body_marker = f"\n<!-- body version note: {old_ver} -->\n"
+            skill_path.write_text(original_text + body_marker, encoding="utf-8")
+
+            new_ver = bv.compute_next_version(old_ver, "minor")
+            changed = bv.bump_files(root, old_ver, new_ver, old_code, old_code + 1)
+            self.assertIn("SKILL.md", changed)
+            self.assertEqual(bv.read_versions(root), (new_ver, old_code + 1))
+
+            updated_skill = skill_path.read_text(encoding="utf-8")
+            self.assertIn(f'  version: "{new_ver}"', updated_skill)
+            self.assertTrue(updated_skill.endswith(body_marker))
+
+    def test_skill_version_mismatch_or_missing_fails_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self._copy_versioned_tree(root)
+            old_ver, _ = bv.read_versions(root)
+            skill_path = root / "SKILL.md"
+            original = skill_path.read_text(encoding="utf-8")
+
+            skill_path.write_text(original.replace(f'version: "{old_ver}"', 'version: "0.0.1"', 1), encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                bv.read_versions(root)
+
+            skill_path.write_text(original.replace(f'metadata:\n  version: "{old_ver}"\n', "", 1), encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                bv.read_versions(root)
+
+    def test_release_workflow_stages_skill_md(self):
+        workflow = repo(".github/workflows/release.yml")
+        self.assertIn("SKILL.md", workflow)
 
 
 if __name__ == "__main__":

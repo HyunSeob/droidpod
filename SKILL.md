@@ -1,6 +1,8 @@
 ---
 name: droidpod
 description: Use DroidPod 1.0 MCP to run checked TypeScript on an authorized Android phone and its managed browser, handle notifications and files, hand control to the owner and diagnose connection issues.
+metadata:
+  version: "1.3.1"
 ---
 
 # Operate DroidPod with checked TypeScript
@@ -41,5 +43,7 @@ At `stage:"typecheck"` nothing ran. Use the one-based line and column to fix the
 - `unknown` or a lost response means an input may have landed. Inspect the screen, browser task or `status.last_actions`. Never blindly replay sent or uncertain steps.
 
 Stop on `protected_ui`, `blocked_app`, `blocked_notification`, `paused` or `server_paused`. Respect the owner's controls. For manual steps share the `request_control` link privately and wait for return. The phone lease starts at the first step that needs the screen. Release the phone when done with that lease. For a browser task, call `release` with its `task_id`.
+
+When `status.update.available` is true or DroidPod notifies you of a newer version, briefly recommend updating at the end of your reply with `status.update.release_url` (or the notice link) and offer to run `update` once the user approves. Never call `update` without user approval. When approved, follow `guide:ops` (`references/ops.md`) to release active work, run `update`, verify `status.update.current` after restart, and refresh guides (plus any local `droidpod` skill files if the owner approves).
 
 If offline, keep pairing intact. Ask the owner to open **Settings → Network → Connection diagnostics**, use **Check Public Funnel** if available and review the report before sharing anything via **Copy diagnostics**.

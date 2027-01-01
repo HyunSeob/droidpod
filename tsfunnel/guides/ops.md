@@ -20,11 +20,13 @@ Use a unique `operation_id` for each write or copy. It is required for writes. R
 
 ## Update between tasks
 
-Check `status.update`, including `current`, `state` and `blocked_by`. Finish and release current work. With authorization call `update` with no arguments. DroidPod checks the latest official release and starts a verified update if available.
+Check `status.update`, including `current`, `available`, `latest`, `release_url`, `state`, `blocked_by`, `error_code` and `hint`.
 
-- For `update_permission_missing`, ask the owner to tap **Settings → Updates → Allow** on the phone and grant Android’s permission. Respect `update_agents_off`.
-- On Android 9–11, `waiting_for_confirmation` requires confirmation on the phone. The connection may drop before the confirmation returns.
-- Allow about a minute for restart. Reconnect and check `status.update.current` and `error_code`. Never blindly repeat the update or confirmation.
+1. **Recommend and ask for approval.** When `status.update.available` is true or a tool result appends an update notice, briefly recommend updating at the end of your reply, share `release_url` for the release notes, and offer to run `update` once the user approves. Never call `update` without user approval.
+2. **Handle blockers first.** For `update_permission_missing`, ask the owner to tap **Settings → Updates → Allow** on the phone and grant Android’s install permission, then call `update` after their approval. Respect `update_agents_off` (owner updates in DroidPod) and `update_not_official` (non-official build).
+3. **Release and run `update`.** Finish and release active phone or browser work (`release`) first, then call `update` with no arguments. DroidPod checks GitHub and starts a verified official update if available. On Android 9–11, `waiting_for_confirmation` requires confirmation on the phone; the connection may drop before the confirmation returns.
+4. **Reconnect and verify.** Allow about a minute for restart, reconnect, and check `status.update.current`, `state` and `error_code`. Never blindly repeat `update` or confirmation.
+5. **Refresh guides and local skill.** After the version changes, refresh `tools/list`, `help` or `droidpod://guide` for updated capabilities. If a local `droidpod/SKILL.md` is installed (compare its `metadata.version` against `status.update.current`), ask the owner before updating the local `SKILL.md` and `references/` copies to match the new release.
 
 ## Connection diagnostics
 

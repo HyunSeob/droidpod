@@ -200,9 +200,13 @@ DroidPod looks for a new release on GitHub once a day. When there is one, a noti
    On Android 10 and older, tap **Enable screenshots** again: Android ends that consent whenever the app
    restarts.
 
-A paired agent hears about the new version too and can install it with
-[`update`](tools.md#updating-droidpod). Two switches under **Settings → Updates** turn off the daily
-check and updates by agents.
+A paired agent hears about the new version too (along with its GitHub release notes link), can recommend
+updating to you, and can install it with [`update`](tools.md#updating-droidpod) once you approve. After
+DroidPod restarts, the agent verifies the new version and refreshes server guides; if you also keep an
+optional local [DroidPod skill](../SKILL.md) (whose `metadata.version` tracks the release version), updating
+the APK leaves local skill files unchanged, so refresh your local `SKILL.md` and `references/` (or approve
+the agent to update them). Two switches under **Settings → Updates** turn off the daily check and updates by
+agents.
 
 For a manual update, install the matching APK from the [latest release](https://github.com/HyunSeob/droidpod/releases/latest)
 over the existing app. If you [built your own copy](development.md#build-from-source), use the same signing key

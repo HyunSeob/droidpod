@@ -713,8 +713,9 @@ owner's face or fingerprint has just unlocked it and the lock screen is still sh
 ## Updating DroidPod
 
 DroidPod looks for a new release on GitHub once a day, unless the owner switched that off. While there is one
-that a client may install, the first successful result each client gets ends with a short note about it, at
-most once a day per client and version. `status` and `update` do not carry the note.
+that a client may install, the first successful result each client gets appends an update notice (including the
+canonical release notes URL) at most once a day per client and version, prompting the agent to recommend updating
+to the user and to call `update` only after user approval. `status` and `update` do not carry the notice.
 
 `status.update` holds:
 
@@ -722,10 +723,16 @@ most once a day per client and version. `status` and `update` do not carry the n
 | --- | --- |
 | `current` | The installed version |
 | `available`, `latest` | Whether a newer release is known, and which |
+| `release_url` | Canonical GitHub release page (`https://github.com/HyunSeob/droidpod/releases/tag/v<latest>`) when `available` is true and `latest` is valid semver |
 | `state` | `idle`, `downloading` (with `progress_percent`), `installing` or `waiting_for_confirmation` |
 | `blocked_by` | Why `update` would be refused now, as one of the codes below |
 | `error_code` | How the last update ended, if it did not install |
+| `hint` | Actionable next step for an available update, blocker, active state or `error_code` |
 | `checked_at` | When GitHub was last asked, in Unix milliseconds; `auto_check: false` while the daily check is off |
+
+Recommended flow: when `status.update.available` is true or an update notice appears, briefly recommend updating
+to the user (sharing `release_url` for release notes) and offer to run `update` once they approve. Never call
+`update` without user approval. When approved, finish and `release` active phone or browser work first.
 
 `update` asks GitHub again, then starts the download and answers at once: `sent` with `from` and `to`,
 or `not_sent` with `up_to_date: true`. It answers `busy` while another client is
@@ -736,7 +743,10 @@ On Android 10 and older, `screenshot_consent` is `not_granted` afterwards until 
 again.
 
 DroidPod then restarts, so the connection drops for about a minute. Read `status.update` afterwards:
-`current` is the new version, or `error_code` says what went wrong.
+`current` is the new version, or `error_code` says what went wrong. Once the new version is running, refresh
+`tools/list`, `help` or `droidpod://guide` to pick up new capabilities. Updating the APK leaves any locally
+installed `droidpod/SKILL.md` unchanged; compare its frontmatter `metadata.version` with `status.update.current`
+and ask the owner before updating local `SKILL.md` and `references/` copies.
 If `status` still cannot reconnect, ask the user to open **Settings → Network → [Connection diagnostics](troubleshooting.md#connection-diagnostics)**
 on the phone before restarting. The user can review the report and choose **Copy diagnostics** to share it.
 MCP exposes only the instructions for finding the report.

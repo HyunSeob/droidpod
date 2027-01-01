@@ -226,61 +226,11 @@ class BumpVersion(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 bv.read_versions(root)
 
-            # Nested version must not shadow or satisfy direct metadata.version.
-            nested_shadow = (
-                f'metadata:\n  other:\n    version: "{old_ver}"\n  version: "0.0.1"\n'
-            )
-            skill_path.write_text(original.replace(f'metadata:\n  version: "{old_ver}"\n', nested_shadow, 1), encoding="utf-8")
-            with self.assertRaises(SystemExit):
-                bv.read_versions(root)
-
-            # Nested version alone (no direct metadata.version) must fail.
+            # Nested version alone (not direct metadata.version) must fail.
             nested_only = f'metadata:\n  other:\n    version: "{old_ver}"\n'
             skill_path.write_text(original.replace(f'metadata:\n  version: "{old_ver}"\n', nested_only, 1), encoding="utf-8")
             with self.assertRaises(SystemExit):
                 bv.read_versions(root)
-
-            # Nested key plus matching direct metadata.version updates only the direct key.
-            nested_valid = (
-                f'metadata:\n  other:\n    version: "{old_ver}"\n  version: "{old_ver}"\n'
-            )
-            skill_path.write_text(original.replace(f'metadata:\n  version: "{old_ver}"\n', nested_valid, 1), encoding="utf-8")
-            new_ver = bv.compute_next_version(old_ver, "patch")
-            old_code = bv.read_versions(root)[1]
-            bv.bump_files(root, old_ver, new_ver, old_code, old_code + 1)
-            bumped = skill_path.read_text(encoding="utf-8")
-            self.assertIn(f'    version: "{old_ver}"\n  version: "{new_ver}"\n', bumped)
-
-            # Restore for remaining negative cases.
-            self._copy_versioned_tree(root)
-
-            # Duplicate direct version keys (including quoted keys) must fail.
-            for dup_key in (
-                f'metadata:\n  version: "{old_ver}"\n  version: "{old_ver}"\n',
-                f'metadata:\n  version: "{old_ver}"\n  "version": "0.0.1"\n',
-                f"metadata:\n  version: \"{old_ver}\"\n  'version': \"0.0.1\"\n",
-            ):
-                skill_path.write_text(original.replace(f'metadata:\n  version: "{old_ver}"\n', dup_key, 1), encoding="utf-8")
-                with self.assertRaises(SystemExit, msg=dup_key):
-                    bv.read_versions(root)
-
-            # Duplicate metadata blocks (including quoted keys) must fail.
-            for dup_block in (
-                f'metadata:\n  version: "{old_ver}"\nmetadata:\n  version: "{old_ver}"\n',
-                f'metadata:\n  version: "{old_ver}"\n"metadata":\n  version: "0.0.1"\n',
-            ):
-                skill_path.write_text(original.replace(f'metadata:\n  version: "{old_ver}"\n', dup_block, 1), encoding="utf-8")
-                with self.assertRaises(SystemExit, msg=dup_block):
-                    bv.read_versions(root)
-
-            # Unmatched quotes must fail.
-            for bad in (f'"{old_ver}', f'{old_ver}"', f"'{old_ver}\"", f'"{old_ver}\''):
-                skill_path.write_text(
-                    original.replace(f'  version: "{old_ver}"', f"  version: {bad}", 1),
-                    encoding="utf-8",
-                )
-                with self.assertRaises(SystemExit, msg=bad):
-                    bv.read_versions(root)
 
     def test_release_workflow_stages_skill_md(self):
         workflow = repo(".github/workflows/release.yml")

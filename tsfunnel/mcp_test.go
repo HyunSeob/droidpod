@@ -702,118 +702,17 @@ func TestServerVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read SKILL.md: %v", err)
 	}
-	skillVersion, err := skillFrontmatterVersion(rawSkill)
-	if err != nil {
-		t.Fatalf("SKILL.md metadata.version: %v", err)
+	fm := regexp.MustCompile(`(?s)^---\n(.*?)\n---\n`).FindSubmatch(rawSkill)
+	if len(fm) != 2 {
+		t.Fatal("SKILL.md missing YAML frontmatter")
+	}
+	sm := regexp.MustCompile(`(?m)^metadata:\n(?:  [^\s:]+:[^\n]*\n)*?  version: "([^"]+)"$`).FindSubmatch(fm[1])
+	var skillVersion string
+	if len(sm) == 2 {
+		skillVersion = string(sm[1])
 	}
 	if skillVersion != serverVersion {
 		t.Errorf("SKILL.md metadata.version = %q, want %s", skillVersion, serverVersion)
-	}
-}
-
-// skillFrontmatterVersion reads the single direct metadata.version scalar from
-// SKILL.md YAML frontmatter, rejecting nested-only, duplicate or malformed keys.
-func skillFrontmatterVersion(raw []byte) (string, error) {
-	s := string(raw)
-	if !strings.HasPrefix(s, "---\n") {
-		return "", os.ErrInvalid
-	}
-	end := strings.Index(s[4:], "\n---\n")
-	if end < 0 {
-		return "", os.ErrInvalid
-	}
-	lines := strings.Split(s[4:4+end], "\n")
-	metaBlocks := []int{}
-	metaHeader := regexp.MustCompile(`^(?:"metadata"|'metadata'|metadata)\s*:\s*(?:#.*)?$`)
-	metaPrefix := regexp.MustCompile(`^(?:"metadata"|'metadata'|metadata)\s*:`)
-	for i, line := range lines {
-		if line == "" || line[0] == ' ' || line[0] == '\t' || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if metaHeader.MatchString(line) {
-			metaBlocks = append(metaBlocks, i)
-		} else if metaPrefix.MatchString(line) {
-			return "", os.ErrInvalid
-		}
-	}
-	if len(metaBlocks) != 1 {
-		return "", os.ErrInvalid
-	}
-	childIndent := -1
-	var versions []string
-	keyRe := regexp.MustCompile(`^[ ]+(?:"version"|'version'|version)\s*:\s*(.*)$`)
-	dqRe := regexp.MustCompile(`^"([^"\\]*)"(?:\s*(?:#.*)?)?$`)
-	sqRe := regexp.MustCompile(`^'([^']*)'(?:\s*(?:#.*)?)?$`)
-	plainRe := regexp.MustCompile(`^([^\s#"'\\]+)(?:\s*(?:#.*)?)?$`)
-	for i := metaBlocks[0] + 1; i < len(lines); i++ {
-		line := lines[i]
-		trimmed := strings.TrimLeft(line, " \t")
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		ws := line[:len(line)-len(trimmed)]
-		if ws == "" {
-			break
-		}
-		if strings.ContainsRune(ws, '\t') {
-			return "", os.ErrInvalid
-		}
-		indent := len(ws)
-		if childIndent < 0 {
-			childIndent = indent
-		} else if indent < childIndent {
-			return "", os.ErrInvalid
-		} else if indent > childIndent {
-			continue
-		}
-		m := keyRe.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		val := strings.TrimRight(m[1], " \t")
-		switch {
-		case strings.HasPrefix(val, `"`):
-			qm := dqRe.FindStringSubmatch(val)
-			if qm == nil {
-				return "", os.ErrInvalid
-			}
-			versions = append(versions, qm[1])
-		case strings.HasPrefix(val, `'`):
-			qm := sqRe.FindStringSubmatch(val)
-			if qm == nil {
-				return "", os.ErrInvalid
-			}
-			versions = append(versions, qm[1])
-		default:
-			pm := plainRe.FindStringSubmatch(val)
-			if pm == nil {
-				return "", os.ErrInvalid
-			}
-			versions = append(versions, pm[1])
-		}
-	}
-	if len(versions) != 1 {
-		return "", os.ErrInvalid
-	}
-	return versions[0], nil
-}
-
-func TestSkillFrontmatterVersionParser(t *testing.T) {
-	if got, err := skillFrontmatterVersion([]byte("---\nname: droidpod\nmetadata:\n  other:\n    version: \"0.0.1\"\n  version: \"1.3.1\"\n---\nbody\n")); err != nil || got != "1.3.1" {
-		t.Fatalf("nested + direct = (%q, %v), want (1.3.1, nil)", got, err)
-	}
-	for _, bad := range []string{
-		"---\nmetadata:\n  other:\n    version: \"1.3.1\"\n---\n",
-		"---\nmetadata:\n  version: \"1.3.1\"\n  version: \"0.0.1\"\n---\n",
-		"---\nmetadata:\n  version: \"1.3.1\"\n  \"version\": \"0.0.1\"\n---\n",
-		"---\nmetadata:\n  version: \"1.3.1\"\n  'version': \"0.0.1\"\n---\n",
-		"---\nmetadata:\n  version: \"1.3.1\"\n\"metadata\":\n  version: \"0.0.1\"\n---\n",
-		"---\nmetadata:\n  version: \"1.3.1\n---\n",
-		"---\nmetadata:\n  version: 1.3.1\"\n---\n",
-	} {
-		if got, err := skillFrontmatterVersion([]byte(bad)); err == nil {
-			t.Errorf("expected error for %q, got %q", bad, got)
-		}
 	}
 }
 

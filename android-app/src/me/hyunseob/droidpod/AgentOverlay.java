@@ -75,9 +75,15 @@ public final class AgentOverlay {
     /** Master fade when control begins / when the lease expires. */
     private static final long FADE_IN_MS = 180L;
     private static final long FADE_OUT_MS = 240L;
-    private static final long[] ATTACH_RETRY_DELAYS_MS = {250L, 1000L, 5000L};
-    private static final long WATCHDOG_INTERVAL_MS = 1000L;
-    private static final long FRAME_STALL_MS = 1500L;
+    /**
+     * The frame fallback's shape (see startFrameFallback): one check shortly
+     * after a show, then — only if the view's frame loop is not running —
+     * a brief run of driven frames, bounded by FRAME_DRIVE_MAX.
+     */
+    private static final long FRAME_STALL_CHECK_MS = 250L;
+    private static final long FRAME_STALL_GAP_MS = 100L;
+    private static final long FRAME_DRIVE_INTERVAL_MS = 50L;
+    private static final int FRAME_DRIVE_MAX = 40;
     /** Shortest time an action keeps the glow lifted, so quick calls still register. */
     private static final long ACTION_MIN_MS = 360L;
     private static final float ENERGY_RISE_SEC = 0.16f;
@@ -316,19 +322,8 @@ public final class AgentOverlay {
 
     private final Runnable expireTask = this::beginFadeOut;
     private final Runnable detachTask = this::detachNow;
-    private final Runnable attachRetryTask = this::retryAttach;
-    private final Runnable frameWatchdogTask = this::checkFrames;
-    private int attachAttempts;
-    // True only once the view has actually been attached to a window.
-    // addView returning does not mean the view is attached yet, so a view
-    // that has never been seen attached must not be treated as dropped:
-    // re-adding it would throw and flip a healthy attach to failed.
-    private boolean viewSeenAttached;
-    // Incremented on every successful addView and on every detachNow, so a
-    // detach notification can tell whether it belongs to the attachment
-    // that is current when it is handled: a notification for an older
-    // attachment must never tear down or re-add a newer one.
-    private int attachGeneration;
+    private final Runnable frameFallbackTask = this::driveFrameFallback;
+    private int frameDrivesLeft;
 
     public AgentOverlay(PhoneAccessibilityService service) {
         this.service = service;
@@ -379,15 +374,6 @@ public final class AgentOverlay {
             return;
         }
         ensureAttached();
-        if (attached && view != null && viewSeenAttached && !view.isAttachedToWindow()) {
-            // The window was attached and is now gone (service rebind, token
-            // churn): trusting the flag would make every later show a no-op.
-            // A view never yet seen attached is not this case — its attach
-            // is still landing, and re-adding it would throw.
-            attached = false;
-            retryAttachAt = 0L;
-            ensureAttached();
-        }
         if (!attached) {
             shownHint = false;
             return;
@@ -396,7 +382,7 @@ public final class AgentOverlay {
         view.setOwner(owner);
         view.setVisibility(suppressed ? View.INVISIBLE : View.VISIBLE);
         view.postInvalidateOnAnimation();
-        startFrameWatchdog();
+        startFrameFallback();
     }
 
     void hideBrowser() {
@@ -472,6 +458,7 @@ public final class AgentOverlay {
         final boolean[] wasAttached = new boolean[1];
         Runnable apply = () -> {
             suppressed = suppress;
+            if (suppress) cancelFrameFallback();
             wasAttached[0] = attached;
             if (view != null && attached) {
                 view.setVisibility(suppress || service.blackScreen != null ? View.INVISIBLE : View.VISIBLE);
@@ -665,7 +652,7 @@ public final class AgentOverlay {
                 view.resetForShow(SystemClock.uptimeMillis());
                 view.setOwner(currentOwner);
                 view.setVisibility(suppressed ? View.INVISIBLE : View.VISIBLE);
-                startFrameWatchdog();
+                startFrameFallback();
             }
         } else {
             detachNow();
@@ -713,103 +700,57 @@ public final class AgentOverlay {
             } else {
                 lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             }
-            // This attach has not been seen yet: addView returning does not
-            // mean the view is attached (that lands on a later traversal),
-            // and a stale seen flag from a previous attachment must not
-            // make the checks in show()/checkFrames treat this fresh
-            // attach as a dropped window and re-add a view that is
-            // already added — that throws and flips it to failed.
-            viewSeenAttached = false;
             wm.addView(view, lp);
             attached = true;
-            attachGeneration++;
-            attachAttempts = 0;
-            main.removeCallbacks(attachRetryTask);
         } catch (Throwable t) {
             retryAttachAt = SystemClock.uptimeMillis() + 5000;
             Log.w(TAG, "Could not attach AgentOverlay", t);
             attached = false;
-            scheduleAttachRetry();
         }
     }
 
-    // Retries a failed attach on a bounded backoff while a show is still
-    // wanted, instead of waiting for a later action to happen past the
-    // lockout. A failure used to be one logcat line carrying only the
-    // exception's class name, and nothing tried again on its own.
-    private void scheduleAttachRetry() {
-        if (attachAttempts >= ATTACH_RETRY_DELAYS_MS.length) return;
-        main.removeCallbacks(attachRetryTask);
-        long delay = ATTACH_RETRY_DELAYS_MS[attachAttempts++];
-        // A failed attach also sets the retryAttachAt lockout, and that
-        // lockout is the backoff callers already observe: a retry must
-        // never land before it expires, or repeated shows would see
-        // several attempts inside one lockout window.
-        long lockoutLeft = retryAttachAt - SystemClock.uptimeMillis();
-        if (lockoutLeft > delay) delay = lockoutLeft;
-        main.postDelayed(attachRetryTask, delay);
+    // The window attaches fine in the failing case; what dies is the frame
+    // loop. With the app backgrounded, the postInvalidateOnAnimation() the
+    // first frame schedules may never be serviced, so the fade-in stalls on
+    // its first, near-transparent frame and the indicator never appears.
+    // This fallback is a bounded second driver for exactly that stall: one
+    // check shortly after a show, and only if no frame has landed recently
+    // — the view's own loop is not running — does it call invalidate()
+    // itself, at a frame-ish interval, until the ramp completes or the
+    // drive budget runs out. It is not a watchdog: nothing re-arms it past
+    // a show, and hiding or suppressing the indicator cancels it outright.
+    private void startFrameFallback() {
+        main.removeCallbacks(frameFallbackTask);
+        frameDrivesLeft = FRAME_DRIVE_MAX;
+        main.postDelayed(frameFallbackTask, FRAME_STALL_CHECK_MS);
     }
 
-    private void retryAttach() {
-        if (!visible || fadeOutAt != 0L || service.blackScreen != null) return;
+    private void driveFrameFallback() {
+        if (!visible || fadeOutAt != 0L || view == null || suppressed
+                || service.blackScreen != null
+                || view.getVisibility() != View.VISIBLE) return;
+        if (view.presence >= 1f) return; // The ramp completed; nothing to rescue.
         long now = SystemClock.uptimeMillis();
-        if (now < retryAttachAt) {
-            main.postDelayed(attachRetryTask, retryAttachAt - now);
+        if (frameDrivesLeft == FRAME_DRIVE_MAX && view.lastFrameAt != 0L
+                && now - view.lastFrameAt <= FRAME_STALL_GAP_MS) {
+            // The first check, and frames are landing on their own: the
+            // view's loop is alive, so the fallback stands down without
+            // having driven a single frame.
             return;
         }
-        retryAttachAt = 0L;
-        ensureAttached();
-        if (!attached) return;
-        if (currentOwner != null) view.setOwner(currentOwner);
-        view.setVisibility(suppressed ? View.INVISIBLE : View.VISIBLE);
-        view.postInvalidateOnAnimation();
-        startFrameWatchdog();
+        if (frameDrivesLeft <= 0) return;
+        frameDrivesLeft--;
+        view.invalidate();
+        main.postDelayed(frameFallbackTask, FRAME_DRIVE_INTERVAL_MS);
     }
 
-    // While the overlay is logically up, checks once a second that its
-    // window is still attached and that frames are still landing. A window
-    // can attach yet never draw — nothing re-kicks the frame loop after
-    // show — and the window manager can drop the window mid-lease; both
-    // used to leave the indicator dark until the lease expired.
-    private void startFrameWatchdog() {
-        main.removeCallbacks(frameWatchdogTask);
-        main.postDelayed(frameWatchdogTask, WATCHDOG_INTERVAL_MS);
-    }
-
-    private void checkFrames() {
-        if (!visible || fadeOutAt != 0L || view == null) return;
-        // Only a view that was seen attached and no longer is counts as
-        // dropped. A view whose first attach has not landed yet (or whose
-        // window host never reports attachment) is left to the stall
-        // check below instead of being re-added every second.
-        boolean dropped = !attached || (viewSeenAttached && !view.isAttachedToWindow());
-        if (dropped) {
-            attached = false;
-            retryAttachAt = 0L;
-            ensureAttached();
-            if (attached) {
-                view.setVisibility(suppressed ? View.INVISIBLE : View.VISIBLE);
-                view.postInvalidateOnAnimation();
-            }
-        } else if (!suppressed && view.getVisibility() == View.VISIBLE) {
-            long now = SystemClock.uptimeMillis();
-            long last = view.lastFrameAt;
-            boolean stalled = last == 0L ? now - shownAt > FRAME_STALL_MS
-                    : now - last > FRAME_STALL_MS;
-            if (stalled) view.postInvalidateOnAnimation();
-        }
-        main.postDelayed(frameWatchdogTask, WATCHDOG_INTERVAL_MS);
+    private void cancelFrameFallback() {
+        main.removeCallbacks(frameFallbackTask);
     }
 
     private void detachNow() {
-        attachGeneration++;
         main.removeCallbacks(detachTask);
-        main.removeCallbacks(attachRetryTask);
-        main.removeCallbacks(frameWatchdogTask);
-        attachAttempts = 0;
-        // Our own removal: the seen-attached flag belongs to the attachment
-        // just ended and must not carry over to the next one.
-        viewSeenAttached = false;
+        cancelFrameFallback();
         visible = false;
         currentOwner = null;
         browser = false;
@@ -1320,41 +1261,7 @@ public final class AgentOverlay {
         @Override
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
-            viewSeenAttached = true;
             geometryDirty = true;
-        }
-
-        @Override
-        protected void onDetachedFromWindow() {
-            super.onDetachedFromWindow();
-            viewSeenAttached = false;
-            final int detachedGeneration = attachGeneration;
-            main.post(() -> {
-                // Posted, so it can run after the view was removed and
-                // re-attached (pause/resume, preference toggle): that new
-                // attachment is not the window this detach belonged to.
-                // The generation, not isAttachedToWindow(), is the proof:
-                // a host is not required to have reported the new
-                // attachment yet when this runs, and under Robolectric a
-                // window-manager view never reports attached at all, so
-                // the old check re-added a live view there, the re-add
-                // threw, and the overlay stayed dark behind the lockout.
-                if (attachGeneration != detachedGeneration) return;
-                if (!attached) return;
-                if (isAttachedToWindow()) return;
-                // Removed by the window manager, not by detachNow (which
-                // clears visible first): the flag can no longer be trusted.
-                attached = false;
-                if (visible && fadeOutAt == 0L && service.blackScreen == null) {
-                    retryAttachAt = 0L;
-                    ensureAttached();
-                    if (attached) {
-                        view.setVisibility(suppressed ? View.INVISIBLE : View.VISIBLE);
-                        view.postInvalidateOnAnimation();
-                        startFrameWatchdog();
-                    }
-                }
-            });
         }
 
         private void updateGeometry(int w, int h) {

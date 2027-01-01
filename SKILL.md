@@ -1,6 +1,8 @@
 ---
 name: droidpod
 description: Use DroidPod MCP to run checked TypeScript on an authorized Android phone and its managed browser, handle notifications and files, hand control to the owner and diagnose connection issues.
+metadata:
+  version: "1.3.1"
 ---
 
 # Operate DroidPod with checked TypeScript
@@ -43,5 +45,7 @@ At `stage:"typecheck"` nothing ran. Use the one-based line and column to fix the
 - `unknown` or a lost response means an input may have landed. Inspect the screen, browser Space or `status.last_actions`. Never blindly replay sent or uncertain steps.
 
 Stop on `protected_ui`, `blocked_app`, `blocked_notification`, `paused` or `server_paused`. Respect the owner's controls. For manual steps share the `request_control` link privately and wait for return. The phone lease starts at the first step that needs the screen. Release the phone when done with that lease. For a browser Space, call `release` with its `space_id`.
+
+When `status.update.available` is true or DroidPod notifies you of a newer version, inspect `status.update` (`available`, `state`, `blocked_by`, `error_code` and `hint`) before recommending or offering `update`: wait for active updates, defer `update_agents_off` and `update_not_official` to the owner, and respect declined or cancelled attempts. Only when `available` is true, `state` is `idle`, and no such blocker or declined/cancelled failure applies, briefly recommend updating at the end of your reply (sharing `release_url` if present) and offer to run `update` only after user approval. When approved, follow `guide:ops` (`references/ops.md`) to release active work, run `update`, verify `status.update.current` after restart, and refresh guides (plus any local `droidpod` skill files if the owner approves).
 
 If offline, keep pairing intact. Ask the owner to open **Settings → Network → Connection diagnostics**, use **Check Public Funnel** if available and review the report before sharing anything via **Copy diagnostics**.

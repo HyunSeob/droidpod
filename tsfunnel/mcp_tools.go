@@ -8,7 +8,7 @@ const connectionHelp = "If reconnection keeps failing, ask the user to open Sett
 	"Suggest “Check Public Funnel” if available. They can review the report, tap “Copy diagnostics” and paste what they choose."
 
 // mcpInstructions is sent once at initialize; keep it within 150 words.
-const mcpInstructions = "Use status for device availability and owner control. Use help for the checked TypeScript API. Group known steps in run and return only what you need. Use phone.wait or page.wait for conditions. Keep browser space_id and page labels between runs. Inputs report `sent`, `not_sent` (focus may change) or `unknown`. Never replay a run blindly. Inspect fresh state after uncertainty, stale_node or owner return. Share request_control links privately with the owner. Release finished work. " + connectionHelp
+const mcpInstructions = "Use status for device availability and owner control. Use help for the checked TypeScript API. Group known steps in run and return only what you need. Use phone.wait or page.wait for conditions. Keep browser space_id and page labels between runs. Inputs report `sent`, `not_sent` (focus may change) or `unknown`. Never replay a run blindly. Inspect fresh state after uncertainty, stale_node or owner return. Share request_control links privately with the owner. Release finished work. When status.update.available is true, check state, blocked_by, error_code and hint; follow status.update.hint, share release_url when present, and call update only after user approval. After restart, verify status and refresh guides. " + connectionHelp
 
 type toolSpec struct {
 	action   string
@@ -376,5 +376,5 @@ var mcpTools = []map[string]any{
 		"file_id":      fileIDProp,
 		"encoding":     enumProp("Optional for get: base64 (default, <= 700 KiB) or metadata (use GET /files/{id} for binary download).", "base64", "metadata"),
 	})),
-	tool("update", "Start a signed update between tasks. Expect restart and about a minute offline. Check status after reconnecting.", schema(nil, map[string]any{})),
+	tool("update", "Start a signed update between tasks after user approval. Release work first, expect restart (~1 min offline), then check status.update and refresh guides.", schema(nil, map[string]any{})),
 }

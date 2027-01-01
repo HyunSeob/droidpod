@@ -150,6 +150,7 @@ jobs:
               tsfunnel/mcp.go \
               server.json \
               contract/mcp-initialize.json \
+              SKILL.md \
               android-app/src/me/hyunseob/droidpod/MainActivity.java
             git commit -m "Release DroidPod v${version} (Android version code ${version_code})"
             # main takes only commits that passed release-choice, and this one has

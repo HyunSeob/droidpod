@@ -207,7 +207,7 @@ func TestInitializeCarriesInstructions(t *testing.T) {
 	if n := len(strings.Fields(instructions)); n > 150 {
 		t.Errorf("instructions are %d words, want at most 150", n)
 	}
-	for _, want := range []string{"`sent`", "`not_sent`", "`unknown`", "phone.wait", "stale_node", "space_id", "help"} {
+	for _, want := range []string{"`sent`", "`not_sent`", "`unknown`", "phone.wait", "stale_node", "space_id", "help", "release_url", "approval"} {
 		if !strings.Contains(instructions, want) {
 			t.Errorf("instructions do not mention %s", want)
 		}
@@ -696,6 +696,23 @@ func TestServerVersion(t *testing.T) {
 	}
 	if registry.Version != serverVersion {
 		t.Errorf("server.json version = %q, want %s", registry.Version, serverVersion)
+	}
+
+	rawSkill, err := os.ReadFile(filepath.Join("..", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read SKILL.md: %v", err)
+	}
+	fm := regexp.MustCompile(`(?s)^---\n(.*?)\n---\n`).FindSubmatch(rawSkill)
+	if len(fm) != 2 {
+		t.Fatal("SKILL.md missing YAML frontmatter")
+	}
+	sm := regexp.MustCompile(`(?m)^metadata:\n(?:  [^\s:]+:[^\n]*\n)*?  version: "([^"]+)"$`).FindSubmatch(fm[1])
+	var skillVersion string
+	if len(sm) == 2 {
+		skillVersion = string(sm[1])
+	}
+	if skillVersion != serverVersion {
+		t.Errorf("SKILL.md metadata.version = %q, want %s", skillVersion, serverVersion)
 	}
 }
 

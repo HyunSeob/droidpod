@@ -430,6 +430,7 @@ func (a *App) statusTool(ctx context.Context, id any, c rpcCaller) map[string]an
 	raw = injectField(raw, "api_version", scriptAPIVersion)
 	raw = injectField(raw, "scripts", map[string]any{"saved_count": a.scripts.count()})
 	raw = injectField(raw, "resources", mcpResourceURIs())
+	raw = enrichStatusUpdate(raw)
 	if a.take.waitingForOwner(c.ClientID, a.now()) {
 		raw = injectField(raw, "take_control", "pending")
 	}

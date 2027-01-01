@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check or bump DroidPod's version across Android, tsfunnel, contract, and MCP Registry."""
+"""Check or bump DroidPod's version across Android, tsfunnel, contract, SKILL.md, and MCP Registry."""
 
 import argparse
 import json
@@ -8,6 +8,18 @@ import re
 import sys
 
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
+SKILL_FM_RE = re.compile(r"^(---\n)(.*?)(\n---\n)", flags=re.DOTALL)
+SKILL_VER_RE = re.compile(r'^(metadata:\n(?:  [^\s:]+:[^\n]*\n)*?  version: ")([^"]+)(")$', flags=re.MULTILINE)
+
+
+def read_skill_version(skill_text: str) -> str:
+    m_fm = SKILL_FM_RE.match(skill_text)
+    if not m_fm:
+        raise SystemExit("Could not find YAML frontmatter in SKILL.md")
+    matches = SKILL_VER_RE.findall(m_fm.group(2))
+    if len(matches) != 1:
+        raise SystemExit(f"Expected 1 metadata.version in SKILL.md frontmatter, got {len(matches)}")
+    return matches[0][1]
 
 
 def read_versions(root: pathlib.Path) -> tuple[str, int]:
@@ -31,11 +43,14 @@ def read_versions(root: pathlib.Path) -> tuple[str, int]:
     contract_json = json.loads((root / "contract/mcp-initialize.json").read_text(encoding="utf-8"))
     contract_ver = contract_json.get("result", {}).get("serverInfo", {}).get("version", "")
 
+    skill_ver = read_skill_version((root / "SKILL.md").read_text(encoding="utf-8"))
+
     versions = {
         "android-app/AndroidManifest.xml": manifest_ver,
         "tsfunnel/mcp.go": server_ver,
         "server.json": registry_ver,
         "contract/mcp-initialize.json": contract_ver,
+        "SKILL.md": skill_ver,
     }
     if len(set(versions.values())) != 1:
         details = ", ".join(f"{k}={v}" for k, v in versions.items())
@@ -128,6 +143,21 @@ def bump_files(root: pathlib.Path, old_ver: str, new_ver: str, old_code: int, ne
         raise SystemExit("contract/mcp-initialize.json JSON validation failed after update")
     contract_path.write_text(contract_text, encoding="utf-8")
     changed.append("contract/mcp-initialize.json")
+
+    skill_path = root / "SKILL.md"
+    skill_text = skill_path.read_text(encoding="utf-8")
+    m_fm = SKILL_FM_RE.match(skill_text)
+    if not m_fm:
+        raise SystemExit("Could not find YAML frontmatter in SKILL.md")
+    fm_body = replace_once(
+        m_fm.group(2),
+        r'^(metadata:\n(?:  [^\s:]+:[^\n]*\n)*?  version: ")' + re.escape(old_ver) + r'(")$',
+        rf"\g<1>{new_ver}\2",
+        "metadata.version in SKILL.md frontmatter",
+        flags=re.MULTILINE,
+    )
+    skill_path.write_text(m_fm.group(1) + fm_body + m_fm.group(3) + skill_text[m_fm.end() :], encoding="utf-8")
+    changed.append("SKILL.md")
 
     main_activity_path = root / "android-app/src/me/hyunseob/droidpod/MainActivity.java"
     if main_activity_path.exists():

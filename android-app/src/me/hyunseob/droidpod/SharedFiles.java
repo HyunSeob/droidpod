@@ -149,6 +149,9 @@ final class SharedFiles {
         try {
             SharedFiles session = new SharedFiles(ctx, () -> {
                 if (pause.stale(ctx)) throw BrowserException.notSent("paused", "DroidPod was paused.");
+                if (LegacyScreenCapture.consentPending()) {
+                    throw BrowserException.notSent("protected_ui", "DroidPod is asking for screen capture permission.");
+                }
                 if (!BrowserRpc.get(ctx).clientActive(client, auth)) throw BrowserException.notSent("revoked", "Client access ended.");
                 if (TakeControl.ownerWaiting()) throw BrowserException.notSent("owner_control", "The owner requested control.");
                 if (SystemClock.uptimeMillis() >= deadline) throw BrowserException.notSent("deadline_exceeded", "File operation timed out.");

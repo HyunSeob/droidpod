@@ -27,6 +27,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowService;
 import org.robolectric.util.ReflectionHelpers;
 
@@ -194,13 +195,13 @@ public class LegacyScreenCaptureTest {
 
     @Test
     @Config(sdk = 35)
-    public void modernSdkNeverUsesLegacyPath() throws Exception {
+    public void modernSdkNeverScreenshotsThroughMediaProjection() throws Exception {
         assertFalse(LegacyScreenCapture.isLegacy());
-        assertFalse(LegacyScreenCapture.ready());
         assertFalse(LegacyScreenCapture.consentPending());
-        LegacyScreenCapture.beginConsent();
-        assertFalse(BridgeState.get().legacyConsentPending);
-        // release() must not stopService the legacy service on API 30+.
+        // The consent for the owner's video never makes agent screenshots legacy ones.
+        BridgeState.update(bs -> bs.legacyScreenshotReady = true);
+        assertFalse(LegacyScreenCapture.ready());
+        // release() must not stopService the capture service without a consent.
         LegacyScreenCapture.release(TestApp.app());
         assertNull(shadowOf(TestApp.app()).getNextStoppedService());
         try {
@@ -213,13 +214,83 @@ public class LegacyScreenCaptureTest {
 
     @Test
     @Config(sdk = 35)
-    public void captureServiceStopsItselfOnModernSdk() {
+    public void videoConsentOnModernSdkSaysSoAndBlocksRemoteActions() throws Exception {
         LegacyCaptureService service = Robolectric.buildService(LegacyCaptureService.class)
                 .create().get();
         ShadowService shadow = shadowOf(service);
-        assertTrue(shadow.isStoppedBySelf());
-        service.onStartCommand(new Intent(), 0, 1);
-        assertTrue(shadow.isStoppedBySelf());
+        assertEquals(service.getString(R.string.take_video_notification),
+                shadowOf(shadow.getLastForegroundNotification()).getContentText().toString());
+
+        // Nobody but the person holding the phone may answer Android's dialog.
+        long gen = LegacyScreenCapture.beginConsent();
+        assertTrue(LegacyScreenCapture.consentPending());
+        TestApp.reset();
+        BridgeState.update(bs -> bs.legacyConsentPending = true);
+        A11y a = new A11y();
+        PhoneAccessibilityService.instance = a.service;
+        a.app("Consent", Node.of("com.android.systemui", "Button", 0, 0, 320, 100).text("Start now"));
+        JSONObject tap = new RpcDispatcher(a.service).dispatch("click", new JSONObject().put("text", "Start now"),
+                android.os.SystemClock.uptimeMillis() + 3000, "agent", 0);
+        assertEquals(tap.toString(), "protected_ui", tap.optString("error_code"));
+        LegacyScreenCapture.cancelConsent(gen);
+        assertFalse(LegacyScreenCapture.consentPending());
+    }
+
+    @Test
+    @Config(sdk = 35)
+    public void videoButtonFollowsTheConsentAndPause() {
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+        View root = activity.getWindow().getDecorView();
+        assertTrue(findButton(root, activity.getString(R.string.take_video_on)).isEnabled());
+        BridgeState.update(bs -> bs.takeVideoAllowed = true);
+        ReflectionHelpers.callInstanceMethod(activity, "updateUi");
+        assertTrue(findButton(root, activity.getString(R.string.take_video_off)).isEnabled());
+        BridgeState.update(bs -> bs.takeVideoAllowed = false);
+        TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, true).commit();
+        ReflectionHelpers.callInstanceMethod(activity, "updateUi");
+        assertFalse(findButton(root, activity.getString(R.string.take_video_on)).isEnabled());
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void screenshotConsentOnSdk29LeavesVideoOffUntilTheOwnerTurnsItOn() {
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+        View root = activity.getWindow().getDecorView();
+        assertFalse(findButton(root, activity.getString(R.string.take_video_on)).isEnabled());
+        LegacyScreenCapture.allowVideo(true);
+        assertFalse("no consent yet", BridgeState.get().takeVideoAllowed);
+
+        BridgeState.update(bs -> bs.legacyScreenshotReady = true);
+        ReflectionHelpers.callInstanceMethod(activity, "updateUi");
+        assertFalse(BridgeState.get().takeVideoAllowed);
+        findButton(root, activity.getString(R.string.take_video_on)).performClick();
+        assertTrue(BridgeState.get().takeVideoAllowed);
+        // Turning video off again keeps the agent's screenshots.
+        findButton(root, activity.getString(R.string.take_video_off)).performClick();
+        assertFalse(BridgeState.get().takeVideoAllowed);
+        assertTrue(LegacyScreenCapture.ready());
+
+        LegacyScreenCapture.allowVideo(true);
+        LegacyScreenCapture.release(TestApp.app());
+        assertFalse("the next consent starts without video", BridgeState.get().takeVideoAllowed);
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void screenshotConsentAloneNeverFeedsTheVideo() {
+        ReflectionHelpers.setStaticField(LegacyScreenCapture.class, "projection",
+                Shadow.newInstanceOf(android.media.projection.MediaProjection.class));
+        try {
+            BridgeState.update(bs -> bs.legacyScreenshotReady = true);
+            assertNull(LegacyScreenCapture.projection());
+            assertFalse(OwnerVideo.available());
+            LegacyScreenCapture.allowVideo(true);
+            assertTrue(OwnerVideo.available());
+            LegacyScreenCapture.allowVideo(false);
+            assertFalse(OwnerVideo.available());
+        } finally {
+            ReflectionHelpers.setStaticField(LegacyScreenCapture.class, "projection", null);
+        }
     }
 
     @Test

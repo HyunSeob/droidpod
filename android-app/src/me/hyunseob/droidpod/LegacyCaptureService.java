@@ -12,10 +12,10 @@ import android.os.IBinder;
 import java.util.concurrent.CountDownLatch;
 
 /**
- * Foreground service of type mediaProjection that Android 10 requires to be
- * running before getMediaProjection. Legacy only: on SDK &gt;= 30 it stops
- * itself immediately. It captures nothing; {@link LegacyScreenCapture}
- * mirrors on demand per screenshot and stops this service on release.
+ * Foreground service of type mediaProjection that Android 10+ requires to be
+ * running before getMediaProjection. It captures nothing itself:
+ * {@link LegacyScreenCapture} mirrors on demand per screenshot, {@link OwnerVideo}
+ * while the owner watches in Take Control, and release stops this service.
  */
 public class LegacyCaptureService extends Service {
     private static final String CHANNEL_ID = "droidpod-legacy-capture";
@@ -34,10 +34,6 @@ public class LegacyCaptureService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        if (!LegacyScreenCapture.isLegacy()) {
-            stopSelf();
-            return;
-        }
         showForeground();
     }
 
@@ -59,7 +55,8 @@ public class LegacyCaptureService extends Service {
                 : new Notification.Builder(this);
         Notification notification = b
                 .setContentTitle(getString(R.string.legacy_capture_title))
-                .setContentText(getString(R.string.legacy_capture_text))
+                .setContentText(getString(LegacyScreenCapture.isLegacy()
+                        ? R.string.legacy_capture_text : R.string.take_video_notification))
                 .setSmallIcon(R.drawable.ic_stat_droidpod)
                 .setContentIntent(content)
                 .setOngoing(true)
@@ -75,10 +72,6 @@ public class LegacyCaptureService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (!LegacyScreenCapture.isLegacy()) {
-            stopSelf();
-            return START_NOT_STICKY;
-        }
         if (intent != null) {
             startedGeneration = intent.getLongExtra(LegacyScreenCapture.EXTRA_GENERATION, 0);
         }
@@ -91,7 +84,7 @@ public class LegacyCaptureService extends Service {
     @Override
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (LegacyScreenCapture.isLegacy()) showForeground();
+        showForeground();
     }
 
     @Override

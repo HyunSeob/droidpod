@@ -58,6 +58,12 @@ ScrollView
           View bg=#FF2A3038 top=14
           LinearLayout top=14
             LinearLayout
+              Text "Smooth video in Take Control" color=#FFF1F3F5 size=14
+              Text "Sends the screen as video while you watch or control the phone from a browser, instead of about three pictures a second. Agents never receive it. Android shows a screen sharing indicator while this is on. Pausing, revoking access or restarting turns it off." color=#FF9AA4B0 size=12 top=2
+            Button "Turn on" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+          View bg=#FF2A3038 top=14
+          LinearLayout top=14
+            LinearLayout
               Text "Control indicator" color=#FFF1F3F5 size=14
               Text "Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. Inputs wait up to 0.3 s for the cursor." color=#FF9AA4B0 size=12 top=2
             Switch "" color=#FFFFFFFF size=14 on desc="Control indicator"
@@ -107,6 +113,10 @@ ScrollView
 -             View bg=#FF2A3038 top=16
 -             Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
 -             Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
+  ...
+                Text "Sends the screen as video while you watch or control the phone from a browser, instead of about three pictures a second. Agents never receive it. Android shows a screen sharing indicator while this is on. Pausing, revoking access or restarting turns it off." color=#FF9AA4B0 size=12 top=2
+-             Button "Turn on" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++             Button "Turn on" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 disabled alpha=0.4 tappable
 > state: signed out while paused
   state funnelReady: true -> false
   state authUrl: "" -> "https://login.tailscale.com/a/1a2b3c4d"
@@ -184,3 +194,7 @@ ScrollView
 +             View bg=#FF2A3038 top=16
 +             Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
 +             Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
+  ...
+                Text "Sends the screen as video while you watch or control the phone from a browser, instead of about three pictures a second. Agents never receive it. Android shows a screen sharing indicator while this is on. Pausing, revoking access or restarting turns it off." color=#FF9AA4B0 size=12 top=2
+-             Button "Turn on" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 disabled alpha=0.4 tappable
++             Button "Turn on" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable

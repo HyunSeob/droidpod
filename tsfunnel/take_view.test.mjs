@@ -25,8 +25,10 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
   const calls = [], el = {}, events = {}, timers = new Map();
   const blobs = [], revoked = [], draws = [];
   for (const [, id] of read('assets/take.html').matchAll(/id="(\w+)"/g)) {
+    const classes = new Set();
     el[id] = {
-      replaceChildren(...children) { this.children = children; }, style: {}, classList: {toggle() {}, add() {}}, setAttribute(key, value) { this[key] = value; }, focus() {},
+      classes,
+      replaceChildren(...children) { this.children = children; }, style: {}, classList: {toggle() {}, add: name => classes.add(name), remove: name => classes.delete(name)}, setAttribute(key, value) { this[key] = value; }, focus() {},
       removeAttribute(k) { delete this[k]; }, setPointerCapture() {},
       getBoundingClientRect: () => ({left: 50, top: 0, right: 350, bottom: 600, width: 300, height: 600}),
       clientWidth: 400, clientHeight: 600, offsetWidth: 300, offsetHeight: 600,
@@ -58,7 +60,7 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
     if (op === 'file') { payload.fileOp = payload.op; delete payload.op; }
     if (op === 'tab') { payload.tabOp = payload.op; delete payload.op; }
     calls.push({op, ...payload});
-    if (op === 'stream') {
+    if ((op === 'stream' || op === 'watch') && !api[op]) {
       const body = new ReadableStream({start(c) { controller = c; }});
       opts.signal.addEventListener('abort', () => controller.close());
       push({...api.frame, seq:0});
@@ -72,6 +74,7 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
     window: {addEventListener, PublicKeyCredential: publicKey, RTCPeerConnection:rtc?.Connection,
       visualViewport:replies.viewport, requestAnimationFrame:fn => fn()}, navigator, PublicKeyCredential: publicKey,
     document, fetch, history: {replaceState() {}}, location: {hash, host: 'phone.invalid'},
+    VideoDecoder:replies.decoder, EncodedVideoChunk:replies.decoder && class { constructor(init) { Object.assign(this, init); } },
     AudioContext:replies.AudioContext, Blob, ArrayBuffer, URL: {
       createObjectURL(blob) { return 'blob:' + blobs.push(blob); },
       revokeObjectURL(url) { revoked.push(url); },
@@ -192,7 +195,7 @@ for (const cause of ['offline', 'device_locked', 'unknown']) {
 test('direct release never waits for the next frame and ignores late pixels', async () => {
   const {el, api, calls, push, claim} = await viewer('', {claim: {session: 'direct'}});
   await claim();
-  assert.equal(el.releaseLabel.textContent, 'End');
+  assert.equal(el.releaseLabel.textContent, 'Return');
   assert.equal(el.release['aria-label'], 'End control');
   assert.equal(el.return.textContent, 'End control');
   let complete;
@@ -1633,4 +1636,439 @@ test('a site closing the selected tab cannot lose the next JPEG during a slow de
   tap();
   await flush();
   assert.ok(calls.some(c => c.op === 'input' && c.page === 'p2' && c.document === 10));
+});
+
+// A decoder that shows each picture at once, or when a test says so.
+function decoder() {
+  const log = {configs: [], chunks: [], images: [], closed: 0, hold: false, behind: 0};
+  log.show = () => {
+    const {timestamp} = log.chunks.at(-1 - log.behind) || {};
+    if (!timestamp) return;
+    log.images.push(timestamp);
+    log.output({timestamp, src: 'picture ' + timestamp, close() { log.freed = (log.freed || 0) + 1; }});
+  };
+  log.Decoder = class {
+    constructor({output, error}) { log.output = output; log.error = error; }
+    configure(config) { log.configs.push(config); log.configure?.(); }
+    decode(chunk) { log.chunks.push(chunk); if (!log.hold) log.show(); }
+    close() { log.closed++; }
+  };
+  return log;
+}
+const start = [0, 0, 0, 1];
+const sps = [0x67, 0x42, 0xc0, 0x1f, 9], pps = [0x68, 0xce, 6];
+const keyUnit = [...start, ...sps, ...start, ...pps, 0, ...start, 0x65, 1, 2, 3];
+const deltaUnit = [...start, 0x41, 7, 8];
+function videoRecord(units, extra = {}) {
+  return binaryRecord({image_width: 900, image_height: 1800, screenshot_id: 'v1', seq: 0, video_cursor: 1,
+    units: units.map(u => u.length), ...extra}, Buffer.from(units.flat()));
+}
+async function videoViewer(replies = {}) {
+  const log = decoder();
+  const v = await viewer(undefined, {binary: true, decoder: log.Decoder, ...replies});
+  await v.claim();
+  return {...v, log};
+}
+
+test('video is only offered by a browser that can decode it', async () => {
+  const {calls} = await videoViewer();
+  assert.equal(calls.find(c => c.op === 'stream').video, true);
+  const old = await viewer(undefined, {binary: true});
+  await old.claim();
+  assert.equal('video' in old.calls.find(c => c.op === 'stream'), false);
+});
+
+test('video reaches the decoder in the MP4 form with its parameter sets in the configuration', async () => {
+  const {bytes, log, el, tap, calls} = await videoViewer();
+  bytes(videoRecord([keyUnit, deltaUnit], {key: true}));
+  await flush();
+  assert.equal(log.configs.length, 1);
+  assert.equal(log.configs[0].codec, 'avc1.42c01f');
+  assert.deepEqual([...log.configs[0].description], [1, 0x42, 0xc0, 0x1f, 255, 225, 0, 5, ...sps, 1, 0, 3, ...pps]);
+  assert.deepEqual(log.chunks.map(c => c.type), ['key', 'delta']);
+  assert.deepEqual([...log.chunks[0].data], [0, 0, 0, 4, 0x65, 1, 2, 3]);
+  assert.deepEqual([...log.chunks[1].data], [0, 0, 0, 3, 0x41, 7, 8]);
+  // Only the newest picture is drawn, and every one of them is freed.
+  assert.equal(el.screen.src, 'picture 2');
+  assert.equal(log.freed, 2);
+  tap();
+  assert.equal(calls.at(-1).screenshot_id, 'v1');
+});
+
+test('pictures from before a tap are decoded but not presented as its result', async () => {
+  const {bytes, log, el, tap} = await videoViewer();
+  bytes(videoRecord([keyUnit], {key: true}));
+  await flush();
+  tap();
+  await flush();
+  bytes(videoRecord([deltaUnit], {seq: 0, video_cursor: 2}));
+  await flush();
+  assert.equal(log.chunks.length, 2);
+  assert.equal(el.screen.src, 'picture 1');
+  bytes(videoRecord([], {seq: 1, unchanged: true, units: undefined, screenshot_id: 'v2', video_cursor: 2}));
+  await flush();
+  assert.equal(el.screen.src, 'picture 2');
+});
+
+test('a decoder that holds one picture back does not hold up the ones after it', async () => {
+  const {bytes, log, el, tick} = await videoViewer();
+  log.hold = true;
+  bytes(videoRecord([keyUnit], {key: true}));
+  await flush();
+  await tick(500);
+  for (let i = 2; i < 6; i++) {
+    bytes(videoRecord([deltaUnit], {video_cursor: i}));
+    await flush();
+    log.show();
+  }
+  bytes(videoRecord([deltaUnit], {video_cursor: 6}));
+  await flush();
+  assert.equal(log.chunks.length, 6);
+  assert.equal(el.screen.src, 'picture 5');
+  assert.equal(el.viewer.hidden, false);
+});
+
+for (const [name, fail] of [
+  ['a decoding error', log => log.error(new Error('broken'))],
+  ['a picture without its base', (log, bytes) => { log.output = null; bytes(videoRecord([deltaUnit])); }],
+]) {
+  test(name + ' continues with JPEGs in the same session', async () => {
+    const {bytes, log, el, calls, push} = await videoViewer();
+    if (!log.output || name === 'a decoding error') {
+      bytes(videoRecord([keyUnit], {key: true}));
+      await flush();
+    }
+    fail(log, bytes);
+    await flush();
+    assert.equal(calls.filter(c => c.op === 'still').length, 1);
+    assert.equal(el.screen.hidden, true);
+    // Records already on their way build on the lost video.
+    bytes(videoRecord([deltaUnit]));
+    bytes(videoRecord([], {unchanged: true, units: undefined}));
+    await flush();
+    assert.equal(el.viewer.hidden, false);
+    assert.equal(el.screen.hidden, true);
+    push({...frame, seq: 0, screenshot_id: 'jpeg'});
+    await flush();
+    assert.equal(el.screen.hidden, false);
+    assert.equal(calls.some(c => c.op === 'disconnect'), false);
+  });
+}
+
+test('losing the screen closes the decoder', async () => {
+  const {bytes, log, push} = await videoViewer();
+  bytes(videoRecord([keyUnit], {key: true}));
+  await flush();
+  push({error: 'device_locked'});
+  await flush();
+  assert.equal(log.closed, 1);
+});
+
+async function watcher(replies = {}) {
+  const log = decoder();
+  const v = await viewer('', {binary: true, decoder: log.Decoder, status: {state: 'idle', video: true}, frame: {error: 'screenshot_failed'}, ...replies});
+  const watch = async () => { v.el.watch.onclick(); await flush(); };
+  return {...v, log, watch};
+}
+
+test('the page opens the screen first when it can, and control as before when it cannot', async () => {
+  const offers = async replies => {
+    const {el, calls} = await watcher(replies);
+    return [!el.watch.hidden, !el.claim.hidden, calls[0].video];
+  };
+  assert.deepEqual(await offers(), [true, false, true]);
+  // The owner may open an agent's invitation only to look.
+  assert.deepEqual(await offers({status: {state: 'pending', client: 'Pickle', video: true}}), [true, false, true]);
+  assert.deepEqual(await offers({status: {state: 'idle', video: false}}), [false, true, true]);
+  assert.deepEqual(await offers({status: {state: 'disconnected', video: true}}), [false, true, true]);
+  assert.deepEqual(await offers({status: {state: 'idle'}, decoder: undefined}), [false, true, undefined]);
+});
+
+test('watching shows the phone but sends nothing to it', async () => {
+  const {bytes, el, tap, calls, tick, watch} = await watcher();
+  await watch();
+  bytes(videoRecord([keyUnit], {key: true, screenshot_id: 'watch'}));
+  await flush();
+  assert.equal(el.screen.src, 'picture 1');
+  assert.equal(el.status.textContent, 'Watching');
+  assert.equal(el.release['aria-label'], 'Stop watching');
+  assert.ok(el.nav.classes.has('watching'));
+  tap();
+  el.home.onclick?.();
+  el.draft.value = 'text';
+  el.send.onclick();
+  await tick(2000);
+  assert.deepEqual(calls.map(c => c.op), ['status', 'watch']);
+  el.release.onclick();
+  await flush();
+  assert.equal(el.confirm.open, undefined);
+  assert.equal(el.viewer.hidden, true);
+  assert.equal(el.watch.hidden, false);
+  assert.deepEqual(calls.map(c => c.op), ['status', 'watch', 'status']);
+});
+
+test('taking over from watching asks the phone like any other claim', async () => {
+  const {bytes, el, calls, watch} = await watcher({claim: {session: 'mine'}});
+  await watch();
+  bytes(videoRecord([keyUnit], {key: true, screenshot_id: 'watch'}));
+  await flush();
+  await el.takeOver.onclick();
+  await flush();
+  assert.deepEqual(calls.map(c => c.op), ['status', 'watch', 'claim', 'stream']);
+  assert.equal(calls.at(-1).session, 'mine');
+  assert.equal(el.nav.classes.has('watching'), false);
+  assert.equal(el.viewer.hidden, false);
+});
+
+test('returning control goes back to watching on the same page', async () => {
+  // Also after a lost connection, when the page opened on Reconnect.
+  for (const state of ['idle', 'disconnected']) {
+    const {bytes, el, calls, watch, claim} = await watcher({claim: {session: 'mine'}, status: {state, video: true}});
+    if (state === 'idle') { await watch(); await el.takeOver.onclick(); }
+    else await claim();
+    await flush();
+    calls.length = 0;
+    el.release.onclick();
+    assert.equal(el.confirm.open, true);
+    await el.return.onclick();
+    await flush();
+    assert.deepEqual(calls.map(c => c.op), ['release', 'watch']);
+    assert.equal(el.viewer.hidden, false);
+    assert.equal(el.gate.hidden, true);
+    assert.ok(el.nav.classes.has('watching'));
+    bytes(videoRecord([keyUnit], {key: true, screenshot_id: 'watch'}));
+    await flush();
+    assert.equal(el.status.textContent, 'Watching');
+    assert.equal(el.takeOver.disabled, false);
+    assert.equal(el.release.disabled, false);
+  }
+});
+
+test('a failed return never claims to be watching', async () => {
+  const {el, calls, watch} = await watcher({claim: {session: 'mine'}, release: {error: 'unknown'}});
+  await watch();
+  await el.takeOver.onclick();
+  await flush();
+  el.release.onclick();
+  await el.return.onclick();
+  await flush();
+  assert.equal(el.viewer.hidden, true);
+  assert.equal(calls.filter(c => c.op === 'watch').length, 1);
+});
+
+for (const [error, message] of [
+  ['owner_control', /Someone took control/], ['server_paused', /paused/i], ['busy', /Another viewer/],
+]) {
+  test('watching ends on ' + error + ', before or after it started', async () => {
+    const running = await watcher();
+    await running.watch();
+    running.push({error});
+    await flush();
+    const refused = await watcher({watch: {error}});
+    await refused.watch();
+    for (const {el, calls} of [running, refused]) {
+      assert.equal(el.viewer.hidden, true);
+      assert.match(el.notice.textContent, message);
+      assert.deepEqual(calls.map(c => c.op), ['status', 'watch']);
+    }
+  });
+}
+
+test('watching says what the phone needs and goes on by itself', async () => {
+  const {bytes, push, el, watch} = await watcher();
+  await watch();
+  push({error: 'screenshot_consent'});
+  await flush();
+  assert.match(el.warning.textContent, /Smooth video/);
+  assert.equal(el.viewer.hidden, false);
+  bytes(videoRecord([keyUnit], {key: true, screenshot_id: 'watch'}));
+  await flush();
+  assert.equal(el.warning.hidden, true);
+  assert.equal(el.screen.hidden, false);
+});
+
+test('a browser that fails to decode the video leads straight to control with pictures', async () => {
+  for (const fail of [
+    log => { log.configure = () => { throw new Error('NotSupportedError'); }; }, // Refused at once.
+    log => { log.configure = () => log.error(new Error('NotSupportedError')); }, // The way Chrome says it.
+    null, // It breaks later.
+  ]) {
+    const {bytes, log, el, calls, push, tap, watch, claim} = await watcher({claim: {session: 'mine'}});
+    fail?.(log);
+    await watch();
+    bytes(videoRecord([keyUnit], {key: true, screenshot_id: 'watch'}));
+    await flush();
+    if (!fail) { log.error(new Error('broken')); await flush(); }
+    assert.match(el.notice.textContent, /can’t play/);
+    assert.equal(el.viewer.hidden, true);
+    assert.equal(el.ready.hidden, false);
+    assert.equal(el.claim.hidden, false);
+    assert.equal(el.watch.hidden, true);
+    await claim();
+    assert.deepEqual(calls.map(c => c.op), ['status', 'watch', 'status', 'claim', 'stream']);
+    assert.ok(calls.slice(2).every(c => !('video' in c)));
+    push({...frame, seq: 0, screenshot_id: 'jpeg'});
+    await flush();
+    tap();
+    assert.equal(calls.at(-1).screenshot_id, 'jpeg');
+    // Nothing is left to go back to after returning control.
+    await flush();
+    el.release.onclick();
+    await el.return.onclick();
+    await flush();
+    assert.equal(el.viewer.hidden, true);
+    assert.equal(calls.filter(c => c.op === 'watch').length, 1);
+  }
+});
+
+// Give every record its own number, as the phone does after a change.
+const numbered = (id, units, extra) => videoRecord(units, {screenshot_id: 'v' + id, video_cursor: id, ...extra});
+// No picture yet, so that the first one comes from the video.
+const dark = {frame: {error: 'screenshot_failed'}};
+const sent = calls => calls.filter(c => c.op === 'input').map(c => c.screenshot_id);
+
+for (const behind of [0, 1, 2]) {
+  test('a tap names the picture on the screen with a decoder ' + behind + ' behind', async () => {
+    const {bytes, log, el, tap, calls, tick} = await videoViewer(dark);
+    log.behind = behind;
+    for (let i = 1; i <= 6; i++) {
+      bytes(numbered(i, [i === 1 ? keyUnit : deltaUnit], i === 1 && {key: true}));
+      await flush();
+      await tick(500);
+      if (i > behind) assert.equal(el.screen.src, 'picture ' + (i - behind));
+      else assert.notEqual(el.screen.hidden, false);
+    }
+    tap();
+    await flush();
+    assert.deepEqual(sent(calls), ['v' + (6 - behind)]);
+  });
+}
+
+test('nothing can be sent before the first picture is drawn', async () => {
+  const {bytes, log, el, tap, calls, tick} = await videoViewer(dark);
+  log.hold = true;
+  bytes(numbered(1, [keyUnit], {key: true}));
+  await flush();
+  await tick(500);
+  bytes(numbered(1, [], {unchanged: true, units: undefined}));
+  await flush();
+  tap();
+  await flush();
+  assert.deepEqual(sent(calls), []);
+  assert.equal(el.viewer.hidden, false);
+  assert.equal(calls.some(c => c.op === 'disconnect'), false);
+  // It comes out late, and the next record finds it.
+  log.show();
+  bytes(numbered(1, [], {unchanged: true, units: undefined}));
+  await flush();
+  tap();
+  await flush();
+  assert.deepEqual(sent(calls), ['v1']);
+});
+
+test('a number for a picture that is still in the decoder is not used', async () => {
+  const {bytes, log, el, tap, calls, tick} = await videoViewer();
+  log.behind = 1;
+  bytes(numbered(1, [keyUnit], {key: true}));
+  await flush();
+  await tick(500);
+  bytes(numbered(2, [deltaUnit]));
+  await flush();
+  // A fresh number for picture 2, while the screen still shows picture 1.
+  bytes(numbered(9, [], {unchanged: true, units: undefined}));
+  await flush();
+  assert.equal(el.screen.src, 'picture 1');
+  tap();
+  await flush();
+  assert.deepEqual(sent(calls), ['v1']);
+});
+
+test('a record of several pictures only counts once its last one is drawn', async () => {
+  const {bytes, log, el, tap, calls, tick} = await videoViewer();
+  log.behind = 1;
+  bytes(numbered(1, [keyUnit], {key: true}));
+  await flush();
+  await tick(500);
+  bytes(numbered(2, [deltaUnit, deltaUnit]));
+  await flush();
+  assert.equal(el.screen.src, 'picture 2');
+  tap();
+  await flush();
+  assert.deepEqual(sent(calls), ['v1']);
+});
+
+test('repeats free a still screen from a decoder that is behind', async () => {
+  const {bytes, log, el, tap, calls, tick} = await videoViewer();
+  log.behind = 1;
+  bytes(numbered(1, [keyUnit], {key: true}));
+  await flush();
+  await tick(500);
+  bytes(numbered(2, [deltaUnit]));
+  await flush();
+  // The new picture and one repeat of it, then only repeats.
+  bytes(numbered(3, [deltaUnit, deltaUnit], {repeats: 1}));
+  await flush();
+  assert.equal(el.screen.src, 'picture 3');
+  bytes(numbered(4, [deltaUnit], {repeats: 1}));
+  await flush();
+  bytes(numbered(5, [], {unchanged: true, units: undefined}));
+  await flush();
+  assert.equal(el.screen.src, 'picture 4');
+  tap();
+  await flush();
+  assert.deepEqual(sent(calls), ['v5']);
+});
+
+test('a picture keeps its own size and result while the next ones are decoded', async () => {
+  const {bytes, log, el, tap, calls, tick} = await videoViewer();
+  log.behind = 1;
+  bytes(numbered(1, [keyUnit], {key: true}));
+  await flush();
+  await tick(500);
+  bytes(numbered(2, [deltaUnit]));
+  await flush();
+  tap();
+  await flush();
+  // The first record with the result is not on the screen yet.
+  bytes(numbered(3, [deltaUnit], {seq: 1}));
+  await flush();
+  assert.equal(el.screen.src, 'picture 1');
+  bytes(numbered(4, [deltaUnit], {seq: 1, image_width: 1800, image_height: 900}));
+  await flush();
+  assert.equal(el.screen.src, 'picture 3');
+  assert.equal(el.screen.width, 900);
+  tap();
+  await flush();
+  assert.deepEqual(sent(calls), ['v1', 'v3']);
+});
+
+test('a decoder that stops without an error gives way to pictures', async () => {
+  const {bytes, log, el, calls, tick, push} = await videoViewer();
+  bytes(numbered(1, [keyUnit], {key: true}));
+  await flush();
+  log.hold = true;
+  for (let i = 2; i <= 62 && !calls.some(c => c.op === 'still'); i++) {
+    bytes(numbered(i, [deltaUnit]));
+    await flush();
+    await tick(500);
+  }
+  assert.equal(calls.filter(c => c.op === 'still').length, 1);
+  push({...frame, seq: 0, screenshot_id: 'jpeg'});
+  await flush();
+  assert.equal(el.screen.hidden, false);
+});
+
+test('the phone can go on with pictures by itself', async () => {
+  const {bytes, log, el, calls, push, tap} = await videoViewer();
+  bytes(numbered(1, [keyUnit], {key: true}));
+  await flush();
+  push({...frame, seq: 0, screenshot_id: 'jpeg'});
+  await flush();
+  assert.equal(log.closed, 1);
+  tap();
+  await flush();
+  assert.deepEqual(sent(calls), ['jpeg']);
+  bytes(numbered(1, [keyUnit], {key: true, seq: 1}));
+  await flush();
+  assert.equal(el.screen.src, 'picture 1');
 });

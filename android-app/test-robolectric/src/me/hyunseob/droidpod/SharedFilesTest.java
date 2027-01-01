@@ -107,6 +107,18 @@ public class SharedFilesTest {
         assertFalse(Files.exists(ctx.getCacheDir().toPath().resolve("private-name")));
     }
 
+    @Test public void screenCaptureConsentBlocksFileOperationsUntilDismissed() throws Exception {
+        long consent = LegacyScreenCapture.beginConsent();
+        try {
+            denied("op:'roots'", "protected_ui");
+            denied("op:'write',path:'/sdcard/blocked',data:'x'", "protected_ui");
+            assertFalse(Files.exists(root.resolve("blocked")));
+        } finally {
+            LegacyScreenCapture.cancelConsent(consent);
+        }
+        ok("op:'roots'");
+    }
+
     @Test public void fileOperations() throws Exception {
         ok("op:'mkdir',path:'/sdcard/Docs'");
         String path = "path:'/sdcard/Docs/test.txt'";

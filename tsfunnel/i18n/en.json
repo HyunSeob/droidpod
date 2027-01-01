@@ -141,5 +141,13 @@
   "take_browser_check": "Connection interrupted. Reconnect to continue. Agents won’t regain access automatically.",
   "take_check": "Disconnected. Automatic return may still run. Reconnect to keep control.",
   "take_confirm": "Agents will regain their previous access and may see this screen. Hide any private information before continuing.",
+  "take_watch": "View phone screen",
+  "take_watch_privacy": "Agents keep working while you watch.",
+  "take_watching": "Watching",
+  "take_watch_stop": "Stop watching",
+  "take_watch_off": "Turn on Smooth video in Take Control in DroidPod on the Android phone to watch.",
+  "take_watch_black": "Black screen mode is on. The screen will return when it is off.",
+  "take_watch_ended": "Someone took control of the phone.",
+  "take_watch_failed": "This browser can’t play the phone’s video.",
   "take_ended": "Control returned. You can close this page."
 }

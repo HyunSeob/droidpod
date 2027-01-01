@@ -141,5 +141,13 @@
   "take_browser_check": "连接已中断。请重新连接以继续。代理不会自动恢复访问权限。",
   "take_check": "连接已断开。仍可能自动交还控制权。如需继续操作，请重新连接。",
   "take_confirm": "代理将恢复原有的访问权限，可能会看到此屏幕。继续前请隐藏隐私信息。",
+  "take_watch": "查看手机屏幕",
+  "take_watch_privacy": "查看期间代理会继续工作。",
+  "take_watching": "正在查看",
+  "take_watch_stop": "停止查看",
+  "take_watch_off": "请在安卓手机的 DroidPod 中开启 Take Control 流畅视频后查看。",
+  "take_watch_black": "黑屏模式已开启。关闭后画面会恢复。",
+  "take_watch_ended": "有人接管了手机，查看已结束。",
+  "take_watch_failed": "此浏览器无法播放手机视频。",
   "take_ended": "已交还控制权。可以关闭此页面。"
 }

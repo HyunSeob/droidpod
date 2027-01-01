@@ -12,6 +12,7 @@ you return or end it. Use a trusted browser on a separate device for remote cont
 
 - For phone control, unlock the phone. Android 9–10 also need [local capture consent](troubleshooting.md#screenshot-consent).
   Secure windows stay hidden, including DroidPod on Android 11–12.
+- For a moving picture, turn on [smooth video](#smooth-video) at the phone first.
 - Public Funnel works in Safari. Tailnet Only requires a route into the tailnet.
 - Takeover and return leave [black screen mode](security.md#display-controls) unchanged.
   On Android 13, double-tap the phone to uncover it. On Android 14+ the viewer
@@ -30,14 +31,54 @@ you return or end it. Use a trusted browser on a separate device for remote cont
 ## Take over the phone
 
 Open an agent invitation or bookmark `/take` on that same host. Sign in
-with a passkey if needed, check the host and client, then choose **Take control**.
+with a passkey if needed, check the host and client, then choose **Take control**. With [smooth video](#smooth-video) on,
+**View phone screen** comes first and **Take control** is next to the screen.
 A link preview does nothing.
 Tap or swipe on the viewer. Use the keyboard button to replace the focused field’s text. Two fingers zoom or pan the viewer.
+
+## Smooth video
+
+By default the viewer gets about three pictures a second, the most that Android
+allows for accessibility screenshots. On Android 11 or later, choose **Home → Access &
+Protection → Smooth video in Take Control → Turn on** on the phone and approve Android’s prompt.
+On Android 14+ choose the entire screen. The phone then sends H.264 video at up to 30 pictures a second.
+On Android 9–10 tap **Enable screenshots** first, then **Turn on** in the same place. Android has one consent
+for both there, so DroidPod keeps video off until you choose it. **Turn off** ends only the video.
+
+Only the phone can grant this. Neither an agent nor the remote viewer can answer
+the prompt. Agents never receive the video, and nothing is recorded: the phone captures
+only while a browser of yours shows it. Android shows its screen sharing
+indicator for as long as the setting is on. **Turn off**, Pause, revoking any
+client’s access, restarting the app or stopping the share from Android ends it.
+Turn it on again at the phone.
+
+The viewer goes back to pictures by itself in black screen mode, if the phone cannot
+encode video or its encoder stops, and in a browser that cannot decode it. Secure windows are black in the video.
+
+## Watch while an agent works
+
+With [smooth video](#smooth-video) on, `/take` opens with **View phone screen**.
+You see the phone live while agents keep working. Watching sends no input, blocks nobody
+and does not slow the agents’ own screenshots.
+Choose **Take control** next to the screen to step in. Agents are blocked from then on, as in any
+takeover. **Return** gives the phone back and goes on watching.
+
+You see what is on the screen, including protected apps, notifications and the
+pairing code. Agents still cannot use protected apps.
+An agent’s invitation opens the same way, but that agent waits for you until the invitation
+expires. Only to look, open `/take` yourself.
+
+One browser can watch at a time: a newer one replaces it. Watching ends when anyone
+takes control of the phone or the managed browser, on Pause and when you sign out. It does not come back by itself,
+however short the interruption was. It has no fallback to pictures, which would use up
+the agents’ screenshots. It waits while black screen mode is on. Without smooth video or in a
+browser that cannot decode it, also if that only turns out while watching, `/take` offers **Take control** right away.
+Watching always runs over HTTPS and never uses P2P.
 
 ## Return control
 
 Agents and webhooks are blocked during takeover. Hide private content, including
-visible notifications. Choose **End** or **Return**,
+visible notifications. Choose **Return**,
 check the device and requesting agent, then confirm or cancel. Agents regain
 screen access on return. Notifications posted during control stay out of the feed
 and webhook, but the app itself may still show the content.
@@ -228,6 +269,6 @@ frame. Cloudflare STUN sees public IPs and ports only. The authenticated viewer
 may also receive local addresses. HTTPS continues if P2P fails and is always
 used in Tailnet Only mode.
 
-Milliseconds measure time to the first corresponding screen update. At about
-three frames per second, the image may still be stale. Verify the result before
+Milliseconds measure time to the first corresponding screen update. Without
+[smooth video](#smooth-video) the viewer gets about three frames per second. Either way the image may still be stale. Verify the result before
 repeating a tap, especially after disconnecting. The viewer never retries uncertain taps.

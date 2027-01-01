@@ -27,6 +27,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
@@ -195,6 +196,7 @@ public class MainActivity extends Activity {
     private TextView guardAppsText;
     private Switch overlaySwitch;
     private Button legacyScreenshotButton;
+    private Button takeVideoButton;
     private long legacyConsentGen;
 
     // Settings views
@@ -743,10 +745,27 @@ public class MainActivity extends Activity {
                     12, TEXT_DIM, false);
             legacyDesc.setLineSpacing(dp(2), 1f);
             legacyScreenshotButton = button(getString(R.string.legacy_screenshot_enable), true);
-            legacyScreenshotButton.setOnClickListener(v -> requestLegacyScreenshotConsent());
+            legacyScreenshotButton.setOnClickListener(v -> requestCaptureConsent());
             accessCard.addView(settingRow(getString(R.string.legacy_screenshot_title),
                     legacyDesc, legacyScreenshotButton), topMargin(14));
         }
+
+        // Newer versions need no consent for screenshots, only for video. Older
+        // ones have one consent for both, so video is a choice of its own there.
+        addDivider(accessCard, 14);
+        TextView videoDesc = text(getString(LegacyScreenCapture.isLegacy()
+                ? R.string.take_video_legacy_desc : R.string.take_video_desc), 12, TEXT_DIM, false);
+        videoDesc.setLineSpacing(dp(2), 1f);
+        takeVideoButton = button(getString(R.string.take_video_on), false);
+        takeVideoButton.setOnClickListener(v -> {
+            boolean on = !BridgeState.get().takeVideoAllowed;
+            if (LegacyScreenCapture.isLegacy()) LegacyScreenCapture.allowVideo(on);
+            else if (on) requestCaptureConsent();
+            else LegacyScreenCapture.release(this);
+            updateUi();
+        });
+        accessCard.addView(settingRow(getString(R.string.take_video_title),
+                videoDesc, takeVideoButton), topMargin(14));
 
         addDivider(accessCard, 14);
 
@@ -1237,6 +1256,14 @@ public class MainActivity extends Activity {
                 // Paused: consent would only be refused after the dialog.
                 setEnabled(legacyScreenshotButton, !ui.paused);
             }
+        }
+        if (takeVideoButton != null) {
+            BridgeState bs = ui.st;
+            boolean legacy = LegacyScreenCapture.isLegacy();
+            setText(takeVideoButton, getString(bs.takeVideoAllowed ? R.string.take_video_off
+                    : bs.legacyConsentPending && !legacy ? R.string.legacy_screenshot_waiting : R.string.take_video_on));
+            setEnabled(takeVideoButton, bs.takeVideoAllowed
+                    || (legacy ? bs.legacyScreenshotReady : !bs.legacyConsentPending && !ui.paused));
         }
 
         // ---- Settings views
@@ -2706,8 +2733,8 @@ public class MainActivity extends Activity {
         pendingSetupDialog = dialog;
     }
 
-    private void requestLegacyScreenshotConsent() {
-        if (!LegacyScreenCapture.isLegacy() || LegacyScreenCapture.ready()) return;
+    private void requestCaptureConsent() {
+        if (BridgeState.get().legacyScreenshotReady) return;
         MediaProjectionManager mgr =
                 (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         if (mgr == null) return;
@@ -2717,7 +2744,10 @@ public class MainActivity extends Activity {
         PhoneAccessibilityService.hideOverlayNow();
         updateUi();
         try {
-            startActivityForResult(mgr.createScreenCaptureIntent(), REQ_LEGACY_SCREENSHOT);
+            // Android 14+ also offers to share a single app. The owner drives the whole phone.
+            startActivityForResult(Build.VERSION.SDK_INT >= 34
+                    ? mgr.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                    : mgr.createScreenCaptureIntent(), REQ_LEGACY_SCREENSHOT);
         } catch (Exception e) {
             // The dialog never showed; pending must not stick.
             LegacyScreenCapture.cancelConsent(gen);
@@ -2733,8 +2763,11 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             boolean ok = LegacyScreenCapture.onConsentResult(this, resultCode, data);
             runOnUiThread(() -> {
-                Toast.makeText(this, ok ? R.string.toast_legacy_screenshot_on
-                        : R.string.toast_legacy_screenshot_off, Toast.LENGTH_LONG).show();
+                // On newer versions the button itself shows the result.
+                if (LegacyScreenCapture.isLegacy()) {
+                    Toast.makeText(this, ok ? R.string.toast_legacy_screenshot_on
+                            : R.string.toast_legacy_screenshot_off, Toast.LENGTH_LONG).show();
+                }
                 updateUi();
             });
         }, "droidpod-legacy-consent").start();

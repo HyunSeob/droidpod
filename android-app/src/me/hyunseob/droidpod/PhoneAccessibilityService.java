@@ -136,6 +136,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     // The accessibility thread is the only writer. A window can change
     // and come back between two viewer taps, even with the same package.
     private volatile long ownerLayout;
+    private volatile long ownerLayoutAt;
 
     private volatile String lastAppPackage = "";
     private volatile AgentOverlay overlay;
@@ -206,6 +207,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     long ownerLayout() {
         return ownerLayout;
+    }
+
+    /** When the layout last changed, no earlier than the change itself for whoever read the layout first. */
+    long ownerLayoutAt() {
+        return ownerLayoutAt;
     }
 
     // A click alone does not mean the app has changed its contents. Listen
@@ -320,6 +326,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (update != null) update.observe(event, type);
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED
                 || type == AccessibilityEvent.TYPE_VIEW_SCROLLED || isStructuralContentChange(type, event)) {
+            ownerLayoutAt = SystemClock.uptimeMillis();
             ownerLayout++;
         }
         if ((type & UI_EVENT_MASK) != 0) {

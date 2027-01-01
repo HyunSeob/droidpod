@@ -40,6 +40,41 @@ func (a *App) stageBrowserFile(ctx context.Context, w http.ResponseWriter, r *ht
 	b := &a.browser
 	b.mu.Lock()
 	space, known := b.spaces[task]
+	b.mu.Unlock()
+	if !known {
+		st, pe := a.browserInventory(r.Context(), caller)
+		if pe != nil {
+			fail(http.StatusConflict, pe.Code)
+			return
+		}
+		if pe = browserIssue(st); pe != nil {
+			fail(http.StatusConflict, pe.Code)
+			return
+		}
+		rows, _ := st["spaces"].([]any)
+		var found map[string]any
+		for _, raw := range rows {
+			item, _ := raw.(map[string]any)
+			if item["space_id"] == task {
+				found = item
+				break
+			}
+		}
+		if found == nil {
+			fail(http.StatusConflict, "space_lost")
+			return
+		}
+		if found["state"] != "ready" {
+			fail(http.StatusConflict, "owner_control")
+			return
+		}
+		space = browserTask{id: task, client: caller.ClientID, state: "ready", started: true}
+		known = true
+	}
+	b.mu.Lock()
+	if cached, ok := b.spaces[task]; ok {
+		space, known = cached, true
+	}
 	if !known || space.client != caller.ClientID {
 		b.mu.Unlock()
 		fail(http.StatusConflict, "space_lost")

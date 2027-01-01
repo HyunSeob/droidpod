@@ -864,12 +864,20 @@ func (a *App) browserTool(ctx context.Context, id any, name string, args map[str
 	}
 	if pe != nil {
 		if lostTask(pe.Code) {
+			spaceID := r.id
 			r.forget()
+			r.finish()
+			a.retireViewer(spaceID)
 		}
 		return errorResult(id, true, pe)
 	}
 	if name == "release" {
+		spaceID := r.id
 		r.forget()
+		r.finish()
+		if n, _ := wholeNumber(result["owner_tabs"]); n == 0 {
+			a.retireViewer(spaceID)
+		}
 		return scriptToolResult(id, map[string]any{"released": true, "owner_tabs": result["owner_tabs"]})
 	}
 	if !r.observe(result["space"]) {
@@ -900,6 +908,10 @@ func (s *scriptRun) spaceCall(o operation, p map[string]any) goja.Value {
 	r := s.opts.Task
 	method := "browser." + o.name
 	fail := func(code, msg string) goja.Value {
+		if scriptFatalCodes[code] {
+			s.stop(code, msg, method)
+			return goja.Undefined()
+		}
 		s.throw(method, code, outcomeNotSent, msg, nil)
 		return goja.Undefined()
 	}

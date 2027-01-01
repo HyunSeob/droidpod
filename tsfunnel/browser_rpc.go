@@ -228,14 +228,19 @@ func (a *App) browserInventory(ctx context.Context, c rpcCaller) (map[string]any
 		}
 		live[id] = true
 	}
+	var expired []string
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if before == b.revision {
 		for id, t := range b.spaces {
 			if t.client == c.ClientID && !live[id] && b.runs[id] == nil && t.pending.IsZero() && (t.state == "" || t.state == "ready") {
 				b.removeLocked(id)
+				expired = append(expired, id)
 			}
 		}
+	}
+	b.mu.Unlock()
+	for _, id := range expired {
+		a.retireViewer(id)
 	}
 	return st, nil
 }
@@ -265,6 +270,9 @@ func (a *App) browserReady(ctx context.Context, c rpcCaller, r *browserRun) *pho
 		}
 		if item["state"] != "ready" {
 			return browserError("owner_control")
+		}
+		if item["busy"] == true {
+			return browserError("busy")
 		}
 		if !r.observe(item) {
 			return browserError("bridge_bad_response")

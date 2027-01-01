@@ -518,7 +518,15 @@ final class BrowserRpc {
         String page = seen.page();
         switch (action) {
             case SELECT -> manager.ownerSelect(session, value, deadline);
-            case CLOSE -> manager.ownerClose(session, value, deadline);
+            case CLOSE -> {
+                String spaceId = seen.status().task();
+                OwnerStatus after = manager.ownerClose(session, value, deadline);
+                if (!spaceId.isEmpty() && !BrowserSessionManager.PERSONAL.equals(spaceId)
+                        && after.state() == State.IDLE && sessions.find(spaceId) == null) {
+                    queue(new LocalChange("end", spaceId, "", ""));
+                    syncChange(pending.get(spaceId), 1000);
+                }
+            }
             case BACK -> manager.ownerBack(session, page, deadline);
             case FORWARD -> manager.localForward(number, page, deadline);
             case RELOAD -> manager.ownerReload(session, page, deadline);

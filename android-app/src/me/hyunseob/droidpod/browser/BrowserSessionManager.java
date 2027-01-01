@@ -484,7 +484,7 @@ public final class BrowserSessionManager {
         synchronized (this) {
             List<Summary> list = new ArrayList<>();
             for (BrowserSpace space : spaces.values()) {
-                if (!client.isEmpty() && client.equals(space.taskClient)) list.add(space.summary(false));
+                if (!space.starting && !client.isEmpty() && client.equals(space.taskClient)) list.add(space.summary(false));
             }
             return new Inventory(a.available(), a.reason(), spaces.size(), list);
         }
@@ -619,6 +619,7 @@ public final class BrowserSessionManager {
     public final class BrowserSpace {
         BrowserSpace() {}
         private String name = "", creator = "";
+        private boolean starting;
         public final ReentrantLock transitions = new ReentrantLock(true);
 
         public String name() { synchronized (BrowserSessionManager.this) { return name; } }
@@ -1188,6 +1189,7 @@ public final class BrowserSessionManager {
                     if (starts) {
                         if (totalTabs() >= MAX_TABS) throw tabLimit();
                         start(call);
+                        starting = true;
                     } else {
                         requireTask(call);
                         if (totalTabs() >= MAX_TABS) throw tabLimit();
@@ -1203,19 +1205,23 @@ public final class BrowserSessionManager {
                     startProfile(profile, ticket);
                     ticket.check();
                     reserve(ticket, null, false);
+                    boolean slotReserved = true;
                     try {
                         tab = engine.openTab(profile, mode, tabListener, ticket);
                         synchronized (BrowserSessionManager.this) {
                             if (ticket.began != epoch) throw interrupted();
                             page = add(tab, OpenedBy.AGENT, null);
+                            reserved--;
+                            slotReserved = false;
                             executing = watched = page;
                             host.watchChanged();
                             opening--;
                         }
-                    } finally { unreserve(); }
+                    } finally { if (slotReserved) unreserve(); }
                     tab.load(url, ticket);
                     ticket.stillWanted();
                     synchronized (BrowserSessionManager.this) {
+                        starting = false;
                         return new Opened(id, page.label);
                     }
                 } catch (BrowserException | RuntimeException e) {
@@ -2635,6 +2641,7 @@ public final class BrowserSessionManager {
                 try {
                     startProfile(profile, ticket);
                     reserve(ticket, null, false);
+                    boolean slotReserved = true;
                     try {
                         tab = surface == null ? engine.openTab(profile, mode, tabListener, ticket)
                                 : engine.openSurface(surface, profile, mode, tabListener, ticket);
@@ -2643,13 +2650,15 @@ public final class BrowserSessionManager {
                             // In one step: a window a site opens in between would take the place that was kept.
                             opening--;
                             page = add(tab, OpenedBy.OWNER, null);
+                            reserved--;
+                            slotReserved = false;
                             before = viewed;
                             unpresent();
                             clearViewerControls();
                         executing = viewed = page;
                             frame = null;
                         }
-                    } finally { unreserve(); }
+                    } finally { if (slotReserved) unreserve(); }
                 } catch (BrowserException | RuntimeException e) {
                     synchronized (BrowserSessionManager.this) {
                         if (page == null) opening--;
@@ -3371,6 +3380,7 @@ public final class BrowserSessionManager {
                 String code = blank(url) ? null : refusal(url, true);
                 if (code != null) throw BrowserUrls.refused(code);
                 reserve(ticket, page, false);
+                boolean slotReserved = true;
                 try {
                     next = surface == null ? engine.openTab(profile, mode, tabListener, ticket)
                             : engine.openSurface(surface, profile, mode, tabListener, ticket);
@@ -3396,11 +3406,13 @@ public final class BrowserSessionManager {
                         page.title = "";
                         dropHistory(page);
                         live.add(page);
+                        reserved--;
+                        slotReserved = false;
                         used(page);
                         changed(page, PageChange.DOCUMENT);
                         installed = true;
                     }
-                } finally { unreserve(); }
+                } finally { if (slotReserved) unreserve(); }
             } finally {
                 synchronized (BrowserSessionManager.this) { opening--; }
                 if (!installed && next != null) next.close();
@@ -3441,6 +3453,7 @@ public final class BrowserSessionManager {
             try {
                 // The callback already runs on the engine thread. Never wait for spaceOps here.
                 reserve(ticket, from, true);
+                boolean slotReserved = true;
                 try {
                     synchronized (BrowserSessionManager.this) {
                         ticket.check();
@@ -3448,6 +3461,8 @@ public final class BrowserSessionManager {
                                 || !gesture && (from.automaticChildren >= MAX_AUTO_PER_OPENER
                                 || automaticPopups >= MAX_AUTO_POPUPS)) return blockPopup(opener);
                         Page child = add(popup, OpenedBy.SITE, from.label);
+                        reserved--;
+                        slotReserved = false;
                         if (!gesture) {
                             child.automatic = true;
                             from.automaticChildren++;
@@ -3477,7 +3492,7 @@ public final class BrowserSessionManager {
                         newPages.add(child.label);
                         BrowserSessionManager.this.notifyAll();
                     }
-                } finally { unreserve(); }
+                } finally { if (slotReserved) unreserve(); }
             } catch (BrowserException interrupted) {
                 synchronized (BrowserSessionManager.this) { return ticket.began == epoch && blockPopup(opener); }
             } finally {
@@ -3585,7 +3600,7 @@ public final class BrowserSessionManager {
                 frame = null;
             }
             if (page.label.equals(returnedPage)) returnedPage = null;
-            if (pages.isEmpty() && (state == State.OWNER_TABS || solo())) finish();
+            if (pages.isEmpty() && (state == State.OWNER_TABS || solo() || localOwner() && taskClient.isEmpty())) finish();
             BrowserSessionManager.this.notifyAll();
         }
 
@@ -3626,6 +3641,7 @@ public final class BrowserSessionManager {
 
         private void finish() {
             state = State.IDLE;
+            starting = false;
             display(null);
             spaces.remove(task, this);
             syncPreviewTask();
@@ -3677,6 +3693,7 @@ public final class BrowserSessionManager {
                 throw locked();
             }
             if (!mine || task == null || call.task().isEmpty() || !call.task().equals(task)) throw noTask();
+            if (starting) throw busy("Browser space is still starting.");
             if (held()) throw locked();
             active();
         }

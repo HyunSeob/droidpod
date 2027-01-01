@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"log"
@@ -1981,4 +1982,132 @@ func TestConcurrentSpaceRuns(t *testing.T) {
 	if r.valid() || other.valid() {
 		t.Fatal("revoked reservations survived")
 	}
+}
+
+func TestBrowserReviewRegressions(t *testing.T) {
+	// H2: browserReady refuses a Space Android marks busy.
+	t.Run("busy_space_rejected_on_ready", func(t *testing.T) {
+		a, _ := newScriptApp(t, func(req bridgeRequest) any {
+			if req.Action == "browser_status" {
+				return map[string]any{
+					"ok": true, "available": true,
+					"spaces": []any{map[string]any{
+						"space_id": "sbusy", "state": "ready", "busy": true,
+						"tabs": []any{map[string]any{"label": "p1", "openedBy": "agent"}},
+					}},
+				}
+			}
+			return nil
+		})
+		r, pe := a.reserveBrowser(webCaller, "sbusy")
+		if pe != nil {
+			t.Fatal(pe)
+		}
+		defer r.finish()
+		if pe := a.browserReady(context.Background(), webCaller, r); pe == nil || pe.Code != "busy" {
+			t.Fatalf("expected busy, got %#v", pe)
+		}
+	})
+
+	// M4: fatal useSpace errors (owner_control / space_lost) cannot be swallowed by try/catch.
+	t.Run("use_space_fatal_errors_stop_script", func(t *testing.T) {
+		phoneCalled := false
+		a, _ := newScriptApp(t, func(req bridgeRequest) any {
+			switch req.Action {
+			case "browser_space_list", "browser_status":
+				return map[string]any{
+					"ok": true, "available": true,
+					"spaces": []any{map[string]any{
+						"space_id": "sheld", "state": "owner_active",
+						"tabs": []any{map[string]any{"label": "p1", "openedBy": "agent"}},
+					}},
+				}
+			case "get_tree":
+				phoneCalled = true
+				return map[string]any{"ok": true, "nodes": []any{}}
+			}
+			return nil
+		})
+		for _, code := range []struct {
+			id, want string
+		}{{"sheld", "owner_control"}, {"smissing", "space_lost"}} {
+			phoneCalled = false
+			out := checkedRun(t, a, bothCaller, "both", "", `try { browser.useSpace("`+code.id+`") } catch (e) {} phone.read(); return "survived"`)
+			if out["error_code"] != code.want {
+				t.Fatalf("id=%s: expected %s, got %#v", code.id, code.want, out)
+			}
+			if phoneCalled {
+				t.Fatalf("id=%s: subsequent host call executed after fatal error", code.id)
+			}
+		}
+	})
+
+	// M3: staged browser upload recovers after Pause/Resume clears Go's Space cache.
+	t.Run("upload_recovers_after_cache_clear", func(t *testing.T) {
+		staged := 0
+		a, _ := newScriptApp(t, func(req bridgeRequest) any {
+			switch req.Action {
+			case "browser_status":
+				return map[string]any{
+					"ok": true, "available": true,
+					"spaces": []any{map[string]any{
+						"space_id": "sready", "state": "ready",
+						"tabs": []any{map[string]any{"label": "p1", "openedBy": "agent"}},
+					}},
+				}
+			case "browser_stage":
+				staged++
+				return map[string]any{"ok": true}
+			}
+			return nil
+		})
+		// Simulate Pause clearing Go's cache while Android keeps the ready Space.
+		a.browser.interrupt("")
+		req := httptest.NewRequest(http.MethodPost, "/files?purpose=browser&space_id=sready&filename=hello.txt", strings.NewReader("hello"))
+		req.Header.Set("Content-Type", "text/plain")
+		rec := httptest.NewRecorder()
+		a.stageBrowserFile(context.Background(), rec, req, webCaller, a.take.epoch.Load(), time.Now().UnixMilli(), "hello.txt", "")
+		if rec.Code != http.StatusCreated || staged == 0 {
+			t.Fatalf("expected 201 after cache clear, got %d (%s), staged=%d", rec.Code, rec.Body.String(), staged)
+		}
+	})
+
+	// M5: viewer registry does not grow across repeated create/invite/release cycles.
+	t.Run("viewer_registry_retired_on_release", func(t *testing.T) {
+		liveSpaces := map[string]bool{}
+		a, _ := newScriptApp(t, func(req bridgeRequest) any {
+			switch req.Action {
+			case "browser_status":
+				rows := []any{}
+				for id := range liveSpaces {
+					rows = append(rows, map[string]any{"space_id": id, "state": "ready", "tabs": []any{map[string]any{"label": "p1", "openedBy": "agent"}}})
+				}
+				return map[string]any{"ok": true, "available": true, "spaces": rows}
+			case "browser_invite", "browser_invite_end":
+				return map[string]any{"ok": true}
+			case "browser_release":
+				delete(liveSpaces, optString(req.Params, "space_id"))
+				return map[string]any{"ok": true, "owner_tabs": 0}
+			}
+			return nil
+		})
+		for i := range 20 {
+			sid := "scyc" + strconv.Itoa(i)
+			liveSpaces[sid] = true
+			a.browser.mu.Lock()
+			a.browser.storeLocked(browserTask{id: sid, client: webCaller.ClientID, state: "ready", started: true, tabs: []browserTab{{Label: "p1", OpenedBy: "agent"}}})
+			a.browser.mu.Unlock()
+			a.browser.viewer(sid, true)
+			out := a.browserTool(context.Background(), 1, "release", map[string]any{"space_id": sid}, webCaller)
+			if out["isError"] == true {
+				t.Fatalf("release %s failed: %#v", sid, out)
+			}
+		}
+		a.browser.mu.Lock()
+		n := len(a.browser.viewers)
+		a.browser.mu.Unlock()
+		if n != 0 {
+			t.Fatalf("expected 0 leaked viewers, got %d", n)
+		}
+	})
 }

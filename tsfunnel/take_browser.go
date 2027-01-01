@@ -29,6 +29,28 @@ func (b *browserCoordinator) viewerList() []*takeControl {
 	}
 	return out
 }
+func (a *App) retireViewer(id string) {
+	if id == "" || id == "personal" {
+		return
+	}
+	b := &a.browser
+	t := b.viewer(id, false)
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.blocked() || len(t.pending) != 0 || t.viewer != "" || t.disconnect != nil {
+		return
+	}
+	b.mu.Lock()
+	if b.viewers[id] == t {
+		if _, live := b.spaces[id]; !live && b.runs[id] == nil {
+			delete(b.viewers, id)
+		}
+	}
+	b.mu.Unlock()
+}
 func (a *App) viewerFor(m takeMessage) *takeControl {
 	if m.SpaceID != "" {
 		if t := a.browser.viewer(m.SpaceID, false); t != nil {
@@ -72,14 +94,19 @@ func (a *App) flushInviteEnd() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_, pe := a.browserCall(ctx, rpcCaller{}, "browser_invite_end", map[string]any{"space_id": id})
 		cancel()
+		retired := false
 		b.mu.Lock()
 		if pe != nil && !lostTask(pe.Code) {
 			b.cleanup[id] = false
 			time.AfterFunc(5*time.Second, a.flushInviteEnd)
 		} else {
 			delete(b.cleanup, id)
+			retired = true
 		}
 		b.mu.Unlock()
+		if retired {
+			a.retireViewer(id)
+		}
 	}
 }
 

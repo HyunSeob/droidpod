@@ -1195,14 +1195,22 @@ $('chooseBrowser').onclick = () => showSpaces().catch(gateError);
 $('switchSpace').onclick = async () => {
   const v = live;
   if (!v?.browser || v.sending || v.changing || v.ending) return;
-  stop(v);
+  v.ending = true;
   gate('', labels.take_connecting);
   try {
-    await post('api/disconnect', {session:v.session});
+    try {
+      await post('api/disconnect', {session:v.session});
+    } catch (err) {
+      if (err?.code !== 'disconnected') throw err;
+    }
+    stop(v);
     request = '';
     history.replaceState(null, '', '/take');
     await status();
-  } catch (err) { gateError(err); }
+  } catch (err) {
+    stop(v);
+    gateError(err);
+  }
 };
 $('return').onclick = release;
 $('cancel').onclick = () => $('confirm').close();

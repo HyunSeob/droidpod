@@ -2092,3 +2092,17 @@ test('switching spaces disconnects the first viewer without returning it', async
   assert.equal(calls.find(c => c.op === 'disconnect').session, 'first');
   assert.ok(!calls.some(c => c.op === 'release' || c.op === 'end'));
 });
+
+test('switching spaces tolerates an already-disconnected viewer session', async () => {
+  const {el, api, calls, claim} = await browserViewer({
+    status: {state:'pending', target:'browser', client:'Pickle', space_id:'s1', name:'work', page:'p1'},
+    claim: {session:'first', target:'browser', client:'Pickle', page:'p1'},
+  });
+  await claim();
+  api.disconnect = {status: 409, body: {error_code: 'disconnected', error: 'Viewer already closed.'}};
+  api.status = {state:'idle'};
+  api.spaces = {spaces:[{space_id:'personal',state:'idle'},{space_id:'s1',state:'owner_disconnected',name:'work'}]};
+  await el.switchSpace.onclick();
+  assert.equal(el.spaces.children[0].children[0].textContent, JSON.parse(strings).take_personal);
+  assert.deepEqual(calls.slice(-3).map(c=>c.op), ['disconnect','status','spaces']);
+});

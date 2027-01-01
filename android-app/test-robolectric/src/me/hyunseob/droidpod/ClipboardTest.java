@@ -225,4 +225,20 @@ public class ClipboardTest {
             }
         }
     }
+
+    @Test public void pagePasteRefusesWhilePrivateBrowserIsForeground() throws Exception {
+        cm.setPrimaryClip(ClipData.newPlainText("", "ordinary private note"));
+        ActivityController<BrowserActivity> browser = Robolectric.buildActivity(BrowserActivity.class).setup();
+        try {
+            assertTrue(BrowserDisplay.privateScreen());
+            try {
+                ClipboardActivity.pagePaste(TestApp.app(), SystemClock.uptimeMillis() + 5000);
+                fail("expected protected_ui while BrowserActivity is foreground");
+            } catch (BridgeException e) {
+                assertEquals("protected_ui", e.code);
+            }
+        } finally {
+            browser.pause().stop().destroy();
+        }
+    }
 }

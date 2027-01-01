@@ -213,8 +213,58 @@ public final class BrowserSessionManagerTest {
         that(!sessions.useOrCreate(call(), "space1").created(), "reuse at quota");
     }
 
+    private void startingSpaceHiddenAndProtected() throws Exception {
+        var loading = new CountDownLatch(1);
+        var finishLoad = new CountDownLatch(1);
+        engine.duringLoad = () -> {
+            loading.countDown();
+            try { finishLoad.await(5, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        };
+        var worker = new java.util.concurrent.FutureTask<>(() -> {
+            Call c = call("alice", "");
+            return sessions.agent(c, true).open(c, URL, Mode.MOBILE);
+        });
+        new Thread(worker).start();
+        that(loading.await(5, TimeUnit.SECONDS), "first load started");
+        eq(0, sessions.inventory("alice").spaces().size(), "starting space stays hidden from inventory");
+        String startingId = sessions.all().stream()
+                .map(BrowserSessionManager.BrowserSpace::id)
+                .filter(id -> id != null && !BrowserSessionManager.PERSONAL.equals(id))
+                .findFirst().orElse("");
+        that(!startingId.isEmpty(), "starting space exists internally");
+        refused("busy", () -> sessions.find(startingId).release(call("alice", startingId)), "release blocked while starting");
+        finishLoad.countDown();
+        var opened = worker.get(5, TimeUnit.SECONDS);
+        eq(startingId, opened.task(), "starting space id matches opened id");
+        eq(1, sessions.inventory("alice").spaces().size(), "published once open completes");
+        eq(0, sessions.find(startingId).release(call("alice", startingId)), "release succeeds after open");
+    }
+
+    private void retainedOwnerTabsRetireOnLastClose() throws Exception {
+        Call first = call("alice", "");
+        var opened = sessions.agent(first, true).open(first, URL, Mode.MOBILE);
+        String id = opened.task();
+        var space = sessions.find(id);
+        String session = BrowserSessionManager.localSession(++turns);
+        space.ownerBegin(session, opened.page(), space.ownerPrepare(session, opened.page(), "", "", soon()), turns, soon());
+        var ownerOpen = space.ownerOpen(session, "https://owner.example/private", Mode.MOBILE, soon());
+        space.ownerReturn(session, ownerOpen.page(), turns, soon());
+        eq(1, space.release(call("alice", id)), "owner tab retained after release");
+        eq(State.OWNER_TABS, space.ownerStatus().state(), "retained in OWNER_TABS");
+        long nextTurn = ++turns;
+        String local2 = BrowserSessionManager.localSession(nextTurn);
+        space.ownerBegin(local2, ownerOpen.page(), space.ownerPrepare(local2, ownerOpen.page(), "", "", soon()), nextTurn, soon());
+        eq(State.OWNER, space.ownerStatus().state(), "locally opened retained space enters OWNER");
+        var afterClose = space.ownerClose(local2, ownerOpen.page(), soon());
+        eq(State.IDLE, afterClose.state(), "closing last tab retires empty retained space");
+        eq(null, sessions.find(id), "retired space removed from registry");
+        eq(0, sessions.inventory("alice").count(), "slot freed from 16-space budget");
+    }
+
     public static void run() throws Exception {
         new BrowserSessionManagerTest().parallelSpaces();
+        new BrowserSessionManagerTest().startingSpaceHiddenAndProtected();
+        new BrowserSessionManagerTest().retainedOwnerTabsRetireOnLastClose();
         new BrowserSessionManagerTest().localSurfaces();
         new BrowserSessionManagerTest().liveLocal();
         new BrowserSessionManagerTest().hybridPool();

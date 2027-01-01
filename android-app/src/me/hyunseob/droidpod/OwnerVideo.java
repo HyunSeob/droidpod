@@ -41,8 +41,8 @@ final class OwnerVideo {
     private static final long IDLE_MS = 3000;
 
     private static final Object LOCK = new Object();
-    /** The projection whose encoder failed. A new consent tries again. */
-    private static MediaProjection failed;
+    // All changes to recovery are made under LOCK.
+    private static final VideoRecovery recovery = new VideoRecovery();
     // Android 14 allows one mirror per consent, so it stays until the consent ends.
     private static MediaProjection owner;
     private static VirtualDisplay mirror;
@@ -53,6 +53,7 @@ final class OwnerVideo {
     private final HandlerThread thread = new HandlerThread("droidpod-owner-video");
     private final Handler handler;
     private final int screenWidth, screenHeight;
+    private final MediaProjection projection;
     private final long startedAt = SystemClock.uptimeMillis();
     private final VideoTiming timing = new VideoTiming(startedAt);
     private final VideoQueue queue;
@@ -90,7 +91,8 @@ final class OwnerVideo {
         source = s;
     }
 
-    private OwnerVideo(Screenshot shot) {
+    private OwnerVideo(Screenshot shot, MediaProjection projection) {
+        this.projection = projection;
         screenWidth = shot.screenWidth;
         screenHeight = shot.screenHeight;
         int max = (int) Math.max(MIN_RATE, Math.min(MAX_RATE, 4L * shot.width * shot.height));
@@ -103,9 +105,8 @@ final class OwnerVideo {
     /** Whether the owner's phone can send video now. */
     static boolean available() {
         if (source != null) return true;
-        MediaProjection projection = LegacyScreenCapture.projection();
         synchronized (LOCK) {
-            return projection != null && projection != failed;
+            return recovery.available(LegacyScreenCapture.projection());
         }
     }
 
@@ -126,32 +127,33 @@ final class OwnerVideo {
      *     comes by itself, the display is made to draw one.
      */
     static Batch poll(Context ctx, Screenshot shot, long after, long asked, long change) {
-        MediaProjection projection = LegacyScreenCapture.projection();
         synchronized (LOCK) {
             if (asked != turn) return null;
+            MediaProjection projection = LegacyScreenCapture.projection();
             Source fake = source;
             if (fake != null) return fake.poll(shot, after, change);
-            if (projection == null) return null;
+            if (!recovery.available(projection) || recovery.closing()) return null;
             OwnerVideo v = running;
             if (v != null && (owner != projection || v.screenWidth != shot.screenWidth
                     || v.screenHeight != shot.screenHeight)) {
                 halt();
-                v = null;
+                return null; // Wait for the old codec to release its resources.
             }
             long now = SystemClock.uptimeMillis();
             if (v == null) {
-                v = running = new OwnerVideo(shot);
+                v = running = new OwnerVideo(shot, projection);
                 try {
                     v.start(ctx, projection, shot);
                 } catch (Exception e) {
-                    v.fail(e);
+                    v.fail("start", e);
                 }
                 return null;
             }
             v.polledAt = now;
             if (v.timing.stalled(now) || v.timing.untimed()) {
                 // The viewer continues with pictures instead of a frozen screen.
-                v.fail(new IllegalStateException("no usable output"));
+                v.fail(v.timing.untimed() ? "untimed" : "stalled",
+                        new IllegalStateException("no usable output"));
                 return null;
             }
             List<VideoQueue.Unit> units = v.queue.take(after);
@@ -192,7 +194,7 @@ final class OwnerVideo {
     static void release() {
         synchronized (LOCK) {
             halt();
-            failed = null;
+            recovery.clearConsent();
             owner = null;
             VirtualDisplay display = mirror;
             mirror = null;
@@ -224,12 +226,12 @@ final class OwnerVideo {
                 try {
                     output(c, index, info);
                 } catch (Exception e) {
-                    fail(e);
+                    fail("output", e);
                 }
             }
 
             @Override public void onError(MediaCodec c, MediaCodec.CodecException e) {
-                fail(e);
+                fail("codec", e);
             }
 
             @Override public void onOutputFormatChanged(MediaCodec c, MediaFormat f) { }
@@ -314,7 +316,7 @@ final class OwnerVideo {
             b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
             codec.setParameters(b);
         } catch (Exception e) {
-            fail(e);
+            fail("keyframe", e);
             return;
         }
         redraw();
@@ -328,15 +330,22 @@ final class OwnerVideo {
             mirror.setSurface(null);
             mirror.setSurface(surface);
         } catch (Exception e) {
-            fail(e);
+            fail("redraw", e);
         }
     }
 
-    private void fail(Exception e) {
+    private void fail(String stage, Exception e) {
         synchronized (LOCK) {
             if (running != this) return;
-            Log.w(TAG, "Take Control video stopped, using pictures: " + e.getClass().getSimpleName());
-            failed = LegacyScreenCapture.projection();
+            // A stopped or transiently unavailable codec can be replaced on
+            // the same mirror. Android 14+ allows only one virtual display per
+            // consent, so never retry by creating a second mirror.
+            boolean sameMirror = mirror != null && owner == projection
+                    && LegacyScreenCapture.projection() == projection;
+            boolean retry = recovery.failed(projection, sameMirror && e instanceof IllegalStateException);
+            Log.w(TAG, (retry ? "Take Control video stopped, retrying once: "
+                    : "Take Control video stopped, using pictures: ")
+                    + stage + ": " + e.getClass().getSimpleName());
             halt();
         }
     }
@@ -345,18 +354,41 @@ final class OwnerVideo {
     // arrives on the main thread. Detaching the mirror already ends the capture.
     private void close() {
         queue.restart();
-        if (mirror != null) mirror.setSurface(null);
-        handler.post(() -> {
-            if (codec != null) {
+        recovery.beginClose();
+        try {
+            if (mirror != null) mirror.setSurface(null);
+        } catch (RuntimeException e) {
+            // A broken mirror must not be reused. Still release the codec.
+            recovery.failed(projection, false);
+            Log.w(TAG, "Take Control mirror detach failed: " + e.getClass().getSimpleName());
+        } finally {
+            handler.post(() -> {
                 try {
-                    codec.stop();
-                } catch (Exception ignored) {
-                    // It never started, or it already failed.
+                    if (codec != null) {
+                        try {
+                            codec.stop();
+                        } catch (Exception ignored) {
+                            // It never started, or it already failed.
+                        }
+                        codec.release();
+                    }
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "Take Control codec release failed: " + e.getClass().getSimpleName());
+                    synchronized (LOCK) {
+                        if (LegacyScreenCapture.projection() == projection) recovery.failed(projection, false);
+                    }
+                } finally {
+                    try {
+                        if (surface != null) surface.release();
+                    } finally {
+                        try {
+                            thread.quitSafely();
+                        } finally {
+                            synchronized (LOCK) { recovery.endClose(); }
+                        }
+                    }
                 }
-                codec.release();
-            }
-            if (surface != null) surface.release();
-            thread.quitSafely();
-        });
+            });
+        }
     }
 }

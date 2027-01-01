@@ -152,7 +152,8 @@ ArrowRight, Home, End, PageUp, PageDown and Space.
   With no free file slot, the engine refuses the transfer before adding an entry.
   Keep the source renderer live until the transfer finishes. Closing it cancels
   pending transfers before disposal. A blank popup that received an attachment
-  must not repeat that request on wake. Agent downloads stay in private cache by default.
+  wakes with an initialized `about:blank` frame so snapshots work without
+  repeating the request. Agent downloads stay in private cache by default.
 - `browser_save_download` copies a completed task download to a new shared
   path. Check the caller, task and owner-enabled Android file access during
   the copy and before publishing. The shared copy survives task cleanup.

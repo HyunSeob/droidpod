@@ -1572,7 +1572,7 @@ public final class BrowserSessionManagerTest {
             open();
             m.trimMemory();
             that(popup.closed, "completed download releases its renderer");
-            eq("", m.snapshot(call(), "p2").location().url(), "wake never replays the export");
+            eq("about:blank", m.snapshot(call(), "p2").location().url(), "wake creates a frame without replaying the export");
             eq("completed", m.downloads(call()).get(0).status(), "download survives sleep");
         } finally {
             m.freeze();

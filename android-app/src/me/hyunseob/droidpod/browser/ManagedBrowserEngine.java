@@ -294,6 +294,9 @@ public interface ManagedBrowserEngine {
         /** Any thread. Unbind only this host, without destroying an off-screen renderer. */
         default void hide(SurfaceHost host, boolean destroy) {}
 
+        /** Initialize a new off-screen renderer with no address to restore. */
+        default void ensureOffscreenFrame(Op op) throws BrowserException {}
+
         /** Opens an address that was already checked. Only off-screen callers wait for the page. */
         void load(String url, Op op) throws BrowserException;
 

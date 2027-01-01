@@ -3055,6 +3055,10 @@ public final class BrowserSessionManager {
                     if (surface == null) loadOffscreen(next, url, ticket, false);
                     else next.load(url, ticket);
                 }
+            } else if (surface == null && destination == null) {
+                // A download popup may have no document to restore. DevTools
+                // still needs a frame before the first snapshot can run.
+                next.ensureOffscreenFrame(ticket);
             }
             synchronized (this) {
                 ticket.check();

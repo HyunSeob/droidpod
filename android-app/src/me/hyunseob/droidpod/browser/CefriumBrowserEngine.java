@@ -1172,7 +1172,7 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
 
         // A sleeper opened for explicit navigation has no previous load. Give
         // both paths the same initial frame without requesting the old URL.
-        private void ensureOffscreenFrame(Op op) throws BrowserException {
+        @Override public void ensureOffscreenFrame(Op op) throws BrowserException {
             if (!surface && url.isEmpty()) navigate(op, this::loadBootstrap, false);
         }
 

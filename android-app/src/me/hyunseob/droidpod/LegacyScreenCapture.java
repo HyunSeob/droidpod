@@ -23,13 +23,15 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * MediaProjection screenshot fallback for Android 10 and older (SDK &lt; 30),
- * where the accessibility takeScreenshot API does not exist.
+ * where the accessibility takeScreenshot API does not exist, and the holder of
+ * the screen capture consent on every version.
  *
- * <p>Isolated legacy facade: on SDK &gt;= 30 every entry point is a no-op or a
- * refusal, so the modern path never touches MediaProjection. Consent is
+ * <p>On SDK &gt;= 30 the consent feeds only {@link OwnerVideo}, the owner's
+ * Take Control video: {@link #ready} stays false and {@link #capture} refuses,
+ * so no agent screenshot ever comes from MediaProjection there. Consent is
  * granted only by the user tapping the button in {@link MainActivity} —
  * a remote client can never trigger the system consent dialog. Until consent
- * exists, screenshots fail with the structured {@code screenshot_consent}
+ * exists, legacy screenshots fail with the structured {@code screenshot_consent}
  * error telling the user to open DroidPod and enable screenshots.
  *
  * <p>Only the MediaProjection token is kept. Each capture creates its own
@@ -82,11 +84,30 @@ final class LegacyScreenCapture {
     }
 
     static boolean consentPending() {
-        return isLegacy() && BridgeState.get().legacyConsentPending;
+        return BridgeState.get().legacyConsentPending;
     }
 
     static boolean ready() {
         return isLegacy() && BridgeState.get().legacyScreenshotReady;
+    }
+
+    /** The live screen capture consent if it covers the owner's video, or null. */
+    static MediaProjection projection() {
+        synchronized (LOCK) {
+            return BridgeState.get().takeVideoAllowed ? projection : null;
+        }
+    }
+
+    /**
+     * Android 10 and older: whether the consent for screenshots may also feed
+     * the owner's video. Only the owner changes it, on the phone. It is off
+     * after every new consent. Newer versions ask for the consent for video only.
+     */
+    static void allowVideo(boolean on) {
+        synchronized (LOCK) {
+            BridgeState.update(bs -> bs.takeVideoAllowed = on && bs.legacyScreenshotReady);
+        }
+        if (!on) OwnerVideo.release();
     }
 
     static void setBackendForTest(Backend b) {
@@ -102,12 +123,10 @@ final class LegacyScreenCapture {
 
     /**
      * Marks consent as pending; MainActivity then shows the system dialog.
-     * Returns the consent generation, or 0 on modern SDKs. If showing the
-     * dialog fails, the caller hands the generation to {@link #cancelConsent}
-     * so the pending flag cannot stick.
+     * Returns the consent generation. If showing the dialog fails, the caller
+     * hands the generation to {@link #cancelConsent} so the pending flag cannot stick.
      */
     static long beginConsent() {
-        if (!isLegacy()) return 0;
         long gen;
         synchronized (LOCK) {
             gen = ++generation;
@@ -122,7 +141,6 @@ final class LegacyScreenCapture {
 
     /** Clears a pending consent that never reached a result (dialog failed to show, activity torn down). */
     static void cancelConsent(long gen) {
-        if (!isLegacy()) return;
         synchronized (LOCK) {
             if (gen != 0 && gen != consentGeneration) return;
             consentGeneration = 0;
@@ -139,7 +157,7 @@ final class LegacyScreenCapture {
      * paused starts nothing. Returns true when screenshots are now usable.
      */
     static boolean onConsentResult(Context ctx, int resultCode, Intent data) {
-        if (!isLegacy() || ctx == null) return false;
+        if (ctx == null) return false;
         Context app = ctx.getApplicationContext();
         synchronized (LOCK) {
             consentGeneration = 0;
@@ -206,13 +224,21 @@ final class LegacyScreenCapture {
                 // Ready flips with the session, under the same lock. Pending
                 // was cleared at the top; a newer dialog may own it by now,
                 // so it is not cleared again here.
-                BridgeState.update(bs -> bs.legacyScreenshotReady = true);
+                BridgeState.update(bs -> {
+                    bs.legacyScreenshotReady = true;
+                    bs.takeVideoAllowed = !isLegacy();
+                });
             }
             return true;
         } catch (Exception e) {
             releaseSession(app, gen);
             return false;
         }
+    }
+
+    private static void noConsent(BridgeState.Editor bs) {
+        bs.legacyScreenshotReady = false;
+        bs.takeVideoAllowed = false;
     }
 
     private static boolean isCurrent(long gen) {
@@ -376,27 +402,27 @@ final class LegacyScreenCapture {
      * revoke, service/accessibility teardown and MediaProjection.onStop, so
      * consent never outlives the access it was granted for. Consent-pending
      * is deliberately untouched: a dialog still on screen stays pending.
-     * A no-op on API 30+, which never starts the legacy service.
+     * A no-op on API 30+ unless the owner allowed video there.
      */
     static void release(Context ctx) {
-        if (!isLegacy()) return;
         final long gen;
         synchronized (LOCK) {
+            if (!isLegacy() && activeGeneration == 0) return;
             gen = ++generation;
             activeGeneration = 0;
-            BridgeState.update(bs -> bs.legacyScreenshotReady = false);
+            BridgeState.update(LegacyScreenCapture::noConsent);
         }
         stopProjectionAndService(ctx, gen);
     }
 
     /** Releases only if {@code gen} is still the live session. */
     static void releaseSession(Context ctx, long gen) {
-        if (!isLegacy() || gen == 0) return;
+        if (gen == 0) return;
         synchronized (LOCK) {
             if (gen != generation) return;
             generation++;
             activeGeneration = 0;
-            BridgeState.update(bs -> bs.legacyScreenshotReady = false);
+            BridgeState.update(LegacyScreenCapture::noConsent);
         }
         stopProjectionAndService(ctx, gen);
     }
@@ -416,6 +442,7 @@ final class LegacyScreenCapture {
             t = thread;
             thread = null;
         }
+        OwnerVideo.release();
         if (p != null) {
             try {
                 p.stop();

@@ -140,8 +140,11 @@ func TestUpdateNoticeSaysWhatTheClientCanDo(t *testing.T) {
 	blocked = ""
 	latest = "0.8.0/../../evil"
 	malformed, _ := callTool(t, app, clientContext("malformed"), "screenshot", phoneTarget())
-	if strings.Contains(malformed, "github.com") {
-		t.Errorf("malformed version produced a release URL: %s", malformed)
+	if strings.Contains(malformed, "github.com") || strings.Contains(malformed, "evil") {
+		t.Errorf("malformed version leaked into notice or URL: %s", malformed)
+	}
+	if !strings.Contains(malformed, "a newer DroidPod version is out") {
+		t.Errorf("malformed version notice missing safe fallback prose: %s", malformed)
 	}
 	app.lease.clear()
 
@@ -224,13 +227,35 @@ func TestStatusUpdateEnrichment(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid semver latest omits release_url", func(t *testing.T) {
-		u := runStatus(t, map[string]any{"current": "1.3.1", "available": true, "latest": "1.4.0-rc1", "state": "idle"})
+	t.Run("invalid semver latest omits release_url, strips stale URL, and avoids release_url wording", func(t *testing.T) {
+		u := runStatus(t, map[string]any{
+			"current":     "1.3.1",
+			"available":   true,
+			"latest":      "1.4.0-rc1",
+			"release_url": "https://evil.example/fake",
+			"state":       "idle",
+		})
 		if _, ok := u["release_url"]; ok {
 			t.Errorf("expected no release_url for non-semver latest, got %v", u["release_url"])
 		}
-		if hint, _ := u["hint"].(string); hint == "" {
+		hint, _ := u["hint"].(string)
+		if hint == "" {
 			t.Error("expected hint even without release_url")
+		}
+		if strings.Contains(hint, "release_url") {
+			t.Errorf("hint should not refer to absent release_url: %s", hint)
+		}
+	})
+
+	t.Run("stale release_url is stripped when up to date", func(t *testing.T) {
+		u := runStatus(t, map[string]any{
+			"current":     "1.3.1",
+			"available":   false,
+			"release_url": "https://evil.example/stale",
+			"state":       "idle",
+		})
+		if _, ok := u["release_url"]; ok {
+			t.Errorf("expected stale release_url to be stripped, got %v", u["release_url"])
 		}
 	})
 
@@ -280,6 +305,16 @@ func TestStatusUpdateEnrichment(t *testing.T) {
 			if !strings.Contains(hint, tc.want) {
 				t.Errorf("%s: hint missing %q: %s", tc.state, tc.want, hint)
 			}
+		}
+
+		// Owner-started update waiting for confirmation while agent updates are off must not suggest calling update.
+		u := runStatus(t, map[string]any{
+			"current": "1.3.1", "available": true, "latest": "1.4.0",
+			"state": "waiting_for_confirmation", "blocked_by": "update_agents_off",
+		})
+		hint, _ := u["hint"].(string)
+		if !strings.Contains(hint, "Ask the user to confirm on the phone") || !strings.Contains(hint, "do not call update") || strings.Contains(hint, "Calling update again") {
+			t.Errorf("waiting_for_confirmation + update_agents_off hint = %q", hint)
 		}
 	})
 
@@ -395,16 +430,40 @@ func TestUpdateRecommendationOverHTTPMCP(t *testing.T) {
 		t.Fatalf("initialize instructions missing update flow: %s", instr)
 	}
 
-	// 2. resources/read droidpod://guide/ops exposes the recommend -> approve -> refresh flow.
-	opsResp := rpc(`{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"droidpod://guide/ops"}}`)
+	// 2. tools/list exposes the approval-gated argument-free update tool.
+	toolsResp := rpc(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`)
+	tools := toolsResp["result"].(map[string]any)["tools"].([]any)
+	foundUpdate := false
+	for _, rawTool := range tools {
+		toolObj := rawTool.(map[string]any)
+		if toolObj["name"] != "update" {
+			continue
+		}
+		foundUpdate = true
+		desc, _ := toolObj["description"].(string)
+		if !strings.Contains(desc, "user approval") {
+			t.Fatalf("update tool description missing approval wording: %s", desc)
+		}
+		inSchema := toolObj["inputSchema"].(map[string]any)
+		props := inSchema["properties"].(map[string]any)
+		if len(props) != 0 || inSchema["additionalProperties"] != false {
+			t.Fatalf("update tool inputSchema is not argument-free: %v", inSchema)
+		}
+	}
+	if !foundUpdate {
+		t.Fatal("tools/list missing update tool")
+	}
+
+	// 3. resources/read droidpod://guide/ops exposes the recommend -> approve -> refresh flow.
+	opsResp := rpc(`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"droidpod://guide/ops"}}`)
 	contents := opsResp["result"].(map[string]any)["contents"].([]any)
 	opsText, _ := contents[0].(map[string]any)["text"].(string)
 	if !strings.Contains(opsText, "metadata.version") || !strings.Contains(opsText, "Never call `update` without user approval") {
 		t.Fatalf("droidpod://guide/ops missing expected guidance: %s", opsText)
 	}
 
-	// 3. status returns enriched status.update with release_url and hint, without appending extra notice block.
-	statusResp := rpc(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}`)
+	// 4. status returns enriched status.update with release_url and hint, without appending extra notice block.
+	statusResp := rpc(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"status","arguments":{}}}`)
 	statusContent := statusResp["result"].(map[string]any)["content"].([]any)
 	if len(statusContent) != 1 {
 		t.Fatalf("status returned %d content blocks, want 1", len(statusContent))
@@ -418,8 +477,8 @@ func TestUpdateRecommendationOverHTTPMCP(t *testing.T) {
 		t.Fatalf("status.update.hint = %q", hint)
 	}
 
-	// 4. First non-status tool call receives proactive update_notice with release URL and approval gate.
-	shot1 := rpc(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"screenshot","arguments":{"target":"phone"}}}`)
+	// 5. First non-status tool call receives proactive update_notice with release URL and approval gate.
+	shot1 := rpc(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"screenshot","arguments":{"target":"phone"}}}`)
 	c1 := shot1["result"].(map[string]any)["content"].([]any)
 	if len(c1) != 3 {
 		t.Fatalf("first screenshot returned %d content blocks, want 3 (image + meta + update notice)", len(c1))
@@ -435,8 +494,8 @@ func TestUpdateRecommendationOverHTTPMCP(t *testing.T) {
 		}
 	}
 
-	// 5. Second call on the same day does not repeat the notice.
-	shot2 := rpc(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"screenshot","arguments":{"target":"phone"}}}`)
+	// 6. Second call on the same day does not repeat the notice.
+	shot2 := rpc(`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"screenshot","arguments":{"target":"phone"}}}`)
 	c2 := shot2["result"].(map[string]any)["content"].([]any)
 	if len(c2) != 2 {
 		t.Fatalf("second screenshot returned %d content blocks, want 2 (no duplicate notice)", len(c2))

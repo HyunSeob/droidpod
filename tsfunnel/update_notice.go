@@ -78,22 +78,48 @@ func (u *updateNotices) take(clientID string, now time.Time) *updateNotice {
 	return n
 }
 
-var updateStatusErrorHints = map[string]string{
-	"update_download_failed": "The last update failed to download. Check the phone's connection and ask the user before retrying update.",
-	"update_no_apk":          "The latest release does not have a matching APK for this phone yet. Let the user know and check release_url.",
-	"update_verify_failed":   "The downloaded APK failed verification and was not installed. Let the user know before retrying or updating manually.",
-	"update_storage_full":    "The last update failed because the phone is low on storage. Ask the user to free space on the phone before retrying update.",
-	"update_declined":        "The last update was declined on Android's confirmation screen. Do not retry update unless the user asks for it.",
-	"update_cancelled":       "The last update was cancelled because DroidPod was paused or access changed. Do not start update again unless the user asks for it.",
-	"update_install_failed":  "Android refused to install the update. Let the user know; they can inspect release_url or install it manually.",
+func statusUpdateErrorHint(errCode string, hasURL bool) string {
+	switch errCode {
+	case "update_download_failed":
+		return "The last update failed to download. Check the phone's connection and ask the user before retrying update."
+	case "update_no_apk":
+		if hasURL {
+			return "The latest release does not have a matching APK for this phone yet. Let the user know and check release_url."
+		}
+		return "The latest release does not have a matching APK for this phone yet. Let the user know and check the DroidPod releases page."
+	case "update_verify_failed":
+		return "The downloaded APK failed verification and was not installed. Let the user know before retrying or updating manually."
+	case "update_storage_full":
+		return "The last update failed because the phone is low on storage. Ask the user to free space on the phone before retrying update."
+	case "update_declined":
+		return "The last update was declined on Android's confirmation screen. Do not retry update unless the user asks for it."
+	case "update_cancelled":
+		return "The last update was cancelled because DroidPod was paused or access changed. Do not start update again unless the user asks for it."
+	case "update_install_failed":
+		if hasURL {
+			return "Android refused to install the update. Let the user know; they can inspect release_url or install it manually."
+		}
+		return "Android refused to install the update. Let the user know; they can install the release manually."
+	default:
+		if h := errorHints[errCode]; h != "" {
+			return h
+		}
+		return fmt.Sprintf("The last update failed (%s). Let the user know before retrying.", errCode)
+	}
 }
 
-func statusUpdateBlockerHint(blocked string) string {
+func statusUpdateBlockerHint(blocked string, hasURL bool) string {
 	switch blocked {
 	case "update_permission_missing":
-		return "A newer DroidPod release is available. Recommend updating to the user (share release_url for release notes). Android does not let DroidPod install updates yet: ask the user to open DroidPod > Settings > Updates and tap Allow, then call update after their approval."
+		if hasURL {
+			return "A newer DroidPod release is available. Recommend updating to the user (share release_url for release notes). Android does not let DroidPod install updates yet: ask the user to open DroidPod > Settings > Updates and tap Allow, then call update after their approval."
+		}
+		return "A newer DroidPod release is available. Recommend updating to the user. Android does not let DroidPod install updates yet: ask the user to open DroidPod > Settings > Updates and tap Allow, then call update after their approval."
 	case "update_agents_off":
-		return "A newer DroidPod release is available, but agent updates are turned off on the phone. Let the user know they can update in DroidPod (Settings > Updates) or review release_url; do not call update."
+		if hasURL {
+			return "A newer DroidPod release is available, but agent updates are turned off on the phone. Let the user know they can update in DroidPod (Settings > Updates) or review release_url; do not call update."
+		}
+		return "A newer DroidPod release is available, but agent updates are turned off on the phone. Let the user know they can update in DroidPod (Settings > Updates); do not call update."
 	case "update_not_official":
 		return "A newer DroidPod release is available, but this copy is not signed with the official release key. Let the user know they must update it the way they installed it; do not call update."
 	default:
@@ -104,31 +130,28 @@ func statusUpdateBlockerHint(blocked string) string {
 	}
 }
 
-func statusUpdateHint(u map[string]any) string {
+func statusUpdateHint(u map[string]any, hasURL bool) string {
 	state, _ := u["state"].(string)
+	available, _ := u["available"].(bool)
+	blocked, _ := u["blocked_by"].(string)
+	errCode, _ := u["error_code"].(string)
+
 	switch state {
 	case "downloading":
 		return "An update is downloading. Wait for installation and restart (~1 minute offline), then check status.update."
 	case "installing":
 		return "DroidPod is installing an update and is about to restart (~1 minute offline). Wait, reconnect, then check status.update."
 	case "waiting_for_confirmation":
+		if blocked == "update_agents_off" || blocked == "update_not_official" {
+			return "Android is asking to confirm the update on the phone screen, and agents cannot initiate updates on this phone. Ask the user to confirm on the phone and allow ~1 minute for restart, then check status.update; do not call update."
+		}
 		return "Android is asking to confirm the update on the phone screen. Ask the user to confirm (or confirm with their approval), allow ~1 minute for restart, then check status.update. Calling update again reopens the prompt if dismissed."
 	}
 
-	available, _ := u["available"].(bool)
-	blocked, _ := u["blocked_by"].(string)
-	errCode, _ := u["error_code"].(string)
-
 	if errCode != "" {
-		hint := updateStatusErrorHints[errCode]
-		if hint == "" {
-			hint = errorHints[errCode]
-		}
-		if hint == "" {
-			hint = fmt.Sprintf("The last update failed (%s). Let the user know before retrying.", errCode)
-		}
+		hint := statusUpdateErrorHint(errCode, hasURL)
 		if available && blocked != "" {
-			if bh := statusUpdateBlockerHint(blocked); bh != "" {
+			if bh := statusUpdateBlockerHint(blocked, hasURL); bh != "" {
 				return hint + " " + bh
 			}
 		}
@@ -139,13 +162,16 @@ func statusUpdateHint(u map[string]any) string {
 		return ""
 	}
 	if blocked != "" {
-		return statusUpdateBlockerHint(blocked)
+		return statusUpdateBlockerHint(blocked, hasURL)
 	}
-	return "A newer DroidPod release is available. Recommend updating to the user (share release_url for release notes) and offer to run update once they approve. Do not call update without user approval; when approved, finish and release current work first, expect ~1 minute offline, then verify status.update.current and refresh help/guides (and any local droidpod skill if approved)."
+	if hasURL {
+		return "A newer DroidPod release is available. Recommend updating to the user (share release_url for release notes) and offer to run update once they approve. Do not call update without user approval; when approved, finish and release current work first, expect ~1 minute offline, then verify status.update.current and refresh help/guides (and any local droidpod skill if approved)."
+	}
+	return "A newer DroidPod release is available. Recommend updating to the user and offer to run update once they approve. Do not call update without user approval; when approved, finish and release current work first, expect ~1 minute offline, then verify status.update.current and refresh help/guides (and any local droidpod skill if approved)."
 }
 
 // enrichStatusUpdate adds canonical release_url and an actionable hint to
-// status.update when present.
+// status.update when present, and removes any noncanonical release_url.
 func enrichStatusUpdate(raw json.RawMessage) json.RawMessage {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -158,16 +184,23 @@ func enrichStatusUpdate(raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	changed := false
+	canonicalURL := ""
 	if available, _ := u["available"].(bool); available {
 		if latest, _ := u["latest"].(string); latest != "" {
-			if url := releaseURL(latest); url != "" {
-				u["release_url"] = url
-				changed = true
-			}
+			canonicalURL = releaseURL(latest)
 		}
 	}
+	if canonicalURL != "" {
+		if prev, _ := u["release_url"].(string); prev != canonicalURL {
+			u["release_url"] = canonicalURL
+			changed = true
+		}
+	} else if _, hadURL := u["release_url"]; hadURL {
+		delete(u, "release_url")
+		changed = true
+	}
 	if _, hasHint := u["hint"]; !hasHint {
-		if hint := statusUpdateHint(u); hint != "" {
+		if hint := statusUpdateHint(u, canonicalURL != ""); hint != "" {
 			u["hint"] = hint
 			changed = true
 		}
@@ -200,9 +233,13 @@ func (a *App) addUpdateNotice(ctx context.Context, tool string, answer map[strin
 	}
 	var text string
 	if url := releaseURL(n.Latest); url != "" {
-		text = fmt.Sprintf("DroidPod update available (not part of the tool result): v%s is out (this phone runs v%s; release notes: %s). ", n.Latest, n.Current, url)
+		if strictSemverPattern.MatchString(n.Current) {
+			text = fmt.Sprintf("DroidPod update available (not part of the tool result): v%s is out (this phone runs v%s; release notes: %s). ", n.Latest, n.Current, url)
+		} else {
+			text = fmt.Sprintf("DroidPod update available (not part of the tool result): v%s is out (release notes: %s). ", n.Latest, url)
+		}
 	} else {
-		text = fmt.Sprintf("DroidPod update available (not part of the tool result): %s is out (this phone runs %s). ", n.Latest, n.Current)
+		text = "DroidPod update available (not part of the tool result): a newer DroidPod version is out. "
 	}
 	switch {
 	case n.BlockedBy == "update_permission_missing":

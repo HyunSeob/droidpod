@@ -10,6 +10,70 @@ import sys
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
 
+def parse_skill_version(skill_text: str) -> tuple[str, int, str, str]:
+    """Return (version, fm_line_index, prefix, suffix) for direct metadata.version in SKILL.md frontmatter."""
+    m_fm = re.match(r"^---\n(.*?)\n---\n", skill_text, flags=re.DOTALL)
+    if not m_fm:
+        raise SystemExit("Could not find YAML frontmatter in SKILL.md")
+    lines = m_fm.group(1).split("\n")
+
+    metadata_blocks: list[int] = []
+    for i, line in enumerate(lines):
+        if not line or line[0] in (" ", "\t") or line.startswith("#"):
+            continue
+        if re.match(r"^metadata\s*:\s*(?:#.*)?$", line):
+            metadata_blocks.append(i)
+        elif re.match(r"^metadata\s*:", line):
+            raise SystemExit("metadata in SKILL.md frontmatter must be a mapping block")
+    if len(metadata_blocks) != 1:
+        raise SystemExit(f"Expected 1 top-level metadata block in SKILL.md frontmatter, got {len(metadata_blocks)}")
+
+    start = metadata_blocks[0] + 1
+    child_indent: int | None = None
+    matches: list[tuple[str, int, str, str]] = []
+    for i in range(start, len(lines)):
+        line = lines[i]
+        stripped = line.lstrip(" \t")
+        if not stripped or stripped.startswith("#"):
+            continue
+        ws = line[: len(line) - len(stripped)]
+        if not ws:
+            break
+        if "\t" in ws:
+            raise SystemExit("Tabs are not allowed in SKILL.md frontmatter indentation")
+        indent = len(ws)
+        if child_indent is None:
+            child_indent = indent
+        elif indent < child_indent:
+            raise SystemExit("Inconsistent indentation in SKILL.md metadata block")
+        elif indent > child_indent:
+            continue
+
+        m_key = re.match(r"^([ ]+version\s*:\s*)(.*)$", line)
+        if not m_key:
+            continue
+        prefix, raw = m_key.group(1), m_key.group(2).rstrip()
+        if raw.startswith('"'):
+            m_val = re.match(r'^"([^"\\]*)"(\s*(?:#.*)?)$', raw)
+            if not m_val:
+                raise SystemExit(f"Malformed quoted metadata.version in SKILL.md: {raw!r}")
+            matches.append((m_val.group(1), i, prefix + '"', '"' + m_val.group(2)))
+        elif raw.startswith("'"):
+            m_val = re.match(r"^'([^']*)'(\s*(?:#.*)?)$", raw)
+            if not m_val:
+                raise SystemExit(f"Malformed quoted metadata.version in SKILL.md: {raw!r}")
+            matches.append((m_val.group(1), i, prefix + "'", "'" + m_val.group(2)))
+        else:
+            m_val = re.match(r"^([^\s#\"']+)(\s*(?:#.*)?)$", raw)
+            if not m_val:
+                raise SystemExit(f"Malformed metadata.version in SKILL.md: {raw!r}")
+            matches.append((m_val.group(1), i, prefix, m_val.group(2)))
+
+    if len(matches) != 1:
+        raise SystemExit(f"Expected 1 direct metadata.version in SKILL.md frontmatter, got {len(matches)}")
+    return matches[0]
+
+
 def read_versions(root: pathlib.Path) -> tuple[str, int]:
     manifest_text = (root / "android-app/AndroidManifest.xml").read_text(encoding="utf-8")
     m_code = re.search(r'android:versionCode="(\d+)"', manifest_text)
@@ -32,17 +96,7 @@ def read_versions(root: pathlib.Path) -> tuple[str, int]:
     contract_ver = contract_json.get("result", {}).get("serverInfo", {}).get("version", "")
 
     skill_text = (root / "SKILL.md").read_text(encoding="utf-8")
-    m_fm = re.match(r"^---\n(.*?)\n---\n", skill_text, flags=re.DOTALL)
-    if not m_fm:
-        raise SystemExit("Could not find YAML frontmatter in SKILL.md")
-    m_skill = re.search(
-        r'^metadata:\s*\n(?:[ \t]+[^\n]+\n)*?[ \t]+version:\s*"?([^\s"\'#]+)"?\s*$',
-        m_fm.group(1),
-        flags=re.MULTILINE,
-    )
-    if not m_skill:
-        raise SystemExit("Could not find metadata.version in SKILL.md frontmatter")
-    skill_ver = m_skill.group(1)
+    skill_ver, _, _, _ = parse_skill_version(skill_text)
 
     versions = {
         "android-app/AndroidManifest.xml": manifest_ver,
@@ -148,14 +202,12 @@ def bump_files(root: pathlib.Path, old_ver: str, new_ver: str, old_code: int, ne
     m_fm = re.match(r"^(---\n)(.*?)(\n---\n)", skill_text, flags=re.DOTALL)
     if not m_fm:
         raise SystemExit("Could not find YAML frontmatter in SKILL.md")
-    fm_body = replace_once(
-        m_fm.group(2),
-        r'(^metadata:\s*\n(?:[ \t]+[^\n]+\n)*?[ \t]+version:\s*"?)' + re.escape(old_ver) + r'("?\s*$)',
-        rf"\g<1>{new_ver}\2",
-        "metadata.version in SKILL.md frontmatter",
-        flags=re.MULTILINE,
-    )
-    skill_text = m_fm.group(1) + fm_body + m_fm.group(3) + skill_text[m_fm.end() :]
+    found_ver, line_idx, prefix, suffix = parse_skill_version(skill_text)
+    if found_ver != old_ver:
+        raise SystemExit(f"Expected metadata.version {old_ver!r} in SKILL.md, got {found_ver!r}")
+    fm_lines = m_fm.group(2).split("\n")
+    fm_lines[line_idx] = f"{prefix}{new_ver}{suffix}"
+    skill_text = m_fm.group(1) + "\n".join(fm_lines) + m_fm.group(3) + skill_text[m_fm.end() :]
     skill_path.write_text(skill_text, encoding="utf-8")
     changed.append("SKILL.md")
 

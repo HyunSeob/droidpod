@@ -180,22 +180,9 @@ public class TakeControlTest {
         }
     }
 
-    @Test public void idleReturnNeverEndsABrowserHold() throws Exception {
-        installHome();
-        begin();
-        long until = SystemClock.uptimeMillis() + 15000;
-        TakeControl.BrowserHold hold = TakeControl.holdForBrowser(service, until);
-        try {
-            refusal(call("take_idle_end", idleViewer()), "owner_control");
-            assertEquals(0, service.homePresses);
-            assertTrue(call("take_end", viewer()).getBoolean("ok"));
-            assertTrue(TakeControl.browserHeld(service));
-            assertTrue(TakeControl.hideNotification(service, System.currentTimeMillis() + 60000));
-        } finally {
-            TakeControl.undoBrowserHold(service, hold, until);
-        }
+    @Test public void legacyBrowserHoldDoesNotBlockThePhone() {
+        service.getSharedPreferences(Prefs.PREFS, 0).edit().putBoolean("take_browser_blocked", true).apply();
         assertFalse(TakeControl.blocked(service));
-        assertFalse(TakeControl.hideNotification(service, System.currentTimeMillis() + 60000));
     }
 
     private boolean homeWith(int type, String pkg, Rect bounds) {
@@ -863,33 +850,29 @@ public class TakeControlTest {
         watchDuring(TakeControl::freeze);
     }
 
-    private static long soon() {
-        return SystemClock.uptimeMillis() + 3000;
-    }
-
-    private void holdBrowser() {
+    private void holdPhone() {
         try {
-            TakeControl.holdForBrowser(service, soon());
-        } catch (BridgeException e) {
-            throw new AssertionError(e);
-        }
-    }
-
-    private void returnBrowser() {
-        try {
-            TakeControl.endBrowserTurn(service, TakeControl.browserTurn(), soon(), () -> null);
+            begin();
         } catch (Exception e) {
             throw new AssertionError(e);
         }
     }
 
-    @Test public void takingTheBrowserStopsTheVideoAndDropsWhatIsQueued() throws Exception {
+    private void returnPhone() {
+        try {
+            assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test public void takingThePhoneStopsTheVideoAndDropsWhatIsQueued() throws Exception {
         Pictures pictures = new Pictures();
         OwnerVideo.setSourceForTest(pictures);
         watch(0);
         pictures.draw();
         int stops = pictures.stops;
-        holdBrowser();
+        holdPhone();
         assertTrue(pictures.stops > stops);
         assertEquals(0, pictures.cursor);
         int polls = pictures.polls;
@@ -897,20 +880,20 @@ public class TakeControlTest {
         assertEquals(polls, pictures.polls);
 
         stops = pictures.stops;
-        returnBrowser();
+        returnPhone();
         assertTrue(pictures.stops > stops);
         // Whoever watches next starts over with a key picture.
         assertTrue(watch(0).getBoolean("key"));
     }
 
-    @Test public void aRequestFromBeforeABrowserTurnCannotStartTheVideoAgain() throws Exception {
-        watchDuring(this::holdBrowser);
+    @Test public void aRequestFromBeforeAPhoneTurnCannotStartTheVideoAgain() throws Exception {
+        watchDuring(this::holdPhone);
     }
 
-    @Test public void aRequestThatOutlivesAWholeBrowserTurnCannotEither() throws Exception {
+    @Test public void aRequestThatOutlivesAWholePhoneTurnCannotEither() throws Exception {
         watchDuring(() -> {
-            holdBrowser();
-            returnBrowser();
+            holdPhone();
+            returnPhone();
         });
         assertFalse(TakeControl.blocked(service));
     }

@@ -9,66 +9,111 @@ import (
 	"time"
 )
 
-// An Android invitation is unique and browser_invite_end takes no id.
-// Fence new invitations until the previous end has been acknowledged.
-func (a *App) queueInviteEnd() {
+// The phone and each space have independent invitations, streams and turn
+// counters. Never hold the registry lock while locking a viewer or doing I/O.
+func (b *browserCoordinator) viewer(id string, create bool) *takeControl {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.initLocked()
+	if create && b.viewers[id] == nil {
+		b.viewers[id] = &takeControl{space: id}
+	}
+	return b.viewers[id]
+}
+func (b *browserCoordinator) viewerList() []*takeControl {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]*takeControl, 0, len(b.viewers))
+	for _, t := range b.viewers {
+		out = append(out, t)
+	}
+	return out
+}
+func (a *App) viewerFor(m takeMessage) *takeControl {
+	if m.SpaceID != "" {
+		if t := a.browser.viewer(m.SpaceID, false); t != nil {
+			return t
+		}
+	}
+	if m.Session != "" || m.Request != "" {
+		for _, t := range a.browser.viewerList() {
+			t.mu.Lock()
+			_, pending := t.pending[m.Request]
+			match := m.Session != "" && t.viewer == m.Session || m.Request != "" && (pending || t.request == m.Request)
+			t.mu.Unlock()
+			if match {
+				return t
+			}
+		}
+	}
+	return &a.take
+}
+func (a *App) queueInviteEnd(id string) {
 	b := &a.browser
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.task = browserTask{}
-	b.revision++
-	b.cleanup = true
+	b.initLocked()
+	b.removeLocked(id)
+	b.cleanup[id] = false
 }
 
 func (a *App) flushInviteEnd() {
 	b := &a.browser
-	b.cleanupMu.Lock()
-	defer b.cleanupMu.Unlock()
 	b.mu.Lock()
-	pending := b.cleanup
-	b.mu.Unlock()
-	if !pending {
-		return
+	var ids []string
+	for id, running := range b.cleanup {
+		if !running {
+			ids = append(ids, id)
+			b.cleanup[id] = true
+		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_, pe := a.browserCall(ctx, rpcCaller{}, "browser_invite_end", nil)
-	if pe != nil && !lostTask(pe.Code) {
-		time.AfterFunc(5*time.Second, a.flushInviteEnd)
-		return
-	}
-	b.mu.Lock()
-	b.cleanup = false
 	b.mu.Unlock()
+	for _, id := range ids {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, pe := a.browserCall(ctx, rpcCaller{}, "browser_invite_end", map[string]any{"space_id": id})
+		cancel()
+		b.mu.Lock()
+		if pe != nil && !lostTask(pe.Code) {
+			b.cleanup[id] = false
+			time.AfterFunc(5*time.Second, a.flushInviteEnd)
+		} else {
+			delete(b.cleanup, id)
+		}
+		b.mu.Unlock()
+	}
 }
 
 // t.mu is held. Keep only the invitation that is being claimed.
-func (a *App) dropInvitationsLocked(keep string, expiredOnly bool) bool {
+func (a *App) dropInvitationsLocked(t *takeControl, keep string, expiredOnly bool) bool {
 	dirty := false
-	for k, p := range a.take.pending {
+	for k, p := range t.pending {
 		if expiredOnly && a.now().Before(p.expiry) {
 			continue
 		}
-		delete(a.take.pending, k)
+		delete(t.pending, k)
 		if p.browser && k != keep {
-			a.queueInviteEnd()
+			a.queueInviteEnd(p.task)
 			dirty = true
 		}
 	}
 	return dirty
 }
 func (a *App) expireInvitations() {
-	t := &a.take
-	t.mu.Lock()
-	dirty := a.dropInvitationsLocked("", true)
-	t.mu.Unlock()
+	dirty := false
+	for _, t := range append(a.browser.viewerList(), &a.take) {
+		t.mu.Lock()
+		if a.dropInvitationsLocked(t, "", true) {
+			dirty = true
+		}
+		t.mu.Unlock()
+	}
 	if dirty {
 		a.flushInviteEnd()
 	}
 }
 
 func (a *App) inviteBrowser(ctx context.Context, id any, c rpcCaller, r *browserRun, page string) map[string]any {
-	t := &a.take
+	t := a.browser.viewer(r.id, true)
 	if !t.op.TryLock() {
 		return refused(id, "busy", "Owner operation in progress.")
 	}
@@ -83,21 +128,21 @@ func (a *App) inviteBrowser(ctx context.Context, id any, c rpcCaller, r *browser
 		}
 		if pe.Outcome == outcomeUnknown {
 			r.forget()
-			a.queueInviteEnd()
+			a.queueInviteEnd(r.id)
 			a.flushInviteEnd()
 		}
 		return errorResult(id, true, pe)
 	}
 	if out["state"] != "waiting_for_owner" {
 		r.forget()
-		a.queueInviteEnd()
+		a.queueInviteEnd(r.id)
 		a.flushInviteEnd()
 		return refused(id, "bridge_bad_response", "Check browser status.")
 	}
 	result := a.requestTakeFor(id, c, r, page)
 	if r.pending.IsZero() {
 		r.forget()
-		a.queueInviteEnd()
+		a.queueInviteEnd(r.id)
 		a.flushInviteEnd()
 	}
 	return result
@@ -123,121 +168,138 @@ func ownerPageOrigin(st map[string]any, page string) string {
 // An explicit click on the owner page suspends an existing task. A bare
 // status POST never suspends anything. Discover the client and the actual
 // origin on Android, never from the URL fragment or agent arguments.
-func (a *App) prepareBrowser(ctx context.Context, owner string) (any, string) {
-	t, b := &a.take, &a.browser
-	var code, key string
-	var generation uint64
-	if a.asOwner(owner, func() error {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		generation = t.generation
-		if t.blocked() || a.isPaused() {
-			code = "busy"
-			return nil
-		}
-		for k, p := range t.pending {
-			if p.browser {
-				key = k
-			}
-		}
-		b.mu.Lock()
-		if b.cleanup {
-			code = "busy"
-		}
-		b.mu.Unlock()
-		return nil
-	}) != nil {
+func (a *App) ownerSpaces(ctx context.Context, owner string) (any, string) {
+	if a.asOwner(owner, func() error { return nil }) != nil {
 		return nil, "unauthorized"
 	}
-	if code != "" {
-		return nil, code
-	}
-	if key != "" {
-		return map[string]string{"request": key}, ""
-	}
 	st, pe := a.browserCall(ctx, rpcCaller{}, "browser_owner_status", nil)
+	if pe != nil {
+		return nil, pe.Code
+	}
+	if a.asOwner(owner, func() error { return nil }) != nil {
+		return nil, "unauthorized"
+	}
+	rows := []map[string]any{}
+	raw, _ := st["spaces"].([]any)
+	for _, v := range raw {
+		row, _ := v.(map[string]any)
+		id := optString(row, "space_id")
+		if !browserID.MatchString(id) && id != "personal" {
+			continue
+		}
+		client := optString(row, "client_id")
+		a.mu.Lock()
+		name := a.state.Clients[client].ClientName
+		a.mu.Unlock()
+		rows = append(rows, map[string]any{"space_id": id, "kind": row["kind"], "name": row["name"], "client": name,
+			"state": row["state"], "tab_count": row["tab_count"], "origin": row["active_origin"], "local": row["local"] == true})
+	}
+	return map[string]any{"spaces": rows, "available": st["available"] == true}, ""
+}
+
+func (a *App) prepareBrowser(ctx context.Context, owner, id string) (any, string) {
+	if id != "personal" && !browserID.MatchString(id) {
+		return nil, "invalid_args"
+	}
+	if a.asOwner(owner, func() error { return nil }) != nil {
+		return nil, "unauthorized"
+	}
+	if a.isPaused() {
+		return nil, "server_paused"
+	}
+	args := map[string]any{"space_id": id}
+	st, pe := a.browserCall(ctx, rpcCaller{}, "browser_owner_status", args)
 	if pe != nil {
 		return nil, pe.Code
 	}
 	if st["available"] != true {
 		return nil, "browser_unavailable"
 	}
-	state := optString(st, "state")
-	if state != "ready" && state != "owner_tabs" && state != "waiting_for_owner" {
-		return nil, "task_not_found"
+	if st["space_id"] != id {
+		return nil, "space_lost"
 	}
-	page := optString(st, "page")
-	if !pageLabel.MatchString(page) {
+	t := a.browser.viewer(id, true)
+	if !t.op.TryLock() {
+		return nil, "busy"
+	}
+	defer t.op.Unlock()
+	t.mu.Lock()
+	t.inspectLocked("", a.now())
+	if t.viewer != "" || st["local"] == true {
+		t.mu.Unlock()
+		return nil, "busy"
+	}
+	if t.blocked() && t.request != "" {
+		key := t.request
+		t.mu.Unlock()
+		return map[string]string{"request": key}, ""
+	}
+	for key := range t.pending {
+		t.mu.Unlock()
+		return map[string]string{"request": key}, ""
+	}
+	generation := t.generation
+	t.mu.Unlock()
+	state, page := optString(st, "state"), optString(st, "page")
+	if state != "ready" && state != "owner_tabs" && state != "waiting_for_owner" && state != "owner_disconnected" && !(id == "personal" && state == "idle") {
+		return nil, "busy"
+	}
+	if page != "" && !pageLabel.MatchString(page) {
 		return nil, "page_closed"
 	}
-	// Confirm the active label Android reported, never an inventory position.
 	if state == "ready" || state == "owner_tabs" {
 		if a.asOwner(owner, func() error { return nil }) != nil {
 			return nil, "unauthorized"
 		}
-		invite, pe := a.browserCall(ctx, rpcCaller{}, "browser_owner_invite", map[string]any{"page": page})
-		if pe == nil {
-			st = invite
-		} else if pe.Outcome == outcomeUnknown {
-			a.queueInviteEnd()
-			a.flushInviteEnd()
-			return nil, pe.Code
-		} else {
+		if page != "" {
+			args["page"] = page
+		}
+		st, pe = a.browserCall(ctx, rpcCaller{}, "browser_owner_invite", args)
+		if pe != nil {
 			return nil, pe.Code
 		}
 	}
-	err := a.asOwner(owner, func() error {
+	client := optString(st, "client_id")
+	a.mu.Lock()
+	name := a.state.Clients[client].ClientName
+	a.mu.Unlock()
+	c := rpcCaller{ClientID: client, ClientName: name}
+	req := takeRequest{direct: true, client: c, taskClient: client, task: id, prepare: optString(st, "prepare_token"), page: page, browser: true, generation: a.authGen.Load(), expiry: a.now().Add(takeRequestTTL), origin: ownerPageOrigin(st, page)}
+	key := randomB64(24)
+	code := ""
+	if a.asOwner(owner, func() error {
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		if t.blocked() || generation != t.generation || a.isPaused() {
+		if generation != t.generation || a.isPaused() {
 			code = "disconnected"
 			return nil
 		}
-		taskClient, id := optString(st, "client_id"), optString(st, "task_id")
-		var c rpcCaller
-		if id != "" {
-			a.mu.Lock()
-			name := a.state.Clients[taskClient].ClientName
-			a.mu.Unlock()
-			c = rpcCaller{ClientID: taskClient, ClientName: name}
+		if state == "owner_disconnected" {
+			t.bound, t.browser, t.client, t.request = req, true, c, key
+			t.epoch.Store(1)
+		} else {
+			t.pending = map[string]takeRequest{key: req}
+			time.AfterFunc(takeRequestTTL, a.expireInvitations)
 		}
-		req := takeRequest{direct: true, client: c, taskClient: taskClient, task: id, prepare: optString(st, "prepare_token"), page: page, browser: true, generation: a.authGen.Load(), expiry: a.now().Add(takeRequestTTL)}
-		req.origin = ownerPageOrigin(st, page)
-		r := browserRun{browserTask: browserTask{client: taskClient, id: id, started: id != "", pending: req.expiry}}
-		if !r.updateTabs(st["tabs"], true) {
-			code = "bridge_bad_response"
-			return nil
-		}
-		if _, ok := r.tab(page); !ok {
-			code = "page_closed"
-			return nil
-		}
-		b.mu.Lock()
-		b.active = nil
-		b.task = r.browserTask
-		b.revision++
-		b.mu.Unlock()
-		key = randomB64(24)
-		if t.pending == nil {
-			t.pending = make(map[string]takeRequest)
-		}
-		t.pending[key] = req
-		time.AfterFunc(takeRequestTTL, a.expireInvitations)
+		a.browser.mu.Lock()
+		delete(a.browser.runs, id)
+		a.browser.mu.Unlock()
 		return nil
-	})
-	if err != nil {
+	}) != nil {
 		code = "unauthorized"
 	}
 	if code != "" {
-		a.queueInviteEnd()
-		a.flushInviteEnd()
+		if state == "ready" || state == "owner_tabs" {
+			a.queueInviteEnd(id)
+			a.flushInviteEnd()
+		}
 		return nil, code
 	}
 	return map[string]string{"request": key}, ""
 }
 
-func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[string]any, req takeRequest, key string, generation uint64) (any, string) {
-	st, pe := a.browserCall(ctx, rpcCaller{}, "browser_owner_status", nil)
+func (a *App) browserTakeStatus(ctx context.Context, t *takeControl, owner string, info map[string]any, req takeRequest, key string, generation uint64) (any, string) {
+	st, pe := a.browserCall(ctx, rpcCaller{}, "browser_owner_status", map[string]any{"space_id": t.space})
 	if a.asOwner(owner, func() error { return nil }) != nil {
 		return nil, "unauthorized"
 	}
@@ -245,15 +307,15 @@ func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[stri
 		if info["state"] == "disconnected" {
 			// A failed status read says nothing about the lifetime of the
 			// task. Refresh the confirmation before trying to reconnect.
-			info["lost"] = pe.Code == "task_not_found"
-			info["retry"] = pe.Code != "task_not_found"
+			info["lost"] = pe.Code == "space_lost"
+			info["retry"] = pe.Code != "space_lost"
 			return info, ""
 		}
 		return nil, pe.Code
 	}
 	// Keep the confirmation on the server. A late status reply must
 	// never overwrite the preparation for a later turn.
-	if req.browser && (req.task != optString(st, "task_id") || req.taskClient != optString(st, "client_id")) {
+	if req.browser && (req.task != optString(st, "space_id") || req.taskClient != optString(st, "client_id")) {
 		if info["state"] == "pending" {
 			return nil, "request_expired"
 		}
@@ -261,7 +323,6 @@ func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[stri
 		return info, ""
 	}
 	if token := optString(st, "prepare_token"); token != "" {
-		t := &a.take
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		if generation != t.generation || t.viewer != "" {
@@ -279,7 +340,7 @@ func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[stri
 			// Bind recovery to the displayed task without restoring a client.
 			if !t.bound.browser {
 				t.bound.browser = true
-				t.bound.task = optString(st, "task_id")
+				t.bound.task = optString(st, "space_id")
 				t.bound.taskClient = optString(st, "client_id")
 			}
 			t.bound.prepare = token
@@ -294,7 +355,8 @@ func (a *App) browserTakeStatus(ctx context.Context, owner string, info map[stri
 		origin = req.origin
 	}
 	info["page"], info["origin"] = page, origin
-	info["lost"] = st["state"] == "idle"
+	info["space_id"], info["name"] = t.space, st["name"]
+	info["lost"] = st["state"] == "idle" && t.space != "personal"
 	return info, ""
 }
 
@@ -309,10 +371,12 @@ func viewerArgs(session string, takeover uint64) map[string]any {
 	return p
 }
 
-func (a *App) disconnectBrowser(session string, takeover uint64) {
+func (a *App) disconnectBrowser(id, session string, takeover uint64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	a.browserCall(ctx, rpcCaller{}, "browser_owner_disconnect", viewerArgs(session, takeover))
+	args := viewerArgs(session, takeover)
+	args["space_id"] = id
+	a.browserCall(ctx, rpcCaller{}, "browser_owner_disconnect", args)
 }
 
 // Only a viewer frame carries this single-use request. Never copy it into
@@ -359,7 +423,7 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 	case "claim":
 		action = "begin"
 		if bound.task != "" {
-			args["task_id"] = bound.task
+			args["space_id"] = bound.task
 		}
 		if bound.prepare != "" {
 			args["prepare_token"] = bound.prepare
@@ -448,6 +512,7 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 	default:
 		return nil, "invalid_args"
 	}
+	args["space_id"] = bound.task
 	// Decode the sealed reply once. A frame can hold several MiB of pixels.
 	raw, err := a.callPhoneRPC(ctx, "browser_owner_"+action, args)
 	if err != nil {
@@ -465,7 +530,7 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 		Code     string          `json:"error_code"`
 		Outcome  string          `json:"outcome"`
 		Client   string          `json:"client_id"`
-		Task     string          `json:"task_id"`
+		Task     string          `json:"space_id"`
 		State    string          `json:"state"`
 		Locked   *bool           `json:"locked"`
 		Takeover uint64          `json:"takeover"`
@@ -542,7 +607,7 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 	}
 	if op == "release" {
 		if result.State != "ready" || result.Task != bound.task || result.Client != bound.taskClient || result.Locked == nil || *result.Locked {
-			return nil, "task_lost"
+			return nil, "space_lost"
 		}
 		frame.Page = m.Page // Android clears the viewed page on return.
 	}
@@ -551,8 +616,7 @@ func (a *App) browserTakeRPC(ctx context.Context, op string, m takeMessage, boun
 
 // t.op serializes a new claim with other changes of viewer. Never undo a
 // disconnected owner's existing turn. A lost end receipt stays fail-closed.
-func (a *App) abortBrowserClaim(generation uint64, session string) {
-	t := &a.take
+func (a *App) abortBrowserClaim(t *takeControl, generation uint64, session string) {
 	t.mu.Lock()
 	current := generation == t.generation && t.browser && t.blocked() && t.viewer == ""
 	t.mu.Unlock()
@@ -561,23 +625,23 @@ func (a *App) abortBrowserClaim(generation uint64, session string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	st, pe := a.browserCall(ctx, rpcCaller{}, "browser_owner_status", nil)
+	st, pe := a.browserCall(ctx, rpcCaller{}, "browser_owner_status", map[string]any{"space_id": t.space})
 	if pe != nil {
 		return
 	}
 	if st["state"] == "waiting_for_owner" {
-		st, pe = a.browserCall(ctx, rpcCaller{}, "browser_invite_end", nil)
+		st, pe = a.browserCall(ctx, rpcCaller{}, "browser_invite_end", map[string]any{"space_id": t.space})
 		if pe != nil && lostTask(pe.Code) {
 			// A timed-out begin may have won the transition lock after
 			// the status read. The invitation is gone in that case too.
-			st, pe = a.browserCall(ctx, rpcCaller{}, "browser_owner_status", nil)
+			st, pe = a.browserCall(ctx, rpcCaller{}, "browser_owner_status", map[string]any{"space_id": t.space})
 		}
 		if pe != nil {
 			return
 		}
 	}
 	if st["state"] == "owner_active" {
-		st, pe = a.browserCall(ctx, rpcCaller{}, "browser_owner_end", map[string]any{"session": session})
+		st, pe = a.browserCall(ctx, rpcCaller{}, "browser_owner_end", map[string]any{"session": session, "space_id": t.space})
 		if pe != nil || st["state"] != "idle" {
 			return
 		}
@@ -588,67 +652,81 @@ func (a *App) abortBrowserClaim(generation uint64, session string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.generation == generation && t.viewer == "" && t.browser {
-		a.finishTakeLocked(nil)
+		a.finishSpaceLocked(t, nil)
 	}
 }
 
-// Only an explicit local Stop, Clear or disable sends this sealed notification.
-// Verify the browser is still idle before retiring a viewer. In particular,
-// an idle status during recovery must never release a hold by itself.
+// A sealed local receipt names one immutable Space or an explicit global stop.
+// A delayed receipt must never retire a new run or another Space.
 func (a *App) controlBrowserEnded(w http.ResponseWriter, r *http.Request) {
-	var ended struct {
-		Task string `json:"task_id"`
+	var body struct {
+		ID string `json:"space_id"`
 	}
-	if !readControlBody(w, r, &ended) {
+	if !readControlBody(w, r, &body) {
 		return
 	}
-	t, b := &a.take, &a.browser
-	t.op.Lock()
-	defer t.op.Unlock()
-	b.mu.Lock()
-	revision := b.revision
-	b.mu.Unlock()
-	st, pe := a.browserCall(r.Context(), rpcCaller{}, "browser_owner_status", nil)
-	if pe != nil || st["state"] != "idle" || st["locked"] != false {
+	id := body.ID
+	if id != "*" && id != "personal" && !browserID.MatchString(id) {
 		writeControlJSON(w, 409, map[string]bool{"ok": false})
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	b := &a.browser
 	b.mu.Lock()
-	if revision != b.revision || b.active != nil && (ended.Task == "" || b.task.id != ended.Task) ||
-		b.task.id != "" && b.task.id != ended.Task || t.browser && t.bound.task != "" && ended.Task != t.bound.task {
+	before := b.revision
+	b.mu.Unlock()
+	args := map[string]any{}
+	if id != "*" {
+		args["space_id"] = id
+	}
+	st, pe := a.browserCall(r.Context(), rpcCaller{}, "browser_owner_status", args)
+	active := st["locked"] == true || st["state"] != "idle"
+	if id == "*" {
+		for _, v := range asSpaceList(st) {
+			row, _ := v.(map[string]any)
+			if row["space_id"] != "personal" || row["state"] != "idle" {
+				active = true
+			}
+		}
+	}
+	if pe != nil || active {
+		writeControlJSON(w, 409, map[string]bool{"ok": false})
+		return
+	}
+	b.mu.Lock()
+	if id == "*" && before != b.revision {
 		b.mu.Unlock()
 		writeControlJSON(w, 409, map[string]bool{"ok": false})
 		return
 	}
-	b.revision++
-	b.task, b.active = browserTask{}, nil
-	b.mu.Unlock()
-	for key, p := range t.pending {
-		if p.browser {
-			delete(t.pending, key)
+	var ended []*takeControl
+	for key, t := range b.viewers {
+		if id == "*" || id == key {
+			ended = append(ended, t)
+			delete(b.viewers, key)
 		}
 	}
-	if t.blocked() && t.browser {
-		// Android already ended the viewer. Do not send a delayed disconnect.
-		t.disconnect = nil
-		if a.finishTakeLocked(nil) != "" {
-			t.freezeLocked()
-			writeControlJSON(w, 500, map[string]bool{"ok": false})
-			return
-		}
+	if id == "*" {
+		clear(b.unbound)
+		clear(b.runs)
+		clear(b.spaces)
+		clear(b.byName)
+		clear(b.naming)
+		b.revision++
+	} else {
+		b.removeLocked(id)
+	}
+	b.mu.Unlock()
+	for _, t := range ended {
+		t.interrupt()
 	}
 	writeControlJSON(w, 200, map[string]bool{"ok": true})
 }
+func asSpaceList(st map[string]any) []any { rows, _ := st["spaces"].([]any); return rows }
 
-// Only the private activity can initiate these transitions. Android has already
-// committed its barrier. Verify the receipt against the live turn under the
-// same operation lock as /take, including after a lost acknowledgement.
 func (a *App) controlBrowserLocal(w http.ResponseWriter, r *http.Request) {
 	var change struct {
 		Op    string `json:"op"`
-		Task  string `json:"task_id"`
+		Task  string `json:"space_id"`
 		Token string `json:"prepare_token"`
 		Page  string `json:"page"`
 	}
@@ -656,21 +734,21 @@ func (a *App) controlBrowserLocal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conflict := func() { writeControlJSON(w, 409, map[string]bool{"ok": false}) }
-	t, b := &a.take, &a.browser
+	if !browserID.MatchString(change.Task) {
+		conflict()
+		return
+	}
+	t := a.browser.viewer(change.Task, true)
 	t.op.Lock()
 	defer t.op.Unlock()
-	t.mu.Lock()
-	generation := t.generation
-	t.mu.Unlock()
-	st, pe := a.browserCall(r.Context(), rpcCaller{}, "browser_owner_status", nil)
-	if pe != nil || change.Token == "" || change.Token != optString(st, "prepare_token") ||
-		change.Task != optString(st, "task_id") {
+	st, pe := a.browserCall(r.Context(), rpcCaller{}, "browser_owner_status", map[string]any{"space_id": change.Task})
+	if pe != nil || change.Token == "" || change.Token != st["prepare_token"] || change.Task != st["space_id"] {
 		conflict()
 		return
 	}
 	client := optString(st, "client_id")
-	current := browserRun{browserTask: browserTask{id: change.Task, client: client, started: change.Task != ""}}
-	if !current.updateTabs(st["tabs"], true) || (change.Task == "") != (client == "") {
+	current := browserRun{browserTask: browserTask{id: change.Task, client: client, started: client != "", name: optString(st, "name")}}
+	if !current.updateTabs(st["tabs"], true) {
 		conflict()
 		return
 	}
@@ -679,7 +757,7 @@ func (a *App) controlBrowserLocal(w http.ResponseWriter, r *http.Request) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.generation != generation || t.viewer != "" || t.blocked() && !t.browser || a.isPaused() {
+	if t.viewer != "" || a.isPaused() {
 		conflict()
 		return
 	}
@@ -689,50 +767,64 @@ func (a *App) controlBrowserLocal(w http.ResponseWriter, r *http.Request) {
 			conflict()
 			return
 		}
-		previous := t.browser
-		t.browser = true
-		if a.setTakeBlockedLocked(true) != nil {
-			t.browser = previous
-			conflict()
-			return
-		}
-		// Keep the invitation key for status, never its authority to claim.
-		for k, p := range t.pending {
-			if p.browser && p.task == change.Task {
-				t.request = k
-			}
+		for k := range t.pending {
+			t.request = k
 		}
 		clear(t.pending)
 		t.freezeLocked()
-		t.localBrowser = true
+		t.browser, t.localBrowser = true, true
+		t.epoch.Store(1)
 		t.client = rpcCaller{ClientID: client}
 		t.bound = takeRequest{browser: true, task: change.Task, taskClient: client, client: t.client}
-		b.mu.Lock()
-		b.revision++
-		b.active, b.task = nil, current.browserTask
-		b.mu.Unlock()
-		a.cancelRuns("")
-		a.lease.clear()
+		a.browser.mu.Lock()
+		delete(a.browser.runs, change.Task)
+		current.state = "owner_active"
+		a.browser.storeLocked(current.browserTask)
+		a.browser.mu.Unlock()
 	case "return":
-		if change.Task == "" || st["state"] != "ready" || st["locked"] != false || !pageLabel.MatchString(change.Page) ||
-			t.blocked() && t.bound.task != "" && (t.bound.task != change.Task || t.bound.taskClient != client) {
+		if client == "" || st["state"] != "ready" || st["locked"] != false || !pageLabel.MatchString(change.Page) {
 			conflict()
 			return
 		}
-		// A repeated receipt after the barrier opened must not reset a later run.
-		if t.blocked() {
-			t.bound.task, t.bound.taskClient, t.client = change.Task, client, rpcCaller{ClientID: client}
-			b.mu.Lock()
-			b.active, b.task = nil, current.browserTask
-			b.mu.Unlock()
-			if a.finishTakeLocked(&takeFrame{Page: change.Page, Tabs: &current.tabs}) != "" {
-				conflict()
-				return
-			}
+		// The local claim receipt can be lost while the owner is offline.
+		// The current prepare token proves this return. Retire any earlier
+		// invitation even if the claim never reached Go.
+		if t.blocked() || len(t.pending) != 0 {
+			clear(t.pending)
+			t.client = rpcCaller{ClientID: client}
+			a.finishSpaceLocked(t, &takeFrame{Page: change.Page, Tabs: &current.tabs})
 		}
 	default:
 		conflict()
 		return
 	}
 	writeControlJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (a *App) finishSpaceLocked(t *takeControl, returned *takeFrame) {
+	b := &a.browser
+	b.mu.Lock()
+	id := t.space
+	task := b.spaces[id]
+	if returned != nil && t.client.ClientID != "" {
+		task.id, task.client, task.started = id, t.client.ClientID, true
+		task.pending, task.state = time.Time{}, "ready"
+		task.page, task.fresh = returned.Page, true
+		task.tabs = *returned.Tabs
+		task.recent, task.tabCount = nil, 0
+		for i := range task.tabs {
+			task.tabs[i].Title = ""
+		}
+		b.storeLocked(task)
+	} else {
+		b.removeLocked(id)
+		if id != "personal" && b.viewers[id] == t {
+			delete(b.viewers, id)
+		}
+	}
+	b.mu.Unlock()
+	t.disconnect = nil
+	t.freezeLocked()
+	t.epoch.Store(0)
+	t.browser, t.request, t.bound, t.client = false, "", takeRequest{}, rpcCaller{}
 }

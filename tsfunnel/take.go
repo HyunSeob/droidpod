@@ -15,6 +15,7 @@ import (
 // barrier survives disconnect, expiry, pause, a client revoke and process death.
 // Only phone turns can also end on a verified idle return to Home.
 type takeControl struct {
+	space                 string
 	epoch                 atomic.Uint64 // Odd while blocked. A delayed request cannot cross a handoff.
 	mu                    sync.Mutex
 	running               int
@@ -183,6 +184,12 @@ func (t *takeControl) interruptClient(client string) {
 // preparation has no agent token and cannot be cancelled by a client.
 func (a *App) cancelInvitation(client, task string) bool {
 	t := &a.take
+	if task != "" {
+		t = a.browser.viewer(task, false)
+		if t == nil {
+			return false
+		}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if client == "" || t.blocked() {
@@ -192,7 +199,7 @@ func (a *App) cancelInvitation(client, task string) bool {
 		if !p.direct && p.client.ClientID == client && p.task == task && p.browser == (task != "") {
 			delete(t.pending, key)
 			if p.browser {
-				a.queueInviteEnd()
+				a.queueInviteEnd(t.space)
 			}
 			return true
 		}
@@ -207,6 +214,10 @@ func (t *takeControl) interrupt() {
 	t.freezeLocked()
 	t.endWatchLocked("server_paused")
 	clear(t.pending)
+	if t.space != "" {
+		t.epoch.Store(0)
+		t.browser = false
+	}
 	t.request, t.client, t.bound = "", rpcCaller{}, takeRequest{}
 }
 
@@ -231,6 +242,9 @@ func takeInterrupted(id any) map[string]any {
 // cannot lock out other clients, stop webhooks or expose a frame.
 func (a *App) requestTakeFor(id any, caller rpcCaller, r *browserRun, page string) map[string]any {
 	t := &a.take
+	if r != nil {
+		t = a.browser.viewer(r.id, true)
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if caller.ClientID == "" || a.publicBase == "" || t.blocked() || a.isPaused() || a.callerRevoked(caller) {
@@ -262,7 +276,13 @@ func (a *App) requestTakeFor(id any, caller rpcCaller, r *browserRun, page strin
 		r.finish()
 	}
 	t.pending[key] = req
-	return textResult(id, marshalResult(map[string]any{"outcome": outcomeSent, "state": "pending", "url": a.publicBase + "/take#" + key, "expires_in": int(takeRequestTTL.Seconds()), "message": takeInvitation}), false)
+	url := a.publicBase + "/take#" + key
+	message := takeInvitation
+	if r != nil {
+		url = a.publicBase + "/take?req=" + key
+		message = "Share the link privately. Wait for this space to return to ready in status.browser.spaces, then take a fresh snapshot. Other spaces and the phone stay available."
+	}
+	return textResult(id, marshalResult(map[string]any{"outcome": outcomeSent, "state": "pending", "url": url, "expires_in": int(takeRequestTTL.Seconds()), "message": message}), false)
 }
 
 func (t *takeControl) waitingForOwner(id string, now time.Time) bool {
@@ -286,6 +306,7 @@ type takeMessage struct {
 	Name         string      `json:"name,omitempty"`
 	Size         int         `json:"size,omitempty"`
 	Data         string      `json:"data,omitempty"`
+	SpaceID      string      `json:"space_id,omitempty"`
 	Offset       int         `json:"offset,omitempty"`
 	Target       string      `json:"target,omitempty"`
 	Page         string      `json:"page"`
@@ -370,24 +391,7 @@ func (a *App) finishTakeLocked(returned *takeFrame) string {
 	t := &a.take
 	a.lease.clear()
 	// Give the original client its normal short lease, never new grants.
-	if t.browser {
-		b := &a.browser
-		b.mu.Lock()
-		b.revision++
-		if returned != nil && b.task.id != "" && b.task.id == t.bound.task && b.task.client == t.bound.taskClient && t.client.ClientID != "" {
-			b.task.pending = time.Time{}
-			b.task.page = returned.Page
-			b.task.tabs = *returned.Tabs
-			b.task.recent, b.task.tabCount = nil, 0
-			for i := range b.task.tabs {
-				b.task.tabs[i].Title = ""
-			}
-			b.task.fresh = true
-		} else {
-			b.task = browserTask{}
-		}
-		b.mu.Unlock()
-	} else if t.client.ClientID != "" {
+	if t.client.ClientID != "" {
 		finish, _, _ := a.lease.acquire(t.client, "", screenControl)
 		finish()
 	}
@@ -412,12 +416,12 @@ func (a *App) controlTakeEnd(w http.ResponseWriter, r *http.Request) {
 	t.mu.Lock()
 	t.cancelIdleLocked()
 	t.freezeLocked()
-	a.dropInvitationsLocked("", false)
+	a.dropInvitationsLocked(t, "", false)
 	t.mu.Unlock()
 	t.op.Lock()
 	defer t.op.Unlock()
 	t.mu.Lock()
-	a.dropInvitationsLocked("", false)
+	a.dropInvitationsLocked(t, "", false)
 	browser := t.browser
 	t.mu.Unlock()
 	a.flushInviteEnd()
@@ -483,6 +487,13 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 			t.freezeLocked()
 		}
 		t.mu.Unlock()
+		for _, v := range a.browser.viewerList() {
+			v.mu.Lock()
+			if v.owner == owner {
+				v.freezeLocked()
+			}
+			v.mu.Unlock()
+		}
 		a.clearOwnerCookie(w, r)
 		if saveErr != nil {
 			writeControlJSON(w, 500, map[string]string{"error": "save_failed"})
@@ -530,7 +541,7 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 func (a *App) commandError(owner string, m takeMessage, op, code string) map[string]any {
 	reply := map[string]any{"error": code}
 	if code == "busy" {
-		t := &a.take
+		t := a.viewerFor(m)
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		if t.browser && t.viewer != "" && t.viewer == m.Session && t.owner == owner {
@@ -547,7 +558,17 @@ func (a *App) commandError(owner string, m takeMessage, op, code string) map[str
 // takeOperation checks the session twice. Never hold ownerGate across a
 // phone call: Revoke All must be able to interrupt an outstanding capture.
 func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage) (any, string) {
-	t := &a.take
+	if op == "spaces" {
+		return a.ownerSpaces(ctx, owner)
+	}
+	if op == "browser" {
+		a.expireInvitations()
+		return a.prepareBrowser(ctx, owner, m.SpaceID)
+	}
+	t := a.viewerFor(m)
+	if m.SpaceID != "" && m.SpaceID != t.space {
+		return nil, "space_lost"
+	}
 	arrived := time.Now()
 	switch op {
 	case "status", "disconnect", "heartbeat":
@@ -592,10 +613,6 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if op == "browser" {
-		a.expireInvitations()
-		return a.prepareBrowser(ctx, owner)
-	}
 	if op == "status" {
 		a.expireInvitations()
 	}
@@ -617,6 +634,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			}
 			if req.browser || t.browser {
 				info["target"] = "browser"
+				info["space_id"] = t.space
 				info["page"] = req.page
 			}
 			answer = info
@@ -633,7 +651,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				return nil
 			}
 			delete(t.pending, m.Request)
-			a.queueInviteEnd()
+			a.queueInviteEnd(t.space)
 			answer = map[string]bool{"ok": true}
 			return nil
 		case "end":
@@ -661,26 +679,21 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 					code = "request_expired"
 					return nil
 				}
-				if req.browser {
-					b := &a.browser
-					b.mu.Lock()
-					_, hasPage := b.task.tab(req.page)
-					live := b.active == nil && !b.cleanup && b.task.id == req.task && b.task.client == req.taskClient && (req.task == "" || req.taskClient == req.client.ClientID) && b.task.pending.Equal(req.expiry) && a.now().Before(req.expiry) && hasPage
-					b.mu.Unlock()
-					if !live {
-						code = "request_expired"
-						return nil
-					}
+				if t.space != "" && (!req.browser || req.task != t.space || !a.now().Before(req.expiry)) {
+					code = "request_expired"
+					return nil
 				}
 				browser = req.browser
 				t.browser, t.bound = browser, req
-				if a.setTakeBlockedLocked(true) != nil {
+				if browser {
+					t.epoch.Store(1)
+				} else if a.setTakeBlockedLocked(true) != nil {
 					t.browser, t.bound = false, takeRequest{}
 					code = "save_failed"
 					return nil
 				}
 				t.request, t.client = m.Request, client
-				a.dropInvitationsLocked(m.Request, false)
+				a.dropInvitationsLocked(t, m.Request, false)
 			}
 			if t.running > 0 {
 				drain = t.drained
@@ -775,7 +788,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	if answer != nil && op == "status" {
 		info := answer.(map[string]any)
 		if info["target"] == "browser" && info["state"] != "active" {
-			return a.browserTakeStatus(ctx, owner, info, req, m.Request, generation)
+			return a.browserTakeStatus(ctx, t, owner, info, req, m.Request, generation)
 		}
 		if m.Video && info["paused"] == false && info["target"] == nil && info["state"] != "active" {
 			info["video"] = a.canWatch(ctx)
@@ -794,22 +807,24 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				// Only a new invitation can be aborted. A reconnect (even
 				// after restarting Go) must leave the existing hold intact.
 				if !req.browser || code == "confirm_origin" {
-					a.disconnectBrowser(m.Session, 0)
+					a.disconnectBrowser(t.space, m.Session, 0)
 				} else {
-					a.abortBrowserClaim(generation, m.Session)
+					a.abortBrowserClaim(t, generation, m.Session)
 				}
 			}()
 		}
-		a.flushInviteEnd()
-		a.cancelRuns("")
-		if drain != nil {
-			select {
-			case <-drain:
-			case <-ctx.Done():
-				return nil, "busy"
+		if !browser {
+			a.flushInviteEnd()
+			a.cancelRuns("")
+			if drain != nil {
+				select {
+				case <-drain:
+				case <-ctx.Done():
+					return nil, "busy"
+				}
 			}
+			a.lease.clear()
 		}
-		a.lease.clear()
 	}
 	var data *takeFrame
 	if op == "input" && time.Since(arrived) > 500*time.Millisecond {
@@ -819,7 +834,14 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			code = "stale_input"
 		}
 	} else {
-		data, code = a.takeRPC(ctx, op, m)
+		if browser {
+			t.mu.Lock()
+			bound := t.bound
+			t.mu.Unlock()
+			data, code = a.browserTakeRPC(ctx, op, m, bound)
+		} else {
+			data, code = a.takeRPC(ctx, op, m)
+		}
 		if op == "claim" && !req.browser && code == "confirm_origin" {
 			code = "page_changed"
 		}
@@ -882,16 +904,19 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			t.viewer, t.owner, t.sequence = m.Session, owner, 0
 			if browser {
 				turn := data.takeover
-				t.disconnect = func() { a.disconnectBrowser(m.Session, turn) }
+				t.disconnect = func() { a.disconnectBrowser(t.space, m.Session, turn) }
 				t.bound.takeover, t.bound.prepare = turn, ""
 				t.bound.page, t.bound.origin = data.Page, ""
 				t.version = 0
 				t.document, t.chooser, t.dialog, t.dialogDocument = 0, "", "", 0
 			}
-			a.armIdleLocked()
+			if !browser {
+				a.armIdleLocked()
+			}
 			answer = map[string]string{"session": m.Session, "client": t.client.displayName(), "stun": a.takeSTUN}
 			if browser {
 				answer.(map[string]string)["target"] = "browser"
+				answer.(map[string]string)["space_id"] = t.space
 				answer.(map[string]string)["page"] = data.Page
 			}
 		case "tabs":
@@ -903,7 +928,11 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			if op == "end" {
 				data = nil
 			}
-			code = a.finishTakeLocked(data)
+			if browser {
+				a.finishSpaceLocked(t, data)
+			} else {
+				code = a.finishTakeLocked(data)
+			}
 			answer = map[string]bool{"ok": code == ""}
 		case "dialog":
 			if m.Op == "show" {
@@ -920,7 +949,9 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			}
 			answer = map[string]bool{"ok": true}
 		case "input":
-			a.armIdleLocked()
+			if !browser {
+				a.armIdleLocked()
+			}
 			answer = map[string]bool{"ok": true}
 		case "frame":
 			data.Sequence = t.sequence
@@ -1053,15 +1084,6 @@ func (f *takeFrame) validVideo(m takeMessage) bool {
 
 func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame, string) {
 	args := map[string]any{"session": m.Session}
-	a.take.mu.Lock()
-	browser, bound := a.take.browser, a.take.bound
-	a.take.mu.Unlock()
-	if browser {
-		if m.idle != nil {
-			return nil, "disconnected"
-		}
-		return a.browserTakeRPC(ctx, op, m, bound)
-	}
 	var action string
 	switch op {
 	case "claim":

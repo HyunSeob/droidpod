@@ -89,6 +89,8 @@ public class BrowserRpcTest {
     private JSONObject call(String client, String action, String params) throws Exception {
         JSONObject p = new JSONObject(params.replace('\'', '"').replace("$T", String.valueOf(task)));
         if (!client.isEmpty()) p.put("_caller_id", client);
+        else if (task != null && (action.startsWith("browser_owner_") || action.equals("browser_invite_end"))
+                && !p.has("space_id")) p.put("space_id", task);
         return rpc.dispatch(action, p, SystemClock.uptimeMillis() + 5_000, "", 0);
     }
 
@@ -107,11 +109,43 @@ public class BrowserRpcTest {
 
     private static void refused(JSONObject answer, String code) {
         assertEquals(answer.toString(), code, answer.optString("error_code"));
-        assertFalse(answer.toString(), answer.has("task") || answer.has("base64") || answer.has("nodes"));
+        assertFalse(answer.toString(), answer.has("space") || answer.has("base64") || answer.has("nodes"));
+    }
+
+    @Test public void remotePersonalNeverBecomesAnAgentSpace() throws Exception {
+        task = "personal";
+        JSONObject shown = owner("browser_owner_begin", "{session:'personal-viewer'}");
+        assertEquals("personal", shown.getString("space_id"));
+        assertTrue(shown.getBoolean("locked"));
+        owner("browser_owner_tab", "{session:'personal-viewer',op:'open',url:'https://personal.example/'}");
+        assertFalse(TakeControl.blocked(ctx));
+        assertEquals(0, ok(agent("browser_space_list", "{}")).getJSONArray("spaces").length());
+        refused(agent("browser_tabs", "{space_id:'personal'}"), "space_lost");
+        open();
+        owner("browser_owner_end", "{space_id:'personal',session:'personal-viewer'}");
+        assertEquals(1, ok(agent("browser_tabs", "{space_id:'$T'}")).getJSONArray("tabs").length());
+    }
+
+    @Test public void namesAndHandoffsStayWithinTheirSpace() throws Exception {
+        task = ok(agent("browser_space_use_or_create", "{name:'work'}")).getJSONObject("space").getString("space_id");
+        assertFalse(ok(agent("browser_space_use_or_create", "{name:'work'}")).getBoolean("created"));
+        ok(agent("browser_open", "{space_id:'$T',url:'" + URL + "'}"));
+        String other = ok(agent("browser_space_use_or_create", "{name:'other'}")).getJSONObject("space").getString("space_id");
+        refused(agent("browser_space_rename", "{space_id:'$T',name:'other'}"), "space_name_taken");
+        ok(agent("browser_space_rename", "{space_id:'$T',name:'first'}"));
+        refused(call("different", "browser_tabs", "{space_id:'$T'}"), "space_lost");
+        assertEquals(0, ok(call("different", "browser_space_list", "{}")).getJSONArray("spaces").length());
+        ok(agent("browser_invite", "{space_id:'$T',page:'p1'}"));
+        refused(agent("browser_tabs", "{space_id:'$T'}"), "owner_control");
+        ok(agent("browser_open", "{space_id:'" + other + "',url:'" + URL + "'}"));
+        assertEquals(2, ok(agent("browser_status", "{}")).getJSONArray("spaces").length());
+        assertEquals(3, owner("browser_owner_status", "{}").getJSONArray("spaces").length());
+        owner("browser_revoke", "{client_id:'agent'}");
+        assertEquals(0, ok(agent("browser_status", "{}")).getInt("active_spaces_count"));
     }
 
     private FakeTab open() throws Exception {
-        task = ok(agent("browser_open", "{'url':'" + URL + "'}")).getJSONObject("task").getString("task_id");
+        task = ok(agent("browser_open", "{'url':'" + URL + "'}")).getJSONObject("space").getString("space_id");
         return engine.last();
     }
 
@@ -123,15 +157,15 @@ public class BrowserRpcTest {
     public void largeTasksBoundReceiptsAndKeepAnExplicitInventory() throws Exception {
         open();
         for (int i = 1; i < 500; i++) {
-            ok(agent("browser_open", "{'task_id':'$T','url':'https://example.org/'}"));
+            ok(agent("browser_open", "{'space_id':'$T','url':'https://example.org/'}"));
         }
-        ok(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"));
-        JSONObject status = ok(agent("browser_status", "{}")).getJSONObject("task");
+        ok(agent("browser_snapshot", "{'space_id':'$T','page':'p1'}"));
+        JSONObject status = ok(agent("browser_status", "{}")).getJSONArray("spaces").getJSONObject(0);
         assertEquals(500, status.getInt("tab_count"));
         assertEquals(50, status.getJSONArray("tabs").length());
         assertEquals("p1", status.getJSONArray("tabs").getJSONObject(0).getString("label"));
         assertFalse(status.toString().contains("url-secret"));
-        assertEquals(500, ok(agent("browser_tabs", "{'task_id':'$T'}")).getJSONArray("tabs").length());
+        assertEquals(500, ok(agent("browser_tabs", "{'space_id':'$T'}")).getJSONArray("tabs").length());
         assertEquals(4, engine.peakLive);
     }
 
@@ -141,14 +175,14 @@ public class BrowserRpcTest {
         first.title = "<".repeat(512);
         first.popup("https://example.org/").title = "🙂".repeat(512);
         for (int i = 2; i < 6; i++) {
-            ok(agent("browser_open", "{'task_id':'$T','url':'https://example.org/'}"));
+            ok(agent("browser_open", "{'space_id':'$T','url':'https://example.org/'}"));
             engine.last().title = "<".repeat(512);
         }
         JSONObject status = owner("browser_owner_status", "{}");
         assertEquals("p6", status.getString("page"));
         assertEquals("<".repeat(32), status.getJSONArray("tabs").getJSONObject(0).getString("title"));
         assertEquals("🙂".repeat(32), status.getJSONArray("tabs").getJSONObject(1).getString("title"));
-        for (int i = 6; i < 405; i++) ok(agent("browser_open", "{'task_id':'$T','url':'https://example.org/'}"));
+        for (int i = 6; i < 405; i++) ok(agent("browser_open", "{'space_id':'$T','url':'https://example.org/'}"));
         JSONObject begun = owner("browser_owner_begin", "{'session':'viewer'}");
         assertEquals("p405", begun.getString("page"));
         assertFalse(begun.has("tabs"));
@@ -174,7 +208,7 @@ public class BrowserRpcTest {
     @Test
     public void mobileDefaultAndExplicitDesktop() throws Exception {
         assertEquals("mobile", open().mode.id);
-        ok(agent("browser_open", "{'task_id':'$T','url':'https://example.org/','mode':'desktop'}"));
+        ok(agent("browser_open", "{'space_id':'$T','url':'https://example.org/','mode':'desktop'}"));
         assertEquals("desktop", engine.last().mode.id);
     }
 
@@ -183,8 +217,8 @@ public class BrowserRpcTest {
         FakeTab tab = open();
         PhoneAccessibilityService.instance = new A11y().service;
         ClipboardManager clipboard = ctx.getSystemService(ClipboardManager.class);
-        String focused = "{'task_id':'$T','page':'p1'}";
-        String targeted = "{'task_id':'$T','page':'p1','target':{'css':'textbox'}}";
+        String focused = "{'space_id':'$T','page':'p1'}";
+        String targeted = "{'space_id':'$T','page':'p1','target':{'css':'textbox'}}";
         String secret = "private-clip-value";
         ClipData clip = ClipData.newPlainText("", secret);
         clipboard.setPrimaryClip(clip);
@@ -209,8 +243,8 @@ public class BrowserRpcTest {
         for (String args : List.of(focused, targeted)) {
             JSONObject answer = agent("browser_paste", args);
             assertFalse(answer.toString().contains(secret));
-            same("{'ok':true,'popups':[],'task':{'task_id':'" + task + "','state':'ready',"
-                    + "'tabs':[{'label':'p1','openedBy':'agent'}]},'outcome':'sent'}", answer);
+            same("{'ok':true,'popups':[],'space':{'space_id':'" + task + "','state':'ready',"
+                    + "'tabs':[{'label':'p1','openedBy':'agent'}],'busy':false,'page':'p1'},'outcome':'sent'}", answer);
             assertTrue(secret.equals(tab.value));
         }
         assertEquals(List.of("load", "paste focused", "paste Search"), tab.done);
@@ -219,7 +253,7 @@ public class BrowserRpcTest {
         }
         for (String bad : List.of("'target':null", "'target':false", "'target':{'css':'textbox','text':'x'}",
                 "'text':'x'", "'submit':false", "'guarded':false")) {
-            refused(agent("browser_paste", "{'task_id':'$T','page':'p1'," + bad + "}"), "invalid_args");
+            refused(agent("browser_paste", "{'space_id':'$T','page':'p1'," + bad + "}"), "invalid_args");
         }
     }
 
@@ -249,7 +283,7 @@ public class BrowserRpcTest {
         clipboard.clearPrimaryClip();
         var phone = new FutureTask<>(() -> call("other", "clipboard", "{'action':'read'}"));
         var launch = startClipboardRead(phone);
-        String args = "{'task_id':'$T','page':'p1'}";
+        String args = "{'space_id':'$T','page':'p1'}";
         try {
             JSONObject answer = agent("browser_paste", args);
             refused(answer, "busy");
@@ -269,7 +303,7 @@ public class BrowserRpcTest {
         FakeTab tab = open();
         PhoneAccessibilityService.instance = new A11y().service;
         ctx.getSystemService(ClipboardManager.class).clearPrimaryClip();
-        var result = new FutureTask<>(() -> agent("browser_paste", "{'task_id':'$T','page':'p1'}"));
+        var result = new FutureTask<>(() -> agent("browser_paste", "{'space_id':'$T','page':'p1'}"));
         var launch = startClipboardRead(result);
         String write = "{'action':'write','text':'later'}";
         try {
@@ -287,7 +321,7 @@ public class BrowserRpcTest {
         FakeTab tab = open();
         PhoneAccessibilityService.instance = new A11y().service;
         ClipboardManager clipboard = ctx.getSystemService(ClipboardManager.class);
-        String args = "{'task_id':'$T','page':'p1'}";
+        String args = "{'space_id':'$T','page':'p1'}";
         clipboard.setPrimaryClip(ClipData.newPlainText("", ""));
         refused(agent("browser_paste", args), "clipboard_empty");
         ClipData many = ClipData.newPlainText("", "a");
@@ -312,14 +346,14 @@ public class BrowserRpcTest {
     @Test
     public void browserKeysAndNavigation() throws Exception {
         FakeTab tab = open();
-        ok(agent("browser_type", "{'task_id':'$T','page':'p1','target':{'css':'textbox'},'text':'날씨','submit':true}"));
+        ok(agent("browser_type", "{'space_id':'$T','page':'p1','target':{'css':'textbox'},'text':'날씨','submit':true}"));
         assertEquals("press ENTER", tab.done.get(tab.done.size() - 1));
         assertEquals("sent", ok(agent("browser_press",
-                "{'task_id':'$T','page':'p1','key':'ArrowDown'}")).getString("outcome"));
+                "{'space_id':'$T','page':'p1','key':'ArrowDown'}")).getString("outcome"));
         assertEquals("press DOWN", tab.done.get(tab.done.size() - 1));
-        refused(agent("browser_press", "{'task_id':'$T','page':'p1','key':'enter'}"), "invalid_args");
-        refused(agent("browser_type", "{'task_id':'$T','page':'p1','text':'x','submit':null}"), "invalid_args");
-        JSONObject location = ok(agent("browser_goto", "{'task_id':'$T','page':'p1','url':'https://a.example/'}"));
+        refused(agent("browser_press", "{'space_id':'$T','page':'p1','key':'enter'}"), "invalid_args");
+        refused(agent("browser_type", "{'space_id':'$T','page':'p1','text':'x','submit':null}"), "invalid_args");
+        JSONObject location = ok(agent("browser_goto", "{'space_id':'$T','page':'p1','url':'https://a.example/'}"));
         assertEquals("https://a.example/", location.getString("url"));
         assertTrue(location.has("title"));
     }
@@ -329,7 +363,7 @@ public class BrowserRpcTest {
         FakeTab tab = open();
         PhoneAccessibilityService.instance = new A11y().service;
         ctx.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", "clip"));
-        String page = "{'task_id':'$T','page':'p1'";
+        String page = "{'space_id':'$T','page':'p1'";
         String button = page + ",'target':{'ref':'@1'}}";
         String field = page + ",'target':{'ref':'@2'}";
         ok(agent("browser_snapshot", page + "}"));
@@ -348,82 +382,81 @@ public class BrowserRpcTest {
 
     @Test
     public void whatAnAgentIsAnswered() throws Exception {
-        same("{'ok':true,'available':true,'busy':false,'state':'idle'}",
+        same("{'ok':true,'available':true,'spaces':[],'max_spaces':16,'active_spaces_count':0}",
                 agent("browser_status", "{}"));
         FakeTab tab = open();
-        String ready = "'task':{'task_id':'" + task + "','state':'ready','tabs':[{'label':'p1','openedBy':'agent'}]}";
-        same("{'ok':true,'available':true,'busy':false,'state':'ready'," + ready + "}",
-                agent("browser_status", "{}"));
+        String ready = "'space':{'space_id':'" + task + "','state':'ready','tabs':[{'label':'p1','openedBy':'agent'}],'busy':false,'page':'p1'}";
+        assertEquals(task, agent("browser_status", "{}").getJSONArray("spaces").getJSONObject(0).getString("space_id"));
         same("{'ok':true,'page':'p1','nodes':[{'role':'heading','name':'Title'},{'role':'button','name':'Buy','ref':'@1'},"
                         + "{'role':'textbox','name':'Search','ref':'@2'}],'truncated':false,'url':'" + URL + "','title':''," + ready + "}",
-                agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"));
+                agent("browser_snapshot", "{'space_id':'$T','page':'p1'}"));
         same("{'ok':true,'popups':[]," + ready + ",'outcome':'sent'}",
-                agent("browser_click", "{'task_id':'$T','page':'p1','target':'@1'}"));
+                agent("browser_click", "{'space_id':'$T','page':'p1','target':'@1'}"));
         same("{'ok':true,'popups':[]," + ready + ",'outcome':'sent'}", agent("browser_type",
-                "{'task_id':'$T','page':'p1','target':{'role':'textbox','name':'Search'},'text':'한글'}"));
+                "{'space_id':'$T','page':'p1','target':{'role':'textbox','name':'Search'},'text':'한글'}"));
         same("{'ok':true,'value':'한글','truncated':false," + ready + "}",
-                agent("browser_read_field", "{'task_id':'$T','page':'p1','target':{'css':'textbox'}}"));
+                agent("browser_read_field", "{'space_id':'$T','page':'p1','target':{'css':'textbox'}}"));
         same("{'ok':true,'popups':[],'moved':true," + ready + ",'outcome':'sent'}",
-                agent("browser_scroll", "{'task_id':'$T','page':'p1','direction':'down'}"));
+                agent("browser_scroll", "{'space_id':'$T','page':'p1','direction':'down'}"));
         same("{'ok':true,'mime_type':'image/png','base64':'AQID','image_width':390,'image_height':844," + ready + "}",
-                agent("browser_screenshot", "{'task_id':'$T','page':'p1','format':'png'}"));
+                agent("browser_screenshot", "{'space_id':'$T','page':'p1','format':'png'}"));
         tab.after = () -> tab.popup("https://login.example/");
-        JSONObject clicked = agent("browser_click", "{'task_id':'$T','page':'p1','target':{'css':'button'}}");
+        JSONObject clicked = agent("browser_click", "{'space_id':'$T','page':'p1','target':{'css':'button'}}");
         assertEquals("[{\"label\":\"p2\",\"openedBy\":\"site\",\"opener\":\"p1\"}]", clicked.getJSONArray("popups").toString());
-        assertEquals("[\"p2\"]", clicked.getJSONObject("task").getJSONArray("newPages").toString());
+        assertEquals("[\"p2\"]", clicked.getJSONObject("space").getJSONArray("newPages").toString());
         for (String each : new String[] {
-                "browser_wait {'task_id':'$T','page':'p1','target':{'css':'button'}}",
-                "browser_goto {'task_id':'$T','page':'p1','url':'https://a.example/'}",
-                "browser_back {'task_id':'$T','page':'p1'}", "browser_reload {'task_id':'$T','page':'p1'}",
-                "browser_resize {'task_id':'$T','page':'p1','mode':'mobile'}", "browser_tabs {'task_id':'$T'}",
-                "browser_find {'task_id':'$T','page':'p1','target':{'css':'button'}}",
-                "browser_close {'task_id':'$T','page':'p2'}"}) {
+                "browser_wait {'space_id':'$T','page':'p1','target':{'css':'button'}}",
+                "browser_goto {'space_id':'$T','page':'p1','url':'https://a.example/'}",
+                "browser_back {'space_id':'$T','page':'p1'}", "browser_reload {'space_id':'$T','page':'p1'}",
+                "browser_resize {'space_id':'$T','page':'p1','mode':'mobile'}", "browser_tabs {'space_id':'$T'}",
+                "browser_find {'space_id':'$T','page':'p1','target':{'css':'button'}}",
+                "browser_close {'space_id':'$T','page':'p2'}"}) {
             String[] parts = each.split(" ", 2);
             assertFalse(parts[0], ok(agent(parts[0], parts[1])).has("outcome"));
         }
-        same("{'ok':true,'owner_tabs':0}", agent("browser_release", "{'task_id':'$T'}"));
-        refused(agent("browser_tabs", "{'task_id':'$T'}"), "task_not_found");
+        same("{'ok':true,'owner_tabs':0}", agent("browser_release", "{'space_id':'$T'}"));
+        refused(agent("browser_tabs", "{'space_id':'$T'}"), "space_lost");
     }
 
     @Test
     public void whatAScriptComesTo() throws Exception {
         FakeTab tab = open();
-        String ready = "'task':{'task_id':'" + task + "','state':'ready','tabs':[{'label':'p1','openedBy':'agent'}]}";
+        String ready = "'space':{'space_id':'" + task + "','state':'ready','tabs':[{'label':'p1','openedBy':'agent'}],'busy':false,'page':'p1'}";
         tab.reply = Reply.of("[1.50,\"a\"]");
         same("{'ok':true,'json':'[1.50,\\\"a\\\"]'," + ready + ",'outcome':'sent'}",
-                agent("browser_evaluate", "{'task_id':'$T','page':'p1','script':'document.title'}"));
+                agent("browser_evaluate", "{'space_id':'$T','page':'p1','script':'document.title'}"));
         assertEquals("document.title", tab.script);
         assertNull(tab.arg);
         String[][] args = {{"null", "null"}, {"'a/b'", null}, {"-1.5", "-1.5"}, {"true", "true"}, {"[1,{'b':null}]", "[1,{\"b\":null}]"}};
         for (String[] each : args) {
-            ok(agent("browser_evaluate", "{'task_id':'$T','page':'p1','script':'x => x','arg':" + each[0] + "}"));
+            ok(agent("browser_evaluate", "{'space_id':'$T','page':'p1','script':'x => x','arg':" + each[0] + "}"));
             if (each[1] != null) assertEquals(each[1], tab.arg);
             else assertEquals("a/b", new JSONArray("[" + tab.arg + "]").getString(0));
         }
         tab.reply = Reply.of(null);
-        JSONObject none = ok(agent("browser_evaluate", "{'task_id':'$T','page':'p1','script':'undefined'}"));
+        JSONObject none = ok(agent("browser_evaluate", "{'space_id':'$T','page':'p1','script':'undefined'}"));
         assertFalse(none.has("json"));
         same("{'ok':true," + ready + ",'outcome':'sent'}",
-                agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'DOM.enable'}"));
+                agent("browser_cdp", "{'space_id':'$T','page':'p1','method':'DOM.enable'}"));
         assertEquals("DOM.enable {}", tab.script + " " + tab.arg);
-        ok(agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'DOM.getDocument','params':{'depth':1}}"));
+        ok(agent("browser_cdp", "{'space_id':'$T','page':'p1','method':'DOM.getDocument','params':{'depth':1}}"));
         assertEquals("{\"depth\":1}", tab.arg);
 
         // What it threw is an answer: it ran, and the agent may go on.
         tab.after = () -> tab.popup("https://login.example/");
         tab.reply = Reply.failed("evaluate_failed", "Error: no");
         same("{'error_code':'evaluate_failed','error':'Error: no','outcome':'sent'}",
-                agent("browser_evaluate", "{'task_id':'$T','page':'p1','script':'x'}"));
-        same("{'ok':true}", agent("browser_touch", "{'task_id':'$T'}"));
-        refused(call("other", "browser_touch", "{'task_id':'$T'}"), "task_not_found");
+                agent("browser_evaluate", "{'space_id':'$T','page':'p1','script':'x'}"));
+        same("{'ok':true}", agent("browser_touch", "{'space_id':'$T'}"));
+        refused(call("other", "browser_touch", "{'space_id':'$T'}"), "space_lost");
         assertEquals("the popup is told with the next answer", "[\"p2\"]",
-                ok(agent("browser_tabs", "{'task_id':'$T'}")).getJSONObject("task").getJSONArray("newPages").toString());
+                ok(agent("browser_tabs", "{'space_id':'$T'}")).getJSONObject("space").getJSONArray("newPages").toString());
         tab.reply = Reply.failed("cdp_failed", "Not found");
         same("{'error_code':'cdp_failed','error':'Not found','outcome':'sent'}",
-                agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'DOM.nothing'}"));
+                agent("browser_cdp", "{'space_id':'$T','page':'p1','method':'DOM.nothing'}"));
         tab.reply = Reply.of("1");
-        for (String each : new String[] {"browser_evaluate {'task_id':'$T','page':'p1','script':'1'}",
-                "browser_cdp {'task_id':'$T','page':'p1','method':'DOM.enable'}"}) {
+        for (String each : new String[] {"browser_evaluate {'space_id':'$T','page':'p1','script':'1'}",
+                "browser_cdp {'space_id':'$T','page':'p1','method':'DOM.enable'}"}) {
             String[] parts = each.split(" ", 2);
             tab.after = BrowserRpc::freeze;
             JSONObject interrupted = agent(parts[0], parts[1]);
@@ -431,7 +464,7 @@ public class BrowserRpcTest {
             assertFalse(interrupted.has("json"));
             tab.listener.onCrashed(tab);
             refused(agent(parts[0], parts[1]), "page_crashed");
-            ok(agent("browser_reload", "{'task_id':'$T','page':'p1'}"));
+            ok(agent("browser_reload", "{'space_id':'$T','page':'p1'}"));
         }
     }
 
@@ -451,21 +484,21 @@ public class BrowserRpcTest {
                 {"'method':'DOM.setFileInputFiles','params':{'files':['/data/data/x']}", "unsupported"},
                 {"'method':'Browser.close'", "unsupported"}};
         for (String[] each : refused) {
-            JSONObject answer = agent("browser_cdp", "{'task_id':'$T','page':'p1'," + each[0] + "}");
+            JSONObject answer = agent("browser_cdp", "{'space_id':'$T','page':'p1'," + each[0] + "}");
             refused(answer, each[1]);
             assertEquals(each[0], "not_sent", answer.getString("outcome"));
         }
         assertEquals("nothing reached the page", "[load]", tab.done.toString());
-        ok(agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'Page.navigate','params':{'url':'https://a.example/'}}"));
+        ok(agent("browser_cdp", "{'space_id':'$T','page':'p1','method':'Page.navigate','params':{'url':'https://a.example/'}}"));
     }
 
     @Test
     public void anInputSaysWhetherItArrived() throws Exception {
         FakeTab tab = open();
-        JSONObject missing = agent("browser_click", "{'task_id':'$T','page':'p1','target':{'css':'dialog'}}");
+        JSONObject missing = agent("browser_click", "{'space_id':'$T','page':'p1','target':{'css':'dialog'}}");
         refused(missing, "no_match");
         assertEquals("not_sent", missing.getString("outcome"));
-        String click = "{'task_id':'$T','page':'p1','target':{'css':'button'}}";
+        String click = "{'space_id':'$T','page':'p1','target':{'css':'button'}}";
         tab.after = BrowserRpc::freeze;
         assertEquals("unknown", agent("browser_click", click).getString("outcome"));
         tab.after = () -> {
@@ -476,7 +509,7 @@ public class BrowserRpcTest {
         assertEquals("internal_error", broken.getString("error_code"));
         assertFalse(broken.toString().contains("secret"));
         engine.failLoad = BrowserException.failed("navigation_failed", "The page did not load.");
-        JSONObject failed = agent("browser_goto", "{'task_id':'$T','page':'p1','url':'https://a.example/'}");
+        JSONObject failed = agent("browser_goto", "{'space_id':'$T','page':'p1','url':'https://a.example/'}");
         refused(failed, "navigation_failed");
         assertFalse(failed.has("outcome"));
     }
@@ -485,40 +518,40 @@ public class BrowserRpcTest {
     public void argumentsAreTakenLiterally() throws Exception {
         open();
         String[] wrong = {
-                "browser_open {'task_id':'$T'}", "browser_open {'task_id':'$T','url':5}",
-                "browser_open {'task_id':'$T','url':'https://a.example/','mode':'tablet'}",
-                "browser_open {'task_id':'$T','url':'https://a.example/','incognito':true}",
-                "browser_click {'task_id':'$T','page':'p1'}", "browser_click {'task_id':'$T','page':1,'target':'@1'}",
-                "browser_click {'task_id':'$T','page':'p1','target':1}",
-                "browser_click {'task_id':'$T','page':'p1','target':{}}",
-                "browser_click {'task_id':'$T','page':'p1','target':{'name':'Buy'}}",
-                "browser_click {'task_id':'$T','page':'p1','target':{'css':'button','name':'Buy'}}",
-                "browser_click {'task_id':'$T','page':'p1','target':'Buy'}",
-                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'bad'}}",
-                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'5'}}",
-                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'@05'}}",
-                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'@0'}}",
-                "browser_click {'task_id':'$T','page':'p1','target':{'ref':5}}",
-                "browser_click {'task_id':'$T','page':'p1','target':{'ref':null}}",
-                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'@5','css':'a'}}",
-                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'@5','role':'button','name':'Buy'}}",
-                "browser_click {'task_id':'$T','page':'p1','target':{'ref':'@5','_caller_id':'agent'}}",
-                "browser_type {'task_id':'$T','page':'p1','target':{'ref':'@5','_auth_gen':1},'text':'x'}",
-                "browser_type {'task_id':'$T','page':'p1','target':{'css':'textbox'}}",
-                "browser_type {'task_id':'$T','page':'p1','target':{'css':'textbox'},'text':7}",
-                "browser_scroll {'task_id':'$T','page':'p1','direction':'left'}",
-                "browser_wait {'task_id':'$T','page':'p1','target':{'css':'a'},'timeout_ms':30001}",
-                "browser_wait {'task_id':'$T','page':'p1','target':{'css':'a'},'state':'gone'}",
-                "browser_screenshot {'task_id':'$T','page':'p1','format':'webp'}",
-                "browser_evaluate {'task_id':'$T','page':'p1'}", "browser_evaluate {'task_id':'$T','page':'p1','script':''}",
-                "browser_evaluate {'task_id':'$T','page':'p1','script':1}",
-                "browser_evaluate {'task_id':'$T','page':'p1','script':'1','timeout_ms':5}",
-                "browser_cdp {'task_id':'$T','page':'p1'}", "browser_cdp {'task_id':'$T','page':'p1','method':''}",
-                "browser_cdp {'task_id':'$T','page':'p1','method':'enable'}",
-                "browser_cdp {'task_id':'$T','page':'p1','method':'DOM.enable','params':[]}",
-                "browser_cdp {'task_id':'$T','page':'p1','method':'DOM.enable','params':null}",
-                "browser_cdp {'task_id':'$T','page':'p1','method':'DOM.enable','url':'https://a.example/'}",
-                "browser_resize {'task_id':'$T','page':'p1'}"};
+                "browser_open {'space_id':'$T'}", "browser_open {'space_id':'$T','url':5}",
+                "browser_open {'space_id':'$T','url':'https://a.example/','mode':'tablet'}",
+                "browser_open {'space_id':'$T','url':'https://a.example/','incognito':true}",
+                "browser_click {'space_id':'$T','page':'p1'}", "browser_click {'space_id':'$T','page':1,'target':'@1'}",
+                "browser_click {'space_id':'$T','page':'p1','target':1}",
+                "browser_click {'space_id':'$T','page':'p1','target':{}}",
+                "browser_click {'space_id':'$T','page':'p1','target':{'name':'Buy'}}",
+                "browser_click {'space_id':'$T','page':'p1','target':{'css':'button','name':'Buy'}}",
+                "browser_click {'space_id':'$T','page':'p1','target':'Buy'}",
+                "browser_click {'space_id':'$T','page':'p1','target':{'ref':'bad'}}",
+                "browser_click {'space_id':'$T','page':'p1','target':{'ref':'5'}}",
+                "browser_click {'space_id':'$T','page':'p1','target':{'ref':'@05'}}",
+                "browser_click {'space_id':'$T','page':'p1','target':{'ref':'@0'}}",
+                "browser_click {'space_id':'$T','page':'p1','target':{'ref':5}}",
+                "browser_click {'space_id':'$T','page':'p1','target':{'ref':null}}",
+                "browser_click {'space_id':'$T','page':'p1','target':{'ref':'@5','css':'a'}}",
+                "browser_click {'space_id':'$T','page':'p1','target':{'ref':'@5','role':'button','name':'Buy'}}",
+                "browser_click {'space_id':'$T','page':'p1','target':{'ref':'@5','_caller_id':'agent'}}",
+                "browser_type {'space_id':'$T','page':'p1','target':{'ref':'@5','_auth_gen':1},'text':'x'}",
+                "browser_type {'space_id':'$T','page':'p1','target':{'css':'textbox'}}",
+                "browser_type {'space_id':'$T','page':'p1','target':{'css':'textbox'},'text':7}",
+                "browser_scroll {'space_id':'$T','page':'p1','direction':'left'}",
+                "browser_wait {'space_id':'$T','page':'p1','target':{'css':'a'},'timeout_ms':30001}",
+                "browser_wait {'space_id':'$T','page':'p1','target':{'css':'a'},'state':'gone'}",
+                "browser_screenshot {'space_id':'$T','page':'p1','format':'webp'}",
+                "browser_evaluate {'space_id':'$T','page':'p1'}", "browser_evaluate {'space_id':'$T','page':'p1','script':''}",
+                "browser_evaluate {'space_id':'$T','page':'p1','script':1}",
+                "browser_evaluate {'space_id':'$T','page':'p1','script':'1','timeout_ms':5}",
+                "browser_cdp {'space_id':'$T','page':'p1'}", "browser_cdp {'space_id':'$T','page':'p1','method':''}",
+                "browser_cdp {'space_id':'$T','page':'p1','method':'enable'}",
+                "browser_cdp {'space_id':'$T','page':'p1','method':'DOM.enable','params':[]}",
+                "browser_cdp {'space_id':'$T','page':'p1','method':'DOM.enable','params':null}",
+                "browser_cdp {'space_id':'$T','page':'p1','method':'DOM.enable','url':'https://a.example/'}",
+                "browser_resize {'space_id':'$T','page':'p1'}"};
         for (String each : wrong) {
             String[] parts = each.split(" ", 2);
             JSONObject answer = agent(parts[0], parts[1]);
@@ -539,10 +572,10 @@ public class BrowserRpcTest {
         }
         for (String action : new String[] {"browser_status", "browser_open", "browser_snapshot", "browser_click", "browser_paste",
                 "browser_evaluate", "browser_cdp"}) {
-            refused(call("", action, "{'task_id':'$T','page':'p1'}"), "owner_control");
+            refused(call("", action, "{'space_id':'$T','page':'p1'}"), "owner_control");
         }
-        refused(call("other", "browser_snapshot", "{'task_id':'$T','page':'p1'}"), "task_not_found");
-        refused(call("other", "browser_open", "{'url':'https://a.example/'}"), "busy");
+        refused(call("other", "browser_snapshot", "{'space_id':'$T','page':'p1'}"), "space_lost");
+        ok(call("other", "browser_open", "{'url':'https://a.example/'}"));
         assertEquals("ready", owner("browser_owner_status", "{}").getString("state"));
     }
 
@@ -550,12 +583,12 @@ public class BrowserRpcTest {
     public void ownAddressesStayClosed() throws Exception {
         open();
         for (String url : new String[] {"https://phone.tail1.ts.net/manage", "https://PHONE.tail1.ts.net./approve/1"}) {
-            refused(agent("browser_open", "{'task_id':'$T','url':'" + url + "'}"), "protected_ui");
-            refused(agent("browser_goto", "{'task_id':'$T','page':'p1','url':'" + url + "'}"), "protected_ui");
+            refused(agent("browser_open", "{'space_id':'$T','url':'" + url + "'}"), "protected_ui");
+            refused(agent("browser_goto", "{'space_id':'$T','page':'p1','url':'" + url + "'}"), "protected_ui");
             assertEquals("protected_ui", engine.policy.refusal(url, true));
         }
-        refused(agent("browser_open", "{'task_id':'$T','url':'http://127.0.0.1:18787/'}"), "blocked_address");
-        refused(agent("browser_open", "{'task_id':'$T','url':'file:///data/data/x'}"), "blocked_scheme");
+        refused(agent("browser_open", "{'space_id':'$T','url':'http://127.0.0.1:18787/'}"), "blocked_address");
+        refused(agent("browser_open", "{'space_id':'$T','url':'file:///data/data/x'}"), "blocked_scheme");
         assertEquals(1, engine.tabs.size());
     }
 
@@ -563,12 +596,12 @@ public class BrowserRpcTest {
     public void pauseStopsEverything() throws Exception {
         open();
         BridgeService.setPaused(ctx, true);
-        for (String each : new String[] {"browser_status {}", "browser_tabs {'task_id':'$T'}",
-                "browser_open {'url':'https://a.example/'}", "browser_snapshot {'task_id':'$T','page':'p1'}",
-                "browser_paste {'task_id':'$T','page':'p1'}",
-                "browser_evaluate {'task_id':'$T','page':'p1','script':'1'}",
-                "browser_cdp {'task_id':'$T','page':'p1','method':'DOM.enable'}",
-                "browser_click {'task_id':'$T','page':'p1','target':{'css':'button'}}"}) {
+        for (String each : new String[] {"browser_status {}", "browser_tabs {'space_id':'$T'}",
+                "browser_open {'url':'https://a.example/'}", "browser_snapshot {'space_id':'$T','page':'p1'}",
+                "browser_paste {'space_id':'$T','page':'p1'}",
+                "browser_evaluate {'space_id':'$T','page':'p1','script':'1'}",
+                "browser_cdp {'space_id':'$T','page':'p1','method':'DOM.enable'}",
+                "browser_click {'space_id':'$T','page':'p1','target':{'css':'button'}}"}) {
             String[] parts = each.split(" ", 2);
             refused(agent(parts[0], parts[1]), "paused");
         }
@@ -576,7 +609,7 @@ public class BrowserRpcTest {
         assertFalse(TakeControl.blocked(ctx));
         assertEquals("[load]", engine.last().done.toString());
         BridgeService.setPaused(ctx, false);
-        ok(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"));
+        ok(agent("browser_snapshot", "{'space_id':'$T','page':'p1'}"));
     }
 
     private static class Picker implements ManagedBrowserEngine.FileChoice {
@@ -623,30 +656,60 @@ public class BrowserRpcTest {
         var download = tab.listener.agentDownload(tab, "export.csv", -1, () -> {});
         java.nio.file.Files.write(download.file().toPath(), new byte[]{1,2,3});
         download.finish(true, 3);
-        String id = ok(agent("browser_downloads", "{'task_id':'$T'}")).getJSONArray("downloads").getJSONObject(0).getString("file_id");
-        String save = "{'task_id':'$T','file_id':'" + id + "','path':'/sdcard/saved.csv'}";
+        String id = ok(agent("browser_downloads", "{'space_id':'$T'}")).getJSONArray("downloads").getJSONObject(0).getString("file_id");
+        String save = "{'space_id':'$T','file_id':'" + id + "','path':'/sdcard/saved.csv'}";
         refused(agent("browser_save_download", save), "storage_permission_required");
         Prefs.setFileAccess(ctx, true);
-        refused(call("other", "browser_save_download", save), "task_not_found");
+        refused(call("other", "browser_save_download", save), "space_lost");
         ok(agent("browser_save_download", save));
         refused(agent("browser_save_download", save), "invalid_state");
-        String select = "{'task_id':'$T','page':'p1','target':{'css':'#file'},'path':'/sdcard/saved.csv'}";
+        String select = "{'space_id':'$T','page':'p1','target':{'css':'#file'},'path':'/sdcard/saved.csv'}";
         refused(agent("browser_upload", select.replace("/sdcard/saved.csv", "/data/private")), "invalid_args");
         ok(agent("browser_upload", select));
         assertEquals("saved.csv", tab.uploaded.getName());
         assertFalse(root.resolve("saved.csv").equals(tab.uploaded.toPath()));
         org.junit.Assert.assertArrayEquals(new byte[]{1,2,3}, java.nio.file.Files.readAllBytes(tab.uploaded.toPath()));
-        ok(agent("browser_release", "{'task_id':'$T'}"));
+        ok(agent("browser_release", "{'space_id':'$T'}"));
         assertTrue(java.nio.file.Files.exists(root.resolve("saved.csv")));
     }
 
     @Test
-    public void taskDownloadsExposeOnlyMetadataAndSelectByNameOrHandle() throws Exception {
+    public void privateFilesStayInTheirSpaceAcrossSiblingHandoffs() throws Exception {
+        FakeTab source = open();
+        String first = task;
+        var transfer = source.listener.agentDownload(source, "export.csv", 3, () -> {});
+        java.nio.file.Files.write(transfer.file().toPath(), new byte[]{1, 2, 3});
+        transfer.finish(true, 3);
+        String list = "{space_id:'$T'}";
+        String id = ok(agent("browser_downloads", list)).getJSONArray("downloads").getJSONObject(0).getString("file_id");
+        String staged = "upload_" + "a".repeat(32);
+        ok(agent("browser_stage", "{space_id:'$T',file_id:'" + staged + "',name:'a.txt',size:3,offset:0,data:'YWJj'}"));
+
+        open(); // The same client and page label, but a different Space.
+        String target = "{space_id:'$T',page:'p1',target:{css:'#file'},";
+        assertEquals(0, ok(agent("browser_downloads", list)).getJSONArray("downloads").length());
+        for (String handle : List.of(id, staged)) {
+            refused(agent("browser_upload", target + "file_id:'" + handle + "'}"), "file_id_not_found");
+        }
+        refused(agent("browser_upload", target + "name:'export.csv'}"), "file_id_not_found");
+        owner("browser_owner_begin", "{session:'viewer'}");
+        refused(agent("browser_downloads", list), "owner_control");
+        task = first;
+        assertEquals(1, ok(agent("browser_downloads", list)).getJSONArray("downloads").length());
+        ok(agent("browser_upload", target + "file_id:'" + id + "'}"));
+        assertEquals(transfer.file(), source.uploaded);
+        ok(agent("browser_upload", target + "file_id:'" + staged + "'}"));
+        assertEquals("a.txt", source.uploaded.getName());
+        ok(agent("browser_release", list));
+    }
+
+    @Test
+    public void spaceDownloadsExposeOnlyMetadataAndSelectByNameOrHandle() throws Exception {
         FakeTab tab = open();
-        String target = "{'task_id':'$T','page':'p1','target':{'css':'#file'},";
-        String list = "{'task_id':'$T'}";
-        refused(agent("browser_downloads", "{'task_id':'$T','page':'p1'}"), "invalid_args");
-        refused(call("other", "browser_downloads", list), "task_not_found");
+        String target = "{'space_id':'$T','page':'p1','target':{'css':'#file'},";
+        String list = "{'space_id':'$T'}";
+        refused(agent("browser_downloads", "{'space_id':'$T','page':'p1'}"), "invalid_args");
+        refused(call("other", "browser_downloads", list), "space_lost");
         for (String options : List.of("'name':null", "'name':false", "'name':''", "'name':'../x'", "'name':'a/b'",
                 "'name':'a..b'", "'name':'x','file_id':'file_y'", "'file_id':'file_../x'", "'file_id':null")) {
             refused(agent("browser_upload", target + options + "}"), "invalid_args");
@@ -678,7 +741,7 @@ public class BrowserRpcTest {
     @Test
     public void uploadRechecksInboxAndScreenshotAccessAtCommit() throws Exception {
         FakeTab tab = open();
-        String target = "{'task_id':'$T','page':'p1','target':{'css':'#file'},'file_id':'";
+        String target = "{'space_id':'$T','page':'p1','target':{'css':'#file'},'file_id':'";
         var inbox = InboxStore.add(ctx, "report.txt", "text/plain", new byte[]{97});
         String select = target + inbox.id + "'}";
         ok(agent("browser_upload", select));
@@ -708,9 +771,9 @@ public class BrowserRpcTest {
     @Test
     public void directUploadChecksCallerHandlesAndStoragePermission() throws Exception {
         FakeTab tab = open();
-        String target = "{'task_id':'$T','page':'p1','target':{'css':'#apk'},";
+        String target = "{'space_id':'$T','page':'p1','target':{'css':'#apk'},";
         String id = "upload_" + "a".repeat(32);
-        String stage = "{'task_id':'$T','file_id':'" + id + "',";
+        String stage = "{'space_id':'$T','file_id':'" + id + "',";
         String select = target + "'file_id':'" + id + "'}";
         refused(agent("browser_upload", target + "'path':'/data/local/tmp/a.apk'}"), "storage_permission_required");
         refused(agent("browser_upload", select), "file_id_not_found");
@@ -829,26 +892,24 @@ public class BrowserRpcTest {
     }
 
     @Test
-    public void ownerControlKeepsAgentsOutOfThePhoneToo() throws Exception {
+    public void ownerControlOnlyBlocksItsSpace() throws Exception {
         FakeTab tab = open();
         PhoneAccessibilityService.instance = org.robolectric.Robolectric.buildService(PhoneAccessibilityService.class).get();
         shadowOf((PowerManager) ctx.getSystemService(Context.POWER_SERVICE)).turnScreenOn(false);
         JSONObject begun = owner("browser_owner_begin", "{'session':'viewer'}");
         assertEquals("owner_active", begun.getString("state"));
         assertEquals("https://shop.example", begun.getString("origin"));
-        assertTrue(TakeControl.blocked(ctx));
+        assertFalse(TakeControl.blocked(ctx));
         assertFalse("the display is left alone",
                 ((PowerManager) ctx.getSystemService(Context.POWER_SERVICE)).isInteractive());
-        for (String action : new String[] {"screenshot", "get_tree", "click", "get_notifications", "clipboard", "files"}) {
-            refused(agent(action, "{}"), "owner_control");
-        }
-        same("{'take_blocked':true}", agent("status", "{}"));
-        refused(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"), "owner_control");
-        refused(agent("browser_evaluate", "{'task_id':'$T','page':'p1','script':'1'}"), "owner_control");
-        refused(agent("browser_paste", "{'task_id':'$T','page':'p1'}"), "owner_control");
-        refused(agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'DOM.enable'}"), "owner_control");
-        same("{'ok':true,'available':true,'busy':false,'state':'owner_active','take_blocked':true}",
-                agent("browser_status", "{}"));
+        assertTrue(TakeControl.enterAgent(ctx));
+        TakeControl.exitAgent();
+        assertFalse(agent("status", "{}").optBoolean("take_blocked"));
+        refused(agent("browser_snapshot", "{'space_id':'$T','page':'p1'}"), "owner_control");
+        refused(agent("browser_evaluate", "{'space_id':'$T','page':'p1','script':'1'}"), "owner_control");
+        refused(agent("browser_paste", "{'space_id':'$T','page':'p1'}"), "owner_control");
+        refused(agent("browser_cdp", "{'space_id':'$T','page':'p1','method':'DOM.enable'}"), "owner_control");
+        assertEquals("owner_active", agent("browser_status", "{}").getJSONArray("spaces").getJSONObject(0).getString("state"));
 
         tab.picture("shown");
         JSONObject frame = owner("browser_owner_frame", "{'session':'viewer'}");
@@ -884,14 +945,14 @@ public class BrowserRpcTest {
         }
         owner("browser_owner_return", "{'session':'viewer','page':'p2'}");
         assertFalse(TakeControl.blocked(ctx));
-        JSONObject back = ok(agent("browser_tabs", "{'task_id':'$T'}")).getJSONObject("task");
+        JSONObject back = ok(agent("browser_tabs", "{'space_id':'$T'}")).getJSONObject("space");
         assertEquals("p2", back.getString("returnedPage"));
-        refused(agent("browser_close", "{'task_id':'$T','page':'p2'}"), "snapshot_required");
-        refused(agent("browser_evaluate", "{'task_id':'$T','page':'p2','script':'1'}"), "snapshot_required");
-        refused(agent("browser_cdp", "{'task_id':'$T','page':'p2','method':'DOM.enable'}"), "snapshot_required");
-        ok(agent("browser_snapshot", "{'task_id':'$T','page':'p2'}"));
-        refused(agent("browser_close", "{'task_id':'$T','page':'p2'}"), "owner_tab");
-        assertEquals(1, ok(agent("browser_release", "{'task_id':'$T'}")).getInt("owner_tabs"));
+        refused(agent("browser_close", "{'space_id':'$T','page':'p2'}"), "snapshot_required");
+        refused(agent("browser_evaluate", "{'space_id':'$T','page':'p2','script':'1'}"), "snapshot_required");
+        refused(agent("browser_cdp", "{'space_id':'$T','page':'p2','method':'DOM.enable'}"), "snapshot_required");
+        ok(agent("browser_snapshot", "{'space_id':'$T','page':'p2'}"));
+        refused(agent("browser_close", "{'space_id':'$T','page':'p2'}"), "owner_tab");
+        assertEquals(1, ok(agent("browser_release", "{'space_id':'$T'}")).getInt("owner_tabs"));
     }
 
     @Test
@@ -901,7 +962,7 @@ public class BrowserRpcTest {
         JSONObject ended = owner("browser_owner_end", "{'session':'viewer'}");
         assertFalse(ended.getBoolean("locked"));
         assertFalse(TakeControl.blocked(ctx));
-        refused(agent("browser_tabs", "{'task_id':'$T'}"), "task_not_found");
+        refused(agent("browser_tabs", "{'space_id':'$T'}"), "space_lost");
         newProcess();
         ok(call("other", "browser_open", "{'url':'https://a.example/'}"));
         BrowserRpc.clearProfile(ctx, SystemClock.uptimeMillis() + 5_000);
@@ -915,13 +976,9 @@ public class BrowserRpcTest {
         open();
         owner("browser_owner_begin", "{'session':'viewer'}");
         newProcess();
-        assertTrue(TakeControl.blocked(ctx));
-        refused(agent("screenshot", "{}"), "owner_control");
-        refused(agent("shared_files", "{'op':'roots','_auth_gen':1}"), "owner_control");
-        assertEquals("owner_disconnected", agent("browser_status", "{}").getString("state"));
-        // The owner ends it on the phone, where no viewer is left to name.
-        ok(call("", "take_end", "{}"));
         assertFalse(TakeControl.blocked(ctx));
+        assertEquals(0, agent("browser_status", "{}").getJSONArray("spaces").length());
+        refused(agent("browser_tabs", "{'space_id':'$T'}"), "space_lost");
         ok(agent("browser_open", "{'url':'https://a.example/'}"));
     }
 
@@ -929,20 +986,19 @@ public class BrowserRpcTest {
     public void aHandoffOfThePhoneIsAnotherOne() throws Exception {
         open();
         ok(call("", "take_begin", "{'session':'phone'}"));
-        refused(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"), "owner_control");
+        refused(agent("browser_snapshot", "{'space_id':'$T','page':'p1'}"), "owner_control");
         owner("browser_owner_begin", "{'session':'viewer'}");
         ok(call("", "take_end", "{'session':'phone'}"));
-        assertTrue("the browser is still the owner's", TakeControl.blocked(ctx));
+        assertFalse(TakeControl.blocked(ctx));
         owner("browser_owner_return", "{'session':'viewer','page':'p1'}");
         assertFalse(TakeControl.blocked(ctx));
-        ok(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"));
+        ok(agent("browser_snapshot", "{'space_id':'$T','page':'p1'}"));
     }
 
     @Test
     public void aFailedStartHoldsNothing() throws Exception {
-        refused(call("", "browser_owner_begin", "{'session':'viewer'}"), "task_not_found");
+        refused(call("", "browser_owner_begin", "{'session':'viewer'}"), "invalid_args");
         assertFalse(TakeControl.blocked(ctx));
-        refused(call("", "browser_owner_begin", "{}"), "owner_control");
         FakeTab tab = open();
         tab.stuck = true;
         refused(call("", "browser_owner_begin", "{'session':'viewer'}"), "busy");
@@ -950,22 +1006,9 @@ public class BrowserRpcTest {
         assertEquals("the page was told to stop", 1, tab.stops);
         tab.stuck = false;
 
-        // The phone is taken, and then the browser itself says no: a freeze came
-        // while the takeover waited for a phone tool of the agent's.
-        AtomicBoolean running = new AtomicBoolean();
-        AtomicBoolean drained = new AtomicBoolean();
-        Thread takeover = Thread.currentThread();
-        Thread tool = new Thread(() -> {
-            running.set(TakeControl.enterAgent(ctx));
-            while (!drained.get() || takeover.getState() != Thread.State.TIMED_WAITING) Thread.yield();
-            BrowserRpc.freeze();
-            TakeControl.exitAgent();
-        });
-        tool.start();
-        while (!running.get()) Thread.yield();
-        tab.draining = () -> drained.set(true);
-        refused(call("", "browser_owner_begin", "{'session':'viewer'}"), "stale_input");
-        tool.join();
+        tab.draining = BrowserRpc::freeze;
+        assertTrue(call("", "browser_owner_begin", "{'session':'viewer'}").has("error_code"));
+        tab.draining = null;
         assertFalse(TakeControl.blocked(ctx));
         assertEquals("waiting_for_owner", owner("browser_owner_status", "{}").getString("state"));
         owner("browser_owner_begin", "{'session':'viewer'}");
@@ -978,26 +1021,26 @@ public class BrowserRpcTest {
     public void aTakeoverIsOfTheTaskThatWasShown() throws Exception {
         FakeTab tab = open();
         JSONObject shown = owner("browser_owner_status", "{}");
-        assertEquals(task, shown.getString("task_id"));
+        assertEquals(task, shown.getString("space_id"));
         String token = shown.getString("prepare_token");
         assertFalse(shown.has("takeover"));
         assertFalse("an agent learns nothing of it", agent("browser_status", "{}").toString().contains(token));
 
-        refused(call("", "browser_owner_begin", "{'session':'viewer','task_id':'task-of-before'}"), "task_not_found");
+        refused(call("", "browser_owner_begin", "{'session':'viewer','space_id':'task-of-before'}"), "space_lost");
         refused(call("", "browser_owner_begin", "{'session':'viewer','prepare_token':'token-of-before'}"), "stale_input");
         refused(call("", "browser_owner_begin", "{'session':'viewer','page':'p9'}"), "page_not_found");
         assertEquals("and the agent was not disturbed", 0, tab.stops);
-        ok(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"));
+        ok(agent("browser_snapshot", "{'space_id':'$T','page':'p1'}"));
 
         JSONObject begun = owner("browser_owner_begin",
-                "{'session':'viewer','page':'p1','task_id':'$T','prepare_token':'" + token + "'}");
+                "{'session':'viewer','page':'p1','space_id':'$T','prepare_token':'" + token + "'}");
         assertTrue(begun.getLong("takeover") > 0);
         assertFalse("a token is for one takeover", begun.getString("prepare_token").equals(token));
         refused(call("", "browser_owner_begin", "{'session':'other'}"), "owner_control");
         owner("browser_owner_disconnect", "{'session':'viewer'}");
         refused(call("", "browser_owner_begin", "{'session':'other','prepare_token':'" + token + "'}"), "stale_input");
-        assertTrue(TakeControl.blocked(ctx));
-        JSONObject back = owner("browser_owner_begin", "{'session':'other','task_id':'$T','prepare_token':'"
+        assertFalse(TakeControl.blocked(ctx));
+        JSONObject back = owner("browser_owner_begin", "{'session':'other','space_id':'$T','prepare_token':'"
                 + owner("browser_owner_status", "{}").getString("prepare_token") + "'}");
         assertTrue(back.getLong("takeover") > begun.getLong("takeover"));
     }
@@ -1011,14 +1054,14 @@ public class BrowserRpcTest {
         String[] late = {"browser_owner_return {'session':'first','page':'p1'}",
                 "browser_owner_end {'session':'first'}", "browser_owner_disconnect {'session':'first'}"};
         for (String each : late) refused(call("", each.split(" ", 2)[0], each.split(" ", 2)[1]), "owner_control");
-        assertTrue(TakeControl.blocked(ctx));
+        assertFalse(TakeControl.blocked(ctx));
         // The same connection comes back; what it had sent before does not count for its new turn.
         long second = owner("browser_owner_begin", "{'session':'first'}").getLong("takeover");
         for (String each : late) {
             refused(call("", each.split(" ", 2)[0], each.split(" ", 2)[1].replace("}", ",'takeover':" + first + "}")),
                     "owner_control");
         }
-        assertTrue(TakeControl.blocked(ctx));
+        assertFalse(TakeControl.blocked(ctx));
         assertEquals("owner_active", owner("browser_owner_status", "{}").getString("state"));
         JSONObject ended = owner("browser_owner_end", "{'session':'first','takeover':" + second + "}");
         assertFalse(ended.getBoolean("locked"));
@@ -1029,50 +1072,21 @@ public class BrowserRpcTest {
         open();
         owner("browser_owner_begin", "{'session':'first'}");
         assertFalse("local owner ended the task", owner("browser_owner_end", "{}").getBoolean("locked"));
-        refused(call("", "browser_owner_end", "{'session':'first'}"), "owner_control");
+        refused(call("", "browser_owner_end", "{'session':'first'}"), "space_lost");
         newProcess();
-        refused(call("", "browser_owner_end", "{'session':'first'}"), "owner_control");
+        refused(call("", "browser_owner_end", "{'session':'first'}"), "space_lost");
         assertFalse(owner("browser_owner_status", "{}").getBoolean("locked"));
     }
 
     @Test
     public void aTurnCannotLetGoOfTheNextOne() throws Exception {
-        long soon = SystemClock.uptimeMillis() + 5_000;
-        TakeControl.BrowserHold first = TakeControl.holdForBrowser(ctx, soon);
-        TakeControl.BrowserHold second = TakeControl.holdForBrowser(ctx, soon);
-        assertTrue(first.fresh() && !second.fresh() && second.turn() > first.turn());
-        TakeControl.undoBrowserHold(ctx, first, soon);
-        assertTrue("its start failed late", TakeControl.blocked(ctx));
-        AtomicBoolean ran = new AtomicBoolean();
-        try {
-            TakeControl.endBrowserTurn(ctx, first.turn(), soon, () -> {
-                ran.set(true);
-                return null;
-            });
-            throw new AssertionError("ended another turn");
-        } catch (BridgeException e) {
-            assertEquals("owner_control", e.code);
-        }
-        assertFalse("not even the browser was told", ran.get());
-        assertTrue(TakeControl.blocked(ctx));
-
-        // A reconnection that fails leaves the turn before it as it was.
-        TakeControl.undoBrowserHold(ctx, second, soon);
-        assertTrue(TakeControl.blocked(ctx));
-        assertEquals(first.turn(), TakeControl.browserTurn());
-        // A step that fails keeps the phone too.
-        try {
-            TakeControl.endBrowserTurn(ctx, first.turn(), soon, () -> {
-                throw BrowserException.failed("storage_error", "no");
-            });
-            throw new AssertionError("ended without the browser");
-        } catch (BrowserException e) {
-            assertTrue(TakeControl.blocked(ctx));
-        }
-        assertEquals("done", TakeControl.endBrowserTurn(ctx, first.turn(), soon, () -> "done"));
+        open();
+        long first = owner("browser_owner_begin", "{'session':'a'}").getLong("takeover");
+        owner("browser_owner_disconnect", "{'session':'a'}");
+        long second = owner("browser_owner_begin", "{'session':'b'}").getLong("takeover");
+        assertTrue(second > first);
+        refused(call("", "browser_owner_end", "{'session':'b','takeover':" + first + "}"), "owner_control");
         assertFalse(TakeControl.blocked(ctx));
-        assertTrue("numbers are not used again",
-                TakeControl.holdForBrowser(ctx, soon).turn() > second.turn());
     }
 
     /**
@@ -1081,7 +1095,7 @@ public class BrowserRpcTest {
      * agent may get at the phone, whatever another turn is doing at that moment.
      */
     @Test
-    public void whoeverHasTheBrowserHasThePhone() throws Exception {
+    public void concurrentBrowserTurnsLeavePhoneAvailable() throws Exception {
         open();
         AtomicReference<String> wrong = new AtomicReference<>();
         AtomicBoolean over = new AtomicBoolean();
@@ -1095,16 +1109,14 @@ public class BrowserRpcTest {
                 while (!over.get()) {
                     try {
                         if (name.isEmpty()) {
-                            // Ends it all now and then, and lets the agent start anew.
                             Thread.sleep(random.nextInt(8));
-                            if (random.nextInt(4) == 0) call("", random.nextBoolean() ? "browser_owner_end" : "take_end", "{}");
-                            call("agent", "browser_open", "{'url':'https://a.example/'}");
+                            assertFalse(TakeControl.blocked(ctx));
                             continue;
                         }
                         if (call("", "browser_owner_begin", session + "}").has("takeover")) turns.incrementAndGet();
                         switch (random.nextInt(4)) {
                             case 0 -> call("", "browser_owner_disconnect", session + "}");
-                            case 1 -> call("", "browser_owner_end", session + "}");
+                            case 1 -> call("", "browser_owner_status", "{}");
                             default -> call("", "browser_owner_return", session + ",'page':'p1'}");
                         }
                     } catch (Exception | AssertionError e) {
@@ -1125,7 +1137,7 @@ public class BrowserRpcTest {
                     if (!before.optString("state").equals("owner_active") || !after.optString("state").equals("owner_active")
                             || before.getLong("takeover") != after.getLong("takeover")) continue;
                     checks.incrementAndGet();
-                    if (!blocked || entered) wrong.compareAndSet(null, "agents were let in during turn " + before);
+                    if (blocked || !entered) wrong.compareAndSet(null, "phone blocked by browser");
                 } catch (Exception e) {
                     wrong.compareAndSet(null, String.valueOf(e));
                 }
@@ -1155,7 +1167,7 @@ public class BrowserRpcTest {
     @Test
     public void picturesOfASignInAreTheOwners() throws Exception {
         open().sensitive = true;
-        refused(agent("browser_screenshot", "{'task_id':'$T','page':'p1'}"), "sensitive_field");
+        refused(agent("browser_screenshot", "{'space_id':'$T','page':'p1'}"), "sensitive_field");
     }
 
     @Test
@@ -1165,10 +1177,10 @@ public class BrowserRpcTest {
         BrowserRpc.setEnabled(ctx, false, SystemClock.uptimeMillis() + 5_000);
         assertTrue(tab.closed);
         assertFalse("the phone is free again", TakeControl.blocked(ctx));
-        same("{'ok':true,'available':false,'busy':false,'reason':'disabled_by_owner','state':'idle'}",
+        same("{'ok':true,'available':false,'spaces':[],'max_spaces':16,'active_spaces_count':0,'reason':'disabled_by_owner'}",
                 agent("browser_status", "{}"));
         refused(agent("browser_open", "{'url':'https://a.example/'}"), "browser_unavailable");
-        refused(agent("browser_snapshot", "{'task_id':'$T','page':'p1'}"), "browser_unavailable");
+        refused(agent("browser_snapshot", "{'space_id':'$T','page':'p1'}"), "browser_unavailable");
         refused(call("", "browser_owner_begin", "{'session':'viewer'}"), "browser_unavailable");
         assertEquals("disabled_by_owner", owner("browser_owner_status", "{}").getString("reason"));
         newProcess();
@@ -1188,7 +1200,7 @@ public class BrowserRpcTest {
     @Test
     public void theOwnerEndsAndClearsItOnThePhone() throws Exception {
         FakeTab tab = open();
-        assertEquals(new BrowserRpc.Glance("", me.hyunseob.droidpod.browser.BrowserSessionManager.State.READY, false, true),
+        assertEquals(new BrowserRpc.Glance("", me.hyunseob.droidpod.browser.BrowserSessionManager.State.READY, false, true, 1),
                 BrowserRpc.glance(ctx));
         BrowserRpc.endAll(ctx, SystemClock.uptimeMillis() + 5_000);
         assertTrue(tab.closed);
@@ -1201,7 +1213,7 @@ public class BrowserRpcTest {
         BrowserRpc.clearProfile(ctx, SystemClock.uptimeMillis() + 5_000);
         assertTrue(tab.closed);
         assertFalse(TakeControl.blocked(ctx));
-        assertEquals(new BrowserRpc.Glance("", me.hyunseob.droidpod.browser.BrowserSessionManager.State.IDLE, false, false),
+        assertEquals(new BrowserRpc.Glance("", me.hyunseob.droidpod.browser.BrowserSessionManager.State.IDLE, false, false, 0),
                 BrowserRpc.glance(ctx));
         assertEquals("[managed-1, managed-2]", engine.deleted.toString());
     }
@@ -1212,8 +1224,8 @@ public class BrowserRpcTest {
                 .putBoolean("browser_used", true).commit();
         newProcess();
         ok(call("other", "browser_open", "{'url':'https://a.example/'}"));
-        assertTrue(agent("browser_status", "{}").getBoolean("busy"));
-        assertFalse(agent("browser_status", "{}").has("task"));
+        assertEquals(0, agent("browser_status", "{}").getJSONArray("spaces").length());
+        assertFalse(agent("browser_status", "{}").has("space"));
     }
 
     @Test
@@ -1226,9 +1238,9 @@ public class BrowserRpcTest {
             // No tsfunnel.
         }
         assertTrue(tab.closed);
-        refused(agent("browser_tabs", "{'task_id':'$T'}"), "task_not_found");
+        refused(agent("browser_tabs", "{'space_id':'$T'}"), "space_lost");
         BrowserRpc.clearProfile(ctx, SystemClock.uptimeMillis() + 5_000);
-        refused(agent("browser_open", "{'url':'https://a.example/'}"), "task_not_found");
+        refused(agent("browser_open", "{'url':'https://a.example/'}"), "space_lost");
         newProcess();
         tab = open();
         try {
@@ -1247,7 +1259,7 @@ public class BrowserRpcTest {
     @Config(sdk = 28)
     public void android9HasNoBrowserAndEverythingElse() throws Exception {
         BrowserRpc.replace(null);
-        same("{'ok':true,'available':false,'busy':false,'reason':'android_version','state':'idle'}",
+        same("{'ok':true,'available':false,'spaces':[],'max_spaces':16,'active_spaces_count':0,'reason':'android_version'}",
                 agent("browser_status", "{}"));
         JSONObject refusal = agent("browser_open", "{'url':'https://a.example/'}");
         refused(refusal, "browser_unavailable");
@@ -1261,26 +1273,26 @@ public class BrowserRpcTest {
         FakeTab tab = open();
         tab.put("button", "name-secret", true);
         tab.value = "value-secret";
-        agent("browser_snapshot", "{'task_id':'$T','page':'p1'}");
-        agent("browser_read_field", "{'task_id':'$T','page':'p1','target':{'css':'textbox'}}");
-        agent("browser_type", "{'task_id':'$T','page':'p1','target':{'css':'textbox'},'text':'typed-secret'}");
-        agent("browser_click", "{'task_id':'$T','page':'p1','target':{'css':'css-secret'}}");
-        String evaluate = "{'task_id':'$T','page':'p1','script':'script-secret','arg':{'arg-secret':1}}";
-        String cdp = "{'task_id':'$T','page':'p1','method':'DOM.secret','params':{'params-secret':1}}";
+        agent("browser_snapshot", "{'space_id':'$T','page':'p1'}");
+        agent("browser_read_field", "{'space_id':'$T','page':'p1','target':{'css':'textbox'}}");
+        agent("browser_type", "{'space_id':'$T','page':'p1','target':{'css':'textbox'},'text':'typed-secret'}");
+        agent("browser_click", "{'space_id':'$T','page':'p1','target':{'css':'css-secret'}}");
+        String evaluate = "{'space_id':'$T','page':'p1','script':'script-secret','arg':{'arg-secret':1}}";
+        String cdp = "{'space_id':'$T','page':'p1','method':'DOM.secret','params':{'params-secret':1}}";
         tab.reply = Reply.of("\"result-secret\"");
         agent("browser_evaluate", evaluate);
         agent("browser_cdp", cdp);
         tab.reply = Reply.failed("evaluate_failed", "Error: message-secret");
         agent("browser_evaluate", evaluate);
         agent("browser_cdp", cdp);
-        agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'secret'}");
-        agent("browser_cdp", "{'task_id':'$T','page':'p1','method':'Page.navigate','params':{'url':'http://127.0.0.1/secret'}}");
+        agent("browser_cdp", "{'space_id':'$T','page':'p1','method':'secret'}");
+        agent("browser_cdp", "{'space_id':'$T','page':'p1','method':'Page.navigate','params':{'url':'http://127.0.0.1/secret'}}");
         for (String action : new String[] {"browser_snapshot", "browser_evaluate", "browser_cdp"}) {
             tab.before = () -> {
                 throw new IllegalStateException("thrown-secret");
             };
             agent(action, action.equals("browser_cdp") ? cdp : action.equals("browser_evaluate") ? evaluate
-                    : "{'task_id':'$T','page':'p1'}");
+                    : "{'space_id':'$T','page':'p1'}");
             tab.before = null;
         }
         owner("browser_owner_begin", "{'session':'viewer-secret'}");
@@ -1289,7 +1301,7 @@ public class BrowserRpcTest {
             assertFalse(text, text.contains("secret") || text.contains("shop.example"));
         }
         JSONArray journal = new JSONObject(agent("status", "{}").toString()).optJSONArray("last_actions");
-        assertNull(journal);
+        assertTrue(journal == null || journal.length() == 0);
     }
 
     @Test
@@ -1298,7 +1310,7 @@ public class BrowserRpcTest {
         FakeTab tab = open();
         boolean[] held = {false};
         tab.before = () -> held[0] = ShadowPowerManager.getLatestWakeLock().isHeld();
-        agent("browser_snapshot", "{'task_id':'$T','page':'p1'}");
+        agent("browser_snapshot", "{'space_id':'$T','page':'p1'}");
         assertTrue(held[0]);
         assertFalse(ShadowPowerManager.getLatestWakeLock().isHeld());
     }

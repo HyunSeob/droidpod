@@ -165,7 +165,7 @@ public class SharedFilesTest {
     @Test public void ownerHandoffInterruptsCopyBeforePublication() throws Exception {
         Files.write(root.resolve("input"), new byte[256 << 10]);
         long deadline = SystemClock.uptimeMillis() + 5000;
-        var claim = new FutureTask<>(() -> TakeControl.holdForBrowser(ctx, deadline));
+        var claim = new FutureTask<>(() -> rpc.dispatch("take_begin", new JSONObject().put("session", "viewer"), deadline, "", 0));
         Storage.onCheck = () -> {
             if (root.toFile().list().length == 1) return;
             Storage.onCheck = null; // A partial copy now exists and the read lock is still held.
@@ -175,14 +175,14 @@ public class SharedFilesTest {
             assertTrue(TakeControl.ownerWaiting());
         };
         JSONObject copy = call("op:'copy',path:'/sdcard/input',to:'/sdcard/output'");
-        var hold = claim.get(3, TimeUnit.SECONDS);
+        assertTrue(claim.get(3, TimeUnit.SECONDS).getBoolean("ok"));
         try {
             assertEquals("owner_control", copy.getString("error_code"));
             assertEquals("not_sent", copy.getString("outcome"));
             assertArrayEquals(new String[]{"input"}, root.toFile().list());
             assertFalse(TakeControl.ownerWaiting());
         } finally {
-            TakeControl.undoBrowserHold(ctx, hold, deadline);
+            assertTrue(rpc.dispatch("take_end", new JSONObject(), deadline, "", 0).getBoolean("ok"));
         }
         ok("op:'copy',path:'/sdcard/input',to:'/sdcard/output'");
     }

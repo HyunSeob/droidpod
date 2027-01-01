@@ -77,7 +77,7 @@ var scriptFatalCodes = map[string]bool{
 	"device_locked": true,
 	"revoked":       true,
 	"owner_control": true,
-	"task_lost":     true, "task_not_found": true, "waiting_for_owner": true,
+	"space_lost":    true, "waiting_for_owner": true,
 	"browser_unavailable": true,
 }
 
@@ -1293,7 +1293,7 @@ func (s *scriptRun) preflight(name string) bool {
 	}
 	if s.opts.Task != nil || strings.HasPrefix(name, "browser.") || strings.HasPrefix(name, "page.") {
 		if s.opts.Task == nil || !s.opts.Task.valid() {
-			s.stop("task_lost", "Browser task unavailable.", name)
+			s.stop("space_lost", "Browser space unavailable.", name)
 			return false
 		}
 	}
@@ -1317,7 +1317,7 @@ func browserRefusal(code string) bool {
 	switch code {
 	case "invalid_args", "invalid_url", "blocked_scheme", "blocked_address", "protected_ui",
 		"paused", "browser_unavailable",
-		"busy", "tab_limit", "task_not_found", "task_lost", "page_not_found", "owner_tab",
+		"busy", "tab_limit", "space_lost", "space_limit", "space_name_taken", "page_not_found", "owner_tab",
 		"stale_ref", "ambiguous_selector", "no_match", "snapshot_required", "page_crashed",
 		"page_closed", "waiting_for_owner", "owner_control", "stale_input", "no_agent",
 		"node_disabled", "not_editable", "not_visible", "obscured", "sensitive_field",

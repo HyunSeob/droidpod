@@ -8,7 +8,7 @@ const connectionHelp = "If reconnection keeps failing, ask the user to open Sett
 	"Suggest “Check Public Funnel” if available. They can review the report, tap “Copy diagnostics” and paste what they choose."
 
 // mcpInstructions is sent once at initialize; keep it within 150 words.
-const mcpInstructions = "Use status for device availability and owner control. Use help for the checked TypeScript API. Group known steps in run and return only what you need. Use phone.wait or page.wait for conditions. Keep browser task_id and page labels between runs. Inputs report `sent`, `not_sent` (focus may change) or `unknown`. Never replay a run blindly. Inspect fresh state after uncertainty, stale_node or owner return. Share request_control links privately with the owner. Release finished work. " + connectionHelp
+const mcpInstructions = "Use status for device availability and owner control. Use help for the checked TypeScript API. Group known steps in run and return only what you need. Use phone.wait or page.wait for conditions. Keep browser space_id and page labels between runs. Inputs report `sent`, `not_sent` (focus may change) or `unknown`. Never replay a run blindly. Inspect fresh state after uncertainty, stale_node or owner return. Share request_control links privately with the owner. Release finished work. " + connectionHelp
 
 type toolSpec struct {
 	action   string
@@ -311,7 +311,7 @@ var phoneSchemas = map[string]map[string]any{
 
 var targetProp = enumProp("", "phone", "browser")
 var runTargetProp = enumProp("", "phone", "browser", "both")
-var taskProp = map[string]any{"type": "string", "pattern": fileIDPattern}
+var spaceProp = map[string]any{"type": "string", "pattern": spaceIDPattern}
 
 const pagePattern = "^p[1-9][0-9]{0,9}$"
 
@@ -322,11 +322,11 @@ func tool(name, description string, input map[string]any) map[string]any {
 }
 
 var mcpTools = []map[string]any{
-	tool("run", "Checked synchronous TypeScript body with target, or saved name (optional target must match). Use return. All targets expose files for shared storage when enabled on the phone. Continue browser work with task_id. Never repeat sent or uncertain steps.", schema(nil, map[string]any{
-		"code": scriptCodeProp, "name": scriptNameProp, "target": runTargetProp, "task_id": taskProp, "args": scriptArgsProp, "timeout_ms": scriptTimeoutProp,
+	tool("run", "Checked synchronous TypeScript body with target, or saved name (optional target must match). Use return. All targets expose files for shared storage when enabled on the phone. Bind one space per run with space_id, browser.useSpace or browser.useOrCreateSpace. browser.open creates an unnamed space when unbound. Never repeat sent or uncertain steps.", schema(nil, map[string]any{
+		"code": scriptCodeProp, "name": scriptNameProp, "target": runTargetProp, "space_id": spaceProp, "args": scriptArgsProp, "timeout_ms": scriptTimeoutProp,
 	})),
 	tool("help", "List namespaces and workflow guides or inspect a topic such as phone.click, files.list, page.wait or guide:browser. No lease.", schema(nil, map[string]any{"topic": nonblank("")})),
-	tool("screenshot", "One image. For browser supply task_id and page. Grid, zoom, crop and image coordinates are phone only.", schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp, "page": pageProp,
+	tool("screenshot", "One image. For browser supply space_id and page. Grid, zoom, crop and image coordinates are phone only.", schema([]string{"target"}, map[string]any{"target": targetProp, "space_id": spaceProp, "page": pageProp,
 		"max_width":     integer(240, 1080, "Phone default 720."),
 		"quality":       integer(30, 95, "Phone default 75."),
 		"grid":          prop("boolean", "Default true with grid_step, false otherwise."),
@@ -351,7 +351,7 @@ var mcpTools = []map[string]any{
 			},
 		},
 	})),
-	tool("status", "Check API version, device availability and owner return before resuming.", schema(nil, map[string]any{})),
+	tool("status", "Check API version, device availability and owner return. browser.spaces lists your live spaces, their IDs, state and tabs.", schema(nil, map[string]any{})),
 	tool("scripts", "Manage named TypeScript. Save with target and optional args_schema (field name to {type, optional?, properties?, items?}, empty if omitted). Saves are typechecked. Changes apply immediately to all paired clients.", schema([]string{"action"}, map[string]any{
 		"target": runTargetProp, "args_schema": contractSchema(),
 		"action":      enumProp("", "list", "get", "save", "delete"),
@@ -359,8 +359,8 @@ var mcpTools = []map[string]any{
 		"description": map[string]any{"type": "string", "maxLength": maxScriptDescRunes, "description": "Omitted or blank uses the leading // comment."},
 		"code":        scriptCodeProp,
 	})),
-	tool("request_control", "Invite the owner for a manual step. "+takeInvitation+takeWatchHint, schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp, "page": pageProp})),
-	tool("release", "Give up your phone lease or finish a browser task by task_id. Cancels your unclaimed invitation. Cannot end owner control.", schema([]string{"target"}, map[string]any{"target": targetProp, "task_id": taskProp})),
+	tool("request_control", "Invite the owner for a manual step. Share the link privately. Supply space_id and page for the browser. Only that space pauses. Wait for ready in status.browser.spaces and take a fresh snapshot after return. Only phone control can return automatically."+takeWatchHint, schema([]string{"target"}, map[string]any{"target": targetProp, "space_id": spaceProp, "page": pageProp})),
+	tool("release", "Give up your phone lease or finish a browser space by space_id. Cancels your unclaimed invitation. Cannot end owner control.", schema([]string{"target"}, map[string]any{"target": targetProp, "space_id": spaceProp})),
 	tool("files", "Android file transfers. For shared paths use run and help('files'). Write returns a client-bound file_id for page.upload. Inline up to 700 KiB, POST/GET /files up to 8 MiB. Reuse operation_id for retries.", schema([]string{"action"}, map[string]any{
 		"action":       enumProp("Operation: copy, write, list, or get.", "copy", "write", "list", "get"),
 		"source":       fileIDProp,

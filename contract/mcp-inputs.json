@@ -1,24 +1,27 @@
 {
   "valid": {
     "run": [
+      {"target":"browser","code":"return browser.listSpaces()"},
+      {"target":"browser","code":"return browser.useOrCreateSpace('research')"},
+      {"target":"browser","code":"browser.useSpace('s1'); browser.renameSpace('work')"},
       {"target":"phone","code":"return phone.read()"},
       {"target":"phone","code":"return phone.click({x:90,y:130,raw:true})"},
       {"target":"phone","code":"return phone.notifications()"},
       {"target":"phone","code":"return phone.notificationAction({action_key:args.key})","args":{"key":"button-key"}},
       {"target":"phone","code":"return phone.clipboard('write',{text:'Hello'})"},
-      {"target":"browser","task_id":"t7","code":"return browser.page('p1').click('@5')"},
-      {"target":"browser","task_id":"t7","code":"return browser.page('p1').click({ref:'@5'})"},
-      {"target":"browser","task_id":"t7","code":"return browser.page('p1').type('x',{target:{ref:'@5'}})"},
+      {"target":"browser","space_id":"s7","code":"return browser.page('p1').click('@5')"},
+      {"target":"browser","space_id":"s7","code":"return browser.page('p1').click({ref:'@5'})"},
+      {"target":"browser","space_id":"s7","code":"return browser.page('p1').type('x',{target:{ref:'@5'}})"},
       {"target":"phone","code":"return files.search('report',{path:'/sdcard/Documents'})"},
-      {"target":"browser","task_id":"t7","code":"return browser.saveDownload('download_x','/sdcard/Documents/report.pdf')"},
-      {"target":"browser","task_id":"t7","code":"return browser.page('p1').upload({css:'#file'},{path:'/sdcard/Documents/report.pdf'})"},
-      {"target":"browser","task_id":"t7","code":"return browser.downloads()"},
-      {"target":"browser","task_id":"t7","code":"return browser.page('p1').upload({css:'#file'},{name:'export.csv'})"},
-      {"target":"browser","task_id":"t7","code":"return browser.page('p1').upload('@1',{file_id:'inbox_x'})"},
-      {"target":"browser","task_id":"t7","code":"return browser.page('p1').paste()"},
-      {"target":"browser","task_id":"t7","code":"return browser.page('p1').paste({css:'#note'})"},
+      {"target":"browser","space_id":"s7","code":"return browser.saveDownload('download_x','/sdcard/Documents/report.pdf')"},
+      {"target":"browser","space_id":"s7","code":"return browser.page('p1').upload({css:'#file'},{path:'/sdcard/Documents/report.pdf'})"},
+      {"target":"browser","space_id":"s7","code":"return browser.downloads()"},
+      {"target":"browser","space_id":"s7","code":"return browser.page('p1').upload({css:'#file'},{name:'export.csv'})"},
+      {"target":"browser","space_id":"s7","code":"return browser.page('p1').upload('@1',{file_id:'inbox_x'})"},
+      {"target":"browser","space_id":"s7","code":"return browser.page('p1').paste()"},
+      {"target":"browser","space_id":"s7","code":"return browser.page('p1').paste({css:'#note'})"},
       {"target":"phone","code":"return phone.key(\"paste\")"},
-      {"target":"both","code":"return browser.tabs()","task_id":"t7","timeout_ms":5000,"args":{"key":null}},
+      {"target":"both","code":"return browser.tabs()","space_id":"s7","timeout_ms":5000,"args":{"key":null}},
       {"name":"job","target":"phone"},
       {"name":"job"}
     ],
@@ -38,7 +41,7 @@
       {"target":"phone"},
       {"target":"phone","grid":true,"grid_step":10,"quality":75,"max_width":720,"center_x":0,"center_y":0,"zoom":1.5,"coord_space":"screenshot","screenshot_id":"s"},
       {"target":"phone","grid":false,"crop":{"x":0,"y":0,"width":1,"height":1,"coord_space":"screenshot","screenshot_id":"s"}},
-      {"target":"browser","task_id":"t1","page":"p1"}
+      {"target":"browser","space_id":"s1","page":"p1"}
     ],
     "status": [
       {}
@@ -51,11 +54,11 @@
     ],
     "request_control": [
       {"target":"phone"},
-      {"target":"browser","task_id":"t1","page":"p1"}
+      {"target":"browser","space_id":"s1","page":"p1"}
     ],
     "release": [
       {"target":"phone"},
-      {"target":"browser","task_id":"t1"}
+      {"target":"browser","space_id":"s1"}
     ],
     "files": [
       {"action":"copy","source":"file_a","destination":"gallery","filename":"a.jpg","operation_id":"copy"},
@@ -68,22 +71,26 @@
     ]
   },
   "invalid": [
+    {"name":"run","args":{"target":"browser","task_id":"legacy","code":"return browser.tabs()"}},
+    {"name":"run","args":{"target":"browser","space_id":"personal","code":"return browser.tabs()"}},
+    {"name":"release","args":{"target":"browser","space_id":"sA"}},
+    {"name":"request_control","args":{"target":"browser","space_id":"s1"}},
     {"name":"scripts","args":{"action":"delete","name":"job","approval_id":"old"}},
     {"name":"run","args":{"target":"phone","code":"return 1","approval_id":"old"}},
     {"name":"run","args":{}},
     {"name":"run","args":{"code":"abc"}},
     {"name":"run","args":{"name":"job","code":"abc","target":"phone"}},
-    {"name":"run","args":{"target":"phone","task_id":"t","code":"ok"}},
+    {"name":"run","args":{"target":"phone","space_id":"s1","code":"ok"}},
     {"name":"run","args":{"name":"job","args":null}},
     {"name":"run","args":{"name":"job","timeout_ms":0}},
     {"name":"screenshot","args":{}},
-    {"name":"screenshot","args":{"target":"browser","task_id":"t1","page":"p1","crop":{"x":1,"y":1,"width":5,"height":5}}},
-    {"name":"screenshot","args":{"target":"browser","task_id":"t1","page":"tab1"}},
+    {"name":"screenshot","args":{"target":"browser","space_id":"s1","page":"p1","crop":{"x":1,"y":1,"width":5,"height":5}}},
+    {"name":"screenshot","args":{"target":"browser","space_id":"s1","page":"tab1"}},
     {"name":"screenshot","args":{"target":"phone","page":"p1"}},
     {"name":"request_control","args":{"target":"browser"}},
     {"name":"request_control","args":{"target":"both"}},
     {"name":"release","args":{"target":"browser"}},
-    {"name":"release","args":{"target":"browser","task_id":"t1","page":"p1"}},
+    {"name":"release","args":{"target":"browser","space_id":"s1","page":"p1"}},
     {"name":"scripts","args":{"action":"save","name":"job","code":"x"}},
     {"name":"scripts","args":{"action":"save","target":"phone","name":"job","code":"x","args_schema":{"a":{"type":"array"}}}},
     {"name":"scripts","args":{"action":"run","name":"job"}},

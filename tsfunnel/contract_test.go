@@ -293,3 +293,14 @@ func TestWorkflowGuidesMatchReferences(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserSpaceContract(t *testing.T) {
+	for _, tool := range mcpTools {
+		props := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
+		_, has := props["space_id"]
+		want := strings.Contains(" run release screenshot request_control ", " "+tool["name"].(string)+" ")
+		if has != want || props["task_id"] != nil {
+			t.Errorf("wrong binding schema for %s", tool["name"])
+		}
+	}
+}

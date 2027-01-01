@@ -561,22 +561,22 @@
 
     <!-- Managed Browser -->
     <string name="settings_browser_title">전용 브라우저</string>
-    <string name="settings_browser_desc">연결된 클라이언트는 로그인된 사이트를 포함해 이 브라우저를 공유하며, 한 번에 한 작업만 할 수 있습니다. 화면이 꺼져 있어도 작동합니다. 기존 탭에서 실행된 스크립트가 지금도 입력 내용을 볼 수 있습니다. 비밀번호나 인증 코드는 새 탭을 열고 입력하세요.</string>
+    <string name="settings_browser_desc">이 공간만 멈춥니다. 개인 공간을 포함해 어디서 로그인하든 다른 공간의 에이전트가 공유 쿠키를 읽을 수 있습니다. 기존 스크립트가 입력을 볼 수 있으니 비밀번호는 새 탭에서 입력하세요. 일시정지를 누르면 모든 에이전트가 멈춥니다.</string>
     <string name="browser_show">브라우저 미리보기 띄우기</string>
-    <string name="browser_show_desc">작은 창에서 에이전트의 작업을 봅니다. 누르면 전체 화면으로 열리고, 드래그하면 위치를 옮길 수 있습니다.</string>
+    <string name="browser_show_desc">활동 중이거나 요청이 온 공간을 표시합니다. 눌러서 열거나 드래그해 이동하세요.</string>
     <string name="browser_pip_expand">브라우저 미리보기를 전체 화면으로 열기</string>
-    <string name="browser_pip_hide">이 작업의 미리보기 숨기기</string>
+    <string name="browser_pip_hide">이 공간의 미리보기 숨기기</string>
     <string name="browser_app_name">DroidPod 브라우저</string>
     <string name="browser_disabled">DroidPod 설정에서 브라우저를 켜 주세요.</string>
     <string name="browser_open">브라우저 열기</string>
     <string name="browser_wait">직접 조작 대기 중</string>
     <string name="browser_owner">내 조작 중</string>
-    <string name="browser_agents_held">에이전트 대기 중</string>
+    <string name="browser_agents_held">개인 공간</string>
     <string name="browser_remote">원격에서 조작 중</string>
     <string name="browser_disconnected">제어 연결 끊김</string>
     <string name="browser_take">직접 조작</string>
     <string name="browser_return">반환</string>
-    <string name="browser_end">작업 종료</string>
+    <string name="browser_end">공간 종료</string>
     <string name="browser_close_view">보기 닫기</string>
     <string name="browser_reset_zoom">확대 초기화</string>
     <string name="browser_show_keyboard">키보드 표시</string>
@@ -640,14 +640,14 @@
     <string name="browser_status_locked">이전 세션이 아직 보류 중입니다.</string>
     <string name="browser_status_agent">에이전트가 사용 중</string>
     <string name="browser_status_waiting">에이전트가 직접 조작을 기다리는 중</string>
-    <string name="browser_status_owner">직접 조작 중입니다. 그동안 에이전트는 폰도 쓸 수 없습니다.</string>
-    <string name="browser_status_disconnected">직접 조작 화면의 연결이 끊겼습니다. 다시 연결하거나 브라우저를 중단하기 전까지 에이전트는 폰을 쓸 수 없습니다.</string>
+    <string name="browser_status_owner">이 공간을 제어 중입니다. 다른 공간과 휴대전화는 계속 사용할 수 있습니다.</string>
+    <string name="browser_status_disconnected">제어권을 돌려주거나 종료할 때까지 이 공간은 대기합니다.</string>
     <string name="browser_status_owner_tabs">에이전트의 작업이 끝났습니다. 직접 연 탭은 아직 열려 있습니다.</string>
-    <string name="action_stop_browser">중단</string>
+    <string name="action_stop_browser">모두 중단</string>
     <string name="browser_data_title">쿠키와 사이트 데이터</string>
     <string name="browser_data_desc">로그인 정보를 포함해 사이트가 저장한 데이터입니다. 지우면 브라우저가 먼저 중단됩니다.</string>
     <string name="dialog_browser_stop_title">브라우저를 중단할까요?</string>
-    <string name="dialog_browser_stop_message">작업이 끝나고 직접 연 탭을 포함한 모든 탭이 닫힙니다. 사이트 데이터는 유지되며 연결된 클라이언트가 새 작업을 시작할 수 있습니다.</string>
+    <string name="dialog_browser_stop_message">개인 공간을 포함해 모든 공간과 탭을 닫을까요? 로그인 정보는 유지됩니다.</string>
     <string name="dialog_browser_clear_title">브라우저 데이터를 지울까요?</string>
     <string name="dialog_browser_clear_message">모든 탭이 닫히고 쿠키와 사이트 데이터가 삭제됩니다. 이후 에이전트는 사이트에 다시 로그인해야 합니다.</string>
     <string name="toast_browser_stopped">브라우저를 중단했습니다.</string>
@@ -675,4 +675,7 @@
     <string name="take_video_on">켜기</string>
     <string name="take_video_off">끄기</string>
     <string name="take_video_notification">Take Control에서 부드러운 영상을 사용할 수 있습니다</string>
+    <string name="browser_spaces">브라우저 공간</string>
+    <string name="browser_personal">개인 공간</string>
+    <string name="browser_space_count">에이전트 공간 %1$d개</string>
 </resources>

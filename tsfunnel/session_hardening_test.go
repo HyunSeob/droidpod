@@ -34,7 +34,7 @@ func TestBrowserJSONAndKeyboard(t *testing.T) {
 	}
 	run := func(src string) map[string]any {
 		out, _ := callScriptTool(t, a, webCaller, "run", map[string]any{
-			"target": "browser", "task_id": task, "code": src, "args": map[string]any{"ref": "@1", "page": "p1"}})
+			"target": "browser", "space_id": task, "code": src, "args": map[string]any{"ref": "@1", "page": "p1"}})
 		return out
 	}
 	got := run(`const p=browser.page(args.page); p.click(args.ref)
@@ -125,7 +125,7 @@ func TestPendingReleaseAndRevoke(t *testing.T) {
 	a, b, _ := browserApp(t)
 	task := startWeb(t, a, webCaller)
 	key := browserLink(t, a, task)
-	args := map[string]any{"target": "browser", "task_id": task}
+	args := map[string]any{"target": "browser", "space_id": task}
 	if _, failed := callScriptTool(t, a, bothCaller, "release", args); !failed {
 		t.Fatal("foreign release")
 	}
@@ -136,14 +136,14 @@ func TestPendingReleaseAndRevoke(t *testing.T) {
 	takeDo(t, a, "claim", takeMessage{Request: key}, "request_expired")
 	task = startWeb(t, a, webCaller)
 	view := browserClaim(t, a, browserLink(t, a, task))
-	args["task_id"] = task
-	if _, failed = callScriptTool(t, a, webCaller, "release", args); !failed || !a.take.blocked() {
+	args["space_id"] = task
+	if _, failed = callScriptTool(t, a, webCaller, "release", args); !failed || !onlyViewer(a).blocked() {
 		t.Fatal("claimed viewer lost")
 	}
 	a.state.Clients["other"] = OAuthClient{ClientID: "other"}
 	a.revokeClient("other")
 	takeDo(t, a, "heartbeat", view, "")
-	if _, _, err := a.revokeAll(); err != nil || a.take.blocked() {
+	if _, _, err := a.revokeAll(); err != nil || onlyViewer(a).blocked() {
 		t.Fatal("browser hold", err)
 	}
 	phone := takeTestApp(t, nil)
@@ -164,7 +164,7 @@ func TestPendingReleaseAndRevoke(t *testing.T) {
 func TestBusyCommandOnlyAcknowledgesItsViewer(t *testing.T) {
 	a, _, _ := browserApp(t)
 	view := browserClaim(t, a, browserLink(t, a, startWeb(t, a, webCaller)))
-	owner := a.take.owner
+	owner := onlyViewer(a).owner
 	for op, field := range map[string]string{"input": "seq", "tab": "version"} {
 		if a.commandError(owner, view, op, "busy")[field] != uint64(0) || a.commandError("other", view, op, "busy")[field] != nil {
 			t.Fatal("wrong viewer", op)
@@ -184,7 +184,7 @@ func TestMalformedFirstClaimEndsOnlyItsOwnHold(t *testing.T) {
 		return nil
 	}
 	takeDo(t, a, "claim", takeMessage{Request: key, Origin: testOrigin}, "bridge_bad_response")
-	if a.take.blocked() || b.count("browser_owner_end") != 1 || b.count("browser_owner_disconnect") != 0 {
+	if onlyViewer(a).blocked() || b.count("browser_owner_end") != 1 || b.count("browser_owner_disconnect") != 0 {
 		t.Fatal(b.list())
 	}
 }
@@ -197,7 +197,7 @@ func TestStopCannotClearNewReservation(t *testing.T) {
 		t.Fatal(pe)
 	}
 	defer run.finish()
-	status, _ := control(t, ctl, "secret", "POST", "/control/browser-ended", `{"task_id":"previous"}`)
+	status, _ := control(t, ctl, "secret", "POST", "/control/browser-ended", `{"space_id":"previous"}`)
 	if status != 409 || !run.valid() {
 		t.Fatal(status)
 	}
@@ -289,7 +289,7 @@ func TestPhoneLeaseAndAliases(t *testing.T) {
 	if out["result"] != "reached_end" || b.count("global_action") != 1 {
 		t.Fatal(out)
 	}
-	a.scripts.saveIfHash("simple", "", "return 42", "x", false, "", scriptDefinition{"1.0", "phone", tsContract{}})
+	a.scripts.saveIfHash("simple", "", "return 42", "x", false, "", scriptDefinition{scriptAPIVersion, "phone", tsContract{}})
 	for _, target := range []string{"phone", "browser"} {
 		out, failed := callScriptTool(t, a, fullCaller, "run", map[string]any{"name": "simple", "target": target})
 		if failed != (target == "browser") {

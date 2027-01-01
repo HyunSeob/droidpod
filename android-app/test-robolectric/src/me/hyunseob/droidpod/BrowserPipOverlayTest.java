@@ -124,8 +124,8 @@ public class BrowserPipOverlayTest {
 
     private JSONObject agent(String action, String json) throws Exception {
         JSONObject args = new JSONObject(json).put("_caller_id", "agent");
-        String id = BrowserRpc.taskId(app);
-        if (!id.isEmpty()) args.put("task_id", id);
+        String id = BrowserRpc.get(app).localView().status().task();
+        if (!id.isEmpty()) args.put("space_id", id);
         JSONObject result = rpc.dispatch(action, args, SystemClock.uptimeMillis() + 5000);
         assertTrue(result.optString("error_code"), result.optBoolean("ok"));
         idle();
@@ -180,6 +180,22 @@ public class BrowserPipOverlayTest {
         assertTrue(params().height > params().width);
     }
 
+    @Test public void previewPrioritizesAnInvitationOverTheNewestSpace() throws Exception {
+        open();
+        String first = rpc.localView().status().task();
+        JSONObject args = new JSONObject("{url:'https://second.example'}").put("_caller_id", "other");
+        String second = rpc.dispatch("browser_open", args, SystemClock.uptimeMillis() + 5000)
+                .getJSONObject("space").getString("space_id");
+        visible();
+        assertEquals(second, BrowserDisplay.eligibleTask(ax));
+        agent("browser_invite", "{page:'p1'}");
+        visible();
+        assertEquals(first, BrowserDisplay.eligibleTask(ax));
+        card().performClick();
+        idle();
+        assertEquals(first, shadowOf(TestApp.app()).getNextStartedActivity().getStringExtra(BrowserDisplay.SPACE));
+    }
+
     @Test public void explicitTapOpensPrivateViewerAndBackRestoresPreview() throws Exception {
         open();
         View old = card();
@@ -187,7 +203,7 @@ public class BrowserPipOverlayTest {
         idle();
         Intent intent = shadowOf(TestApp.app()).getNextStartedActivity();
         assertEquals(BrowserActivity.class.getName(), intent.getComponent().getClassName());
-        assertNull(intent.getExtras());
+        assertEquals(rpc.localView().status().task(), intent.getStringExtra(BrowserDisplay.SPACE));
         assertNull(intent.getData());
         var viewer = Robolectric.buildActivity(BrowserActivity.class, intent).setup();
         hidden();
@@ -205,13 +221,13 @@ public class BrowserPipOverlayTest {
 
     @Test public void closeButtonDismissesOnlyOneTask() throws Exception {
         open();
-        String task = BrowserRpc.taskId(app);
+        String task = BrowserRpc.get(app).localView().status().task();
         View close = ReflectionHelpers.getField(card(), "close");
         assertEquals(app.getString(R.string.browser_pip_hide), close.getContentDescription());
         assertTrue(close.performClick());
         hidden();
         assertNull(engine.last().local);
-        assertEquals(task, BrowserRpc.taskId(app));
+        assertEquals(task, BrowserRpc.get(app).localView().status().task());
         assertTrue(Prefs.browserShowOnPhone(app));
         agent("browser_snapshot", "{page:'p1'}");
         Prefs.setBrowserShowOnPhone(app, false);
@@ -219,7 +235,7 @@ public class BrowserPipOverlayTest {
         hidden();
         agent("browser_release", "{}");
         open();
-        assertNotEquals(task, BrowserRpc.taskId(app));
+        assertNotEquals(task, BrowserRpc.get(app).localView().status().task());
         visible();
         agent("browser_release", "{}");
         hidden();
@@ -323,7 +339,7 @@ public class BrowserPipOverlayTest {
         filter.addCategory(Intent.CATEGORY_DEFAULT);
         shadowOf(app.getPackageManager()).addIntentFilterForActivity(name, filter);
         open();
-        String task = BrowserRpc.taskId(app);
+        String task = BrowserRpc.get(app).localView().status().task();
         RpcDispatcher dispatcher = new RpcDispatcher(TestApp.service());
         JSONObject request = new JSONObject().put("session", "phone");
         long until = SystemClock.uptimeMillis() + 15000;
@@ -342,13 +358,13 @@ public class BrowserPipOverlayTest {
             server.status("{\"take_blocked\":false}");
             ControlClient.syncControl(app);
             visible();
-            assertEquals(task, BrowserRpc.taskId(app));
+            assertEquals(task, BrowserRpc.get(app).localView().status().task());
         }
     }
 
     @Test public void localEndOfPhoneControlRestoresReadyAndWaitingTasks() throws Exception {
         open();
-        String id = BrowserRpc.taskId(app);
+        String id = BrowserRpc.get(app).localView().status().task();
         RpcDispatcher dispatcher = new RpcDispatcher(TestApp.service());
         for (State state : new State[]{State.READY, State.WAITING}) {
             if (state == State.WAITING) agent("browser_invite", "{page:'p1'}");
@@ -374,7 +390,7 @@ public class BrowserPipOverlayTest {
             }
             visible();
             assertEquals(state, rpc.localView().status().state());
-            assertEquals(id, BrowserRpc.taskId(app));
+            assertEquals(id, BrowserRpc.get(app).localView().status().task());
         }
     }
 
@@ -419,7 +435,7 @@ public class BrowserPipOverlayTest {
     @Test public void ownerTurnStopsLocalFramesUntilReturn() throws Exception {
         open();
         long until = SystemClock.uptimeMillis() + 5000;
-        JSONObject owner = new JSONObject().put("session", "remote");
+        JSONObject owner = new JSONObject().put("session", "remote").put("space_id", rpc.localView().status().task());
         assertTrue(rpc.dispatch("browser_owner_begin", owner, until).getBoolean("ok"));
         idle();
         hidden();
@@ -693,7 +709,7 @@ public class BrowserPipOverlayTest {
         advance(5000);
         assertSame(first, engine.last().local);
         assertFalse(ReflectionHelpers.getField(card(), "requested"));
-        var watch = BrowserDisplay.actionStarted("agent", BrowserRpc.taskId(app));
+        var watch = BrowserDisplay.actionStarted("agent", BrowserRpc.get(app).localView().status().task());
         try {
             idle();
             assertTrue(BrowserDisplay.acting());

@@ -1,6 +1,8 @@
 ## Input migration
 
-DroidPod 1.0 replaces the entire 0.x catalog. A `legacy_tool` response means nothing ran. Refresh `tools/list` and call `help`. Do not replay the old payload. If the client has a local 0.x `droidpod/SKILL.md`, ask the owner before replacing it with the [current 1.0 skill](https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md). Updating the phone leaves the local copy unchanged.
+Browser calls now use `space_id` in place of `task_id`. Discard old IDs. Read `status.browser.spaces` or start a new Space. For example, call `run` with `{"target":"browser","code":"return browser.useOrCreateSpace('research')"}`. Use the returned `space_id` and the `space` summary in continuations. Handle `space_lost` in place of `task_lost`. For `legacy_script`, retrieve the source with `scripts` action `get`, check the current API and save the reviewed script again with its target and argument schema.
+
+DroidPod 1.0 replaces the entire 0.x catalog. A `legacy_tool` response means nothing ran. Refresh `tools/list` and call `help`. Do not replay the old payload. If the client has a local 0.x `droidpod/SKILL.md`, ask the owner before replacing it with the [current skill](https://raw.githubusercontent.com/HyunSeob/droidpod/main/SKILL.md). Updating the phone leaves the local copy unchanged.
 
 | Old call | Replacement |
 | --- | --- |

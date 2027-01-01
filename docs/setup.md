@@ -151,7 +151,7 @@ yourself. Unlock the phone and ask
 ## Next steps
 
 - <a id="take-control"></a>[Take Control](take-control.md) to finish a step yourself on the phone or in a personal browser.
-- [Watch the floating browser preview](take-control.md#watch-or-browse-on-the-phone) or browse privately. The managed browser requires Android 10 or later.
+- [Watch the floating browser preview](take-control.md#watch-or-browse-on-the-phone) or browse in Personal. Other Spaces share its sign-ins. The managed browser requires Android 10 or later.
 - <a id="if-setup-stalls"></a>[Fix setup or pairing problems](troubleshooting.md#if-setup-stalls).
 - <a id="connection-diagnostics"></a>For a lost connection, check [connection diagnostics](troubleshooting.md#connection-diagnostics)
   before restarting. See also <a id="accessibility-disconnects"></a>[Accessibility disconnects](troubleshooting.md#accessibility-disconnects)

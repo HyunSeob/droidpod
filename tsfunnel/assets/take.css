@@ -263,3 +263,10 @@ dialog::backdrop { background: #080a0dba }
 #siteButtons { margin: 16px 0 0; padding: 0; border: 0 }
 #siteError { color: #ffaca4 }
 #siteEnd { color: #ffaca4; margin-top: 16px }
+
+#spaces { display: grid; gap: 8px; margin-block: 10px; max-height: 42vh; overflow: auto }
+#spaces button { text-align: start; overflow-wrap: anywhere; background: #252d37; border: 1px solid #424d5a }
+#spaces small { display: block; color: #c3d0de; margin-top: 4px; unicode-bidi: isolate }
+#spaceName { font-weight: 650; overflow-wrap: anywhere }
+#switchSpace { max-width: 36%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: #a7d2ff }
+#spaces[hidden] { display: none }

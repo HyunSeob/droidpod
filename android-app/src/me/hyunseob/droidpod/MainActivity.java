@@ -1281,7 +1281,8 @@ public class MainActivity extends Activity {
         setEnabled(browserOpen, ui.browserCanOpen);
         setEnabled(homeBrowserOpen, ui.browserCanOpen);
         browserStatusRow.setVisibility(ui.browserSupported ? View.VISIBLE : View.GONE);
-        setText(browserStatus, BrowserRpc.get(this).localOwner()
+        int spaces = BrowserRpc.glance(this).count();
+        setText(browserStatus, spaces > 0 ? getString(R.string.browser_space_count, spaces) : BrowserRpc.get(this).localOwner()
                 ? getString(R.string.browser_resume) : ui.browserStatus);
         browserStatus.setTextColor(textOf(ui.browserStatusTone));
         browserStop.setVisibility(ui.browserCanStop ? View.VISIBLE : View.GONE);
@@ -2234,7 +2235,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             int message = done;
             try {
-                String task = endsTask ? BrowserRpc.taskId(this) : "";
+                String task = endsTask ? "*" : "";
                 change.run(SystemClock.uptimeMillis() + 10_000);
                 if (endsTask) ControlClient.browserEnded(task);
             } catch (BridgeException e) {
@@ -2512,13 +2513,7 @@ public class MainActivity extends Activity {
         setEnabled(endTakeControl, false);
         ControlClient.controlPool.execute(() -> {
             try {
-                // The browser's turn ends here, with or without a server; tsfunnel
-                // then ends a handoff of the phone and drops the viewer of either.
-                try {
-                    BrowserRpc.endHold(this, SystemClock.uptimeMillis() + 5000);
-                } finally {
-                    ControlClient.endTakeControl();
-                }
+                ControlClient.endTakeControl();
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, R.string.take_control_error, Toast.LENGTH_LONG).show());
             }

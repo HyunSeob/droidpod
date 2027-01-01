@@ -61,15 +61,15 @@ With [smooth video](#smooth-video) on, `/take` opens with **View phone screen**.
 You see the phone live while agents keep working. Watching sends no input, blocks nobody
 and does not slow the agents’ own screenshots.
 Choose **Take control** next to the screen to step in. Agents are blocked from then on, as in any
-takeover. **Return** gives the phone back and goes on watching.
+phone takeover. **Return** gives the phone back and goes on watching.
 
 You see what is on the screen, including protected apps, notifications and the
 pairing code. Agents still cannot use protected apps.
-An agent’s invitation opens the same way, but that agent waits for you until the invitation
+A phone invitation opens the same way, but that agent waits for you until the invitation
 expires. Only to look, open `/take` yourself.
 
 One browser can watch at a time: a newer one replaces it. Watching ends when anyone
-takes control of the phone or the managed browser, on Pause and when you sign out. It does not come back by itself,
+takes control of the phone, on Pause and when you sign out. Taking control of a Browser Space leaves phone watching available. It does not come back by itself,
 however short the interruption was. It has no fallback to pictures, which would use up
 the agents’ screenshots. It waits while black screen mode is on. Without smooth video or in a
 browser that cannot decode it, also if that only turns out while watching, `/take` offers **Take control** right away.
@@ -77,7 +77,7 @@ Watching always runs over HTTPS and never uses P2P.
 
 ## Return control
 
-Agents and webhooks are blocked during takeover. Hide private content, including
+Phone takeover blocks agents and webhooks. Hide private content, including
 visible notifications. Choose **Return**,
 check the device and requesting agent, then confirm or cancel. Agents regain
 screen access on return. Notifications posted during control stay out of the feed
@@ -108,9 +108,9 @@ DroidPod Browser requires Android 10 or later.
 is on by default. When Accessibility is connected and the phone is awake and
 unlocked, a small window shows the agent’s browser above your current app.
 Drag the preview to either edge. Tap it to watch full screen. Tap **×** to
-hide it until the next task. The task keeps running.
+hide that Space. The preview prioritizes a waiting Space, then the most recently active agent.
 
-The preview disappears during phone actions, screen captures, Take Control
+The preview disappears during phone actions, screen captures, phone Take Control
 and Black screen, and while a protected app is visible with Sensitive App
 Guard on. It can return one second after the last phone action or capture,
 once the screen is available again. Turning off the preview leaves the
@@ -118,13 +118,9 @@ full-screen viewer available.
 
 Launch **DroidPod Browser** from the app drawer or tap **Open browser** on
 the Home tab, in the ongoing notification or under **Settings → Managed Browser**.
-Use the browser’s own entry in Recents to get back to it. Opening an idle
-browser leaves agents free to work. Type a web address or enter a Google
-search. When you browse on your own, the browser stays private and agents
-can still use other phone apps after you switch away. Close individual tabs
-with **×**, or choose **⋮ → Close all tabs** and confirm. A new browser
-task waits for your tabs to close. If a previous takeover is still on hold
-after a restart, tap **End previous session** on the start screen.
+Use the Space button in the toolbar to switch between **Personal** and the listed Agent Spaces. Personal is always first. Type a web address or search there while agents continue working. Select an agent to watch, or use **End** beside a Space to close its tabs. Switching away from a Space you control keeps it on hold. Return to that Space to resume.
+
+**All Spaces share sign-ins.** Agents in other Spaces can read shared cookies while you sign in, even in Personal. Use **Pause** on the phone to stop all agents. The foreground browser is protected from agent phone input. Close individual tabs with **×**, or choose **⋮ → Close all tabs** and confirm.
 
 On the phone you can choose files, download to Downloads, respond to site
 dialogs and select one or more options from a list. Use **⋮ → Print or save as PDF**
@@ -153,13 +149,13 @@ Tap the address bar to edit the full address. Use the tab count to switch
 or close tabs and **⋮** to request the desktop or mobile site. Switching
 between live tabs keeps both pages open.
 
-You can open up to 10,000 tabs. Above 99, the badge shows **99+**.
+All Spaces share a limit of 10,000 tabs. Above 99, the badge shows **99+**.
 Tap it to see the exact count and the active tab. The list marks sleeping tabs.
 Up to four pages run at once. Older tabs sleep automatically and reopen when selected. Under memory pressure Android
 can leave just the current tab running. Save drafts before switching tabs.
 A page may reload without its history or unsent edits. Each tab can open
 three popups in five seconds. After eight automatic popups from one tab or
-32 overall, opening more requires a gesture. You can still use **New tab**.
+32 in one Space, opening more requires a gesture. You can still use **New tab**.
 
 In the remote viewer, choose a range to browse more than 200 tabs. If a
 tab fails to load, you can still reload, switch or close it, or return
@@ -173,19 +169,15 @@ or locking the phone during a takeover keeps your turn.
 Save edits in native tabs before choosing **Return to agent**. DroidPod
 reopens those tabs at their final addresses and can lose drafts and history.
 Live off-screen pages stay open without reloading, so the agent can see the
-page you leave behind. Only **Return to agent** gives the agent its task back.
-**End** (**End task** in the remote viewer) closes all tabs and keeps saved
+page you leave behind. Only **Return to agent** gives the agent its Space back.
+**End space** closes the selected Space’s tabs and keeps saved
 sign-ins.
 
 ## Take over the managed browser
 
-Agent access and notification webhooks pause during takeover. The five-minute
-phone timer never returns a browser task. Before entering credentials, read
-[what a paired client can see](security.md#managed-browser).
+Only the chosen Space pauses. Other Spaces, the phone and notification webhooks keep running. The phone timer never returns a Space. Before entering credentials, read [what a paired client can see](security.md#managed-browser).
 
-Open the invitation or choose **Take control of DroidPod Browser**
-on `/take` to step into an existing task. Check the client and the actual site
-before confirming. The Android display can stay off. The toolbar shows the site
+Open the private invitation or choose a Space under **Browser Spaces** on `/take`. Check the client, Space and site before confirming. Switch Spaces to disconnect and keep the current Space on hold. The Android display can stay off. The toolbar shows the site
 as you navigate. Sign-in popups opened by your tap or click take the view
 automatically and return to the opener when closed; you can also switch tabs or
 choose **New tab**.
@@ -212,7 +204,7 @@ the scripts of the agent's page.
 | Full screen | **⋯ → Full screen** where supported. **Exit video** leaves the site's video player. | Use **New tab** for video |
 | Link or image menu | Right-click | Long-press |
 | Android Autofill and opening other apps | Unavailable | Use **New tab** for Autofill. Confirm opening an app. |
-| Camera and microphone | Unavailable | Only when browsing on your own, outside an agent task |
+| Camera and microphone | Unavailable | Only in Personal Space |
 
 Keep the page open while saving. Check Downloads on the phone for the finished
 file. This also works when a site offers an in-memory file as a same-origin
@@ -245,19 +237,16 @@ If interrupted, check the site before choosing the files again. If your
 device hides the viewer when opening its file picker, use a desktop browser
 or choose the file locally on the phone.
 
-### Finish the browser task
+### Finish the browser Space
 
 **Return control** lets the named client see signed-in pages again after a fresh
-snapshot. **End task** closes all tabs. Any paired client can start a new task
-using saved site data. If disconnected, open `/take` and reconnect or end the
-task. You can still end it after a restart even if all tabs were lost.
-Declining a pending request ends the agent's task.
+snapshot. **End space** closes its tabs and preserves saved sign-ins. After a disconnect, open `/take` and reconnect or end that Space. Declining a pending request ends the invited Space. An Android process restart loses all tabs and holds.
 
-To end a task from the phone, open **Settings → Managed Browser**. Save
+To stop all Spaces from the phone, open **Settings → Managed Browser**. Save
 any edits first. Each of these actions closes every tab, including yours.
 
-- Choose **Stop** to end just this task and keep saved sign-ins.
-- Turn off **Let agents use the browser** to prevent new tasks too.
+- Choose **Stop all** to end all Spaces and keep saved sign-ins.
+- Turn off **Let agents use the browser** to prevent new Spaces too.
 - Choose **Cookies and site data → Clear** to delete cookies and site data
   for all sites in this browser. You’ll need to sign in again.
 

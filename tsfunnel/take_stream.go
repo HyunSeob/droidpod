@@ -18,8 +18,9 @@ import (
 // One stream per viewer. No capture backlog: pressure from Safari delays the
 // next capture, but never holds the phone operation lock while writing.
 type takeStream struct {
-	binary bool // Negotiated once for HTTPS and any subsequent data channel.
-	video  bool // The viewer decodes H.264. It can withdraw this once.
+	control *takeControl
+	binary  bool // Negotiated once for HTTPS and any subsequent data channel.
+	video   bool // The viewer decodes H.264. It can withdraw this once.
 	// Path advances monotonically from HTTPS to direct and back. Each
 	// transition starts with a full image, even with old writes in flight.
 	path      int
@@ -89,8 +90,8 @@ func (a *App) takeStill(owner string, m takeMessage) (any, string) {
 }
 
 func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner string, m takeMessage) {
-	t := &a.take
-	s := &takeStream{binary: m.Binary, video: m.Binary && m.Video, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	t := a.viewerFor(m)
+	s := &takeStream{control: t, binary: m.Binary, video: m.Binary && m.Video, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	code := ""
 	err := a.asOwner(owner, func() error {
 		t.mu.Lock()
@@ -270,7 +271,7 @@ func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner stri
 // round trip. A dependent tap may run only after its exact predecessor
 // succeeded locally. Never carry a tap across a stream or a navigation.
 func (a *App) streamInput(ctx context.Context, owner string, m takeMessage) (any, string) {
-	t := &a.take
+	t := a.viewerFor(m)
 	t.mu.Lock()
 	s := t.stream
 	if s == nil && m.After == 0 {
@@ -379,9 +380,13 @@ func (a *App) watchTakeRoute(ctx context.Context, s *takeStream, addr netip.Addr
 		if err == nil {
 			route = takeRoute(status, addr)
 		}
-		a.take.mu.Lock()
+		t := s.control
+		if t == nil {
+			t = &a.take
+		}
+		t.mu.Lock()
 		s.route = route
-		a.take.mu.Unlock()
+		t.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return

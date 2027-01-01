@@ -9,6 +9,8 @@ import android.os.Environment;
 import android.os.SystemClock;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import me.hyunseob.droidpod.browser.BrowserException;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine;
 import org.json.JSONObject;
@@ -20,6 +22,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowEnvironment;
+import org.robolectric.shadows.ShadowSystemClock;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(shadows = SharedFilesTest.Storage.class)
@@ -27,7 +30,11 @@ public class SharedFilesTest {
     @Implements(Environment.class)
     public static class Storage extends ShadowEnvironment {
         static boolean granted;
-        @Implementation public static boolean isExternalStorageManager() { return granted; }
+        static Runnable onCheck;
+        @Implementation public static boolean isExternalStorageManager() {
+            if (onCheck != null) onCheck.run();
+            return granted;
+        }
     }
 
     private Context ctx;
@@ -41,6 +48,7 @@ public class SharedFilesTest {
         root = Files.createTempDirectory(ctx.getCacheDir().toPath(), "shared");
         ShadowEnvironment.setExternalStorageDirectory(root);
         Storage.granted = true;
+        Storage.onCheck = null;
         Prefs.setFileAccess(ctx, true);
     }
 
@@ -123,6 +131,48 @@ public class SharedFilesTest {
         ok("op:'delete',path:'/sdcard/Docs/other.txt'");
         ok("op:'delete',path:'/sdcard/Docs'");
         assertFalse(Files.exists(root.resolve("Docs")));
+    }
+
+    @Test public void searchReturnsMatchesBeforeDeadlineButDoesNotSuppressGuards() throws Exception {
+        for (int i = 0; i < 40; i++) Files.createFile(root.resolve(i + ".csv"));
+        int[] checks = {0};
+        Storage.onCheck = () -> {
+            if (++checks[0] == 3) ShadowSystemClock.advanceBy(4900, TimeUnit.MILLISECONDS);
+        };
+        JSONObject partial = ok("op:'search',path:'/sdcard',query:'.csv'").getJSONObject("result");
+        assertTrue(partial.getBoolean("incomplete"));
+        assertEquals(32, partial.getJSONArray("entries").length());
+        assertTrue(partial.isNull("next_offset"));
+        checks[0] = 0;
+        Storage.onCheck = () -> {
+            if (++checks[0] == 3) Storage.granted = false;
+        };
+        denied("op:'search',path:'/sdcard',query:'.csv'", "storage_permission_required");
+    }
+
+    @Test public void ownerHandoffInterruptsCopyBeforePublication() throws Exception {
+        Files.write(root.resolve("input"), new byte[256 << 10]);
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        var claim = new FutureTask<>(() -> TakeControl.holdForBrowser(ctx, deadline));
+        Storage.onCheck = () -> {
+            if (root.toFile().list().length == 1) return;
+            Storage.onCheck = null; // A partial copy now exists and the read lock is still held.
+            new Thread(claim).start();
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (!TakeControl.ownerWaiting() && System.nanoTime() < until) Thread.yield();
+            assertTrue(TakeControl.ownerWaiting());
+        };
+        JSONObject copy = call("op:'copy',path:'/sdcard/input',to:'/sdcard/output'");
+        var hold = claim.get(3, TimeUnit.SECONDS);
+        try {
+            assertEquals("owner_control", copy.getString("error_code"));
+            assertEquals("not_sent", copy.getString("outcome"));
+            assertArrayEquals(new String[]{"input"}, root.toFile().list());
+            assertFalse(TakeControl.ownerWaiting());
+        } finally {
+            TakeControl.undoBrowserHold(ctx, hold, deadline);
+        }
+        ok("op:'copy',path:'/sdcard/input',to:'/sdcard/output'");
     }
 
     @Test public void disablingWhileCopyingDropsPartialFile() throws Exception {

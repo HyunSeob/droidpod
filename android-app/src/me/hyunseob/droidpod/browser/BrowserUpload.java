@@ -21,13 +21,22 @@ final class BrowserUpload {
 
     // Never use an untrusted suggested name as a directory, even inside private cache.
     static String downloadName(String raw) {
-        if (raw == null || raw.length() > 256) return "download";
+        if (raw == null) return "download";
+        if (raw.length() > 256) return fallbackName(raw);
         String name = raw.replaceAll("[\\\\/:*?\"<>|\\p{Cc}\\p{Cf}\\p{Cs}]", "_")
                 .replaceAll("^\\p{Z}+|\\p{Z}+$", "");
         if (name.isEmpty() || name.startsWith(".") || name.contains("..")
                 || name.codePointCount(0, name.length()) > 128
-                || name.getBytes(StandardCharsets.UTF_8).length > 240) return "download";
+                || name.getBytes(StandardCharsets.UTF_8).length > 240) return fallbackName(name);
         return name;
+    }
+
+    private static String fallbackName(String name) {
+        int dot = name.lastIndexOf('.');
+        if (dot > 0 && name.length() - dot <= 17 && name.substring(dot + 1).matches("[A-Za-z0-9]+")) {
+            return "download" + name.substring(dot);
+        }
+        return "download";
     }
 
     synchronized File download(File root, String name, long expected) throws BrowserException {

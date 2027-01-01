@@ -54,8 +54,10 @@ Verify permission, site and field before selecting a file. The site can send it 
   with the same OAuth bearer token, raw bytes, `Content-Length` and `X-Filename`.
   The returned `upload_` ID works once and expires after five idle minutes.
 
-Task downloads and selections share 32 files and 512 MiB. They stay private to
-the task and disappear on pause, revocation, owner handoff or task end. Wait for
+Task downloads, staged files and selections share 32 files and 512 MiB. At the
+file limit, another download cannot start and adds no entry. Save needed files
+before ending the task. Private copies disappear on pause, revocation, owner
+handoff or task end. Wait for
 the site to finish before navigating or releasing. Check the site before retrying.
 Use `request_control` when the owner should choose the file.
 

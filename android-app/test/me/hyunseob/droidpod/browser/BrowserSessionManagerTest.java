@@ -216,6 +216,7 @@ public final class BrowserSessionManagerTest {
         new BrowserSessionManagerTest().remoteControls();
         new BrowserSessionManagerTest().agentFiles();
         new BrowserSessionManagerTest().agentDownloads();
+        new BrowserSessionManagerTest().downloadRenderer();
         new BrowserSessionManagerTest().downloadLimits();
         new BrowserSessionManagerTest().cancelUploadWhileBusy();
         new BrowserSessionManagerTest().ownerInput();
@@ -1546,6 +1547,33 @@ public final class BrowserSessionManagerTest {
             eq(2, cancelled[0], "handoff cancels");
             that(tab.listener.agentDownload(tab, "private.csv", 10, () -> {}) == null, "no download while waiting");
             eq(0, world.uploadRoot.list().length, "handoff cleans up");
+        } finally {
+            m.freeze();
+            world.drain();
+            Files.delete(world.uploadRoot.toPath());
+        }
+    }
+
+    private void downloadRenderer() throws Exception {
+        FakeTab opener = open();
+        world.uploadRoot = Files.createTempDirectory("test-download-renderer").toFile();
+        try {
+            FakeTab popup = opener.popup(URL + "/export", false, false);
+            var transfer = popup.listener.agentDownload(popup, "한".repeat(80) + ".csv", 1, () -> {});
+            eq("download.csv", transfer.file().getName(), "long filename retains extension");
+            eq("download.apk", BrowserUpload.downloadName("x..y.apk"), "unsafe stem discarded");
+            eq("download", BrowserUpload.downloadName("../x.bad/extension"), "unsafe extension discarded");
+            for (int i = 0; i < 4; i++) open();
+            that(!popup.closed && engine.liveCount() == 4, "allocate around a busy renderer");
+            m.trimMemory();
+            that(!popup.closed, "trim leaves pending transfer alone");
+            Files.write(transfer.file().toPath(), new byte[]{1});
+            transfer.finish(true, 1);
+            open();
+            m.trimMemory();
+            that(popup.closed, "completed download releases its renderer");
+            eq("", m.snapshot(call(), "p2").location().url(), "wake never replays the export");
+            eq("completed", m.downloads(call()).get(0).status(), "download survives sleep");
         } finally {
             m.freeze();
             world.drain();

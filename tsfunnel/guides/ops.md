@@ -6,7 +6,7 @@ Check `status.file_access`. If the owner has enabled **Shared file access** in
 DroidPod and granted Android storage permission, use `help` with
 `{"topic":"files"}`. In any `run` target, use `files.roots()`, `files.list("/sdcard")`
 or `files.search(".pdf", {path:"/sdcard/Documents"})`. Continue with the returned
-`next_offset` as `offset` until null. Narrow incomplete searches.
+`next_offset` as `offset` until null. Narrow incomplete searches, including scans that ran short of time.
 Check `files.stat(path)`. Read UTF-8 or binary chunks with
 `files.read(path, {encoding:"base64",offset:0})` (128 KiB maximum).
 Use `files.write(path,data)` to create a file. Only request `mode:"replace"`
@@ -31,7 +31,7 @@ Use `files` for authorized transfers. It needs no screen lease. Use `browser.dow
 {"action":"copy","source":"file_example","destination":"downloads","operation_id":"report-001"}
 ```
 
-Use a unique `operation_id` for each write or copy. It is required for writes. Reuse it only for an identical retry from the same client. Check the returned path and `verified` flag. A write also returns a five-minute `file_id`. Replays do not renew it. Retry records are bounded and lost on restart, so check for an existing file after an interruption.
+Use a unique `operation_id` for each write or copy. It is required for writes. Reuse it only for an identical retry from the same client. Check the returned path and `verified` flag. A write also returns a five-minute `file_id`. Writes and ordinary HTTP uploads share 8 slots and 16 MiB per client, so earlier handles may expire sooner. Replays do not renew them. Retry records are bounded and lost on restart, so check for an existing file after an interruption.
 
 ## Update between tasks
 

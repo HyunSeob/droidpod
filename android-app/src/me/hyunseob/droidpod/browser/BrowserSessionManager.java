@@ -1096,12 +1096,14 @@ public final class BrowserSessionManager {
         final String id = "download_" + token();
         final String name;
         final BrowserUpload upload = new BrowserUpload();
+        Tab source;
         Runnable cancel;
         File file;
         long bytes, reserved;
         String status = "in_progress";
 
-        Transfer(String name, Runnable cancel) {
+        Transfer(Tab source, String name, Runnable cancel) {
+            this.source = source;
             this.name = name;
             this.cancel = cancel;
         }
@@ -1128,6 +1130,7 @@ public final class BrowserSessionManager {
                 if (valid && progress(received)) {
                     reserved = received;
                     status = "completed";
+                    source = null;
                     cancel = null;
                 } else if (cancel != null) {
                     cancel = null;
@@ -1137,6 +1140,7 @@ public final class BrowserSessionManager {
         }
 
         void cancelEngine() {
+            source = null;
             if (cancel != null) cancel.run(); // posts to the engine thread
             cancel = null;
         }
@@ -1153,18 +1157,23 @@ public final class BrowserSessionManager {
         Transfer item;
         long expected = Math.max(0, total);
         synchronized (this) {
-            if (state != State.READY || task == null || pageOf(tab) == null || tab.closed() || tab.surface()
+            Page page = pageOf(tab);
+            if (state != State.READY || task == null || page == null || tab.closed() || tab.surface()
                     || saved.locked() || host.paused() || host.disabled() || revokedClients.contains(taskClient)) return null;
+            // A popup attachment consumes the initial request without committing
+            // a document. Waking the blank tab must not issue the export again.
+            if (blank(tab.url())) page.requestedPopupUrl = null;
             if (downloads.size() == BrowserUpload.MAX_FILES) {
                 for (Iterator<Transfer> it = downloads.values().iterator(); it.hasNext();) {
                     if (it.next().status.equals("failed")) { it.remove(); break; }
                 }
             }
             if (fileCount() >= BrowserUpload.MAX_FILES || downloads.size() >= BrowserUpload.MAX_FILES) return null;
-            item = new Transfer(BrowserUpload.downloadName(suggested), cancel);
+            item = new Transfer(tab, BrowserUpload.downloadName(suggested), cancel);
             downloads.put(item.id, item);
             if (total > availableBytes()) {
                 item.status = "failed";
+                item.source = null;
                 item.cancel = null;
                 return null;
             }
@@ -2883,6 +2892,8 @@ public final class BrowserSessionManager {
         int furthest = 0;
         for (Page candidate : live) {
             if (candidate == keep || candidate == executing || candidate == selected || candidate == displayed) continue;
+            // Detaching the renderer cancels the transfer even if the tab stays open.
+            if (downloads.values().stream().anyMatch(item -> item.source == candidate.tab)) continue;
             int distance = Math.min(Math.min(openerDistance(candidate, keep), openerDistance(candidate, executing)),
                     Math.min(openerDistance(candidate, selected), openerDistance(candidate, displayed)));
             if (distance == Integer.MAX_VALUE) {

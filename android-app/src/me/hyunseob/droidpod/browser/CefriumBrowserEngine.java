@@ -2112,15 +2112,24 @@ public final class CefriumBrowserEngine implements ManagedBrowserEngine {
             listener.onClosed(this);
         }
 
+        private void endDownloads() {
+            if (downloads != null) downloads.cancel();
+            for (int id : new HashSet<>(agentDownloads.keySet())) {
+                Download transfer = agentDownloads.remove(id);
+                if (transfer == null) continue;
+                if (!browser.isClosed()) browser.cancelDownload(id);
+                transfer.finish(false, 0);
+            }
+        }
+
         private void ended() {
             closed = true;
             binding.set(null);
             main.removeCallbacks(checkHistory);
-            if (downloads != null) main.post(() -> {
-                downloads.cancel();
-                for (Download transfer : agentDownloads.values()) transfer.finish(false, 0);
-                agentDownloads.clear();
-            });
+            // A popup can close itself on the engine thread. Cancel before its
+            // native browser goes away, and before releasing the task's budget.
+            if (Looper.myLooper() == main.getLooper()) endDownloads();
+            else main.post(this::endDownloads);
             pump.listen(null);
             pump.display(null);
             synchronized (load) {

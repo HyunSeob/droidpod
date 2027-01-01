@@ -192,8 +192,9 @@ return browser.downloads()
 
 Keep the returned `task_id`. In later runs with that ID, poll with
 `return browser.downloads()` while the expected item is missing or
-`in_progress`. Leave the source tab open. Check the page if nothing starts
-or a download fails. Avoid repeating a request that may have generated an export.
+`in_progress`. Closing the source tab cancels pending downloads. Check the page
+if nothing starts or a download fails. Avoid repeating a request that may have
+generated an export.
 Each entry has a safe `name`, `file_id`, `size_bytes` received so far and
 `status` (`in_progress`, `completed` or `failed`), in start order.
 
@@ -250,6 +251,8 @@ if needed. Keep the task and document open until the site finishes. After an
 uncertain result, inspect the page before retrying. A missing, incomplete,
 consumed or expired handle gives `file_id_not_found`. Downloads, staged files
 and selections share a limit of 32 files and 512 MiB, subject to phone storage.
+When all slots are occupied, a new download is refused without a new entry.
+Save any needed files before ending the task to free the slots.
 Pause, revocation, owner handoff and task end remove browser copies.
 
 ## Owner handoff
@@ -612,9 +615,9 @@ return files.search("report", {path:"/sdcard/Documents", limit:20})
   part of a name, ignoring case, across all volumes unless you supply `path`.
   Both return `entries`, `next_offset` and `incomplete`. Pass `next_offset` as
   `offset` until null. The default `limit` is 50 (1–100). Narrow the directory
-  when `incomplete` is true. Scans stop at 100,000 entries or 48 levels and
-  can skip unreadable subdirectories. `files.stat(path)` returns one entry
-  with `path`, `name`, `directory`, `size_bytes` and `modified_ms`.
+  when `incomplete` is true. Scans can return partial results near the time
+  limit, at 100,000 entries or 48 levels, or after skipping unreadable
+  subdirectories. `files.stat(path)` returns one entry with `path`, `name`, `directory`, `size_bytes` and `modified_ms`.
 - `files.read(path, {offset:0, max_bytes:16384})` returns `data`, `next_offset`
   and `eof`. Reads default to UTF-8 and end on a complete character. Continue at
   `next_offset`, even if the chunk was shorter than requested. If the
@@ -632,7 +635,9 @@ return files.search("report", {path:"/sdcard/Documents", limit:20})
 
 ### Handle-based transfers
 
-`files` (no screen lease) transfers validated files in both directions without exposing arbitrary filesystem paths:
+`files` (no screen lease) transfers validated files in both directions without exposing arbitrary filesystem paths.
+Inline writes and ordinary HTTP uploads share a cache of 8 files and 16 MiB per client,
+32 MiB across clients. Older handles can be evicted before the five-minute expiry.
 
 - **`copy`** saves a short-lived, client-bound `file_id` (from `screenshot`, `files write` or `POST /files`) to `gallery` (`Pictures/DroidPod`, JPEG/PNG/WebP only) or `downloads` (`Download/DroidPod`, images plus PDF, TXT, CSV). Optional `filename` overrides the default name; optional `operation_id` adds client-scoped retry idempotency in addition to per-handle deduplication.
   ```json

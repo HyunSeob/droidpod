@@ -4,6 +4,7 @@ import static org.junit.Assert.*;
 
 import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.Map;
 import me.hyunseob.droidpod.BrowserActivity;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Mode;
 import me.hyunseob.droidpod.browser.ManagedBrowserEngine.Presentation;
@@ -30,6 +31,8 @@ public class CefriumBrowserEngineTest {
     @Implements(className = "com.cefrium.CefriumBrowser", isInAndroidSdk = false)
     public static class Browser {
         Runnable onCheck;
+        int cancelled;
+        @Implementation protected void cancelDownload(int id) { cancelled = id; }
         @Implementation protected void __constructor__(int w, int h, float scale,
                 @org.robolectric.annotation.ClassName("com.cefrium.CefriumProfile") Object profile) {}
         @Implementation protected boolean isClosed() {
@@ -53,6 +56,23 @@ public class CefriumBrowserEngineTest {
         var constructor = Class.forName(CefriumBrowserEngine.class.getName() + "$PageTab").getDeclaredConstructors()[0];
         constructor.setAccessible(true);
         tab = (Tab) constructor.newInstance(engine, browser, Mode.MOBILE, listener);
+    }
+
+    @Test public void popupCloseCancelsBeforeReleasingTheTransfer() {
+        Map<Integer, ManagedBrowserEngine.Download> active = ReflectionHelpers.getField(tab, "agentDownloads");
+        int[] finished = {0};
+        active.put(17, new ManagedBrowserEngine.Download() {
+            public java.io.File file() { throw new AssertionError(); }
+            public boolean progress(long received) { throw new AssertionError(); }
+            public void finish(boolean complete, long received) {
+                assertFalse(complete);
+                assertEquals(17, nativeEnd.cancelled);
+                finished[0]++;
+            }
+        });
+        ReflectionHelpers.callInstanceMethod(tab, "ended");
+        assertTrue(active.isEmpty());
+        assertEquals(1, finished[0]);
     }
 
     private void grantedSurface() {

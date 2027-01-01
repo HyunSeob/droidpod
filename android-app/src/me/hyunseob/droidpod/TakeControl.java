@@ -6,6 +6,7 @@ import android.os.SystemClock;
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -26,6 +27,7 @@ final class TakeControl {
     private static final String PRIVATE_INTERVALS = "take_private_intervals";
     private static final int INTERVAL_LIMIT = 32;
     private static final ReentrantReadWriteLock gate = new ReentrantReadWriteLock(true);
+    private static final AtomicInteger pendingHandoffs = new AtomicInteger();
     private static final AtomicLong interruption = new AtomicLong();
     // Only the writer touches the viewer and its geometry. Never store pixels.
     private static String viewer = "";
@@ -112,7 +114,7 @@ final class TakeControl {
 
     static BrowserHold holdForBrowser(Context ctx, long deadline, boolean local) throws BridgeException {
         long start = interruption.get();
-        lock(deadline);
+        lock(deadline, true);
         try {
             check(ctx, start);
             SharedPreferences sp = prefs(ctx);
@@ -145,7 +147,7 @@ final class TakeControl {
      * it interrupted has the phone again. Does nothing once a newer turn has it.
      */
     static void undoBrowserHold(Context ctx, BrowserHold hold, long deadline) throws BridgeException {
-        lock(deadline);
+        lock(deadline, false);
         try {
             if (hold.turn() != browserTurn) return;
             if (hold.fresh()) liftBrowserBlock(ctx);
@@ -162,7 +164,7 @@ final class TakeControl {
      */
     static <T> T endBrowserTurn(Context ctx, long turn, long deadline, BrowserStep<T> step)
             throws BridgeException, BrowserException {
-        lock(deadline);
+        lock(deadline, false);
         try {
             if (turn != browserTurn) throw denied();
             T done = step.run();
@@ -189,13 +191,16 @@ final class TakeControl {
         return BridgeException.failed("storage_error", "Could not save handoff.");
     }
 
-    private static void lock(long deadline) throws BridgeException {
+    private static void lock(long deadline, boolean begin) throws BridgeException {
+        if (begin) pendingHandoffs.incrementAndGet();
         try {
             long wait = Math.max(0, deadline - SystemClock.uptimeMillis() - 100);
             if (!gate.writeLock().tryLock(wait, TimeUnit.MILLISECONDS)) throw busy();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw busy();
+        } finally {
+            if (begin) pendingHandoffs.decrementAndGet();
         }
     }
 
@@ -292,6 +297,12 @@ final class TakeControl {
         }
     }
 
+    // Only new handoffs should interrupt file operations. Other writers
+    // include routine confirmation of the owner's notification interval.
+    static boolean ownerWaiting() {
+        return pendingHandoffs.get() != 0;
+    }
+
     static boolean enterAgent(Context ctx) {
         try {
             if (!gate.readLock().tryLock(0, TimeUnit.MILLISECONDS)) return false;
@@ -339,8 +350,7 @@ final class TakeControl {
             // A page that is still loading would hold up the owner for as long as it likes.
             if (begin) BrowserRpc.interruptAgent();
             // Only transitions wait for outstanding calls. Never queue an input.
-            long wait = begin || end || idleEnd ? Math.max(0, deadline - SystemClock.uptimeMillis() - 100) : 0;
-            if (!gate.writeLock().tryLock(wait, TimeUnit.MILLISECONDS)) throw busy();
+            lock(begin || end || idleEnd ? deadline : 0, begin);
             try {
                 if (end) {
                     boolean held = prefs(ctx).getBoolean(BLOCKED, false);

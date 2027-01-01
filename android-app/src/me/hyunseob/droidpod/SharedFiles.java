@@ -150,10 +150,11 @@ final class SharedFiles {
             SharedFiles session = new SharedFiles(ctx, () -> {
                 if (pause.stale(ctx)) throw BrowserException.notSent("paused", "DroidPod was paused.");
                 if (!BrowserRpc.get(ctx).clientActive(client, auth)) throw BrowserException.notSent("revoked", "Client access ended.");
+                if (TakeControl.ownerWaiting()) throw BrowserException.notSent("owner_control", "The owner requested control.");
                 if (SystemClock.uptimeMillis() >= deadline) throw BrowserException.notSent("deadline_exceeded", "File operation timed out.");
                 if (Updater.installing()) throw BrowserException.notSent(UpdateRules.RUNNING, "DroidPod is updating.");
             });
-            return session.run(p);
+            return session.run(p, deadline);
         } catch (BrowserException e) {
             return (e.outcome == BrowserException.Outcome.UNKNOWN ? BridgeException.unknown(e.code, e.getMessage())
                     : BridgeException.notSent(e.code, e.getMessage())).toJson(true);
@@ -187,7 +188,7 @@ final class SharedFiles {
         };
     }
 
-    private JSONObject run(JSONObject p) throws Exception {
+    private JSONObject run(JSONObject p, long deadline) throws Exception {
         String op = string(p, "op", null);
         Set<String> keys = switch (op) {
             case "roots" -> Set.of();
@@ -208,7 +209,7 @@ final class SharedFiles {
         Object result;
         switch (op) {
             case "roots" -> result = new JSONArray(roots.keySet());
-            case "list", "search" -> result = new Listing(p, op.equals("search")).scan(p);
+            case "list", "search" -> result = new Listing(p, op.equals("search"), deadline).scan(p);
             case "stat" -> result = resolve(string(p, "path", null)).info();
             case "read" -> result = read(p);
             default -> {
@@ -232,11 +233,13 @@ final class SharedFiles {
     private final class Listing {
         final JSONArray entries = new JSONArray();
         final int offset, limit;
+        final long deadline;
         final String query;
         int matches, visited;
         boolean more, incomplete, stop;
 
-        Listing(JSONObject p, boolean search) throws BrowserException {
+        Listing(JSONObject p, boolean search, long deadline) throws BrowserException {
+            this.deadline = deadline;
             offset = (int) number(p, "offset", 0, 0, 100000);
             limit = (int) number(p, "limit", 50, 1, 100);
             query = search ? string(p, "query", null).toLowerCase(Locale.ROOT) : null;
@@ -256,7 +259,11 @@ final class SharedFiles {
             try (DirectoryStream<Path> children = Files.newDirectoryStream(dir.path)) {
                 for (Path child : children) {
                     if ((visited++ & 31) == 0) check();
-                    if (visited > 100000) { stop = incomplete = true; break; }
+                    // Leave time for the final authorization check and RPC response.
+                    if (visited > 100000 || deadline - SystemClock.uptimeMillis() <= 150) {
+                        stop = incomplete = true;
+                        break;
+                    }
                     Entry entry;
                     try {
                         entry = resolve(dir.display + "/" + child.getFileName());

@@ -497,8 +497,6 @@ func describeClientIDForLog(id string) string {
 	return fmt.Sprintf("format=other, len=%d", len(id))
 }
 
-var tailscaleCGNAT = netip.MustParsePrefix("100.64.0.0/10")
-
 // unregisteredClientError picks a safe, caller-actionable message for an
 // unknown client_id without checking the real pairing code or echoing input.
 func unregisteredClientError(cat *catalog, clientID string) string {
@@ -531,13 +529,15 @@ func (a *App) needsPublicFunnelNotice(redirectURI string) bool {
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if host == "" || isLoopbackHost(host) || strings.HasSuffix(host, ".localhost") ||
 		host == "ts.net" || strings.HasSuffix(host, ".ts.net") ||
-		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".home.arpa") {
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".localdomain") ||
+		strings.HasSuffix(host, ".lan") || strings.HasSuffix(host, ".internal") ||
+		strings.HasSuffix(host, ".home.arpa") {
 		return false
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
 		addr = addr.Unmap()
 		return !addr.IsLoopback() && !addr.IsPrivate() && !addr.IsLinkLocalUnicast() &&
-			!addr.IsUnspecified() && !tailscaleCGNAT.Contains(addr)
+			!addr.IsUnspecified() && !tailnetV4.Contains(addr)
 	}
 	// Single-label hostnames (such as MagicDNS short names) stay local.
 	if !strings.Contains(host, ".") {

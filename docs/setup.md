@@ -96,8 +96,8 @@ is unavailable, add the **MCP URL** from the app as a remote MCP server (often c
 Menu names move around between app versions; look for "connector" or "remote MCP server".
 If the connector form shows optional **Client ID** or **Client Secret** fields, leave them blank so
 the client registers automatically (never type the phone’s 6-digit pairing code there). If a
-connector attempt fails, delete the failed DroidPod connector before adding it again or switching to
-Device Flow.
+connector attempt fails, check `status` first when approval may already have succeeded; otherwise
+delete the failed DroidPod connector before adding it again or switching to Device Flow.
 
 **Pair only trusted clients.** The single `droidpod` grant covers every tool on
 the phone and in the shared managed browser, including signed-in sites.

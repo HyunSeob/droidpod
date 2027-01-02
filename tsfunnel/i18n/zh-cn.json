@@ -18,7 +18,7 @@
   "err_client_unregistered": "此客户端未在 DroidPod 中注册。请从你的 MCP 客户端中移除 DroidPod 服务器，重新添加后再试。",
   "err_client_missing": "此客户端未发送 Client ID，自动客户端注册可能尚未完成。请确认 DroidPod 可访问（云端智能体需要使用 Public Funnel），然后从 MCP 客户端中移除 DroidPod 服务器并重新添加后再试。",
   "err_client_pairing_code_as_id": "此请求将 6 位数字作为 Client ID 发送。请勿在 Client ID 栏中填写手机配对码——请将其留空以让客户端自动注册，然后在 DroidPod 批准页面中输入配对码。",
-  "warn_tailnet_cloud_callback": "DroidPod 当前处于仅 Tailnet 模式，但此返回地址位于你的 Tailnet 之外。如果这是云端智能体，批准后的令牌交换可能会失败；如有需要，请在设置 → 网络中切换为 Public Funnel。",
+  "warn_tailnet_cloud_callback": "DroidPod 当前处于仅 Tailnet 模式，此返回地址可能位于你的 Tailnet 之外。如果这是云端智能体，批准后的令牌交换可能会失败；如有需要，请在设置 → 网络中切换为 Public Funnel。",
   "err_redirect_not_registered": "此请求将返回到客户端未注册的地址，因此无法批准。",
   "err_redirect_invalid": "返回地址无效。",
   "err_pkce_missing": "此客户端未发送 PKCE 代码挑战。DroidPod 仅接受使用 S256 方法的 PKCE 连接；请更新 MCP 客户端后重试。",

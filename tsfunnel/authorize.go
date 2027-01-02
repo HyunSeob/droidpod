@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -286,6 +287,7 @@ type consentData struct {
 	State               string
 	CodeChallenge       string
 	CodeChallengeMethod string
+	Notice              string
 	Error               string
 	Fatal               bool
 }
@@ -327,6 +329,7 @@ input[type=text]{width:100%;padding:14px;border-radius:10px;border:1px solid #35
 input[type=text]::placeholder{color:#8b96a3}
 input[type=text]:focus{outline:2px solid #3fb950;outline-offset:1px;border-color:transparent}
 .hint{font-size:12px;color:#9aa4b0;margin-top:8px}
+.warn{margin:0 0 16px;padding:12px 14px;border-radius:10px;border:1px solid #2b445e;background:#162230;color:#b8d7f5;font-size:13px;line-height:1.5}
 .err{margin:0 0 16px;padding:12px 14px;border-radius:10px;border:1px solid #543d1d;background:#292014;color:#f0b072;font-size:13px;line-height:1.5}
 button{width:100%;margin-top:18px;padding:13px 16px;min-height:48px;border-radius:10px;border:0;background:#1f7a31;color:#fff;font-weight:600;font-size:15px;cursor:pointer;transition:background-color .12s ease}
 button:hover{background:#196829}
@@ -378,6 +381,9 @@ func renderConsent(w http.ResponseWriter, status int, cat *catalog, d consentDat
 			b.WriteString("<dt>" + esc(cat.T("label_returns_to")) + "</dt><dd>" + esc(d.RedirectURI) + "</dd>\n")
 		}
 		b.WriteString("</dl>\n")
+		if d.Notice != "" {
+			b.WriteString(`<div class="warn" role="status">` + esc(d.Notice) + "</div>\n")
+		}
 		if d.Error != "" {
 			b.WriteString(`<div class="err" role="alert">` + esc(d.Error) + "</div>\n")
 		}
@@ -491,6 +497,55 @@ func describeClientIDForLog(id string) string {
 	return fmt.Sprintf("format=other, len=%d", len(id))
 }
 
+// unregisteredClientError picks a safe, caller-actionable message for an
+// unknown client_id without checking the real pairing code or echoing input.
+func unregisteredClientError(cat *catalog, clientID string) string {
+	if strings.TrimSpace(clientID) == "" {
+		return cat.T("err_client_missing")
+	}
+	if isSixDigits(normalizePairingCode(clientID)) {
+		return cat.T("err_client_pairing_code_as_id")
+	}
+	return cat.T("err_client_unregistered")
+}
+
+// needsPublicFunnelNotice reports whether an authorization request in
+// Tailnet Only mode returns to an external HTTP(S) callback outside the
+// local machine, LAN and tailnet, where a cloud client's token exchange
+// will likely fail unless Public Funnel is enabled.
+func (a *App) needsPublicFunnelNotice(redirectURI string) bool {
+	if !a.takeTailnetOnly {
+		return false
+	}
+	u, err := url.Parse(redirectURI)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+	default:
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || isLoopbackHost(host) || strings.HasSuffix(host, ".localhost") ||
+		host == "ts.net" || strings.HasSuffix(host, ".ts.net") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".localdomain") ||
+		strings.HasSuffix(host, ".lan") || strings.HasSuffix(host, ".internal") ||
+		strings.HasSuffix(host, ".home.arpa") {
+		return false
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		return !addr.IsLoopback() && !addr.IsPrivate() && !addr.IsLinkLocalUnicast() &&
+			!addr.IsUnspecified() && !tailnetV4.Contains(addr)
+	}
+	// Single-label hostnames (such as MagicDNS short names) stay local.
+	if !strings.Contains(host, ".") {
+		return false
+	}
+	return true
+}
+
 func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
@@ -538,7 +593,7 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[OAuth] Rejected authorization: unknown client (%s, registered=%d, state_read_only=%v)",
 			describeClientIDForLog(d.ClientID), registeredCount, readOnly)
 		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true,
-			Error: cat.T("err_client_unregistered")})
+			Error: unregisteredClientError(cat, d.ClientID)})
 		return
 	}
 	if !redirectAllowed(client, d.RedirectURI) {
@@ -560,6 +615,10 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[OAuth] Rejected authorization without PKCE S256 (client=%s)", d.ClientID)
 		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: msg})
 		return
+	}
+
+	if a.needsPublicFunnelNotice(d.RedirectURI) {
+		d.Notice = cat.T("warn_tailnet_cloud_callback")
 	}
 
 	if r.Method == http.MethodGet {

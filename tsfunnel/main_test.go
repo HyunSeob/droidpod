@@ -1059,3 +1059,164 @@ func TestClassifyStartError(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthorizeUnregisteredClientHints(t *testing.T) {
+	app, _, srv := newTestApp(t)
+	pairingChecks := 0
+	app.pairingCode = func() (string, error) {
+		pairingChecks++
+		return testCode, nil
+	}
+
+	getAuth := func(clientID string) (int, string) {
+		t.Helper()
+		q := authorizeForm(clientID, "")
+		q.Del("pairing_code")
+		resp, err := noRedirect.Get(srv.URL + "/oauth/authorize?" + q.Encode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+
+	// Empty / whitespace client_id points at unfinished DCR.
+	for _, id := range []string{"", "   "} {
+		status, body := getAuth(id)
+		if status != http.StatusBadRequest {
+			t.Fatalf("client_id=%q: status = %d, want 400", id, status)
+		}
+		if !strings.Contains(body, defaultCatalog.T("err_client_missing")) {
+			t.Errorf("client_id=%q: missing err_client_missing in body: %s", id, body)
+		}
+	}
+
+	// Any 6-digit number (wrong or matching the real pairing code, with or
+	// without separators) gets the exact same hint, never echoes the value,
+	// and never consults or increments the pairing-code limiter.
+	statusFake, bodyFake := getAuth("123456")
+	statusSpaced, bodySpaced := getAuth("123 456")
+	statusHyphen, bodyHyphen := getAuth("123-456")
+	statusReal, bodyReal := getAuth(testCode)
+	for name, st := range map[string]int{"fake": statusFake, "spaced": statusSpaced, "hyphen": statusHyphen, "real": statusReal} {
+		if st != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400", name, st)
+		}
+	}
+	if bodyFake != bodyReal || bodyFake != bodySpaced || bodyFake != bodyHyphen {
+		t.Errorf("6-digit unknown client_id responses must be identical (oracle prevention)")
+	}
+	if !strings.Contains(bodyFake, defaultCatalog.T("err_client_pairing_code_as_id")) {
+		t.Errorf("expected pairing-code-as-id hint, got: %s", bodyFake)
+	}
+	for _, leaked := range []string{"123456", "123-456", testCode} {
+		if strings.Contains(bodyFake, leaked) || strings.Contains(bodyReal, leaked) || strings.Contains(bodyHyphen, leaked) {
+			t.Errorf("response must not echo client_id %q", leaked)
+		}
+	}
+
+	// POST requests with unknown client_id follow the same classification and
+	// never touch the pairing-code limiter either.
+	for _, tc := range []struct {
+		id      string
+		wantKey string
+	}{
+		{"", "err_client_missing"},
+		{"123-456", "err_client_pairing_code_as_id"},
+		{testCode, "err_client_pairing_code_as_id"},
+		{"client_AAAAAAAAAAAAAAAA", "err_client_unregistered"},
+	} {
+		resp, body := postAuthorize(t, srv, authorizeForm(tc.id, testCode))
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("POST client_id=%q: status = %d, want 400", tc.id, resp.StatusCode)
+		}
+		if !strings.Contains(body, defaultCatalog.T(tc.wantKey)) {
+			t.Errorf("POST client_id=%q: missing %s in body: %s", tc.id, tc.wantKey, body)
+		}
+	}
+
+	app.mu.Lock()
+	failures := app.pairFailures
+	lockedUntil := app.pairLockedUntil
+	app.mu.Unlock()
+	if pairingChecks != 0 || failures != 0 || !lockedUntil.IsZero() {
+		t.Errorf("unknown client_id touched limiter: checks=%d failures=%d lockedUntil=%v", pairingChecks, failures, lockedUntil)
+	}
+
+	// Other unknown / stale client IDs keep the generic unregistered message.
+	statusStale, bodyStale := getAuth("client_AAAAAAAAAAAAAAAA")
+	if statusStale != http.StatusBadRequest {
+		t.Fatalf("stale: status = %d, want 400", statusStale)
+	}
+	if !strings.Contains(bodyStale, defaultCatalog.T("err_client_unregistered")) {
+		t.Errorf("expected err_client_unregistered, got: %s", bodyStale)
+	}
+}
+
+func TestAuthorizeTailnetCloudCallbackNotice(t *testing.T) {
+	app, _, srv := newTestApp(t)
+
+	check := func(t *testing.T, tailnetOnly bool, redirectURI string, wantNotice bool) {
+		t.Helper()
+		app.takeTailnetOnly = tailnetOnly
+		cid := registerClient(t, srv, redirectURI)
+		q := authorizeForm(cid, "")
+		q.Set("redirect_uri", redirectURI)
+		q.Del("pairing_code")
+		resp, err := noRedirect.Get(srv.URL + "/oauth/authorize?" + q.Encode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		body := string(b)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("redirect=%q: status = %d, want 200", redirectURI, resp.StatusCode)
+		}
+		gotNotice := strings.Contains(body, defaultCatalog.T("warn_tailnet_cloud_callback"))
+		if gotNotice != wantNotice {
+			t.Errorf("tailnetOnly=%v redirect=%q: notice=%v, want %v", tailnetOnly, redirectURI, gotNotice, wantNotice)
+		}
+	}
+
+	check(t, true, "https://agent.example/oauth/callback", true)
+	check(t, true, "https://198.51.100.10/oauth/callback", true)
+	check(t, false, "https://agent.example/oauth/callback", false)
+	check(t, true, "http://localhost:8080/callback", false)
+	check(t, true, "http://127.0.0.1:8080/callback", false)
+	check(t, true, "http://[::1]:8080/callback", false)
+	check(t, true, "https://helper.tail1234.ts.net/callback", false)
+	check(t, true, "https://helper.tail1234.ts.net./callback", false)
+	check(t, true, "https://100.64.12.34/callback", false)
+	check(t, true, "https://[fd7a:115c:a1e0::1]/callback", false)
+	check(t, true, "https://192.168.1.20/callback", false)
+	check(t, true, "http://my-agent:8080/callback", false)
+	check(t, true, "https://agent.lan/callback", false)
+	check(t, true, "https://agent.internal/callback", false)
+	check(t, true, "https://agent.local/callback", false)
+	check(t, true, "https://agent.localdomain/callback", false)
+	check(t, true, "https://agent.home.arpa/callback", false)
+	check(t, true, "cursor://anysphere.cursor-retrieval/oauth/callback", false)
+
+	// The notice is non-blocking: wrong pairing code re-renders it, and the
+	// right code still approves with a 302 redirect.
+	app.takeTailnetOnly = true
+	cid := registerClient(t, srv, "https://agent.example/oauth/callback")
+	bad := authorizeForm(cid, "000000")
+	bad.Set("redirect_uri", "https://agent.example/oauth/callback")
+	badResp, badBody := postAuthorize(t, srv, bad)
+	if badResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong pairing code status = %d, want 401", badResp.StatusCode)
+	}
+	if !strings.Contains(badBody, defaultCatalog.T("warn_tailnet_cloud_callback")) {
+		t.Errorf("expected Tailnet Only notice to persist on retry render")
+	}
+
+	good := authorizeForm(cid, testCode)
+	good.Set("redirect_uri", "https://agent.example/oauth/callback")
+	goodResp, _ := postAuthorize(t, srv, good)
+	if goodResp.StatusCode != http.StatusFound {
+		t.Fatalf("approval under Tailnet Only notice: status = %d, want 302", goodResp.StatusCode)
+	}
+}

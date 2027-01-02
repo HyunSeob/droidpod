@@ -59,6 +59,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -1080,8 +1081,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * screen, Android is never asked, so this swipes it up as a person would.
      */
     boolean openLockScreen() throws BridgeException {
-        if (LockScreen.dismiss(this)) return true;
-        if (!canSwipeLockScreen()) return !LockScreen.isShowing(this);
+        return openLockScreen(() -> InputPauseGuard.blocked(this));
+    }
+
+    /** Same as {@link #openLockScreen()}, stopping before dismissal or swipe if {@code cancelled} becomes true. */
+    boolean openLockScreen(BooleanSupplier cancelled) throws BridgeException {
+        BooleanSupplier stop = cancelled != null ? cancelled : () -> false;
+        if (stop.getAsBoolean()) return false;
+        if (LockScreen.dismiss(this, stop)) return true;
+        if (stop.getAsBoolean() || !canSwipeLockScreen()) return !LockScreen.isShowing(this);
         int[] size = screenSize();
         swipe(size[0] / 2, size[1] * 4 / 5, size[0] / 2, size[1] / 5, 250);
         return LockScreen.waitGone(this, 1000);

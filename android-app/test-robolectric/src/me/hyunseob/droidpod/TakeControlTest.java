@@ -29,8 +29,10 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowKeyguardManager;
 import org.robolectric.shadows.ShadowPowerManager;
 import org.robolectric.util.ReflectionHelpers;
 
@@ -1146,5 +1148,282 @@ public class TakeControlTest {
             ControlClient.endTakeControl();
             assertFalse(BridgeState.get().takeBlocked);
         }
+    }
+
+    // ------------------------------------------------------------ wake
+
+    private ShadowKeyguardManager keyguard() {
+        return shadowOf(service.getSystemService(KeyguardManager.class));
+    }
+
+    private ShadowPowerManager power() {
+        return shadowOf(service.getSystemService(PowerManager.class));
+    }
+
+    /** A lock screen that asks for nothing: Swipe, or a PIN that Extend Unlock waives. */
+    private void swipeLock() {
+        keyguard().setKeyguardLocked(true);
+        keyguard().setIsDeviceSecure(false);
+        keyguard().setIsDeviceLocked(false);
+    }
+
+    private void pinLock() {
+        keyguard().setKeyguardLocked(true);
+        keyguard().setIsDeviceSecure(true);
+        keyguard().setIsDeviceLocked(true);
+    }
+
+    private void keepScreenOn() {
+        ShadowPowerManager.clearWakeLocks();
+        BridgeState.update(e -> e.serviceRunning = true);
+        Prefs.setKeepScreenOn(service, true);
+    }
+
+    private int asked;
+    private int dismissAsked;
+    private Runnable whenAsked = () -> { };
+
+    /**
+     * Runs one owner call on another thread while this one plays Android: the
+     * display comes on for a wake lock if {@code screenWakes}, and the
+     * lock-screen activity puts the lock screen away if it actually asks
+     * Android to dismiss the keyguard and {@code opens} is true.
+     */
+    private JSONObject asAndroid(String action, JSONObject p, boolean screenWakes, boolean opens) throws Exception {
+        FutureTask<JSONObject> task = new FutureTask<>(() ->
+                rpc.dispatch(action, p, SystemClock.uptimeMillis() + 10_000, "", 0));
+        new Thread(task).start();
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (!task.isDone() && System.nanoTime() < end) {
+            PowerManager.WakeLock lock = ShadowPowerManager.getLatestWakeLock();
+            if (screenWakes && lock != null && lock.isHeld()) power().setIsInteractive(true);
+            Intent started = shadowOf(TestApp.app()).peekNextStartedActivity();
+            if (started != null && started.getComponent() != null
+                    && LockScreenActivity.class.getName().equals(started.getComponent().getClassName())) {
+                shadowOf(TestApp.app()).getNextStartedActivity();
+                asked++;
+                whenAsked.run();
+                ActivityController<LockScreenActivity> c = Robolectric.buildActivity(LockScreenActivity.class).setup();
+                if (!c.get().isFinishing()) {
+                    dismissAsked++;
+                    if (opens) keyguard().setKeyguardLocked(false);
+                    else shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(2000));
+                }
+                shadowOf(Looper.getMainLooper()).idle();
+                c.pause().stop().destroy();
+            }
+            // Lets the phone's own waits run out.
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(20));
+            Thread.sleep(2);
+        }
+        return task.get(1, TimeUnit.SECONDS);
+    }
+
+    private JSONObject wake(boolean screenWakes, boolean opens) throws Exception {
+        return asAndroid("take_wake", viewer(), screenWakes, opens);
+    }
+
+    private boolean lockScreenAsked() {
+        Intent started = shadowOf(TestApp.app()).peekNextStartedActivity();
+        return asked > 0 || started != null && started.getComponent() != null
+                && LockScreenActivity.class.getName().equals(started.getComponent().getClassName());
+    }
+
+    @Test public void takingControlWakesAndOpensALockScreenThatAsksForNothing() throws Exception {
+        keepScreenOn();
+        power().setIsInteractive(false);
+        swipeLock();
+        assertTrue(asAndroid("take_begin", viewer(), true, true).getBoolean("ok"));
+        assertTrue(TakeControl.blocked(service));
+        assertTrue(service.isScreenOn());
+        assertFalse(service.isLocked());
+        assertEquals(1, asked);
+        assertTrue("the woken display blanked at once", held());
+        assertTrue(call("take_frame", viewer()).has("base64"));
+        assertEquals(0, shadowOf(service).getGesturesDispatched().size());
+        assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        assertFalse(held());
+    }
+
+    @Test public void takingControlOpensAShowingLockScreenOnALitDisplay() throws Exception {
+        swipeLock();
+        assertTrue(asAndroid("take_begin", viewer(), false, true).getBoolean("ok"));
+        assertFalse(service.isLocked());
+        assertTrue(call("take_frame", viewer()).has("base64"));
+    }
+
+    @Test public void takingControlLeavesALockScreenThatNeedsACredentialAlone() throws Exception {
+        keepScreenOn();
+        power().setIsInteractive(false);
+        pinLock();
+        assertTrue(call("take_begin", viewer()).getBoolean("ok"));
+        assertTrue(TakeControl.blocked(service));
+        assertFalse("woke the PIN pad", service.isScreenOn());
+        assertNull("a wake lock was taken", ShadowPowerManager.getLatestWakeLock());
+        assertFalse("Android was asked to open it", lockScreenAsked());
+        JSONObject darkFrame = call("take_frame", viewer());
+        refusal(darkFrame, "device_locked");
+        assertTrue(darkFrame.getBoolean("credential_required"));
+        JSONObject refused = call("take_wake", viewer());
+        refusal(refused, "device_locked");
+        assertTrue(refused.getBoolean("credential_required"));
+        assertFalse(service.isScreenOn());
+        assertFalse(lockScreenAsked());
+        // Lit, it still needs the owner's PIN, and the viewer is told so.
+        power().setIsInteractive(true);
+        JSONObject frame = call("take_frame", viewer());
+        refusal(frame, "device_locked");
+        assertTrue(frame.getBoolean("credential_required"));
+        assertEquals(0, shadowOf(service).getGesturesDispatched().size());
+    }
+
+    @Test public void theViewerWakesADisplayThatTimedOut() throws Exception {
+        keepScreenOn();
+        begin();
+        assertTrue(call("take_frame", viewer()).has("base64"));
+        power().setIsInteractive(false);
+        refusal(call("take_frame", viewer()), "screen_off");
+        // Wake needs no frame: the dark screen left none.
+        assertTrue(wake(true, true).getBoolean("ok"));
+        assertTrue(service.isScreenOn());
+        assertTrue(held());
+        assertFalse(lockScreenAsked());
+        assertTrue(call("take_frame", viewer()).has("base64"));
+    }
+
+    @Test public void theViewerWakesAndOpensASwipeLockScreen() throws Exception {
+        begin();
+        power().setIsInteractive(false);
+        swipeLock();
+        JSONObject frame = call("take_frame", viewer());
+        refusal(frame, "screen_off");
+        power().setIsInteractive(true);
+        frame = call("take_frame", viewer());
+        refusal(frame, "device_locked");
+        assertFalse(frame.getBoolean("credential_required"));
+        power().setIsInteractive(false);
+        assertTrue(wake(true, true).getBoolean("ok"));
+        assertEquals(1, asked);
+        assertTrue(call("take_frame", viewer()).has("base64"));
+    }
+
+    @Test public void aLockScreenThatStaysIsReportedAsOne() throws Exception {
+        begin();
+        swipeLock();
+        JSONObject refused = wake(false, false);
+        refusal(refused, "device_locked");
+        assertFalse(refused.getBoolean("credential_required"));
+        assertEquals(1, asked);
+        // The app window is up, so it is not swiped either.
+        assertEquals(0, shadowOf(service).getGesturesDispatched().size());
+    }
+
+    @Test public void aDeviceThatRefusesBackgroundWakeIsReported() throws Exception {
+        begin();
+        power().setIsInteractive(false);
+        refusal(wake(false, true), "wake_failed");
+        assertFalse(service.isScreenOn());
+        assertTrue(TakeControl.blocked(service));
+        // The viewer keeps control and can try again.
+        assertTrue(wake(true, true).getBoolean("ok"));
+    }
+
+    @Test public void onlyTheCurrentViewerCanWakeThePhone() throws Exception {
+        // Begin itself would wake a dark phone; keep it lit until the refusals.
+        power().setIsInteractive(false);
+        refusal(call("take_wake", viewer()), "owner_control");
+        power().setIsInteractive(true);
+        begin();
+        ShadowPowerManager.clearWakeLocks();
+        power().setIsInteractive(false);
+        refusal(call("take_wake", new JSONObject()), "owner_control");
+        refusal(call("take_wake", viewer().put("session", "old")), "owner_control");
+        refusal(call("take_wake", viewer().put("_caller_id", "agent")), "owner_control");
+        TakeControl.freeze();
+        refusal(call("take_wake", viewer()), "owner_control");
+        power().setIsInteractive(true);
+        begin();
+        power().setIsInteractive(false);
+        TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, true).commit();
+        refusal(call("take_wake", viewer()), "paused");
+        assertNull("a refused wake took a wake lock", ShadowPowerManager.getLatestWakeLock());
+        assertFalse(service.isScreenOn());
+        assertFalse(lockScreenAsked());
+    }
+
+    @Test public void aPauseWhileTheLockScreenOpensStopsTheWake() throws Exception {
+        begin();
+        swipeLock();
+        whenAsked = () -> InputPauseGuard.setPaused(service, true);
+        refusal(wake(false, true), "paused");
+        assertEquals(1, asked);
+        assertEquals(0, dismissAsked);
+        assertTrue("lock screen opened after pause", service.isLocked());
+        assertEquals(0, shadowOf(service).getGesturesDispatched().size());
+        refusal(call("take_frame", viewer()), "paused");
+    }
+
+    @Test public void aPauseAndResumeWhileTheLockScreenOpensStopsTheWake() throws Exception {
+        begin();
+        swipeLock();
+        whenAsked = () -> {
+            InputPauseGuard.setPaused(service, true);
+            InputPauseGuard.setPaused(service, false);
+        };
+        refusal(wake(false, true), "paused");
+        assertEquals(1, asked);
+        assertEquals(0, dismissAsked);
+        assertTrue("lock screen opened after pause/resume", service.isLocked());
+        assertEquals(0, shadowOf(service).getGesturesDispatched().size());
+    }
+
+    @Test public void aFreezeWhileTheLockScreenOpensStopsTheWake() throws Exception {
+        begin();
+        swipeLock();
+        whenAsked = TakeControl::freeze;
+        refusal(wake(false, true), "owner_control");
+        assertEquals(1, asked);
+        assertEquals(0, dismissAsked);
+        assertTrue("lock screen opened after freeze", service.isLocked());
+        assertEquals(0, shadowOf(service).getGesturesDispatched().size());
+    }
+
+    @Test public void wakeNeverWaitsForAnInputOrAnUpdate() throws Exception {
+        ShadowPowerManager.clearWakeLocks();
+        java.util.concurrent.CountDownLatch holding = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        Thread update = new Thread(() -> RpcDispatcher.betweenInputs(() -> {
+            holding.countDown();
+            try {
+                done.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) { }
+        }));
+        update.start();
+        try {
+            assertTrue(holding.await(5, TimeUnit.SECONDS));
+            power().setIsInteractive(false);
+            swipeLock();
+            // The handoff stands; the display is left for later.
+            assertTrue(call("take_begin", viewer()).getBoolean("ok"));
+            assertFalse(service.isScreenOn());
+            assertFalse(lockScreenAsked());
+            refusal(call("take_wake", viewer()), "busy");
+            assertNull(ShadowPowerManager.getLatestWakeLock());
+        } finally {
+            done.countDown();
+            update.join();
+        }
+    }
+
+    @Test public void idleReturnNeverWakesOrOpensALockScreen() throws Exception {
+        installHome();
+        begin();
+        power().setIsInteractive(false);
+        swipeLock();
+        service.afterAction = () -> fail("Home on a locked phone");
+        refusal(call("take_idle_end", idleViewer()), "device_locked");
+        assertFalse(service.isScreenOn());
+        assertFalse(lockScreenAsked());
+        assertTrue(TakeControl.blocked(service));
     }
 }

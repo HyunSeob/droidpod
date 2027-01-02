@@ -507,3 +507,71 @@ func TestTakeRouteRefreshAndStop(t *testing.T) {
 		}
 	})
 }
+
+// Wake nudges the stream: the first picture follows at once instead of after
+// the wait for a dark screen. A lock screen's detail reaches the viewer.
+func TestTakeStreamWakeResumesAtOnce(t *testing.T) {
+	var awake, locked atomic.Bool
+	var wakes atomic.Int32
+	a := takeTestApp(t, func(r bridgeRequest) any {
+		switch r.Action {
+		case "take_frame":
+			if locked.Load() {
+				return map[string]any{"error_code": "device_locked", "credential_required": false}
+			}
+			if !awake.Load() {
+				return map[string]string{"error_code": "screen_off"}
+			}
+		case "take_wake":
+			// The first wake turns the screen on to a lock screen that
+			// Android does not put away; the second one opens it.
+			if wakes.Add(1) == 1 {
+				locked.Store(true)
+				return map[string]any{"error_code": "device_locked", "credential_required": false}
+			}
+			locked.Store(false)
+			awake.Store(true)
+			return map[string]bool{"ok": true}
+		}
+		return nil
+	})
+	view, post := takeBrowser(t, a)
+	frames := json.NewDecoder(post("stream", view, 200).Body)
+	type record struct {
+		takeFrame
+		Error      string `json:"error"`
+		Credential *bool  `json:"credential_required"`
+	}
+	var dark record
+	if frames.Decode(&dark) != nil || dark.Error != "screen_off" || dark.Credential != nil || dark.Image != "" {
+		t.Fatal("dark screen not reported")
+	}
+	var refused struct {
+		Error      string `json:"error"`
+		Credential *bool  `json:"credential_required"`
+	}
+	if json.NewDecoder(post("wake", view, 409).Body).Decode(&refused) != nil ||
+		refused.Error != "device_locked" || refused.Credential == nil || *refused.Credential {
+		t.Fatalf("wake refusal lost its lock detail: %+v", refused)
+	}
+	// The stream first rechecks, then names a lock screen Wake can open.
+	for _, want := range []string{"screenshot_failed", "device_locked"} {
+		var r record
+		if frames.Decode(&r) != nil || r.Error != want {
+			t.Fatalf("got %+v, want %s", r, want)
+		}
+		if want == "device_locked" && (r.Credential == nil || *r.Credential) {
+			t.Fatal("stream lost the lock detail")
+		}
+	}
+	started := time.Now()
+	post("wake", view, 200)
+	var live record
+	if frames.Decode(&live) != nil || live.Error != "" || live.Image == "" {
+		t.Fatalf("no picture after wake: %+v", live)
+	}
+	if time.Since(started) >= 900*time.Millisecond {
+		t.Error("wake waited for the dark-screen retry")
+	}
+	post("release", view, 200)
+}

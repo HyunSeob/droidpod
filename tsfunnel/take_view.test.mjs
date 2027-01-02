@@ -2106,3 +2106,171 @@ test('switching spaces tolerates an already-disconnected viewer session', async 
   assert.equal(el.spaces.children[0].children[0].textContent, JSON.parse(strings).take_personal);
   assert.deepEqual(calls.slice(-3).map(c=>c.op), ['disconnect','status','spaces']);
 });
+
+test('a dark phone offers Wake, which needs no frame and hides once pictures resume', async () => {
+  const {claim, push, el, api, calls, tap} = await viewer();
+  await claim();
+  assert.equal(el.wake.hidden, true);
+  push({error:'screen_off'});
+  await flush();
+  assert.equal(el.warning.textContent, JSON.parse(strings).take_screen_off);
+  assert.equal(el.wake.hidden, false);
+  assert.equal(el.wake.disabled, false);
+  let answer;
+  api.wake = new Promise(resolve => { answer = resolve; });
+  const waking = el.wake.onclick();
+  assert.deepEqual(calls.at(-1), {op:'wake', session:'first'});
+  assert.equal(el.wake.disabled, true);
+  assert.equal(el.release.disabled, true);
+  assert.equal(el.return.disabled, true);
+  assert.equal(el.status.textContent, JSON.parse(strings).take_waking);
+  // A second press or Return while wake is in flight sends nothing.
+  el.wake.onclick();
+  await el.return.onclick();
+  assert.equal(calls.filter(c => c.op === 'wake').length, 1);
+  assert.equal(calls.filter(c => c.op === 'release').length, 0);
+  answer({ok:true});
+  await waking;
+  assert.equal(el.release.disabled, false);
+  assert.equal(el.return.disabled, false);
+  push({...frame, seq:0});
+  await flush();
+  assert.equal(el.wake.hidden, true);
+  assert.equal(el.screen.hidden, false);
+  tap();
+  assert.deepEqual(calls.filter(c => c.op === 'input').map(c => c.seq), [1]);
+});
+
+test('Wake is offered only for a lock screen that asks for no credential', async () => {
+  const {claim, push, el} = await viewer();
+  await claim();
+  const text = JSON.parse(strings);
+  for (const [record, offered, label] of [
+    [{error:'device_locked', credential_required:false}, true, 'take_lock_screen'],
+    [{error:'device_locked', credential_required:true}, false, 'take_locked'],
+    [{error:'device_locked'}, false, 'take_locked'],
+    [{error:'screenshot_failed', checking_lock:true}, false, ''],
+    [{error:'blocked_app'}, false, 'take_guarded'],
+  ]) {
+    push({error:'screen_off'});
+    push(record);
+    await flush();
+    assert.equal(el.wake.hidden, !offered, JSON.stringify(record));
+    assert.equal(el.warning.textContent, label ? text[label] : el.warning.textContent);
+    if (!label) assert.equal(el.warning.hidden, true);
+  }
+});
+
+test('a refused wake explains why and keeps or withdraws the offer', async () => {
+  const {claim, push, el, api, calls} = await viewer();
+  await claim();
+  const text = JSON.parse(strings);
+  push({error:'screen_off'});
+  await flush();
+  api.wake = {error:'wake_failed'};
+  await el.wake.onclick();
+  assert.equal(el.warning.textContent, text.take_wake_failed);
+  assert.equal(el.wake.hidden, false);
+  assert.equal(el.wake.disabled, false);
+  // Subsequent screen_off retries preserve the specific wake_failed notice.
+  push({error:'screen_off'});
+  await flush();
+  assert.equal(el.warning.textContent, text.take_wake_failed);
+  assert.equal(el.wake.hidden, false);
+  api.wake = {error:'device_locked', credential_required:false};
+  await el.wake.onclick();
+  assert.equal(el.warning.textContent, text.take_lock_screen);
+  assert.equal(el.wake.hidden, false);
+  api.wake = {error:'device_locked', credential_required:true};
+  await el.wake.onclick();
+  assert.equal(el.warning.textContent, text.take_locked);
+  assert.equal(el.wake.hidden, true);
+  push({error:'screen_off'});
+  await flush();
+  api.wake = {error:'paused'};
+  await el.wake.onclick();
+  assert.match(el.notice.textContent, new RegExp(text.err_paused.slice(0, 12)));
+  assert.equal(el.wake.hidden, true);
+  assert.equal(calls.filter(c => c.op === 'wake').length, 4);
+});
+
+test('a slow wake keeps the direct path and the viewer open', async () => {
+  const {open, send, el, api, timers, rtc, calls} = await peerViewer();
+  await open();
+  send({path:1, error:'screen_off'});
+  await flush();
+  assert.equal(el.wake.hidden, false);
+  let answer;
+  api.wake = new Promise(resolve => { answer = resolve; });
+  const waking = el.wake.onclick();
+  // Neither the 2.2 s direct-path fallback nor the 10 s watchdog may fire.
+  assert.ok([...timers.values()].every(delay => delay !== 2200 && delay !== 10000));
+  assert.equal(rtc.closed, undefined);
+  answer({ok:true});
+  await waking;
+  assert.ok([...timers.values()].includes(2200));
+  send({...frame, path:1, seq:0, screenshot_id:'woken', base64:'direct'});
+  await flush();
+  assert.equal(el.wake.hidden, true);
+  assert.equal(calls.filter(c => c.op === 'relay').length, 0);
+});
+
+test('a late wake refusal never overwrites a frame that already arrived', async () => {
+  const {claim, push, el, api} = await viewer();
+  await claim();
+  const text = JSON.parse(strings);
+  push({error:'screen_off'});
+  await flush();
+  let answer;
+  api.wake = new Promise(resolve => { answer = resolve; });
+  const waking = el.wake.onclick();
+  push({...frame, seq:0, screenshot_id:'fresh'});
+  await flush();
+  assert.equal(el.screen.hidden, false);
+  assert.equal(el.wake.hidden, true);
+  answer({error:'device_locked', credential_required:true});
+  await waking;
+  assert.equal(el.screen.hidden, false);
+  assert.equal(el.status.textContent, text.take_live);
+  assert.equal(el.warning.hidden, true);
+  assert.equal(el.release.disabled, false);
+});
+
+test('the browser viewer never offers Wake', async () => {
+  const {claim, push, el} = await browserViewer();
+  await claim();
+  push({error:'screen_off'});
+  push({error:'device_locked', credential_required:false});
+  await flush();
+  assert.equal(el.wake.hidden, true);
+});
+
+test('watching never offers Wake and shows the watch screen-off notice', async () => {
+  const {push, el, calls, watch} = await watcher();
+  const text = JSON.parse(strings);
+  await watch();
+  push({error:'screen_off'});
+  await flush();
+  assert.equal(el.wake.hidden, true);
+  assert.equal(el.warning.textContent, text.take_watch_screen_off);
+  await el.wake.onclick();
+  assert.equal(calls.filter(c => c.op === 'wake').length, 0);
+  push({error:'device_locked', credential_required:false});
+  await flush();
+  assert.equal(el.wake.hidden, true);
+  assert.equal(el.warning.textContent, text.take_locked);
+});
+
+test('smooth video hides Wake once pictures resume', async () => {
+  const {bytes, push, el, api, calls} = await videoViewer(dark);
+  push({error:'screen_off'});
+  await flush();
+  assert.equal(el.wake.hidden, false);
+  api.wake = {ok:true};
+  await el.wake.onclick();
+  assert.deepEqual(calls.at(-1), {op:'wake', session:'first'});
+  bytes(numbered(1, [keyUnit], {key:true}));
+  await flush();
+  assert.equal(el.wake.hidden, true);
+  assert.equal(el.screen.hidden, false);
+});

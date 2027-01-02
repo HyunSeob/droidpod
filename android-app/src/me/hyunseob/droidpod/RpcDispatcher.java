@@ -104,8 +104,8 @@ final class RpcDispatcher {
      * can tell "nothing happened" from "something may have happened".
      */
     JSONObject dispatch(String action, JSONObject p, long deadline, String callerName, long leaseTtlMs) {
-        if (InputPauseGuard.attached() || (!MUTATING.contains(action) && !"take_input".equals(action)
-                && !"take_idle_end".equals(action))) {
+        if (InputPauseGuard.attached() || (!MUTATING.contains(action) && !"take_begin".equals(action)
+                && !"take_input".equals(action) && !"take_idle_end".equals(action) && !"take_wake".equals(action))) {
             return dispatchOnce(action, p, deadline, callerName, leaseTtlMs);
         }
         InputPauseGuard.begin(ctx);

@@ -624,3 +624,75 @@ func TestPersonalAndAgentViewersCoexist(t *testing.T) {
 		t.Fatal("return did not require a snapshot")
 	}
 }
+
+// Wake is an owner command for the phone viewer alone. It needs no frame,
+// consumes no input sequence, renews the idle timer only when it works and
+// reports whether a lock screen in the way asks for a credential.
+func TestTakeWake(t *testing.T) {
+	var replies []any
+	var wakes atomic.Int32
+	a := takeTestApp(t, func(req bridgeRequest) any {
+		if req.Action != "take_wake" {
+			return nil
+		}
+		wakes.Add(1)
+		if _, ok := req.Params["screenshot_id"]; ok || req.Params["session"] == "" || len(req.Params) != 1 {
+			t.Errorf("wake carries more than the viewer: %v", req.Params)
+		}
+		reply := replies[0]
+		replies = replies[1:]
+		return reply
+	})
+	view := takeClaim(t, a, "")
+	first := a.take.idle
+
+	takeDo(t, a, "wake", takeMessage{}, "disconnected")
+	takeDo(t, a, "wake", takeMessage{Session: "other"}, "disconnected")
+	if _, code := a.takeOperation(context.Background(), "wake", "second", view); code != "disconnected" {
+		t.Fatal("another owner session could wake the phone")
+	}
+	if wakes.Load() != 0 {
+		t.Fatal("unauthorized wake reached Android")
+	}
+
+	replies = []any{map[string]string{"outcome": "not_sent", "error_code": "wake_failed"}}
+	if data := takeDo(t, a, "wake", view, "wake_failed"); data != nil || a.take.idle != first {
+		t.Fatal("a failed wake answered data or renewed the idle timer")
+	}
+	for _, credential := range []bool{false, true} {
+		replies = []any{map[string]any{"outcome": "not_sent", "error_code": "device_locked", "credential_required": credential}}
+		if lock, ok := takeDo(t, a, "wake", view, "device_locked").(takeLocked); !ok || lock.CredentialRequired != credential {
+			t.Fatalf("lock detail lost: credential %v", credential)
+		}
+	}
+	replies = []any{map[string]string{"outcome": "not_sent", "error_code": "device_locked"}}
+	if takeDo(t, a, "wake", view, "device_locked") != nil {
+		t.Fatal("invented a lock detail Android did not give")
+	}
+	replies = []any{map[string]bool{"ok": true}}
+	if ok := takeDo(t, a, "wake", view, "").(map[string]bool); !ok["ok"] || a.take.idle == first || a.take.idle == nil {
+		t.Fatal("a successful wake did not renew the idle timer")
+	}
+	// Wake consumed no input sequence.
+	takeDo(t, a, "input", takeMessage{Session: view.Session, Seq: 1, Action: "tap", ScreenshotID: "current"}, "")
+
+	a.setPaused(true)
+	takeDo(t, a, "wake", view, "server_paused")
+	a.setPaused(false)
+	// A pause ends this viewer: it cannot wake the phone afterwards.
+	takeDo(t, a, "wake", view, "disconnected")
+	if wakes.Load() != 5 {
+		t.Fatalf("wakes reached Android %d times", wakes.Load())
+	}
+}
+
+func TestTakeWakeIsNotABrowserCommand(t *testing.T) {
+	a, b, _ := browserApp(t)
+	task := startWeb(t, a, webCaller)
+	view := browserClaim(t, a, browserLink(t, a, task))
+	takeDo(t, a, "wake", view, "invalid_args")
+	if b.count("take_wake") != 0 {
+		t.Fatal("browser viewer reached the phone display")
+	}
+	takeDo(t, a, "end", view, "")
+}

@@ -19,7 +19,8 @@ async function post(path, data, keepalive = false) {
       signal: controller.signal, redirect: 'error', keepalive,
     });
     const body = await res.json();
-    if (!res.ok || body.error) throw Object.assign(new Error(body.error || 'failed'), {seq:body.seq, version:body.version});
+    if (!res.ok || body.error) throw Object.assign(new Error(body.error || 'failed'),
+      {seq:body.seq, version:body.version, credential:body.credential_required});
     return body;
   } finally {
     clearTimeout(timeout);
@@ -224,6 +225,7 @@ function stop(v) {
   v.controller.abort();
   closePeer(v);
   clearTimeout(v.timer);
+  offerWake(null);
   closeFiles(v);
   closeSite(v);
   stopSound(v);
@@ -375,6 +377,7 @@ function disconnect(v, message) {
 // Between watching and control the page stays where it is, without a picture.
 function switching(v) {
   if (v.watch) stop(v);
+  offerWake(null);
   $('takeOver').disabled = $('release').disabled = true;
   $('status').textContent = labels.take_connecting;
 }
@@ -393,6 +396,7 @@ async function claim() {
     $('gate').hidden = true;
     $('viewer').hidden = false;
     $('warning').hidden = true;
+    offerWake(null);
     $('release').disabled = false;
     $('browserBar').hidden = !browser;
     $('nav').classList.remove('watching');
@@ -422,6 +426,7 @@ function watch() {
   $('gate').hidden = true;
   $('viewer').hidden = false;
   $('warning').hidden = true;
+  offerWake(null);
   $('browserBar').hidden = true;
   $('release').hidden = false;
   $('nav').classList.add('watching');
@@ -452,7 +457,7 @@ async function release() {
     return;
   }
   const v = live;
-  if (!v || v.sending) return;
+  if (!v || v.sending || v.waking) return;
   v.ending = true;
   v.sending = 1;
   clearTimeout(v.timer);
@@ -486,6 +491,65 @@ async function release() {
   }
 }
 
+// Only a phone turn can wake the display. Android opens a lock screen that
+// asks for nothing; a PIN, pattern or password stays on the phone.
+function offerWake(v, show = false) {
+  $('wake').hidden = !v || v.browser || v.watch || v.ending || !show;
+  $('wake').disabled = !!v?.waking;
+}
+
+function lockNotice(err) {
+  return err.credential === false ? labels.take_lock_screen : labels.take_locked;
+}
+
+async function wake() {
+  const v = live;
+  if (!v || v.browser || v.watch || v.ending || v.waking || v.frame) return;
+  v.waking = true;
+  v.wakeFailed = false;
+  offerWake(v, true);
+  controls();
+  $('status').textContent = labels.take_waking;
+  warn('');
+  // The phone holds its capture lock while it wakes and opens the lock
+  // screen, so neither path carries a record until it answers.
+  watchdog(v);
+  if (v.peer?.open) v.peer.expectFrame();
+  try {
+    await post('api/wake', {session: v.session});
+    // The stream captures at once. Its first frame hides the button.
+    if (live === v && !v.frame) $('status').textContent = labels.take_connecting;
+  } catch (err) {
+    if (live !== v || v.frame) return;
+    $('status').textContent = labels.take_connecting;
+    switch (err.message) {
+      case 'wake_failed':
+        v.wakeFailed = true;
+        warn(labels.take_wake_failed);
+        break;
+      case 'screen_off': warn(labels.take_screen_off); break;
+      case 'device_locked':
+        warn(lockNotice(err));
+        if (err.credential !== false) offerWake(v);
+        break;
+      case 'busy': case 'bridge_timeout': case 'bridge_interrupted': case 'internal_error':
+        warn(labels.take_unavailable); break;
+      default:
+        v.waking = false;
+        controls();
+        return failure(v, err, false);
+    }
+  } finally {
+    if (live === v && v.waking) {
+      v.waking = false;
+      offerWake(v, !v.frame && !$('wake').hidden);
+      controls();
+      watchdog(v);
+      if (v.peer?.open) v.peer.expectFrame();
+    }
+  }
+}
+
 function warn(text) {
   const warning = $('warning');
   if (warning.textContent !== text) warning.textContent = text;
@@ -509,12 +573,18 @@ function controls() {
     $('newTab').title = live.tabCount >= maxBrowserTabs ? labels.take_browser_limit : labels.take_browser_open;
     $('zoom').disabled = $('keyboard').disabled = !live.frame;
   }
-  $('release').disabled = !!live?.sending;
-  $('return').disabled = !!live?.sending;
+  const holdRelease = !!(live?.sending || live?.waking);
+  $('release').disabled = holdRelease;
+  $('return').disabled = holdRelease;
 }
 
 function failure(v, err, input, checkingLock = false) {
   if (live !== v) return;
+  if (!input) {
+    if (err.message !== 'screen_off') v.wakeFailed = false;
+    offerWake(v, !checkingLock && (err.message === 'screen_off' ||
+      err.message === 'device_locked' && err.credential === false));
+  }
   if (!input && err.message === 'stale_screenshot') {
     // A window switch discarded this capture. Keep only the last displayed
     // image briefly, with no usable geometry, patch base or pending decodes.
@@ -551,8 +621,8 @@ function failure(v, err, input, checkingLock = false) {
         protected_ui: labels.take_capture_consent,
         screenshot_consent: v.watch ? labels.take_watch_off : labels.take_capture_consent,
         black_screen: labels.take_watch_black,
-        screen_off: labels.take_screen_off,
-        device_locked: labels.take_locked,
+        screen_off: v.watch ? labels.take_watch_screen_off : v.wakeFailed ? labels.take_wake_failed : labels.take_screen_off,
+        device_locked: v.watch ? labels.take_locked : lockNotice(err),
         accessibility_disabled: labels.take_accessibility,
       })[err.message] || labels.take_unavailable);
       return;
@@ -652,7 +722,7 @@ async function connectPeer(v) {
     const fallback = () => relay(v, p);
     const expectFrame = p.expectFrame = () => {
       clearTimeout(p.timer);
-      p.timer = setTimeout(fallback, v.changing ? tabTimeout : 2200);
+      p.timer = setTimeout(fallback, v.changing || v.waking ? tabTimeout : 2200);
     };
     const parse = (v.binary ? binaryRecords : records)(record => {
       if (!active()) return;
@@ -723,7 +793,7 @@ function peerInput(p, message) {
 
 function watchdog(v) {
   clearTimeout(v.timer);
-  v.timer = setTimeout(() => disconnect(v, v.sending ? labels.take_unknown : labels.take_offline), v.changing ? tabTimeout : 10000);
+  v.timer = setTimeout(() => disconnect(v, v.sending ? labels.take_unknown : labels.take_offline), v.changing || v.waking ? tabTimeout : 10000);
 }
 
 // Only a browser receiving current frames can renew the viewer. Acks
@@ -755,7 +825,8 @@ function receive(v, frame, queued = false) {
   if (frame.error) {
     const transient = frame.error === 'screenshot_failed';
     const code = transient && frame.switching ? 'stale_screenshot' : frame.error;
-    failure(v, new Error(code), false, transient && frame.checking_lock);
+    failure(v, Object.assign(new Error(code), {credential: frame.credential_required}), false,
+      transient && frame.checking_lock);
     controls();
     return;
   }
@@ -967,8 +1038,10 @@ function present(v, frame) {
   v.frame = v.watch ? null : frame.screenshot_id;
   v.displayed = frame.seq;
   v.tapOnly = false;
+  v.wakeFailed = false;
   $('status').textContent = v.watch ? labels.take_watching : labels.take_live;
   warn(v.tabWarning || '');
+  offerWake(v);
   controls();
 }
 
@@ -1219,6 +1292,7 @@ $('zoom').onclick = () => {
   transform(zoom >= 3 ? 1 : Math.floor(zoom) + 1, 0, 0);
 };
 $('keyboard').onclick = () => setEditor($('editor').hidden);
+$('wake').onclick = wake;
 // Only an opaque prompt id travels with the frames. Fetch site-controlled
 // strings separately and put them exclusively into text and value properties.
 function closeSite(v) {

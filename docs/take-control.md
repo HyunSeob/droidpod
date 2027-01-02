@@ -10,7 +10,9 @@ you return or end it. Use a trusted browser on a separate device for remote cont
 
 ## Before you start
 
-- For phone control, unlock the phone. Android 9–10 also need [local capture consent](troubleshooting.md#screenshot-consent).
+- For phone control, DroidPod wakes the display and opens a lock screen that asks for
+  no PIN (Swipe, or a PIN waived by Extend Unlock). Unlock a PIN, pattern or password
+  on the phone itself. Android 9–10 also need [local capture consent](troubleshooting.md#screenshot-consent).
   Secure windows stay hidden, including DroidPod on Android 11–12.
 - For a moving picture, turn on [smooth video](#smooth-video) at the phone first.
 - Public Funnel works in Safari. Tailnet Only requires a route into the tailnet.
@@ -35,6 +37,11 @@ with a passkey if needed, check the host and client, then choose **Take control*
 **View phone screen** comes first and **Take control** is next to the screen.
 A link preview does nothing.
 Tap or swipe on the viewer. Use the keyboard button to replace the focused field’s text. Two fingers zoom or pan the viewer.
+
+If the display times out or a lock screen that asks for no PIN appears, choose
+**Wake screen** in the viewer. If the phone refuses a background wake
+(`wake_failed`, see [device compatibility](troubleshooting.md#device-compatibility)), turn the screen on at the phone.
+A PIN, pattern or password lock screen shows no **Wake screen** button: unlock it on the phone.
 
 ## Smooth video
 

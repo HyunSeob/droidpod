@@ -81,7 +81,10 @@
       <div id="stage">
         <span id="touch" aria-hidden="true"></span>
         <canvas id="screen" role="img" aria-label="{{.T "take_screen"}}" hidden></canvas>
-        <p id="warning" role="alert" hidden></p>
+        <div id="stageOverlay">
+          <p id="warning" role="alert" hidden></p>
+          <button id="wake" class="primary" hidden>{{.T "take_wake"}}</button>
+        </div>
       </div>
       <div id="tools">
         <div id="linkStats">

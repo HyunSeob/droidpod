@@ -530,6 +530,10 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 			writeControlJSON(w, status, a.commandError(owner, msg, op, code))
 			return
 		}
+		if lock, ok := data.(takeLocked); ok {
+			writeControlJSON(w, status, map[string]any{"error": code, "credential_required": lock.CredentialRequired})
+			return
+		}
 		writeControlJSON(w, status, map[string]string{"error": code})
 		return
 	}
@@ -580,7 +584,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		if ctx.Err() != nil {
 			return nil, "disconnected"
 		}
-	case "input", "release", "end", "tab", "file", "dialog":
+	case "input", "wake", "release", "end", "tab", "file", "dialog":
 		if m.idle != nil {
 			t.command.Lock()
 		} else if !t.command.TryLock() {
@@ -699,7 +703,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				drain = t.drained
 			}
 			m.Session = randomB64(32)
-		case "disconnect", "frame", "input", "release", "heartbeat", "tab", "tabs", "file", "dialog":
+		case "disconnect", "frame", "input", "wake", "release", "heartbeat", "tab", "tabs", "file", "dialog":
 			if m.idle != nil {
 				if browser || !t.blocked() || m.idle != t.idle {
 					code = "disconnected"
@@ -726,6 +730,11 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				return nil
 			}
 			if op == "tabs" && (!browser || m.Offset < -1 || m.Offset >= maxBrowserTabs) {
+				code = "invalid_args"
+				return nil
+			}
+			if op == "wake" && browser {
+				// The managed browser renders off screen; the display is not its.
 				code = "invalid_args"
 				return nil
 			}
@@ -878,13 +887,11 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			code = "disconnected"
 			return nil
 		}
-		if op == "input" || op == "frame" && code != "" {
+		if op == "input" || op == "wake" || op == "frame" && code != "" {
 			t.lastFrame, t.lastDigest = "", ""
-			if op == "input" && t.stream != nil {
-				select {
-				case t.stream.wake <- struct{}{}:
-				default:
-				}
+			// Capture at once after input or a successful wake, not after the stream's retry wait.
+			if (op == "input" || op == "wake" && code == "") && t.stream != nil {
+				t.stream.kick()
 			}
 		}
 		if op == "tab" {
@@ -895,6 +902,9 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			if t.stream != nil {
 				t.stream.kick()
 			}
+		}
+		if code == "device_locked" && data != nil && data.credential != nil {
+			answer = takeLocked{CredentialRequired: *data.credential}
 		}
 		if code != "" {
 			return nil
@@ -948,7 +958,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				t.chooser = ""
 			}
 			answer = map[string]bool{"ok": true}
-		case "input":
+		case "input", "wake":
 			if !browser {
 				a.armIdleLocked()
 			}
@@ -1014,6 +1024,12 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	return answer, code
 }
 
+// takeLocked accompanies device_locked from a phone capture or wake. Only a
+// lock screen that asks for no credential can be opened by Wake.
+type takeLocked struct {
+	CredentialRequired bool `json:"credential_required"`
+}
+
 type takeFrame struct {
 	Dialog         string           `json:"dialog,omitempty"`
 	DialogDocument uint64           `json:"dialog_document,omitempty"`
@@ -1023,6 +1039,7 @@ type takeFrame struct {
 	detail         *json.RawMessage // Owner dialog fetch only. Never add page text to streamed frames.
 	Chooser        *filePrompt      `json:"chooser,omitempty"`
 	takeover       uint64           // Private to the bridge.
+	credential     *bool            // Private to the bridge: whether device_locked needs a PIN.
 	Version        uint64           `json:"version,omitempty"`
 	ID             uint64           `json:"id,omitempty"`
 	Page           string           `json:"page,omitempty"`
@@ -1105,6 +1122,9 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 				args["video"], args["video_after"] = true, m.videoAfter
 			}
 		}
+	case "wake":
+		// Needs no frame: a dark or locked screen is why the owner asks.
+		action = "take_wake"
 	case "input":
 		action = "take_input"
 		if m.ScreenshotID == "" {
@@ -1150,6 +1170,7 @@ func (a *App) takeAnswer(ctx context.Context, op, action string, args map[string
 		OK      bool   `json:"ok"`
 		Outcome string `json:"outcome"`
 		Code    string `json:"error_code"`
+		Lock    *bool  `json:"credential_required"`
 		takeFrame
 	}
 	if json.Unmarshal(raw, &result) != nil {
@@ -1159,6 +1180,9 @@ func (a *App) takeAnswer(ctx context.Context, op, action string, args map[string
 		return nil, "unknown"
 	}
 	if result.Code != "" {
+		if result.Code == "device_locked" && result.Lock != nil {
+			return &takeFrame{credential: result.Lock}, result.Code
+		}
 		return nil, result.Code
 	}
 	switch op {

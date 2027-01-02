@@ -3,6 +3,7 @@ package me.hyunseob.droidpod;
 import android.app.KeyguardManager;
 import android.content.Context;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -60,19 +61,25 @@ final class LockScreen {
 
     /** Has Android put away a lock screen that asks for no credential. True when none is showing afterwards. */
     static boolean dismiss(Context ctx) {
+        return dismiss(ctx, () -> false);
+    }
+
+    /** Same as {@link #dismiss(Context)}, stopping early if {@code cancelled} becomes true. */
+    static boolean dismiss(Context ctx, BooleanSupplier cancelled) {
+        BooleanSupplier stop = cancelled != null ? cancelled : () -> false;
         if (!isShowing(ctx)) return true;
-        if (needsCredential(ctx)) return false;
-        LockScreenActivity.Request request = new LockScreenActivity.Request();
+        if (needsCredential(ctx) || stop.getAsBoolean()) return false;
+        LockScreenActivity.Request request = new LockScreenActivity.Request(stop);
         try {
             LockScreenActivity.open(ctx, request);
             long end = deadline(DISMISS_MS);
             // It closes by itself once Android has answered, either way. After a
             // yes, the lock screen may take a moment longer to go.
-            while (isShowing(ctx) && System.nanoTime() < end) {
+            while (isShowing(ctx) && !stop.getAsBoolean() && System.nanoTime() < end) {
                 if (request.closed.await(POLL_MS, TimeUnit.MILLISECONDS) && !(request.granted && pause())) break;
             }
             // Until it is gone, the foreground app would read as DroidPod.
-            request.closed.await(CLOSE_MS, TimeUnit.MILLISECONDS);
+            if (!stop.getAsBoolean()) request.closed.await(CLOSE_MS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (RuntimeException refused) {

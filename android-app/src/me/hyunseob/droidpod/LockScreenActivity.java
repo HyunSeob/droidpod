@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 /**
  * An empty, see-through activity over the lock screen, because Android takes a
@@ -29,6 +30,19 @@ public final class LockScreenActivity extends Activity {
         /** Android said that it put the lock screen away. */
         volatile boolean granted;
         private volatile boolean withdrawn;
+        private final BooleanSupplier cancelled;
+
+        Request() {
+            this(() -> false);
+        }
+
+        Request(BooleanSupplier cancelled) {
+            this.cancelled = cancelled != null ? cancelled : () -> false;
+        }
+
+        boolean isCancelled() {
+            return withdrawn || cancelled.getAsBoolean();
+        }
     }
 
     /** The request that the next activity to come up takes. */
@@ -53,6 +67,12 @@ public final class LockScreenActivity extends Activity {
         pending.compareAndSet(request, null);
     }
 
+    /** Drops any pending request that has not yet been taken by an activity. */
+    static void cancelPending() {
+        Request dropped = pending.getAndSet(null);
+        if (dropped != null) dropped.withdrawn = true;
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -67,7 +87,7 @@ public final class LockScreenActivity extends Activity {
         asked = true;
         KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
         // Checked again here: with a credential due, Android would bring up the PIN pad.
-        if (km == null || request == null || request.withdrawn || Prefs.isPaused(this)
+        if (km == null || request == null || request.isCancelled() || Prefs.isPaused(this)
                 || !LockScreen.isShowing(this) || LockScreen.needsCredential(this)) {
             finishAndRemoveTask();
             return;

@@ -225,7 +225,12 @@ func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner stri
 				wait = 200 * time.Millisecond
 			default:
 				wait = time.Second
-				data = map[string]any{"error": code, "path": path}
+				record := map[string]any{"error": code, "path": path}
+				// Tells the viewer whether Wake can open this lock screen.
+				if lock, ok := data.(takeLocked); ok {
+					record["credential_required"] = lock.CredentialRequired
+				}
+				data = record
 			}
 		default:
 			return

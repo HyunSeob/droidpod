@@ -75,6 +75,15 @@ public final class AgentOverlay {
     /** Master fade when control begins / when the lease expires. */
     private static final long FADE_IN_MS = 180L;
     private static final long FADE_OUT_MS = 240L;
+    /**
+     * The frame fallback's shape (see startFrameFallback): one check shortly
+     * after a show, then — only if the view's frame loop is not running —
+     * a brief run of driven frames, bounded by FRAME_DRIVE_MAX.
+     */
+    private static final long FRAME_STALL_CHECK_MS = 250L;
+    private static final long FRAME_STALL_GAP_MS = 100L;
+    private static final long FRAME_DRIVE_INTERVAL_MS = 50L;
+    private static final int FRAME_DRIVE_MAX = 40;
     /** Shortest time an action keeps the glow lifted, so quick calls still register. */
     private static final long ACTION_MIN_MS = 360L;
     private static final float ENERGY_RISE_SEC = 0.16f;
@@ -313,6 +322,8 @@ public final class AgentOverlay {
 
     private final Runnable expireTask = this::beginFadeOut;
     private final Runnable detachTask = this::detachNow;
+    private final Runnable frameFallbackTask = this::driveFrameFallback;
+    private int frameDrivesLeft;
 
     public AgentOverlay(PhoneAccessibilityService service) {
         this.service = service;
@@ -371,6 +382,7 @@ public final class AgentOverlay {
         view.setOwner(owner);
         view.setVisibility(suppressed ? View.INVISIBLE : View.VISIBLE);
         view.postInvalidateOnAnimation();
+        startFrameFallback();
     }
 
     void hideBrowser() {
@@ -446,6 +458,7 @@ public final class AgentOverlay {
         final boolean[] wasAttached = new boolean[1];
         Runnable apply = () -> {
             suppressed = suppress;
+            if (suppress) cancelFrameFallback();
             wasAttached[0] = attached;
             if (view != null && attached) {
                 view.setVisibility(suppress || service.blackScreen != null ? View.INVISIBLE : View.VISIBLE);
@@ -639,6 +652,7 @@ public final class AgentOverlay {
                 view.resetForShow(SystemClock.uptimeMillis());
                 view.setOwner(currentOwner);
                 view.setVisibility(suppressed ? View.INVISIBLE : View.VISIBLE);
+                startFrameFallback();
             }
         } else {
             detachNow();
@@ -690,13 +704,53 @@ public final class AgentOverlay {
             attached = true;
         } catch (Throwable t) {
             retryAttachAt = SystemClock.uptimeMillis() + 5000;
-            Log.w(TAG, "Could not attach AgentOverlay: " + t.getClass().getSimpleName());
+            Log.w(TAG, "Could not attach AgentOverlay", t);
             attached = false;
         }
     }
 
+    // The window attaches fine in the failing case; what dies is the frame
+    // loop. With the app backgrounded, the postInvalidateOnAnimation() the
+    // first frame schedules may never be serviced, so the fade-in stalls on
+    // its first, near-transparent frame and the indicator never appears.
+    // This fallback is a bounded second driver for exactly that stall: one
+    // check shortly after a show, and only if no frame has landed recently
+    // — the view's own loop is not running — does it call invalidate()
+    // itself, at a frame-ish interval, until the ramp completes or the
+    // drive budget runs out. It is not a watchdog: nothing re-arms it past
+    // a show, and hiding or suppressing the indicator cancels it outright.
+    private void startFrameFallback() {
+        main.removeCallbacks(frameFallbackTask);
+        frameDrivesLeft = FRAME_DRIVE_MAX;
+        main.postDelayed(frameFallbackTask, FRAME_STALL_CHECK_MS);
+    }
+
+    private void driveFrameFallback() {
+        if (!visible || fadeOutAt != 0L || view == null || suppressed
+                || service.blackScreen != null
+                || view.getVisibility() != View.VISIBLE) return;
+        if (view.presence >= 1f) return; // The ramp completed; nothing to rescue.
+        long now = SystemClock.uptimeMillis();
+        if (frameDrivesLeft == FRAME_DRIVE_MAX && view.lastFrameAt != 0L
+                && now - view.lastFrameAt <= FRAME_STALL_GAP_MS) {
+            // The first check, and frames are landing on their own: the
+            // view's loop is alive, so the fallback stands down without
+            // having driven a single frame.
+            return;
+        }
+        if (frameDrivesLeft <= 0) return;
+        frameDrivesLeft--;
+        view.invalidate();
+        main.postDelayed(frameFallbackTask, FRAME_DRIVE_INTERVAL_MS);
+    }
+
+    private void cancelFrameFallback() {
+        main.removeCallbacks(frameFallbackTask);
+    }
+
     private void detachNow() {
         main.removeCallbacks(detachTask);
+        cancelFrameFallback();
         visible = false;
         currentOwner = null;
         browser = false;

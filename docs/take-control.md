@@ -60,7 +60,10 @@ client’s access, restarting the app or stopping the share from Android ends it
 Turn it on again at the phone.
 
 The viewer goes back to pictures by itself in black screen mode, if the phone cannot
-encode video or its encoder stops, and in a browser that cannot decode it. Secure windows are black in the video.
+encode video, and in a browser that cannot decode it. If the encoder stops with a recoverable error while the
+current screen-sharing consent and mirror remain valid, DroidPod waits for the old encoder to release and tries once
+more. If video still fails, control uses pictures and watching requires turning smooth video off and on again on the
+phone. Secure windows are black in the video.
 
 ## Watch while an agent works
 
